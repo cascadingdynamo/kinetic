@@ -20,6 +20,7 @@ import {
 import {
   BUILTIN_APPS,
   isRefusal,
+  lastFrame,
   type Problem,
   type Project,
   type Refusal,
@@ -293,7 +294,8 @@ function framesOf(
       ? motion.changes
       : [...new Set(projects.flatMap((p) => changesIn(p, first, last)))].sort((a, b) => a - b);
     // not all was compared, or not as it is meant to look: never "nothing changes"
-    if (motion && changes.length === 0 && (motion.next !== undefined || motion.faults.size > 0)) {
+    const known = motion?.next === undefined && !motion?.faults.size && !motion?.undrawn.length;
+    if (motion && changes.length === 0 && !known) {
       const [fault] = motion.faults.values();
       return { frames: [Math.max(fault?.at_frame ?? motion.last, first)] };
     }
@@ -515,6 +517,34 @@ function choiceText({ only_clips, hide_clips }: Input, now: Side, before?: Side)
   ]);
 }
 
+/** Says which clips of `only_clips` weren't on screen while the frames were compared: that nothing of
+    them moves means nothing. Those the project hides are told already (`choiceText`). */
+function awayText({ undrawn }: Motion, { whole }: Side): Sentence | "" {
+  const away = undrawn.flatMap((id) => {
+    const plays = playsOn(whole, id);
+    if (!plays) return [];
+    const when =
+      plays.first > plays.last
+        ? "after the video's last frame"
+        : say`frames ${plays.first} to ${plays.last}`;
+    return [say`${quoted(clipOf(whole)(id).name)} (${when})`];
+  });
+  if (away.length === 0) return "";
+  const more = away.length > 5 ? say` and ${away.length - 5} more` : "";
+  return say`Not on screen on the frames compared: ${joined(away.slice(0, 5), ", ")}${more}.`;
+}
+
+/** Says which runs aren't whole: cut where comparing began or ended. */
+function cutText({ moving, first, last, startsBefore }: Motion, project: Project) {
+  return sentences([
+    startsBefore !== "no" &&
+      say`The run from frame ${first} ${startsBefore === "yes" ? "began" : "may have begun"} before it.`,
+    moving.at(-1)?.to_frame === last &&
+      last < lastFrame(project) &&
+      say`The run up to frame ${last} may go on after it.`,
+  ]);
+}
+
 /** Says what the two sides are, and what isn't as it was. */
 function beforeText(before: Side, now: Side): Sentence {
   const [then, today] = [projectLength(before.whole), projectLength(now.whole)];
@@ -596,11 +626,16 @@ interface Motion {
   restarted: boolean;
   /** The clips that failed, by fault: what those would move isn't known. */
   faults: Faults;
+  /** The clips of `only_clips` that no compared frame shows. */
+  undrawn: string[];
+  /** Whether the first run is the rest of one that began before `first`. */
+  startsBefore: "yes" | "no" | "unknown";
 }
 /** Of the time a call has, what comparing every frame may take: drawing those shown comes after. */
 const MOTION_MS = 15_000;
 
-/** Why not even `first` could be compared: going on there again would give the same. */
+/** Why not even `first` could be compared. The same call again helps only after a clip froze: the
+    render window leaves it out from then on. */
 function notCompared(
   first: number,
   restarted: boolean,
@@ -615,18 +650,26 @@ function notCompared(
       say`Nothing could be compared from frame ${first} on: ${restarted ? "a clip failed there, and drawing had to begin again" : say`that frame wasn't ready after ${MOTION_MS / 1000} seconds`}.`,
       clips.length > 0 ? say`These clips failed: ${list(clips)}.` : frozenText([]),
     ]),
-    fix: say`Correct what fails or is slow to draw, or look at other frames. \`check\` with a range says why a clip fails.`,
+    fix: sentences([
+      faults.some((f) => f.code === "timed-out") &&
+        say`A clip that froze is left out from now on: look again to see the others.`,
+      say`Correct what fails or is slow to draw, or look at other frames. \`check\` with a range says why a clip fails.`,
+    ]),
   };
 }
 
 /** Draws every frame of `first` to `last` in one job, with no picture, and compares each with the
     one before (shared/picture-motion.ts): exact, as drawing is. A range that goes on at `next` finds
-    every start and stop from there on, so following `next` misses none. */
+    every start and stop from there on, so following `next` misses none. `onlyClips`: `only_clips`;
+    `failed`: the clips that failed when this was tried before. */
 async function motionOf(
-  { loaded, whole }: Side,
+  { loaded, whole, project }: Side,
   { first, last }: { first: number; last: number },
   host: Awaited<ReturnType<ToolContext["renderer"]>>,
   signal: AbortSignal,
+  onlyClips: readonly string[] = [],
+  until = Date.now() + MOTION_MS,
+  failed?: Faults,
 ): Promise<Motion | Refused> {
   const moving: Motion["moving"] = [];
   const [faults, named]: [Faults, ReturnType<typeof clipOf>] = [new Map(), clipOf(whole)];
@@ -634,13 +677,14 @@ async function motionOf(
   // stops changing on the first frame shows only so
   const from = Math.max(first - 2, 0);
   let done = from - 1;
-  let changedBefore = false;
+  let changedBefore: Motion["startsBefore"] = "no";
   const restarted = new AbortController();
-  const stop = AbortSignal.any([signal, restarted.signal, AbortSignal.timeout(MOTION_MS + 5000)]);
+  const late = AbortSignal.timeout(Math.max(until - Date.now(), 0) + 5000);
+  const stop = AbortSignal.any([signal, restarted.signal, late]);
   try {
     await host.checkFrames(
       loaded,
-      { first: from, last, until: Date.now() + MOTION_MS, motion: true },
+      { first: from, last, until, motion: true },
       (frame, errors, _cost, moved) => {
         if (restarted.signal.aborted) return;
         if (frame >= first - 1) failuresOf(errors, named, faults);
@@ -648,8 +692,8 @@ async function motionOf(
         // what was compared ends before it
         if (frame >= first && frame > from && moved === undefined) return restarted.abort();
         done = frame;
-        // unknown counts as changed: rather a stop too many than one missed
-        if (frame < first) changedBefore = frame > from && moved !== null;
+        if (frame < first && frame > from)
+          changedBefore = moved === undefined ? "unknown" : moved ? "yes" : "no";
         if (frame < first || !moved) return;
         const run = moving.at(-1);
         if (run?.to_frame !== frame - 1) {
@@ -675,8 +719,24 @@ async function motionOf(
     if (name !== "AbortError" && name !== "TimeoutError") throw e;
     if (!restarted.signal.aborted) failuresOf(stoppedIn(e, done + 1), named, faults);
   }
-  if (done < first) return notCompared(first, restarted.signal.aborted, [...faults.values()]);
-  const stopsFirst = changedBefore && moving[0]?.from_frame !== first;
+  if (done < first) {
+    // a clip froze on the first frame: the render window leaves it out now, so once more can do
+    if (restarted.signal.aborted && !failed)
+      return motionOf(
+        { loaded, whole, project },
+        { first, last },
+        host,
+        signal,
+        onlyClips,
+        until,
+        faults,
+      );
+    const told = faults.size > 0 ? faults : (failed ?? faults);
+    return notCompared(first, restarted.signal.aborted, [...told.values()]);
+  }
+  const movesFirst = moving[0]?.from_frame === first;
+  // unknown counts as changed: rather a stop too many than one missed
+  const stopsFirst = changedBefore !== "no" && !movesFirst;
   const changes = moving.flatMap((m) => [m.from_frame, m.to_frame + 1]).filter((f) => f <= done);
   return {
     moving,
@@ -686,6 +746,11 @@ async function motionOf(
     ...(done < last ? { next: done + 1 } : {}),
     restarted: restarted.signal.aborted,
     faults,
+    undrawn: onlyClips.filter((id) => {
+      const plays = playsOn(project, id);
+      return !plays || plays.last < first - 1 || plays.first > done;
+    }),
+    startsBefore: movesFirst ? changedBefore : "no",
   };
 }
 
@@ -754,7 +819,7 @@ export async function lookAt(
     if (range && !("code" in range) && given.every_frames === undefined) {
       const host = await renderer();
       const begun = Date.now();
-      const found = await motionOf(now, range, host, signal);
+      const found = await motionOf(now, range, host, signal, given.only_clips);
       if (isRefusal(found)) return found;
       spent = Date.now() - begun;
       motion = found;
@@ -904,6 +969,7 @@ export async function lookAt(
       before && beforeText(before, now),
       earlier?.note,
       choiceText(given, now, before),
+      motion && awayText(motion, now),
       follow_clip !== undefined &&
         followText(named(follow_clip).name, drawn, places, {
           width,
@@ -924,6 +990,7 @@ export async function lookAt(
         say`\`moving\` has each run of frames unlike the frame before, with the part of the frame that changes. Any change counts, even one too small to see, and so does motion written in a component's code.`,
       motion?.next !== undefined &&
         say`Every frame was compared from ${Math.max(motion.first - 1, 0)} to ${motion.last} only: ${motion.restarted ? "a clip failed on the next, and drawing had to begin again" : "there wasn't time for more"}.`,
+      motion && cutText(motion, project),
       motion &&
         motion.faults.size > 0 &&
         say`Where a clip in \`clip_errors\` failed, its placeholder was compared: how the clip itself moves isn't known.`,
@@ -948,18 +1015,25 @@ export async function lookAt(
       else list?.push(item);
     }
   };
+  // before those the runs in the picture: few, and what was asked for. Those after it have a page of
+  // their own, so they go last
+  const later = motion?.moving.findIndex((m) => m.from_frame >= (planned.next ?? Infinity)) ?? -1;
+  const runs = later < 0 ? motion?.moving : motion?.moving.slice(0, later);
+  const total = motion?.moving.length ?? 0;
+  const cutTo = (n: number) =>
+    say`\`moving\` has only the first ${n} of ${total} runs: \`next_from_frame\` leads to the others.`;
+  if (later >= 0) room -= sizeOf(cutTo(total)) + 1;
+  fill(told.moving, runs);
   fill(told.clip_errors, after.clip_errors);
   fill(told.before?.clip_errors, was?.clip_errors);
   fill(told.outside_safe_zone, after.outside_safe_zone);
-  // the runs in the picture; those after it have a page of their own, so the clips go first
-  const later = motion?.moving.findIndex((m) => m.from_frame >= (planned.next ?? Infinity)) ?? -1;
-  const runs = later < 0 ? motion?.moving : motion?.moving.slice(0, later);
-  fill(told.moving, runs);
   fill(told.before?.outside_safe_zone, was?.outside_safe_zone);
   fill(told.clips, after.clips);
   fill(told.before?.clips, was?.clips);
   fill(told.moving, motion?.moving.slice(runs?.length));
   if (leftOut > 0) told.left_out = leftOut;
+  if (told.moving && told.moving.length < total)
+    told.note = sentences([told.note, cutTo(told.moving.length)]);
   return { png, told, problems: drawn.at(-1)?.problems ?? [], clipErrors };
 }
 
