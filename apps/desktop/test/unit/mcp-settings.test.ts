@@ -161,6 +161,7 @@ describe("list_settings", () => {
       name: s.title,
       access: s.access,
       ...(s.noValue ? { no_value: s.noValue } : { value: s.value }),
+      ...(s.noValue === "blocked" ? { note: expect.any(String) } : {}),
     }));
     expect(entries(answer)).toEqual(same);
     expect(entries(answer)).toContainEqual({
@@ -183,10 +184,27 @@ describe("list_settings", () => {
       name: expect.any(String),
       access: "blocked",
       no_value: "blocked",
+      note: expect.stringContaining("can't read or change this setting"),
     });
     const alone = await list({ setting_id: EDITOR });
     expect(code(alone)).toBe("setting.blocked");
     expect(alone.text).not.toContain("secret-editor");
+  });
+
+  it("says the same of Agent Edits whatever the user chose, and only where a setting is blocked", async () => {
+    const all = [];
+    for (const choice of ["allowed", "ask", "blocked"]) {
+      store({ [AGENT_ACCESS_SETTINGS.editing.id]: choice });
+      const answer = await list();
+      // the notes don't cost a second page
+      expect(answer.data).not.toHaveProperty("more");
+      for (const s of entries(answer))
+        expect("note" in s, String(s.id)).toBe(s.access === "blocked");
+      all.push(entries(answer).find((s) => s.id === AGENT_ACCESS_SETTINGS.editing.id));
+    }
+    expect(all[0]).toHaveProperty("note", expect.stringContaining("what the user chose"));
+    expect(all[1]).toEqual(all[0]);
+    expect(all[2]).toEqual(all[0]);
   });
 
   it("gives one setting with all there is to know", async () => {
