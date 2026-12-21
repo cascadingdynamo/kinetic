@@ -5,6 +5,7 @@
  * here.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { fuzzyScore } from "../../src/ui/commands/registry.js";
 import { listEntries, searchEntries } from "../../src/ui/palette/entries.js";
 import { registerBuiltInPanels } from "../../src/ui/panels/builtins.js";
 import { useStore } from "../../src/ui/store.js";
@@ -81,6 +82,35 @@ describe("the palette's search", () => {
     "magnet",
   ])("%j finds nothing", (query) => {
     expect(find(query)).toEqual([]);
+  });
+
+  it.each<[query: string, found: string]>([
+    ["updates", "Automatic Update Checks"],
+    ["automatic updates", "Automatic Update Checks"],
+    ["agents", "Agent Exports"],
+    ["layouts", "Save Layout Preset…"],
+    ["recents", "Open Recent: Launch Teaser"],
+    ["frames", "Next Keyframe"],
+  ])("%j finds %s, typed letter by letter to the plural's s", (query, found) => {
+    expect(find(query.slice(0, -1))).toContain(found);
+    expect(find(query)).toContain(found);
+  });
+
+  it("a plural ranks the titles that have it as typed first", () => {
+    expect(find("updates")[0]).toBe("Check for Updates");
+  });
+
+  it("a plural finds only words that end where its s was", () => {
+    expect(find("tab")).toContain("Move to Track Above");
+    expect(find("tabs")).toEqual(["Tab Position"]);
+  });
+
+  it.each(["less", "mess"])("%j is no plural", (query) => {
+    expect(find(query)).toEqual([]);
+  });
+
+  it("a long search against a title of repeated words ends (its steps must not double by letter)", () => {
+    expect(fuzzyScore(`${"a".repeat(18)}b`, "aaaaaaaa ".repeat(18))).toBeNull();
   });
 
   it("every entry's own title finds it first", () => {

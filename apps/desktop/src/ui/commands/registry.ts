@@ -1000,16 +1000,21 @@ function sharedStart(q: string, word: string): number {
   return n;
 }
 
-/** `q` as the starts of some of `words`, in order ("gtf", "fullscreen"): how many it takes, or
+/** `q` as the starts of some of `words`, in order ("gtf", "fullscreen"): the fewest it takes, or
     null. */
 function wordStarts(q: string, words: readonly string[]): number | null {
-  if (q === "") return 0;
-  for (const [i, word] of words.entries())
-    for (let n = sharedStart(q, word); n > 0; n--) {
-      const rest = wordStarts(q.slice(n), words.slice(i + 1));
-      if (rest !== null) return rest + 1;
+  // fewest[n]: how many of the words so far make q's first n letters
+  const fewest = [0, ...Array<number>(q.length).fill(Infinity)];
+  // from the end, so a word is used once
+  for (const word of words)
+    for (let from = q.length - 1; from >= 0; from--) {
+      const taken = (fewest[from] ?? Infinity) + 1;
+      if (taken === Infinity) continue;
+      for (let n = sharedStart(q.slice(from), word); n > 0; n--)
+        fewest[from + n] = Math.min(fewest[from + n] ?? Infinity, taken);
     }
-  return null;
+  const all = fewest[q.length] ?? Infinity;
+  return all === Infinity ? null : all;
 }
 
 /** `q` in one word with small gaps ("tmln", "keybord"): the letters skipped, or null. It starts
@@ -1046,22 +1051,36 @@ function pieceScore(q: string, t: string): number | null {
   return gaps.length > 0 ? 300 - 10 * Math.min(...gaps) - t.length : null;
 }
 
+/** `pieceScore`, else that of a plural ("updates") without its s, below every match as typed. A
+    word has to end there: "tabs" finds "Tab Position", not "Move to Track Above". */
+function wordScore(q: string, t: string): number | null {
+  const typed = pieceScore(q, t);
+  if (typed !== null || !/^.{2,}[^s]s$/.test(q)) return typed;
+  const one = q.slice(0, -1);
+  const ends = t
+    .split(one)
+    .slice(1)
+    .some((after) => !IN_WORD.test(after[0] ?? ""));
+  const s = ends ? pieceScore(one, t) : null;
+  return s === null ? null : s - 1000;
+}
+
 /**
  * Fuzzy score of `query` against `text`: null when it doesn't match, higher is better. Best first:
  * the query as typed (a word's start before its middle, a whole word before a part), then word
  * starts and initials ("gtf"), then one word with small gaps ("tmln"). Several words match each
- * on its own, in any order, below the same words as typed. Letters merely scattered through the
- * text are no match (#684).
+ * on its own, in any order, below the same words as typed. A plural that doesn't match is tried
+ * without its s. Letters merely scattered through the text are no match (#684).
  */
 export function fuzzyScore(query: string, text: string): number | null {
   const typed = query.toLowerCase().trim().split(/\s+/);
   const t = text.toLowerCase();
   if (typed[0] === "") return 0;
-  const whole = pieceScore(typed.join(" "), t);
+  const whole = wordScore(typed.join(" "), t);
   if (whole !== null || typed.length === 1) return whole;
   let sum = 0;
   for (const word of typed) {
-    const s = pieceScore(word, t);
+    const s = wordScore(word, t);
     if (s === null) return null;
     sum += s;
   }
