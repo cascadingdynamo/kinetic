@@ -4,7 +4,7 @@ import type { CheckResult } from "../../src/shared/update-notice.js";
 import { registerDefaultCommands } from "../../src/ui/commands/defaults.js";
 import { getCommands, runCommand } from "../../src/ui/commands/registry.js";
 import { useStore } from "../../src/ui/store.js";
-import { openUpdatePage } from "../../src/ui/updates/update-status.js";
+import { downloadUpdate, openUpdatePage } from "../../src/ui/updates/update-status.js";
 
 const verified: CheckResult = {
   kind: "verified",
@@ -21,10 +21,11 @@ const verified: CheckResult = {
 let answer: CheckResult;
 const check = vi.fn(async () => answer);
 const open = vi.fn(async () => answer);
+const download = vi.fn(async (): Promise<CheckResult | undefined> => undefined);
 const toasts = () => useStore.getState().toasts.map((t) => String(t.text));
 
 beforeEach(() => {
-  vi.stubGlobal("window", { kinetic: { updates: { check, open } } });
+  vi.stubGlobal("window", { kinetic: { updates: { check, open, download } } });
   useStore.setState({ toasts: [] });
   check.mockClear();
   open.mockClear();
@@ -54,7 +55,7 @@ it("Check for Updates is in the Kinetic menu, needs no project, and says what it
   }
 });
 
-it("the badge opens the release page, and says why when there is none to open", async () => {
+it("Release Notes opens the release page, and says why when there is none to open", async () => {
   answer = verified;
   await openUpdatePage();
   expect(toasts()).toEqual([]);
@@ -62,4 +63,17 @@ it("the badge opens the release page, and says why when there is none to open", 
   await openUpdatePage();
   expect(open).toHaveBeenCalledTimes(2);
   expect(toasts()).toEqual(["Couldn't check for updates; try again later"]);
+});
+
+it("Download says the check's answer only when that is why nothing is downloaded", async () => {
+  await downloadUpdate();
+  expect(toasts()).toEqual([]);
+  download.mockResolvedValueOnce({ kind: "unavailable" });
+  await downloadUpdate();
+  download.mockResolvedValueOnce({ ...verified, tag: "v0.61.0" });
+  await downloadUpdate();
+  expect(toasts()).toEqual([
+    "Couldn't check for updates; try again later",
+    "Verified release 0.61.0 is available",
+  ]);
 });

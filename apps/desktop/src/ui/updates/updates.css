@@ -1,0 +1,8 @@
+/* A newer release: the next step, and how it goes under it. */
+.k-update {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--k-space-1);
+  width: 100%;
+}

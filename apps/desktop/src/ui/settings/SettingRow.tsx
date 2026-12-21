@@ -275,6 +275,7 @@ export function FactRow({
   labelId,
   description = "",
   editable = false,
+  end,
   children,
 }: {
   label: Text<"label">;
@@ -283,6 +284,8 @@ export function FactRow({
   /** One sentence: the label's tooltip (the Length row's rule). */
   description?: Text<"description"> | NoText;
   editable?: boolean;
+  /** An icon button at the row's end, centred where the other rows' place badge is. */
+  end?: ReactNode;
   children: ReactNode;
 }) {
   const own = useId();
@@ -305,13 +308,19 @@ export function FactRow({
           slot="restart"
           used={false}
         />
-        <BadgeSlotOf
-          words={editable ? t("settings.row.history") : null}
-          icon={<HistoryIcon />}
-          name="history"
-          slot="place"
-          used={editable}
-        />
+        {end ? (
+          <span className="k-settings-slot k-settings-end" data-slot="place" data-used>
+            {end}
+          </span>
+        ) : (
+          <BadgeSlotOf
+            words={editable ? t("settings.row.history") : null}
+            icon={<HistoryIcon />}
+            name="history"
+            slot="place"
+            used={editable}
+          />
+        )}
         <BadgeSlotOf
           words={null}
           icon={<ExtensionIcon />}

@@ -157,6 +157,7 @@ const DISK_USERS: Record<string, string> = {
   "templates/make-resource.ts": NEW_FOLDER,
   "templates/stale-builds.ts": NEW_FOLDER,
   "ui-window.ts": OWN,
+  "update-download.ts": "only the verified release's package, in the user's Downloads folder",
   "waveform-files.ts": GIVEN,
   "way-out.ts": "the check itself",
   "window-app.ts": OWN,
