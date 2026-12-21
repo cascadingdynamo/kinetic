@@ -12,6 +12,7 @@ import { type ConfirmOptions, confirm } from "../look/kit/confirm.js";
 import { Dialog } from "../look/kit/Dialog.js";
 import { DialogFoot } from "../look/kit/DialogFoot.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
+import { focusModality, type Modality, noteFocus } from "../look/kit/focus-modality.js";
 import { Notice, type NoticeError } from "../look/kit/Notice.js";
 import { SectionList, sectionTabId } from "../look/kit/SectionList.js";
 import { SegmentedControl } from "../look/kit/SegmentedControl.js";
@@ -101,6 +102,8 @@ function DraftReviewDialog({ open }: { open: boolean }) {
   const why = error ? explain(error, state.item) : undefined;
   const panel = useId();
   const pane = useRef<HTMLDivElement>(null);
+  /** The control that kept the focus as the window went away, and how it had got it. */
+  const away = useRef<{ el: Element; how: Modality | undefined } | null>(null);
   /** `look.changed` as a press on Mark as Reviewed began; 0: none has. */
   const began = useRef(0);
 
@@ -295,7 +298,23 @@ function DraftReviewDialog({ open }: { open: boolean }) {
           </DialogFoot>
         }
       >
-        <div data-drafts="" className="k-drafts" inert={busy}>
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: it only watches the focus of the controls inside */}
+        <div
+          data-drafts=""
+          className="k-drafts"
+          inert={busy}
+          // the window coming back gives the focus again: a clicked choice must not count as reached
+          // by the last key, which was for the picture
+          onBlur={({ target }) => {
+            const stays = target.ownerDocument.activeElement === target;
+            away.current = stays ? { el: target, how: focusModality(target) } : null;
+          }}
+          onFocus={({ target }) => {
+            const was = away.current;
+            away.current = null;
+            if (was?.how && was.el === target) noteFocus(target, was.how);
+          }}
+        >
           <div className="k-drafts-side">
             <div className="k-drafts-pick">
               {items.length > 0 && (
@@ -304,6 +323,7 @@ function DraftReviewDialog({ open }: { open: boolean }) {
                   items={items}
                   value={chosen ? rowOf(chosen) : ""}
                   panel={panel}
+                  keyboardFocusOnly
                   onChange={(v) => void session.pick(v)}
                 />
               )}
@@ -402,6 +422,7 @@ function DraftReviewDialog({ open }: { open: boolean }) {
                                     { value: "agents", title: t("drafts.agents") },
                                   ]}
                                   value={row.on ? "agents" : "yours"}
+                                  keyboardFocusOnly
                                   onChange={(v) => void session.toggle(row.index, v === "agents")}
                                 />
                               </span>

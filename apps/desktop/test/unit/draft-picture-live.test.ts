@@ -15,6 +15,7 @@ import { DraftPicture } from "../../src/ui/drafts/DraftPicture.js";
 import { registerDraftReviewOverlay } from "../../src/ui/drafts/DraftReviewDialog.js";
 import type { PicturesState, Wanted } from "../../src/ui/drafts/pictures.js";
 import { Scrubber } from "../../src/ui/look/kit/Scrubber.js";
+import { SegmentedControl } from "../../src/ui/look/kit/SegmentedControl.js";
 import { registerPlaybackCommands } from "../../src/ui/panels/preview/commands.js";
 import { registerTimelineCommands } from "../../src/ui/panels/timeline/commands.js";
 import { useStore } from "../../src/ui/store.js";
@@ -287,6 +288,25 @@ describe("the app's keys in the review", () => {
     ]);
     const { project: p, playback: pb, view: v } = useStore.getState();
     expect([p, pb, v]).toEqual([project, playback, before]);
+  });
+
+  it("goes to the last frame of the version shown on End, not of the longer one", () => {
+    const shown = state.version;
+    state.version = "current";
+    try {
+      expect(press("End")).toBe(99);
+      // back from where the shorter version has no picture
+      (ruler().onChange as (f: number) => void)(120);
+      expect(press("End")).toBe(99);
+    } finally {
+      state.version = shown;
+    }
+    expect(press("End")).toBe(149);
+  });
+
+  it("keeps the arrows of its version switch for the keyboard's focus", () => {
+    const pick = render().find((e) => e.type === SegmentedControl);
+    expect(pick?.props.keyboardFocusOnly).toBe(true);
   });
 
   it("follows the user's own bindings, also for Fit and 100%", () => {

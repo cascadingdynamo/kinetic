@@ -318,6 +318,62 @@ it("plays, steps and jumps in the picture by the app's keys, with the Preview an
   }
 });
 
+it("steps the picture by the keys after a click on a choice, which only the keyboard's focus changes by them", {
+  timeout: TEST_MS,
+}, async () => {
+  const dir = copyExample();
+  let app: AppHarness | undefined;
+  try {
+    await staged(dir);
+    app = await launchApp({ size: [1280, 800], folder: dir });
+    const a = app;
+    await a.whenSettled();
+    // the creator's own width: the draft's is now a choice between Current and Proposed
+    await a.ui(
+      '(window.__kineticTest.history.applyOp({type:"updateSettings",payload:{width:1280}}, "you"), 0)',
+    );
+    await a.waitFor(`${entries}.length===1`, undone);
+    await a.ui("(window.__kineticPreview.store.getState().setFrame(12), 0)");
+    await a.whenSettled();
+    await run(a, "edit.reviewDrafts");
+    const shows = (at: string) => a.waitFor(drawn(at), { timeoutMs: FRAMES_WAIT_MS });
+    const chosen = (value: string) =>
+      `document.querySelector('${rows} [data-value=${value}]')?.getAttribute('aria-checked')==='true'`;
+    await shows("draft:12");
+    await a.waitFor(chosen("yours"));
+
+    await clickOn(a, `${rows} [data-value=agents]`);
+    await a.waitFor(chosen("agents"));
+    press(a, "ArrowRight");
+    await shows("draft:13");
+    press(a, "ArrowLeft");
+    await shows("draft:12");
+    press(a, "Home");
+    await shows("draft:0");
+    expect(await a.ui(chosen("agents"))).toBe(true);
+
+    await clickOn(a, "[data-draft-picture] [data-value=current]");
+    await shows("current:0");
+    press(a, "ArrowRight");
+    await shows("current:1");
+
+    await clickOn(a, "[data-drafts] [role=tab]");
+    press(a, "ArrowRight");
+    await shows("current:2");
+    press(a, "Home");
+    await shows("current:0");
+
+    // reached by Tab, the choice has its arrows, and the picture stays where it is
+    await tabInto(a, `${rows} [role=radiogroup]`);
+    press(a, "ArrowLeft");
+    await a.waitFor(chosen("yours"));
+    await shows("current:0");
+  } finally {
+    await app?.quit();
+    removeTestDir(dirname(dir));
+  }
+});
+
 it("opened by keyboard, plays on Space with the focus on the changes, and gives the focus back", {
   timeout: TEST_MS,
 }, async () => {

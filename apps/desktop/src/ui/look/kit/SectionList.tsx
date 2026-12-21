@@ -11,10 +11,13 @@
  * `sizeFor`: titles beyond its own items that it is as wide as (another view's sections, such as
  * the Settings dialog's other tab), so the list's width is the same in every view: hidden rows
  * of the same make, out of the accessibility tree, that only give the list their width.
+ * `keyboardFocusOnly`: after a mouse click these keys are the app's (`focusedByKeyboard`); reached
+ * with the keyboard, the list has them.
  * `className` is for placement only.
  */
 import { type KeyboardEvent, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { Badge, BadgeSlot } from "./Badge.js";
+import { focusedByKeyboard } from "./focus-modality.js";
 import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
 
@@ -34,6 +37,8 @@ export interface SectionListProps<V extends string> {
   panel?: string;
   /** Titles beyond `items` the list is as wide as (another view's), so its width never changes. */
   sizeFor?: readonly Text<"title">[];
+  /** Leaves its keys to the app after a mouse click (see above). */
+  keyboardFocusOnly?: boolean;
   className?: string;
 }
 
@@ -63,10 +68,12 @@ export function SectionList<V extends string>({
   onChange,
   panel,
   sizeFor = [],
+  keyboardFocusOnly,
   className,
 }: SectionListProps<V>) {
   const list = useRef<HTMLDivElement>(null);
   const onKeyDown = (e: KeyboardEvent) => {
+    if (keyboardFocusOnly && !focusedByKeyboard(e.target)) return;
     const from = items.findIndex((x) => x.value === (e.target as HTMLElement).dataset.value);
     if (from < 0) return;
     const to = sectionKey(e, from, items.length);

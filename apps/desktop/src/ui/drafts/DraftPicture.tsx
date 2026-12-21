@@ -193,7 +193,8 @@ export function DraftPicture({
       "playback.stepBackSecond": () => step(-second),
       "playback.stepForwardSecond": () => step(second),
       "playback.start": () => jump(0),
-      "playback.end": () => jump(frames - 1),
+      // of the version shown: the longer one's last frame may have no picture here
+      "playback.end": () => jump(clampFrame(frames - 1, lengths[version] ?? frames)),
       "playback.shuttleBack": () => play(shuttleSpeed(speed, -1)),
       "playback.shuttleStop": () => setSpeed(0),
       "playback.shuttleForward": () => play(shuttleSpeed(speed, 1)),
@@ -252,6 +253,7 @@ export function DraftPicture({
             },
           ]}
           value={version}
+          keyboardFocusOnly
           onChange={session.show}
         />
         <IconButton icon={<ExpandIcon />} label={t("drafts.picture.fit")} onClick={view.fit} />

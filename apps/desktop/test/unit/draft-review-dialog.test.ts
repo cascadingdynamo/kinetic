@@ -17,6 +17,7 @@ import { countsOf, rowsOf } from "../../src/ui/drafts/review-model.js";
 import type { draftSession } from "../../src/ui/drafts/review-session.js";
 import { Checkbox } from "../../src/ui/look/kit/Checkbox.js";
 import { Dialog } from "../../src/ui/look/kit/Dialog.js";
+import { focusedByKeyboard, noteFocus } from "../../src/ui/look/kit/focus-modality.js";
 import { SectionList } from "../../src/ui/look/kit/SectionList.js";
 import { SegmentedControl } from "../../src/ui/look/kit/SegmentedControl.js";
 import { Announce } from "../../src/ui/look/kit/VisuallyHidden.js";
@@ -272,6 +273,33 @@ it("starts the focus on the changes, before and after they load, and on nothing 
   await settled();
   expect(on()).toEqual([true, true]);
   expect(focused()).toEqual(["tabpanel"]);
+});
+
+it("leaves the arrows to the picture after a click on a draft or a choice, also when the window comes back", async () => {
+  await two();
+  writeProject(dir, "Mine");
+  await reopen();
+  const controls = [...kind(SectionList), ...kind(SegmentedControl)];
+  expect(controls.map((e) => e.props.keyboardFocusOnly)).toEqual([true, true]);
+  const { onBlur, onFocus } = (marked("data-drafts")?.props ?? {}) as Record<
+    string,
+    (e: object) => void
+  >;
+  const ownerDocument = { activeElement: null as unknown };
+  const target = { ownerDocument };
+  /** The focus goes from the control and comes back to it, after a key went to the picture. */
+  const comesBack = (now: unknown) => {
+    noteFocus(target, "pointer");
+    ownerDocument.activeElement = now;
+    onBlur?.({ target });
+    noteFocus(target, "keyboard");
+    onFocus?.({ target });
+    return focusedByKeyboard(target);
+  };
+  // the window went away and came back: the focus never left the control
+  expect(comesBack(target)).toBe(false);
+  // Tab brought it back
+  expect(comesBack({})).toBe(true);
 });
 
 it("closes the kit's dialog, which gives the focus back, before it leaves the page", async () => {

@@ -9,6 +9,7 @@ import { ColorField } from "../../src/ui/look/kit/ColorField.js";
 import { CARD_COLUMNS } from "../../src/ui/look/kit/card-grid-math.js";
 import { DialogFoot } from "../../src/ui/look/kit/DialogFoot.js";
 import { FoldHeader } from "../../src/ui/look/kit/FoldHeader.js";
+import { noteFocus } from "../../src/ui/look/kit/focus-modality.js";
 import { HeaderRow } from "../../src/ui/look/kit/HeaderRow.js";
 import { IconButton } from "../../src/ui/look/kit/IconButton.js";
 import { InlineNumber, readEntry } from "../../src/ui/look/kit/InlineNumber.js";
@@ -19,7 +20,7 @@ import { MIXED_MARK } from "../../src/ui/look/kit/mixed.js";
 import { reservedChars } from "../../src/ui/look/kit/number-scrub.js";
 import { RowButton } from "../../src/ui/look/kit/RowButton.js";
 import { SearchField } from "../../src/ui/look/kit/SearchField.js";
-import { SectionList } from "../../src/ui/look/kit/SectionList.js";
+import { SectionList, type SectionListProps } from "../../src/ui/look/kit/SectionList.js";
 import { SectionSwitch } from "../../src/ui/look/kit/SectionSwitch.js";
 import {
   SegmentedControl,
@@ -44,6 +45,12 @@ const field = (combobox?: { controls: string; expanded: boolean; activeDescendan
     }),
   );
 
+/** Gives the list a key: there is no DOM. */
+function ListProbe({ list, e }: { list: SectionListProps<string>; e: object }) {
+  SectionList(list).props.onKeyDown(e);
+  return null;
+}
+
 describe("SectionList", () => {
   it.each([
     ["b", ["-1", "0"]],
@@ -55,6 +62,28 @@ describe("SectionList", () => {
     );
     expect([...html.matchAll(/tabindex="(-?\d)"/g)].map((m) => m[1])).toEqual(stops);
   });
+
+  it.each(["ArrowDown", "ArrowUp", "Home", "End"])(
+    "asked to, leaves %s to the app after a mouse click, never after Tab",
+    (key) => {
+      const items = ["a", "b", "c"].map((v) => ({ value: v, title: u(v) }));
+      const onChange = vi.fn();
+      /** Whether the list took the key. */
+      const took = (how: "keyboard" | "pointer", more: object) => {
+        const target = { dataset: { value: "b" } };
+        const preventDefault = vi.fn();
+        noteFocus(target, how);
+        const list = { label: u("Drafts"), items, value: "b", onChange, ...more };
+        renderToStaticMarkup(h(ListProbe, { list, e: { key, target, preventDefault } }));
+        return preventDefault.mock.calls.length > 0;
+      };
+      expect(took("pointer", { keyboardFocusOnly: true })).toBe(false);
+      expect(onChange).not.toHaveBeenCalled();
+      expect(took("keyboard", { keyboardFocusOnly: true })).toBe(true);
+      expect(took("pointer", {})).toBe(true);
+      expect(onChange).toHaveBeenCalledTimes(2);
+    },
+  );
 });
 
 describe("TextField combobox", () => {
@@ -508,6 +537,7 @@ function SegmentsProbe({
 }: {
   onChange: (value: Unit) => void;
   onRepeat?: (value: Unit) => void;
+  keyboardFocusOnly?: boolean;
   act: (group: SegmentsView) => void;
 }) {
   const { type, props } = SegmentedControl<Unit>({
@@ -578,6 +608,25 @@ describe("SegmentedControl", () => {
     expect(drawn("frames", { onRepeat })).toHaveLength(1);
     expect(drawn("frames")).toHaveLength(0);
     expect(drawn("time", { onRepeat })).toHaveLength(0); // disabled
+  });
+
+  it("asked to, leaves its arrows to the app after a mouse click, never after Tab", () => {
+    const onChange = vi.fn();
+    /** Whether the control took the key. */
+    const took = (how: "keyboard" | "pointer", more: object) => {
+      const target = { dataset: { value: "frames" } };
+      const preventDefault = vi.fn();
+      noteFocus(target, how);
+      const act = (g: SegmentsView) =>
+        g.props.onKeyDown({ key: "ArrowLeft", target, preventDefault });
+      renderToStaticMarkup(h(SegmentsProbe, { onChange, act, ...more }));
+      return preventDefault.mock.calls.length > 0;
+    };
+    expect(took("pointer", { keyboardFocusOnly: true })).toBe(false);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(took("keyboard", { keyboardFocusOnly: true })).toBe(true);
+    expect(took("pointer", {})).toBe(true);
+    expect(onChange.mock.calls).toEqual([["seconds"], ["seconds"]]);
   });
 
   it("a disabled segment says so, and its reason is its tooltip and description", () => {

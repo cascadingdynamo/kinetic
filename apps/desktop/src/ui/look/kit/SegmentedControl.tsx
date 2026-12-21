@@ -19,12 +19,14 @@
  * (so what it shows never feeds back into the measure), and the keyboard moves to the new control
  * with the same modality when it was in the old one. A settings row's choice uses it; App |
  * Project keeps the ellipsis.
+ * `keyboardFocusOnly`: after a mouse click the arrows are the app's (`focusedByKeyboard`, as Space
+ * always is); reached with the keyboard, the control has them.
  * `labelledBy` names the group by an element outside it (a settings row's label) instead of
  * `label`; `describedBy` adds descriptions. `className` is for placement only.
  */
 
 import { type KeyboardEvent, useId, useLayoutEffect, useRef, useState } from "react";
-import { focusModality, type Modality, restoreFocus } from "./focus-modality.js";
+import { focusedByKeyboard, focusModality, type Modality, restoreFocus } from "./focus-modality.js";
 import { hostDocument, hostWindow } from "./host-window.js";
 import { idList } from "./ids.js";
 import { Select } from "./Select.js";
@@ -56,6 +58,8 @@ export interface SegmentedControlProps<V extends string> {
   describedBy?: string | undefined;
   /** "select": a `Select` in its place while its titles would be cut (see above). */
   whenCut?: "ellipsis" | "select";
+  /** Leaves the arrows to the app after a mouse click (see above). */
+  keyboardFocusOnly?: boolean;
 }
 
 /**
@@ -209,6 +213,7 @@ function Segments<V extends string>({
   className,
   labelledBy,
   describedBy,
+  keyboardFocusOnly,
 }: SegmentedControlProps<V>) {
   const group = useRef<HTMLDivElement>(null);
   // The Tab stop: the chosen segment, or the first enabled one when the chosen one is disabled.
@@ -218,7 +223,7 @@ function Segments<V extends string>({
 
   const onKeyDown = (e: KeyboardEvent) => {
     const dir = segmentArrow(e);
-    if (dir === 0) return;
+    if (dir === 0 || (keyboardFocusOnly && !focusedByKeyboard(e.target))) return;
     e.preventDefault();
     const from = (e.target as HTMLElement).dataset.value as V | undefined;
     if (from === undefined) return;
