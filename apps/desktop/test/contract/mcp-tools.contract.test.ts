@@ -12,6 +12,7 @@ import { refusalLint, validateProject } from "@kinetic/project";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadEvalTask } from "../../../../evals/mcp/load-task.js";
 import { manyClips, writeManyClips } from "../../../../evals/mcp/many-clips.js";
+import { type DraftError, draftRefusal } from "../../src/main/agent-drafts.js";
 import { CLI_COMMANDS } from "../../src/main/cli-commands.js";
 import { MAX_ANSWER, MAX_OLD_VALUE, MAX_REFUSAL } from "../../src/main/mcp/budgets.js";
 import { powersOf, settingsReader } from "../../src/main/mcp/powers.js";
@@ -19,6 +20,7 @@ import { listTools } from "../../src/main/mcp/registry.js";
 import { type CallContext, runTool } from "../../src/main/mcp/run-tool.js";
 import { SeenProjects } from "../../src/main/mcp/seen.js";
 import type { Tool } from "../../src/main/mcp/tool.js";
+import type { LoadedProject } from "../../src/main/project-folder.js";
 import { CORE_SETTINGS } from "../../src/shared/settings/core.js";
 import { describeComponents } from "../../src/worker/describe-components.js";
 import { agentWordProblems } from "../agent-words.js";
@@ -39,10 +41,21 @@ const REFUSALS: Record<string, Record<string, object>> = {
   look: {
     "look.comparisonGone": { comparison_id: "cmp_nope" },
     "look.comparisonAlone": { comparison_id: "cmp_nope", frames: [0] },
+    "look.noFullSize": {
+      project: "short",
+      comparison_id: "<smaller>",
+      crop: { x: 0, y: 0, width: 5, height: 5 },
+    },
+    "look.cropTooLarge": {
+      comparison_id: "<compared>",
+      crop: { x: 0, y: 0, width: 1080, height: 1920 },
+    },
     "look.oneWay": { frames: [1], every_frames: 2 },
     "look.badFrame": { frames: [900_000] },
     "look.badRange": { from_frame: 9, to_frame: 3 },
     "look.noChanges": { at: "changes", from_frame: 1, to_frame: 2 },
+    "look.noMotion": { at: "motion", from_frame: 1, to_frame: 2 },
+    "look.motionBefore": { at: "motion", before: "<before>" },
     "look.badCrop": { crop: { x: 0, y: 0, width: 5000, height: 5 } },
     "look.zoneNotForSize": { project: "wide", safe_zone: "reels" },
     "look.cantDraw": { project: "broken" },
@@ -156,9 +169,16 @@ const context = (dir = base): CallContext => ({
         throw Object.assign(new DOMException("stopped", "AbortError"), { stopped: ["c1"] });
       return { png: new Uint8Array(), problems: [], clipErrors: [], bounds: {} };
     },
-    checkFrames: async () => {
+    checkFrames: async (
+      _: unknown,
+      { first, last }: { first: number; last: number },
+      onChecked: (frame: number, errors: [], cost?: undefined, moved?: null) => void,
+    ) => {
       if (dir.endsWith("stalls"))
         throw Object.assign(new DOMException("stopped", "AbortError"), { stopped: ["c1"] });
+      // every frame drawn alike
+      for (let f = first; f <= last; f++)
+        onChecked(f, [], undefined, f === first ? undefined : null);
     },
     strip: async () => new Uint8Array(),
     componentTable: () => null,
@@ -246,13 +266,31 @@ describe.each(listTools().map((tool) => [tool.name, tool] as const))("%s", (name
     writeManyClips(resized);
     const ids = { before: await readIn(base), resized: await readIn(resized) };
     cpSync(join(base, "wide", "project.json"), join(resized, "project.json"));
+    const png = Uint8Array.of(1);
+    const saved = {
+      png,
+      frames: [0, 9],
+      fps: 30,
+      projectRevision: "r",
+      componentCode: null,
+      clipErrors: 0,
+      problems: 0,
+      loaded: {} as LoadedProject,
+      full: { why: "large" as const, again: [0] },
+    };
+    const pair = { drawn: png, decoded: png };
+    const full = { width: 1080, height: 1920, pairs: [pair, pair] };
+    const smaller = String(seen.keepComparison(join(base, "short"), saved));
+    const compared = String(seen.keepComparison(base, { ...saved, full }));
     for (const [code, call] of Object.entries(REFUSALS[name] ?? {})) {
       const input = JSON.parse(
         JSON.stringify(call)
           .replace("<cursor>", cursor ?? "")
           .replace("<other>", String(other))
           .replace("<before>", ids.before)
-          .replace("<resized>", ids.resized),
+          .replace("<resized>", ids.resized)
+          .replace("<smaller>", smaller)
+          .replace("<compared>", compared),
       );
       const dir = input.project ? join(base, input.project) : base;
       lint(tool, textOf(await runTool(tool, input, context(dir))), code);
@@ -284,6 +322,30 @@ it("checks the words in tool descriptions and command help", () => {
   }
 });
 
+it("checks the words of every draft refusal", () => {
+  // typed, so a new code must join
+  const codes: Record<DraftError["code"], true> = {
+    invalid: true,
+    unreadable: true,
+    oversize: true,
+    missing: true,
+    changed: true,
+    denied: true,
+    full: true,
+    linked: true,
+    interrupted: true,
+    accepted: true,
+    discarded: true,
+    applied: true,
+    maybeApplied: true,
+  };
+  for (const code of Object.keys(codes) as DraftError["code"][]) {
+    const { message, fix } = draftRefusal(code);
+    expect(agentWordProblems(message), code).toEqual([]);
+    expect(agentWordProblems(fix), `${code} fix`).toEqual([]);
+  }
+});
+
 it("no description sends an agent to a tool that isn't there", () => {
   const names = listTools().map((t) => t.name);
   for (const { name, description } of listTools())
@@ -294,9 +356,10 @@ it("no description sends an agent to a tool that isn't there", () => {
 });
 
 /** Refusals of the server itself, which no tool brings about alone: mcp-run-tool.test.ts,
-    mcp-approval.test.ts, mcp-export-approval.test.ts, mcp-projects.test.ts and mcp-seen.test.ts (an edit's) have them. */
+    mcp-approval.test.ts, mcp-export-approval.test.ts, mcp-projects.test.ts, mcp-seen.test.ts and
+    mcp-edit-draft.test.ts (an edit's, and a draft's reads) have them. */
 const OF_THE_SERVER =
-  /^(approval|arguments|call|conflict|path|tool)\.|^project\.(gone|linksOut|needed|notReachable)$|^read\.(expired|refresh)$/;
+  /^(approval|arguments|call|conflict|path|tool)\.|^project\.(gone|linksOut|needed|notReachable)$|^read\.(expired|refresh|draft|draftChanged|draftView|otherDraft)$/;
 
 it("every refusal in the code is listed above", () => {
   const dir = fileURLToPath(new URL("../../src/main/mcp/", import.meta.url));

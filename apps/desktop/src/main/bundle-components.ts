@@ -8,7 +8,7 @@ import { codeLineHash } from "../shared/code-line-hash.js";
 import { LOADING, type Refusal } from "./bundler/components-plugin.js";
 import { type BuildMessage, type BuildOutcome, BundlerTimeout, bundler } from "./bundler/index.js";
 import { isInside } from "./library.js";
-import { AsarPathError, wayOut } from "./way-out.js";
+import { AsarPathError, LinkReadError, wayOut } from "./way-out.js";
 
 /** Only the opening build has a consumer for the exact input bytes. */
 export interface OpeningSources {
@@ -25,13 +25,14 @@ const isBare = (spec: string) =>
  * esbuild's "Could not resolve" in Kinetic's words, where the project boundary is why: a name ending
  * in .asar, a package esbuild looks for only in the project, or a path that leads outside it (by its
  * letters, or through a link the boundary refused). `dir`: the folder built, `root`: the one
- * readable. `named` gets the item of each .asar refusal said here.
+ * readable. `named` gets the item of each .asar refusal said here. A link the boundary couldn't check
+ * is named only here, for an import that failed: esbuild also meets unreadable folders in good builds.
  */
 function unresolved(
   m: BuildMessage,
   dir: string,
   root: string,
-  { refused, asar }: BuildOutcome,
+  { refused, asar, unsure }: BuildOutcome,
   named: Set<string>,
 ): Sentence | null {
   const said = /^Could not resolve "((?:[^"\\]|\\.)*)"$/.exec(m.text)?.[1];
@@ -57,12 +58,16 @@ function unresolved(
     if (why) return why;
     // a link where esbuild looks for it, from the importing file's folder up, leads nowhere inside
     let linkedOut = false;
+    let unchecked: Sentence | undefined;
     for (let at = from; at === root || isInside(root, at); at = dirname(at)) {
       const folder = join(at, "node_modules");
       const pkg = join(folder, name);
-      linkedOut ||= refused.some((p) => p === folder || p === pkg || p.startsWith(pkg + sep));
+      const onWay = (p: string) => p === folder || p === pkg || p.startsWith(pkg + sep);
+      linkedOut ||= refused.some(onWay);
+      unchecked ??= unsure.find(([p]) => onWay(p))?.[1];
       if (at === root) break; // a drive's root is its own dirname
     }
+    if (unchecked) return unchecked;
     if (linkedOut)
       return say`The link to ${quoted(parts.join("/"))} doesn't lead to a place inside the project folder. Keep its files in the project's node_modules folder`;
     return spec.startsWith("#")
@@ -78,10 +83,11 @@ function unresolved(
     targets.some((t) => p === t || p.startsWith(t) || t.startsWith(p + sep));
   const why = rename(meant);
   if (why) return why;
-  const out =
-    targets.some((t) => t !== root && !isInside(root, t)) ||
-    refused.some((p) => isInside(root, p) && meant(p));
-  return out ? say`${quoted(spec)} is outside the project folder` : null;
+  const outside = say`${quoted(spec)} is outside the project folder`;
+  if (targets.some((t) => t !== root && !isInside(root, t))) return outside;
+  const unchecked = unsure.find(([p]) => meant(p))?.[1];
+  if (unchecked) return unchecked;
+  return refused.some((p) => isInside(root, p) && meant(p)) ? outside : null;
 }
 
 /** Kinetic's words for a refusal of its plugin. */
@@ -154,10 +160,10 @@ export async function bundleComponents(
   try {
     out = await wayOut(dir, components, { also });
   } catch (e) {
-    if (e instanceof AsarPathError) return refusedBundle(e.why);
+    if (e instanceof AsarPathError || e instanceof LinkReadError) return refusedBundle(e.why);
     throw e;
   }
-  if (out !== null && out !== components)
+  if (out !== null)
     return refusedBundle(
       say`The components folder is a link that leads outside the project folder`,
     );

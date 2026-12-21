@@ -183,9 +183,10 @@ export function FindingSlot({
   );
 }
 
-/** A row's classes: with a name column of its own or not, with the keyframe column or not. */
-const rowClass = (named: boolean, bare: boolean): string =>
-  `k-insp-row${named ? " k-insp-row--named" : ""}${bare ? " k-insp-row--bare" : ""}`;
+/** A row's classes: with a name column of its own or not, with the keyframe column or not; an
+    on/off value (`toggle`) keeps one line in a narrow panel. */
+const rowClass = (named: boolean, bare: boolean, toggle = false): string =>
+  `k-insp-row${named ? " k-insp-row--named" : ""}${bare ? " k-insp-row--bare" : ""}${toggle ? " k-insp-row--switch" : ""}`;
 
 /** A row's name: fixed width, an ellipsis when cut, its words and description in the tooltip. */
 function NameCell({ id, name, tip }: { id: string; name: Text<"label">; tip?: Text<"tooltip"> }) {
@@ -266,6 +267,7 @@ export function NumberRow({
   findings,
   keys,
   bare = false,
+  lit = false,
   onFocus,
   callsFor,
   edits,
@@ -297,6 +299,8 @@ export function NumberRow({
   keys?: ReactNode;
   /** A member of an object or a list item (never keyframed on its own): no keyframe column. */
   bare?: boolean;
+  /** A chosen keyframe is this value's (`RowContext.lit`). */
+  lit?: boolean;
   /** The row took the focus. */
   onFocus?: () => void;
   /** The calls that give each clip its new shown value (`next`, in `values`' order). */
@@ -319,7 +323,7 @@ export function NumberRow({
       : t("inspector.number.fixOpen");
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: hears its own controls' focus (focusin), adds no interaction
-    <div className={rowClass(false, bare)} onFocus={onFocus}>
+    <div className={rowClass(false, bare)} data-lit={lit || undefined} onFocus={onFocus}>
       <InlineNumber
         className="k-insp-number"
         name={name}
@@ -349,22 +353,20 @@ export function NumberRow({
   );
 }
 
-/** A text row: the value is written when Enter is pressed or the focus leaves; a value someone
-    else changed while it was typed is held (the mark), Enter again writes it, Esc takes theirs. */
+/** A text row (never keyframed: the text takes the keyframe column's room too): the value is
+    written when Enter is pressed or the focus leaves; a value someone else changed while it was
+    typed is held (the mark), Enter again writes it, Esc takes theirs. */
 export function TextRow({
   name,
   value,
   mixed = false,
   disabled,
-  bare = false,
   findings,
   callsFor,
   edits,
 }: {
   name: Text<"label">;
   value: string;
-  /** A member of an object or a list item: no keyframe column. */
-  bare?: boolean;
   /** Several clips with different text: an empty box with the mixed mark; what is typed sets
       them all, and leaving it empty changes nothing. */
   mixed?: boolean;
@@ -390,7 +392,7 @@ export function TextRow({
     drop();
   };
   return (
-    <div ref={row} className={rowClass(true, bare)}>
+    <div ref={row} className={rowClass(true, true)}>
       <NameCell id={id} name={name} />
       <TextField
         label={name}
@@ -410,7 +412,6 @@ export function TextRow({
           return true;
         }}
       />
-      {bare ? null : <KeySlot />}
       <FindingSlot findings={findings} stale={stale} />
     </div>
   );
@@ -655,6 +656,7 @@ export function ValueRows({
     <KeySlot />
   );
   const focus = () => ctx.focus(prop);
+  const lit = !bare && ctx.lit(prop);
 
   if (kindOf === "list")
     return (
@@ -712,6 +714,7 @@ export function ValueRows({
         findings={findings}
         keys={keys}
         bare={bare}
+        lit={lit}
         onFocus={focus}
         callsFor={(next) =>
           callsEach(next.map((n) => (def.kind === "int" ? Math.round(n / factor) : n / factor)))
@@ -728,7 +731,6 @@ export function ValueRows({
         value={String(values[0] ?? "")}
         mixed={shared(values).mixed}
         disabled={locked}
-        bare={bare}
         findings={findings}
         callsFor={calls}
         edits={edits}
@@ -740,14 +742,18 @@ export function ValueRows({
   // a colour field has its own name column
   return kindOf === "color" ? (
     // biome-ignore lint/a11y/noStaticElementInteractions: hears its own controls' focus (focusin), adds no interaction
-    <div className={rowClass(false, bare)} onFocus={focus}>
+    <div className={rowClass(false, bare)} data-lit={lit || undefined} onFocus={focus}>
       {body}
       {keys}
       <FindingSlot findings={findings} stale={colorStale} />
     </div>
   ) : (
     // biome-ignore lint/a11y/noStaticElementInteractions: hears its own controls' focus (focusin), adds no interaction
-    <div className={rowClass(true, bare)} onFocus={focus}>
+    <div
+      className={rowClass(true, bare, kindOf === "toggle")}
+      data-lit={lit || undefined}
+      onFocus={focus}
+    >
       <NameCell id={nameId} name={name} {...(tip ? { tip } : {})} />
       {body}
       {keys}

@@ -2,12 +2,13 @@
 /** Kit controls with behaviour worth pinning: the TextField combobox mode and the "row" IconButton. */
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { setLocale, userText as u } from "../../src/shared/strings/index.js";
 import { CardPicker, focusFellOut, heldAfterBlur } from "../../src/ui/look/kit/CardPicker.js";
 import { ColorField } from "../../src/ui/look/kit/ColorField.js";
 import { CARD_COLUMNS } from "../../src/ui/look/kit/card-grid-math.js";
 import { DialogFoot } from "../../src/ui/look/kit/DialogFoot.js";
+import { FoldHeader } from "../../src/ui/look/kit/FoldHeader.js";
 import { HeaderRow } from "../../src/ui/look/kit/HeaderRow.js";
 import { IconButton } from "../../src/ui/look/kit/IconButton.js";
 import { InlineNumber, readEntry } from "../../src/ui/look/kit/InlineNumber.js";
@@ -18,6 +19,7 @@ import { MIXED_MARK } from "../../src/ui/look/kit/mixed.js";
 import { reservedChars } from "../../src/ui/look/kit/number-scrub.js";
 import { RowButton } from "../../src/ui/look/kit/RowButton.js";
 import { SearchField } from "../../src/ui/look/kit/SearchField.js";
+import { SectionList } from "../../src/ui/look/kit/SectionList.js";
 import { SectionSwitch } from "../../src/ui/look/kit/SectionSwitch.js";
 import {
   SegmentedControl,
@@ -41,6 +43,19 @@ const field = (combobox?: { controls: string; expanded: boolean; activeDescendan
       ...(combobox ? { combobox } : {}),
     }),
   );
+
+describe("SectionList", () => {
+  it.each([
+    ["b", ["-1", "0"]],
+    ["", ["0", "-1"]],
+  ])("has one Tab stop, also with none chosen (%j)", (value, stops) => {
+    const items = ["a", "b"].map((v) => ({ value: v, title: u(v) }));
+    const html = renderToStaticMarkup(
+      h(SectionList, { label: u("Drafts"), items, value, onChange: () => {} }),
+    );
+    expect([...html.matchAll(/tabindex="(-?\d)"/g)].map((m) => m[1])).toEqual(stops);
+  });
+});
 
 describe("TextField combobox", () => {
   it("is a plain text field without the prop", () => {
@@ -467,18 +482,45 @@ describe("Menu height", () => {
   });
 });
 
+type Unit = "frames" | "time" | "seconds";
+const options = [
+  { value: "frames" as const, title: u("Frames") },
+  {
+    value: "time" as const,
+    title: u("Time"),
+    disabled: true,
+    disabledReason: u("Set a frame rate first."),
+  },
+  { value: "seconds" as const, title: u("Seconds") },
+];
+
+type SegmentsView = {
+  props: {
+    children: { props: { onChoose: () => void } }[];
+    onKeyDown: (e: object) => void;
+  };
+};
+
+/** Renders the segments with "frames" chosen and hands their handlers to `act`: there is no DOM. */
+function SegmentsProbe({
+  act,
+  ...handlers
+}: {
+  onChange: (value: Unit) => void;
+  onRepeat?: (value: Unit) => void;
+  act: (group: SegmentsView) => void;
+}) {
+  const { type, props } = SegmentedControl<Unit>({
+    label: u("Show time as"),
+    options,
+    value: "frames",
+    ...handlers,
+  });
+  act((type as (p: typeof props) => SegmentsView)(props));
+  return null;
+}
+
 describe("SegmentedControl", () => {
-  type Unit = "frames" | "time" | "seconds";
-  const options = [
-    { value: "frames" as const, title: u("Frames") },
-    {
-      value: "time" as const,
-      title: u("Time"),
-      disabled: true,
-      disabledReason: u("Set a frame rate first."),
-    },
-    { value: "seconds" as const, title: u("Seconds") },
-  ];
   const segmented = (value: Unit | undefined) =>
     renderToStaticMarkup(
       h(SegmentedControl<Unit>, { label: u("Show time as"), options, value, onChange: () => {} }),
@@ -502,6 +544,40 @@ describe("SegmentedControl", () => {
     );
     expect(select).toContain('<option value="" disabled="" selected=""></option>');
     expect(select.match(/selected=""/g)).toHaveLength(1);
+  });
+
+  it("tells an owner that asks when the chosen segment is pressed again, once per press", () => {
+    const onChange = vi.fn();
+    const onRepeat = vi.fn();
+    const use = (act: (group: SegmentsView) => void, repeat = true) =>
+      renderToStaticMarkup(h(SegmentsProbe, { onChange, act, ...(repeat && { onRepeat }) }));
+    const press = (i: number) => (g: SegmentsView) => g.props.children[i]?.props.onChoose();
+    const key = (name: string, preventDefault = vi.fn()) => {
+      use((g) =>
+        g.props.onKeyDown({ key: name, target: { dataset: { value: "frames" } }, preventDefault }),
+      );
+      return preventDefault;
+    };
+    use(press(0));
+    expect(onRepeat.mock.calls).toEqual([["frames"]]);
+    use(press(1)); // disabled
+    use(press(0), false); // nobody asked: nothing, as before
+    expect(onChange).not.toHaveBeenCalled();
+    // Space and Enter are left to the button, which presses it
+    for (const name of [" ", "Enter"]) expect(key(name)).not.toHaveBeenCalled();
+    expect(onRepeat).toHaveBeenCalledOnce();
+    // an arrow only changes the choice
+    key("ArrowLeft");
+    expect(onChange.mock.calls).toEqual([["seconds"]]);
+    expect(onRepeat).toHaveBeenCalledOnce();
+    // only the chosen one looks like it can be pressed again, and only when somebody asked
+    const drawn = (value: Unit, more = {}) =>
+      renderToStaticMarkup(
+        h(SegmentedControl<Unit>, { label: u("Unit"), options, value, onChange, ...more }),
+      ).match(/k-seg-item--repeat/g) ?? [];
+    expect(drawn("frames", { onRepeat })).toHaveLength(1);
+    expect(drawn("frames")).toHaveLength(0);
+    expect(drawn("time", { onRepeat })).toHaveLength(0); // disabled
   });
 
   it("a disabled segment says so, and its reason is its tooltip and description", () => {
@@ -956,6 +1032,21 @@ describe("mixed values (several clips, different values: review C1, I2 A)", () =
     expect(mixed).toMatch(/role="checkbox" aria-checked="mixed"/);
   });
 
+  it("a fold header keeps its switch's column only when it has one, and its menu button last", () => {
+    const head = (parts: object) =>
+      renderToStaticMarkup(
+        h(FoldHeader, { title: u("Shadow"), open: true, controls: "x", onToggle() {}, ...parts }),
+      );
+    expect(head({})).not.toMatch(/k-fold--switch|k-fold-more/);
+    const html = head({ extra: h("i", { id: "switch" }), more: h("i", { id: "more" }) });
+    expect(html).toContain("k-fold--switch");
+    const at = ["k-fold-btn", 'id="switch"', "k-fold-badges", 'id="more"'].map((x) =>
+      html.indexOf(x),
+    );
+    expect(at).not.toContain(-1);
+    expect(at).toEqual([...at].sort((x, y) => x - y));
+  });
+
   it("a select shows the mixed mark as an entry that can't be chosen", () => {
     const html = renderToStaticMarkup(
       h(Select, {
@@ -1036,5 +1127,15 @@ describe("InlineNumber field: a prop's description (review I7)", () => {
     const html = field({});
     expect(html).not.toContain("aria-describedby");
     expect(html).not.toContain("k-tip-anchor");
+  });
+});
+
+describe("text in dialogs", () => {
+  // Every in-window dialog is the kit's (look-kit.test.ts, the interactive elements guard).
+  // Chromium's own style for an open modal is `user-select: text`, which undoes the page's `none`.
+  it("the kit's dialog turns selection off again", async () => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(new URL("../../src/ui/look/kit.css", import.meta.url), "utf8");
+    expect(/^\.k-dialog \{([^}]*)\}/m.exec(css)?.[1]).toMatch(/\buser-select: none;/);
   });
 });

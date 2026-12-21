@@ -126,8 +126,7 @@ const OPT_OUTS: Record<string, OptOut> = {
   },
   'layout/targets.ts: const key = `${sh}|${[...groups].sort().join(",")}`;': TREE_SIGNATURE,
   'look/kit/Button.tsx: .join(" ");': CLASS_LIST,
-  'look/kit/FoldHeader.tsx: className={["k-fold", level === 2 && "k-fold--sub", className].filter(Boolean).join(" ")}':
-    CLASS_LIST,
+  'look/kit/FoldHeader.tsx: .join(" ")}': CLASS_LIST,
   'panels/inspector/inspector-model.ts: text: "string",':
     "maps the prop kind text to its control's name, an id, never shown",
   'look/kit/HeaderRow.tsx: <div className={["k-headrow", bar && "k-headrow--bar", className].filter(Boolean).join(" ")}>':

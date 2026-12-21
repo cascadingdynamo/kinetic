@@ -9,6 +9,7 @@ import "./this-launch.js"; // before anything else: see there
 import { app, dialog } from "electron";
 import { en } from "../shared/strings/index.js";
 import { runCli, usageFailure } from "./cli.js";
+import { endCommand } from "./end-command.js";
 import { hintGoneScreen } from "./gone-screen.js";
 import { testHooksEnabled } from "./launch-args.js";
 import "./render-host.js";
@@ -40,7 +41,7 @@ if (launch.mode === "window") {
     diagnostics = startApp();
   } catch (e) {
     // nothing handles a throw this early: Electron would show a box and never exit
-    void usageFailure(args, (e as Error).message).then((code) => app.exit(code));
+    void usageFailure(args, (e as Error).message).then(endCommand);
   }
   if (diagnostics) runCommand(diagnostics);
 }
@@ -51,6 +52,6 @@ function runCommand(diagnostics: ReturnType<typeof startApp>): void {
   app.whenReady().then(async () => {
     const code = await runCli(args, diagnostics);
     await diagnostics.flush();
-    app.exit(code);
+    endCommand(code);
   });
 }

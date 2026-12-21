@@ -280,7 +280,7 @@ describe("wayOut", () => {
     const readlink = async (p: string) => {
       asked.push(p);
       if (p === "C:\\films\\one\\far") return "\\\\host\\share";
-      throw new Error("no link");
+      throw Object.assign(new Error("no link"), { code: "EINVAL" });
     };
     const win = { path: win32, readlink };
     const at = (path: string) => wayOut("C:\\films\\one", path, win);

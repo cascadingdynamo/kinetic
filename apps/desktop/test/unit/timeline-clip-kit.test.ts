@@ -62,6 +62,20 @@ describe("the kit TimelineClip", () => {
     expect(classOf(html({}))).not.toMatch(/mate/);
   });
 
+  it("describes only its own values, and no arrow keys where it has no keyframes (#685)", () => {
+    const names = [userText("X"), userText("Opacity")];
+    const row = [{ id: "k", frame: 0, x: 10, shape: "linear" as const, selected: false }];
+    const said = (p: Partial<TimelineClipProps>) =>
+      /aria-description="([^"]*)"/.exec(html({ keyRowNames: names, ...p }))?.[1];
+    // closed beside an open clip: its track has row names, the clip has no keys
+    expect(said({ keyRows: [] })).toBeUndefined();
+    expect(said({ keyRows: [null, null] })).toBeUndefined();
+    expect(said({ keys: row, keyRows: [null, row] })).toMatch(/arrows.*Opacity/);
+    expect(said({ keys: row, keyRows: [null, row] })).not.toContain("X");
+    // open, its keys out of view: the arrows still reach them
+    expect(said({ keyRows: [[], null] })).toMatch(/arrows.*X/);
+  });
+
   it("an audio clip's waveform is drawn under the name, centred, one column per height (Task 39)", () => {
     const s = html({ wave: { heights: [0, 1, 0.5], span: 3 } });
     expect(s).toMatch(/<svg class="k-tlclip-wave" aria-hidden="true"[^>]*viewBox="0 0 3 2"/);

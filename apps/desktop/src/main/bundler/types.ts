@@ -1,3 +1,4 @@
+import type { Sentence } from "@kinetic/engine";
 import type { Refusal } from "./components-plugin.js";
 
 /** What Kinetic asks of a bundler, and what it gets back (index.ts). */
@@ -33,6 +34,8 @@ export interface BuildOutcome {
   refused: string[];
   /** Those refused for a name that Electron takes for an archive, with the item so named. */
   asar: [path: string, item: string][];
+  /** Those refused because the disk couldn't say where a link on the way leads, with the reason. */
+  unsure: [path: string, why: Sentence][];
   /** With `trace`: every path the disk was asked about. */
   touched?: string[];
 }

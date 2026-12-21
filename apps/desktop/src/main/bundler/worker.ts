@@ -54,12 +54,14 @@ const wire = (m: Message): BuildMessage => {
 async function start({ root, platform, wasm }: Init) {
   const refused: string[] = [];
   const asar: BuildOutcome["asar"] = [];
+  const unsure: BuildOutcome["unsure"] = [];
   const touched: string[] = [];
   let tracing = 0;
   const fs = projectFs(root, {
     platform,
     refused: (p) => refused.push(p),
     asar: (p, item) => asar.push([p, item]),
+    unsure: (p, why) => unsure.push([p, why]),
     touched: (p) => tracing > 0 && touched.push(p),
   });
   const g = globalThis as { fs?: unknown; self?: unknown };
@@ -72,10 +74,15 @@ async function start({ root, platform, wasm }: Init) {
   return async (request: ComponentBuild): Promise<BuildOutcome> => {
     if (active++ === 0) {
       fs.resetLinks();
-      refused.length = asar.length = touched.length = 0;
+      refused.length = asar.length = unsure.length = touched.length = 0;
     }
     if (request.trace) tracing++;
-    const from = { refused: refused.length, asar: asar.length, touched: touched.length };
+    const from = {
+      refused: refused.length,
+      asar: asar.length,
+      unsure: unsure.length,
+      touched: touched.length,
+    };
     const reads: BuildOutcome["reads"] = [];
     const { projectDir, entry, openingMaxBytes } = request;
     try {
@@ -118,6 +125,7 @@ async function start({ root, platform, wasm }: Init) {
         reads,
         refused: refused.slice(from.refused),
         asar: asar.slice(from.asar),
+        unsure: unsure.slice(from.unsure),
         ...(request.trace && { touched: touched.slice(from.touched) }),
       };
     } finally {

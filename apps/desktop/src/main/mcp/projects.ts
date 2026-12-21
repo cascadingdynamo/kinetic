@@ -14,7 +14,7 @@ import { agentBy } from "../../shared/change-by.js";
 import { CodedError } from "../../shared/coded-error.js";
 import { userDataFromEnv } from "../launch-args.js";
 import { isInside } from "../library.js";
-import { AsarPathError, refuseAsarFile, wayOut } from "../way-out.js";
+import { AsarPathError, LinkReadError, refuseAsarFile, wayOut } from "../way-out.js";
 import { quote, quotePath } from "./quote.js";
 
 /** A seam for tests: Windows paths on any computer. */
@@ -124,10 +124,18 @@ export const outsideRefusal = (given: string, field: string): AccessRefusal => (
   fix: say`Give \`${named(field)}\` as a path inside the project folder, such as "exports/draft.mp4".`,
 });
 
-/** For a `catch`: the refusal of a path through a name that Electron takes for an archive. */
+/** For a `catch`: the refusal of a path through a name that Electron takes for an archive, or
+    through something the disk can't tell to be a link or not. */
 export const asarRefused =
   (field: string) =>
   (e: unknown): AccessRefusal => {
+    if (e instanceof LinkReadError)
+      return {
+        code: "path.unusable",
+        message: e.why,
+        field,
+        fix: say`Give \`${named(field)}\` as another path, or tell the user.`,
+      };
     if (!(e instanceof AsarPathError)) throw e;
     return {
       code: "path.unusable",

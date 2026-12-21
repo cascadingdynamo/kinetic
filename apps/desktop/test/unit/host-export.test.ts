@@ -17,6 +17,12 @@ vi.mock("../../src/host/encoder.js", () => ({
   },
 }));
 
+const exportSamples = vi.hoisted(() => vi.fn());
+vi.mock("../../src/host/export-comparison.js", async (original) => ({
+  ...(await original<object>()),
+  exportSamples,
+}));
+
 class Picture {
   readonly close = vi.fn();
   constructor(
@@ -143,11 +149,11 @@ it("asks for exactly one frame at a time and counts only encoded frames", async 
   ]);
 });
 
-it("captures only the selected bitmap before encoding and closing it", async () => {
-  const layout = layoutOf(2, video, 2);
-  const pairs = { ...layout, frames: [1] };
+/** The page's canvases: `own` is each one of the video's size, `ctx` the strip. */
+function canvases(layout: { width: number; height: number }) {
   const data = new Uint8ClampedArray(layout.width * layout.height * 4);
   data[0] = 17;
+  const blob = (png: Uint8Array) => ({ arrayBuffer: async () => png.buffer });
   const ctx = {
     fillRect: vi.fn(),
     save: vi.fn(),
@@ -158,17 +164,39 @@ it("captures only the selected bitmap before encoding and closing it", async () 
     fillText: vi.fn(),
     drawImage: vi.fn(),
     getImageData: () => ({ data }),
+    putImageData: vi.fn(),
     isContextLost: () => false,
+    canvas: { width: layout.width, convertToBlob: async () => blob(Uint8Array.of(9)) },
   };
+  const bytes = Uint8Array.of(5, 6);
+  const own = {
+    drawImage: vi.fn(),
+    isContextLost: () => false,
+    canvas: { convertToBlob: vi.fn(async () => blob(bytes)) },
+  };
+  const getContext = vi.fn();
   vi.stubGlobal(
     "OffscreenCanvas",
     class {
-      constructor(readonly width: number) {}
-      getContext() {
-        return this.width === PRINT_CANVAS ? printContext() : ctx;
+      constructor(
+        readonly width: number,
+        readonly height: number,
+      ) {}
+      getContext(...args: unknown[]) {
+        if (this.width === PRINT_CANVAS) return printContext();
+        if (this.width !== video.width || this.height !== video.height) return ctx;
+        getContext(...args);
+        return own;
       }
     },
   );
+  return { ctx, own, bytes, getContext };
+}
+
+it("captures only the selected bitmap before encoding and closing it", async () => {
+  const layout = layoutOf(2, video, 2);
+  const pairs = { ...layout, frames: [1] };
+  const { ctx, own, bytes, getContext } = canvases(layout);
   give({ type: "export", jobId: 1, load, video, pairs, ...limits });
   const w = workers[0] as Worker;
   w.loaded();
@@ -185,6 +213,64 @@ it("captures only the selected bitmap before encoding and closing it", async () 
   expect(ctx.drawImage).toHaveBeenCalledBefore(picked.close);
   const result = replies.at(-1);
   expect(result?.type === "done" && result.drawn?.[0]).toBe(17);
+  // and once at the video's own size, over black as the encoder flattens it
+  expect(getContext).toHaveBeenCalledExactlyOnceWith("2d", { alpha: false });
+  expect(own.drawImage).toHaveBeenCalledExactlyOnceWith(picked, 0, 0);
+  expect(own.drawImage).toHaveBeenCalledBefore(picked.close);
+  expect(replies.filter((r) => r.type === "full")).toEqual([
+    { type: "full", jobId: 1, frame: 1, png: bytes },
+  ]);
+});
+
+/** Gives the page a comparison of frame 1 and the decoded frames 0 and 1; resolves to what it draws. */
+async function decode(layout: ReturnType<typeof layoutOf>) {
+  const samples = [{ draw: vi.fn() }, { draw: vi.fn() }] as const;
+  exportSamples.mockImplementation(async (_: unknown, visit: (f: number, s: object) => unknown) => {
+    for (const [frame, sample] of samples.entries()) await visit(frame, sample);
+  });
+  vi.stubGlobal("ImageData", class {});
+  const drawn = new Uint8Array(layout.width * layout.height * 4);
+  const pairs = { ...layout, frames: [1] };
+  give({ type: "compare", jobId: 2, every: false, video, size: 5, pairs, drawn });
+  await vi.advanceTimersByTimeAsync(0);
+  return samples;
+}
+
+it("captures the decoded side of a chosen frame at the video's own size", async () => {
+  const layout = layoutOf(2, video, 2);
+  const { ctx, own, bytes, getContext } = canvases(layout);
+  const [other, sample] = await decode(layout);
+  expect(other.draw).not.toHaveBeenCalled();
+  expect(getContext).toHaveBeenCalledExactlyOnceWith("2d", { alpha: false });
+  const { x, y, width, height } = layout.cells[1] as (typeof layout.cells)[number];
+  // the second without a size: pixel for pixel
+  expect(sample.draw.mock.calls).toEqual([
+    [ctx, x, y, width, height],
+    [own, 0, 0],
+  ]);
+  expect(replies.slice(-2)).toEqual([
+    { type: "full", jobId: 2, frame: 1, png: bytes },
+    { type: "strip", jobId: 2, png: Uint8Array.of(9) },
+  ]);
+});
+
+it("ends neither the export nor the comparison when a capture at full size fails", async () => {
+  const layout = layoutOf(2, video, 2);
+  const { own } = canvases(layout);
+  own.canvas.convertToBlob.mockRejectedValue(new Error("no memory"));
+  give({ type: "export", jobId: 1, load, video, pairs: { ...layout, frames: [0] }, ...limits });
+  const w = workers[0] as Worker;
+  w.loaded();
+  await vi.advanceTimersByTimeAsync(0);
+  w.frame(0);
+  await vi.advanceTimersByTimeAsync(0);
+  w.frame(1);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(replies.at(-1)).toMatchObject({ type: "done", jobId: 1, frames: 2 });
+  await decode(layout);
+  expect(own.canvas.convertToBlob).toHaveBeenCalledTimes(2);
+  expect(replies.at(-1)).toEqual({ type: "strip", jobId: 2, png: Uint8Array.of(9) });
+  expect(replies.some((r) => r.type === "full")).toBe(false);
 });
 
 /** A print canvas whose every pixel has the brightness of the number of frames drawn into it. */

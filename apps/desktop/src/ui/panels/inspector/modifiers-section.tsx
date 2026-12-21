@@ -69,24 +69,6 @@ function ModifierBlock({
   const title = (section?.words.title ?? m.type) as Text<"title">;
   const up = moveCall(clip, list, m.id, -1);
   const down = moveCall(clip, list, m.id, 1);
-  const extra = (
-    <>
-      <SectionSwitch
-        title={title}
-        tip={t("inspector.modifier.onOff.tip", { name: title })}
-        checked={m.enabled}
-        onChange={(on) => commitCalls([enableCall(clip, m.id, on)])}
-      />
-      <IconButton
-        icon={<MoreIcon />}
-        size="sm"
-        label={t("inspector.modifier.more", { name: title })}
-        aria-haspopup="menu"
-        aria-expanded={menu !== null}
-        onClick={(e) => setMenu(under(e.currentTarget))}
-      />
-    </>
-  );
   return (
     <div className="k-insp-mod" data-modifier={m.id}>
       <FoldHeader
@@ -94,7 +76,24 @@ function ModifierBlock({
         title={title}
         open={open}
         controls={bodyId}
-        extra={extra}
+        extra={
+          <SectionSwitch
+            title={title}
+            tip={t("inspector.modifier.onOff.tip", { name: title })}
+            checked={m.enabled}
+            onChange={(on) => commitCalls([enableCall(clip, m.id, on)])}
+          />
+        }
+        more={
+          <IconButton
+            icon={<MoreIcon />}
+            size="sm"
+            label={t("inspector.modifier.more", { name: title })}
+            aria-haspopup="menu"
+            aria-expanded={menu !== null}
+            onClick={(e) => setMenu(under(e.currentTarget))}
+          />
+        }
         onToggle={(all) => {
           if (all) inspectorFolds.setAll(kinds, open);
           else inspectorFolds.toggle(key, kind);

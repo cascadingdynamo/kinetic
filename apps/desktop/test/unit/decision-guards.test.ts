@@ -87,6 +87,7 @@ describe("project.json has one writer", () => {
 const CHECKED = "asks way-out.ts (wayOut, traceLinks, refuseAsarFile) before it uses a path";
 const GIVEN = "opens only paths that project-folder.ts or output-guard.ts checked";
 const FIXED = "only fixed names in the project folder or .kinetic, never one the project gives";
+const TRACED = "opens project.json where projectFileOf in agent-drafts.ts traced it";
 const SEAM = "file steps that callers give a checked path";
 const NEW_FOLDER = "makes a new project from Kinetic's own resources, in a folder the user picked";
 const OWN = "Kinetic's own files, the user's profile or a file the user picked, not a project's";
@@ -97,7 +98,7 @@ const OWN = "Kinetic's own files, the user's profile or a file the user picked, 
     review looks at those. Upgrade: a type that only `traceLinks` gives, taken by every read. */
 const DISK_USERS: Record<string, string> = {
   "agent-access.ts": OWN,
-  "agent-drafts.ts": FIXED,
+  "agent-drafts.ts": CHECKED,
   "agent-requests.ts": FIXED,
   "agent-settings.ts": FIXED,
   "agent-write.ts": FIXED,
@@ -111,7 +112,8 @@ const DISK_USERS: Record<string, string> = {
   "cli.ts": CHECKED,
   "code-files.ts": CHECKED,
   "crash-marker.ts": OWN,
-  "draft-view.ts": FIXED,
+  "draft-review.ts": TRACED,
+  "draft-view.ts": TRACED,
   "editor.ts": CHECKED,
   "export-partial.ts": GIVEN,
   "gone-screen.ts": OWN,

@@ -246,7 +246,7 @@ describe("a package that can't be resolved", () => {
         contents: `import { bundleComponents } from "./bundle-components.js";
           import { chooseBundler } from "./bundler/index.js";
           const error = { text: 'Could not resolve "gone"', pluginName: "", location: null };
-          chooseBundler({ build: async () => ({ code: null, inputs: [], errors: [error], reads: [], refused: [], asar: [] }) });
+          chooseBundler({ build: async () => ({ code: null, inputs: [], errors: [error], reads: [], refused: [], asar: [], unsure: [] }) });
           bundleComponents(process.argv[2]).then((r) => console.log(JSON.stringify(r.problems.map((p) => p.message))));`,
         resolveDir: main,
       },

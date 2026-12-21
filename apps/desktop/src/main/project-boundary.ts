@@ -7,7 +7,8 @@
  */
 import * as nodeFs from "node:fs";
 import path from "node:path";
-import { AsarPathError, wayOut } from "./way-out.js";
+import type { Sentence } from "@kinetic/engine";
+import { AsarPathError, LinkReadError, wayOut } from "./way-out.js";
 
 type Platform = NodeJS.Platform;
 type Readlink = (p: string) => Promise<string>;
@@ -59,13 +60,18 @@ const REFUSED_LINK = "\\\\?\\refused";
 /**
  * Whether `target` (a full path) is inside the project folder `root` (a real path), its links
  * included: only links' own text is read, never anything past one that leads outside. A disk error
- * that leaves open whether something is a link counts as outside, and so does a way through a name
- * that Electron takes for an archive (way-out.ts), which `asar` is told.
+ * that leaves open whether something is a link counts as outside, which `unsure` is told, and so does a
+ * way through a name that Electron takes for an archive (way-out.ts), which `asar` is told.
  */
 export async function withinProject(
   root: string,
   target: string,
-  o: { platform?: Platform; readlink?: Readlink; asar?: (item: string) => void } = {},
+  o: {
+    platform?: Platform;
+    readlink?: Readlink;
+    asar?: (item: string) => void;
+    unsure?: (why: Sentence) => void;
+  } = {},
 ): Promise<boolean> {
   const { platform = process.platform, readlink = nodeFs.promises.readlink } = o;
   if (!lexicallyInside(root, target, platform)) return false;
@@ -78,14 +84,11 @@ export async function withinProject(
         }
       : readlink;
   try {
-    const out = await wayOut(root, target, {
-      path: pathsOf(platform),
-      readlink: read,
-      rejectUnreadable: true,
-    });
+    const out = await wayOut(root, target, { path: pathsOf(platform), readlink: read });
     return out === null;
   } catch (e) {
     if (e instanceof AsarPathError) o.asar?.(e.item);
+    if (e instanceof LinkReadError) o.unsure?.(e.why);
     return false;
   }
 }
@@ -104,6 +107,8 @@ interface ProjectFsOptions {
   refused?: (path: string) => void;
   /** Each path refused for a name that Electron takes for an archive, with the item so named. */
   asar?: (path: string, item: string) => void;
+  /** Each path refused because the disk couldn't say where a link on the way leads, with the reason. */
+  unsure?: (path: string, why: Sentence) => void;
   /** Each path the disk was asked about, by the rule too. */
   touched?: (path: string) => void;
 }
@@ -172,7 +177,8 @@ export function projectFs(root: string, o: ProjectFsOptions = {}) {
         return later(cb, platform === "win32" ? null : refusal("ENOENT"), DRIVE_ROOT);
       if (name === "open" && (Number(rest[0]) & WRITING) !== 0) return later(cb, refusal("EACCES"));
       const asar = (item: string) => o.asar?.(String(p), item);
-      withinProject(root, String(p), { platform, readlink, asar }).then((ok) => {
+      const unsure = (why: Sentence) => o.unsure?.(String(p), why);
+      withinProject(root, String(p), { platform, readlink, asar, unsure }).then((ok) => {
         if (!ok) {
           o.refused?.(String(p));
           // A folder above the project reads as an empty folder, else as if it weren't there:

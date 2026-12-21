@@ -26,6 +26,7 @@ import {
   type HostJob,
   type HostReply,
   type StripPicture,
+  type VideoSpec,
   type WorkerClipError,
   watchdogMessage,
 } from "../worker/protocol.js";
@@ -139,7 +140,8 @@ class Run {
       this.fatal(workerStopped(e.message || "unknown error"));
     };
     this.stallGuard("loading the project");
-    worker.postMessage({ type: "load", ...this.job.load });
+    const reads = this.job.type === "check" && this.job.motion;
+    worker.postMessage({ type: "load", ...this.job.load, ...(reads ? { readsPixels: true } : {}) });
   }
 
   cancel(): void {
@@ -384,6 +386,8 @@ class Run {
           } catch (error) {
             this.drawnLost(error);
           }
+          await sendFull(job, this.next, (c) => c.drawImage(m.bitmap, 0, 0));
+          if (this.ended) return;
         }
       }
       if (this.prints) {
@@ -448,12 +452,19 @@ class Run {
       job.type === "render"
         ? { type: "render", frame: job.frame, ...how }
         : job.type === "check"
-          ? { type: "check", first: this.next, last: job.last, ...how }
+          ? {
+              type: "check",
+              first: this.next,
+              last: job.last,
+              ...how,
+              ...(job.motion ? { motion: true as const } : {}),
+            }
           : { type: "bitmap", frame: this.next, measure: false, ...how },
     );
   }
 
-  private checked({ frame, clipErrors, cost }: Extract<FromWorker, { type: "checked" }>): void {
+  private checked(m: Extract<FromWorker, { type: "checked" }>): void {
+    const { frame, clipErrors, cost } = m;
     const { job } = this;
     if (job.type !== "check") return;
     this.stallGuard("drawing the next frame");
@@ -469,6 +480,7 @@ class Run {
       clipErrors: this.clipErrors(clipErrors),
       ended,
       ...(cost ? { cost } : {}),
+      ...("moved" in m ? { moved: m.moved } : {}),
     });
     // a clip stopped on this frame is one that stays disabled on the next
     this.watchdogErrors.length = 0;
@@ -542,6 +554,25 @@ async function stripPng(ctx: OffscreenCanvasRenderingContext2D) {
   return new Uint8Array(await blob.arrayBuffer());
 }
 
+/** Sends one frame at its own size, without loss. A failure costs only the look at full size. */
+async function sendFull(
+  { jobId, video: { width, height } }: { jobId: number; video: VideoSpec },
+  frame: number,
+  draw: (ctx: OffscreenCanvasRenderingContext2D) => void,
+) {
+  try {
+    // no alpha: over black, as the encoder flattens it
+    const ctx = new OffscreenCanvas(width, height).getContext("2d", { alpha: false });
+    if (!ctx) throw new Error("OffscreenCanvas 2D context unavailable");
+    draw(ctx);
+    api.reply({ type: "full", jobId, frame, png: await stripPng(ctx) });
+  } catch (error) {
+    log(jobId, "warn", "export comparison: a frame at full size was lost", {
+      error: describe(error).message,
+    });
+  }
+}
+
 async function drawStrip({ width, height, crop, cells }: StripPicture): Promise<Uint8Array> {
   const ctx = stripContext({ width, height });
   // one by one: 16 decoded 4K frames would take half a gigabyte
@@ -591,7 +622,7 @@ async function compareExport(
         return bytes;
       },
     },
-    (frame, sample) => {
+    async (frame, sample) => {
       if (print && prints)
         print((c) => sample.draw(c, 0, 0, PRINT_CANVAS, PRINT_CANVAS), prints, frame * PRINT_BYTES);
       const i = pairs ? 2 * pairs.frames.indexOf(frame) : -1;
@@ -602,6 +633,7 @@ async function compareExport(
       labelCell(ctx, left, right, `${frame} drawn`);
       labelCell(ctx, right, pairs.cells[i + 2], `${frame} MP4`);
       sample.draw(ctx, right.x, right.y, right.width, right.height);
+      await sendFull({ jobId, video }, frame, (c) => sample.draw(c, 0, 0));
     },
   );
   return { png: ctx ? await stripPng(ctx) : null, ...(prints ? { prints } : {}) };

@@ -50,6 +50,7 @@ describe("withinProject, posix", () => {
       "/home/u/proj/node_modules/past": "../mid/pkg",
       "/home/u/proj/node_modules/back": "../../proj/packages/pkg",
       "/home/u/proj/node_modules/case": "/home/u/PROJ/packages/pkg",
+      "/home/u/proj/node_modules/unread": "\u{fffd}", // bytes that aren't UTF-8
     });
     const o = { platform: "linux" as const, readlink };
     expect(await withinProject(root, "/home/u/proj/node_modules/pkg/index.js", o)).toBe(true);
@@ -58,16 +59,20 @@ describe("withinProject, posix", () => {
     expect(await withinProject(root, "/home/u/proj/node_modules/out/x.js", o)).toBe(false);
     expect(await withinProject(root, "/home/u/proj/node_modules/far/passwd", o)).toBe(false);
     expect(await withinProject(root, "/home/u/proj/loop/x", o)).toBe(false);
-    // through a link in the middle, out and in again, and by the folder's name in another case
-    for (const name of ["past", "back", "case"])
+    // through a link in the middle, out and in again, by the folder's name in another case, and by
+    // text that can't be known
+    for (const name of ["past", "back", "case", "unread"])
       expect(await withinProject(root, `/home/u/proj/node_modules/${name}/x.js`, o)).toBe(false);
     expect(asked.filter((p) => p !== root && !p.startsWith(`${root}/`))).toEqual([]);
   });
 
   it("refuses when the disk can't say whether something is a link", async () => {
     const { readlink } = disk({}, ["/home/u/proj/node_modules"]);
-    const o = { platform: "linux" as const, readlink };
+    const said: string[] = [];
+    const unsure = (why: string) => said.push(why);
+    const o = { platform: "linux" as const, readlink, unsure };
     expect(await withinProject(root, "/home/u/proj/node_modules/x.js", o)).toBe(false);
+    expect(said).toEqual(['Kinetic can\'t check where "node_modules" leads']);
   });
 
   it("lets a missing path through: the disk says it is missing, inside", async () => {
@@ -123,6 +128,7 @@ describe("withinProject, Windows path forms as text", () => {
     ["\\pkg", false, "root-relative link text"],
     ["..\\pkg.", false, "link text with a trailing dot"],
     ["..\\nul", false, "link text naming a device"],
+    ["..\\\u{fffd}", false, "link text that can't be known"],
   ])("a link whose text is %s: %s (%s)", async (text, ok) => {
     const { asked, readlink } = disk({ "C:\\Users\\u\\proj\\node_modules\\pkg": text });
     const target = "C:\\Users\\u\\proj\\node_modules\\pkg\\index.js";
