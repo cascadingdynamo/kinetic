@@ -8,6 +8,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { MAIN_MIN } from "../../src/main/window-host.js";
 import { BUILT_IN_PRESETS } from "../../src/ui/layout/presets.js";
 import { type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
+import { MENU_ROW } from "./menu-bar.js";
 
 let a: AppHarness;
 beforeAll(async () => {
@@ -30,7 +31,7 @@ const OUTSIDE = `(() => { const out = [];
     }
   };
   check('[data-dock] .dv-groupview', g => 'group ' + (g.querySelector('.k-tab')?.dataset.panel ?? '?'));
-  check('.k-menubar button', b => 'menu ' + (b.textContent ?? '').trim());
+  ${MENU_ROW ? "check('.k-menubar button', b => 'menu ' + (b.textContent ?? '').trim());" : "// a Mac's menus are in the system's menu bar"}
   check('.k-status-slot', s => 'status ' + (s.dataset.statusSlot ?? '?'));
   const se = document.scrollingElement;
   if (se.scrollWidth > innerWidth || se.scrollHeight > innerHeight) out.push('page scrolls ' + se.scrollWidth + 'x' + se.scrollHeight);

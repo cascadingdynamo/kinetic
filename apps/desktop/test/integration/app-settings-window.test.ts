@@ -38,6 +38,7 @@ import {
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
+import { chooseMenuItem, MENU_ROW, menuTitles } from "./menu-bar.js";
 import {
   NO_OVERFLOW,
   openSettingsOn,
@@ -97,14 +98,18 @@ async function openProjectCopy(): Promise<{ a: AppHarness; file: string }> {
   return { a: app, file };
 }
 
-it.each(["keyboard", "pointer"])(
+// a Mac has no row in the window: Settings… is chosen in the system's menu bar
+it.each(MENU_ROW ? ["keyboard", "pointer"] : ["system menu"])(
   "closing Settings from the Kinetic menu leaves focus in main (%s, #72)",
   async (via) => {
     app = await launchApp({ size: [900, 650] });
     const title = ".k-menubar-btn--app";
     const item = `[...document.querySelectorAll('[role=menu] [role=menuitem]')]
       .find(b => b.querySelector('.k-menu-label')?.textContent === 'Settings')`;
-    if (via === "keyboard") {
+    if (via === "system menu") {
+      await app.ui("document.activeElement?.blur(); true");
+      await chooseMenuItem(app, (await menuTitles(app))[0] ?? "", "Settings…");
+    } else if (via === "keyboard") {
       await tabInto(app, title);
       press(app, "Enter");
       await app.waitFor("document.activeElement?.matches('[role=menuitem]')");

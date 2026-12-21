@@ -72,13 +72,14 @@ const item = (m: SystemMenu | undefined, id: string) =>
   m?.menus.flatMap((x) => x.items).find((e) => "id" in e && e.id === id);
 
 describe("systemMenu", () => {
-  it("is what main takes, with Settings first in the Kinetic menu and Edit always there", () => {
+  it("is what main takes, with Settings and Check for Updates first in the Kinetic menu and Edit always there", () => {
     offs.push(registerDefaultCommands());
     const m = systemMenu();
     expect(SystemMenuSchema.parse(m)).toEqual(m);
     expect(m.menus.map((x) => x.id)).toEqual(["Settings", "File", "Edit", "Window", "Help"]);
     expect(m.menus[0]?.items.map((e) => ("id" in e ? [e.id, e.label] : "|"))).toEqual([
       ["app.settings", "Settings…"],
+      ["app.checkUpdates", "Check for Updates"],
       ["app.palette", "Command Palette"],
     ]);
     expect(item(m, "app.undo")).toMatchObject({ key: "Ctrl+Z", disabled: true, inField: "undo" });

@@ -27,9 +27,10 @@ import { currentWindowKey, runInWindow, windowDocument } from "../window-scope.j
 import { subscribeWindows } from "../windows/index.js";
 import { liveCategories, menuBarCategories, menuEntries } from "./menu-model.js";
 
-/** On a Mac Settings comes first, right under About, with "…" as in every Mac app; after it the
-    Kinetic menu's other items in their own order. */
+/** On a Mac Settings comes first, right under About, with "…" as in every Mac app, then Check for
+    Updates beside it; after them the Kinetic menu's other items in their own order. */
 const FIRST_IN_APP_MENU = "app.settings";
+const APP_MENU_HEAD = [FIRST_IN_APP_MENU, "app.checkUpdates"];
 
 /** The commands a text field's own Undo and Redo stand in for while it has the focus. */
 const IN_FIELD: Record<string, "undo" | "redo"> = {
@@ -93,8 +94,12 @@ export function systemMenu(): SystemMenu {
         ...(inField ? { inField } : {}),
       };
     });
-    const first = (e: SystemMenuEntry) => "id" in e && e.id === FIRST_IN_APP_MENU;
-    items.sort((a, b) => Number(first(b)) - Number(first(a)));
+    // the head's items first, in its order; the sort keeps the rest's order
+    const rank = (e: SystemMenuEntry) => {
+      const at = "id" in e ? APP_MENU_HEAD.indexOf(e.id) : -1;
+      return at < 0 ? APP_MENU_HEAD.length : at;
+    };
+    items.sort((a, b) => rank(a) - rank(b));
     return { id, label: menuName(id), items };
   });
   return {
