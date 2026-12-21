@@ -3,6 +3,7 @@
  * toast names the file and the cause; a name the New and Rename dialogs can't use says why under
  * the field. A cause without words of its own points to Output, where main's message goes.
  */
+import { asarItem } from "../../shared/asar-name.js";
 import { t, userText } from "../../shared/strings/index.js";
 
 /** A file's own name (its path's last part), as the editor's words show it. */
@@ -42,6 +43,11 @@ export function nameRefusedError(code: string, name: string) {
       };
     case "code.notCodeName":
       return { what: t("codeEditor.name.kind.what"), fix: t("codeEditor.name.kind.fix") };
+    case "code.asarName":
+      return {
+        what: t("project.asar.what"),
+        fix: t("project.asar.fix", { item: userText(asarItem(name) ?? name) }),
+      };
     case "code.badPath":
     case "code.outsideComponents":
     case "code.projectJson":

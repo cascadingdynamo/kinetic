@@ -77,5 +77,6 @@ export function menuBarCategories(
   live: ReadonlySet<CommandCategory>,
   hasProject: boolean,
 ): CommandCategory[] {
-  return MENU_ORDER.filter((c) => c === "Settings" || (c === "Edit" && hasProject) || live.has(c));
+  // Edit is the project's: a command of it waiting for a project keeps no Edit menu up
+  return MENU_ORDER.filter((c) => c === "Settings" || (c === "Edit" ? hasProject : live.has(c)));
 }

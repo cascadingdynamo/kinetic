@@ -34,7 +34,7 @@ interface IconButtonBase
   pressed?: boolean;
   on?: boolean;
   size?: "sm" | "md" | "lg" | "row";
-  /** Why it can't be used now ("Add a clip to play"): it greys (`aria-disabled`, still a Tab stop
+  /** Why it can't be used now ("No clips to play"): it greys (`aria-disabled`, still a Tab stop
       so the reason is heard), a click does nothing, and the reason is its tooltip and description. */
   disabledReason?: Text<"tooltip" | "description">;
 }

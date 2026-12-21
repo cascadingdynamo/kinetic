@@ -48,9 +48,18 @@ import {
 import { type Page, pagesOf } from "../pages.js";
 import { quote } from "../quote.js";
 import { readerOf, type Told } from "../shown.js";
-import { defineTool, type ToolContext } from "../tool.js";
+import { type Chain, defineTool, type ReadView, type ToolContext } from "../tool.js";
 import { WRITE_COMPONENT } from "../topics.js";
 import { NOT_IN_VALUES, valueItems, valuesAt } from "../values.js";
+
+/** Each read's `request_id` (#401). */
+export const REQUEST_ID = z
+  .string()
+  .min(1)
+  .optional()
+  .describe(
+    "The request_id of your edits: once that request has a draft, this reads the draft, not the project.",
+  );
 
 const input = z.strictObject({
   project: z
@@ -117,6 +126,7 @@ const input = z.strictObject({
     .describe(
       "Your newest read_id in this project, so this find adds to what you have seen. Leave it out only in your first find.",
     ),
+  request_id: REQUEST_ID,
 });
 export type FindInput = z.output<typeof input>;
 type Input = FindInput;
@@ -420,7 +430,7 @@ function narrowing(given: Input): string {
 
 export async function findPage(
   given: Input,
-  context: Pick<ToolContext, "project" | "renderer" | "reads">,
+  context: Pick<ToolContext, "project" | "renderer" | "reads" | "view">,
 ): Promise<FoundPage | Refused> {
   if (given.cursor !== undefined) return nextPage(given, context);
   const { kind, from_frame, to_frame, values_at_frames } = given;
@@ -448,10 +458,19 @@ export async function findPage(
 
   const dir = await context.project(given.project);
   if (typeof dir !== "string") return dir;
+  const view = await viewOf(dir, given.request_id, context);
+  if (isRefusal(view)) return view;
+  const { draft } = view;
   const reads = context.reads(dir);
-  const start = await reads.snapshot(given.read_id, () =>
-    loadProjectFolder(dir, { trackAssets: true }),
-  );
+  // a draft is the author's alone: nobody else changes it, and its reads tell nothing of the project
+  const start = draft
+    ? {
+        loaded: await loadProjectFolder(dir, { bytes: draft.bytes, trackAssets: true }),
+        chain: null,
+        unseen: { changed: [], unshown: [] },
+        restarted: false,
+      }
+    : await reads.snapshot(given.read_id, () => loadProjectFolder(dir, { trackAssets: true }));
   if (isRefusal(start)) return start;
   const { loaded, chain, unseen, restarted } = start;
   const read =
@@ -460,7 +479,7 @@ export async function findPage(
       : validateProject(loaded.json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
   const { project } = read;
   const doc = currentForm(loaded.json);
-  if (project === null || doc === null || loaded.bytes === null || chain === null) {
+  if (project === null || doc === null || loaded.bytes === null || (!draft && chain === null)) {
     const why = read.problems.find((p) => p.severity === "error")?.message;
     return {
       code: "project.unreadable",
@@ -494,14 +513,17 @@ export async function findPage(
   const { bytes } = loaded;
   const inputs = inputsOf(loaded);
   const notes = restarted && !changed_by_others ? restartNote(unseen) : [];
-  const files = given.read_id && inputNote(chain.inputs, inputs);
+  const files = given.read_id && chain && inputNote(chain.inputs, inputs);
   if (files) notes.push(files);
+  if (draft) notes.push(IN_DRAFT);
   const pages = answersOf(given, project, doc, components, items, reads.mark, notes);
-  const ids = await reads.found(
-    { ...chain, inputs },
-    bytes,
-    pages.map((p) => p.shown),
-  );
+  const ids = draft
+    ? pages.map(() => reads.draftFound(draft.key, draft.revision))
+    : await reads.found(
+        { ...(chain as Chain), inputs },
+        bytes,
+        pages.map((p) => p.shown),
+      );
   const all = pages.map(
     ({ answer, shown }, n): FoundPage => ({
       answer: { ...answer, read_id: ids[n] as string },
@@ -513,6 +535,21 @@ export async function findPage(
   const later = all.slice(1).map((p, n) => [all[n]?.answer.more?.cursor as string, p] as const);
   if (later.length > 0) kept = [...kept, { given, pages: new Map(later) }].slice(-KEPT_FINDS);
   return all[0] as FoundPage;
+}
+
+/** Said by each read of a draft. */
+export const IN_DRAFT = say`This is your request's draft as you made it: the project is unchanged until the user accepts it.`;
+
+/** What a read for `request` looks at (`ToolContext.view`). */
+export async function viewOf(
+  dir: string,
+  request: string | undefined,
+  context: Pick<ToolContext, "view">,
+): Promise<ReadView | Refused> {
+  if (request === undefined) return { draft: null };
+  if (!context.view) throw new Error("this server reads no drafts");
+  const view = await context.view(dir, request);
+  return isRefusal(view) ? { fix: say`Tell the user.`, ...view } : view;
 }
 
 const isDetailed = (given: Input) =>

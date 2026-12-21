@@ -83,6 +83,7 @@ import {
   unfollowableClips,
 } from "@kinetic/project";
 import type {
+  DraftAcceptance,
   ProjectBatchAnswer,
   ProjectBatchMeta,
   ProjectChangeBy,
@@ -228,6 +229,11 @@ export interface BatchOptions {
   /** Its track, when the caller decides it (`trackOf(by)` otherwise): an extension's batch is
       yours only when the user started it. */
   track?: Track;
+  /** The ids its run makes first, in order (an agent's draft keeps the ids it proposed). */
+  ids?: readonly string[];
+  /** An agent's draft the creator accepts (#401): main writes it only as reviewed. Never kept
+      unsaved for a later Retry Save, which would write it unchecked. */
+  draft?: DraftAcceptance;
 }
 
 /** What Undo asks when the other track changed the same values since (`setConflictChooser`). */
@@ -997,7 +1003,7 @@ function runBatch(calls: OperationCall[], o: BatchOptions, strict: boolean): Pro
   if (gesture && gesture.id !== o.gesture) endGestureFirst();
   // the gesture's ids go with its commit, so the write makes the ids the preview showed
   const ending = o.gesture !== undefined && gesture?.id === o.gesture ? gesture : undefined;
-  const ids = ending ? ending.ids : [];
+  const ids = ending ? ending.ids : (o.ids ?? []);
   // the lock its last preview was refused by: the drag already showed it (`previewGesture`)
   const cued = ending?.refused;
   if (ending) setGesture(undefined);
@@ -1048,12 +1054,20 @@ function runBatch(calls: OperationCall[], o: BatchOptions, strict: boolean): Pro
     // while changes are unsaved this one waits behind them, untried, so the order on disk stays;
     // Retry Save, Undo, Redo and the ending write them (never one more ~2 s try of a held file
     // on every edit)
+    if (o.draft && unsaved.length > 0) {
+      settle(shown, false);
+      return {
+        ok: false,
+        refusal: { code: "project.unsaved", message: t("drafts.error.unsaved") },
+      };
+    }
     if (unsaved.length > 0) {
       target.kept = shown;
       keep(u);
       return { ok: true, shown };
     }
-    const w = await write(calls, { by: o.by, step: "change" }, mine, shown, ids, keepsChange, cued);
+    const meta = { by: o.by, step: "change" as const, ...(o.draft ? { draft: o.draft } : {}) };
+    const w = await write(calls, meta, mine, shown, ids, o.draft ? () => false : keepsChange, cued);
     if (!w) {
       const refused = shown.refused;
       return {

@@ -66,6 +66,7 @@ const TABLE: Readonly<Record<string, Row>> = {
   "app.settings.export": free,
   "app.settings.import": free,
   "app.copyAiSetup": needs,
+  "edit.reviewDrafts": needs,
   // the project's history, in every window but Settings, whose Ctrl+Z is its own (review I4)
   "app.undo": { project: "needs", windows: { except: ["settings"] } },
   "app.redo": { project: "needs", windows: { except: ["settings"] } },

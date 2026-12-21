@@ -91,6 +91,7 @@ describe("the Code panel", () => {
       outside: "The file is a link to a file outside components/.",
       folder: "“Title.ts” is a folder, not a file.",
       noFolder: "The components/ folder is a link to a missing folder.",
+      asar: "Its path goes through a name ending in “.asar”. Rename that.",
       unknown: null,
     };
     for (const [w, hint] of Object.entries(hints) as [UnreadableWhy, string | null][]) {

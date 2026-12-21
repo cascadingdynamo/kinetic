@@ -1,0 +1,129 @@
+/** What the draft review dialog shows and sends (#401), apart from React so it can be tested. */
+import { sameDocument } from "@kinetic/project";
+import type { DraftChoice, DraftReview } from "../../shared/bridge.js";
+
+export type RowKind = "take" | "both" | "blocked" | "unchanged";
+export interface Row {
+  index: number;
+  kind: RowKind;
+  /** "take": goes in; "both": the agent's value is taken (else yours stays). */
+  on: boolean;
+  reason?: string;
+  /** Blocked: the row left out before it that alone keeps it out, when replay found one. */
+  needs?: number;
+  current?: unknown;
+  proposed?: unknown;
+}
+
+/** One row per proposed call, in order. */
+export function rowsOf(review: DraftReview): Row[] {
+  return review.steps.map(({ change }, index): Row => {
+    if (change.status === "conflict")
+      return {
+        index,
+        kind: "both",
+        on: false,
+        current: change.field.current,
+        proposed: change.field.proposed,
+      };
+    if (change.status === "selected" && change.field)
+      return {
+        index,
+        kind: "both",
+        on: true,
+        current: change.field.current,
+        proposed: change.field.proposed,
+      };
+    if (change.status === "selected") return { index, kind: "take", on: true };
+    if (change.status === "skipped") return { index, kind: "take", on: false };
+    if (change.status === "blocked")
+      return {
+        index,
+        kind: "blocked",
+        on: false,
+        reason: change.reason,
+        ...(change.needs === undefined ? {} : { needs: change.needs }),
+      };
+    return { index, kind: "unchanged", on: false };
+  });
+}
+
+/** The choices after the creator turned row `index` on or off. */
+export function choose(
+  review: DraftReview,
+  choices: readonly DraftChoice[],
+  index: number,
+  on: boolean,
+) {
+  const next = review.steps.map((_, i) => choices[i] ?? null);
+  const change = review.steps[index]?.change;
+  if (!change) return next;
+  if (change.status === "conflict" || (change.status === "selected" && change.field))
+    next[index] = on ? (change.field ?? null) : null;
+  else next[index] = on ? null : "skip";
+  return next;
+}
+
+/** What is on screen of a draft. */
+export interface Look {
+  review: DraftReview;
+  /** The choices `review` was made for, and the creator's newest, which may still be reviewed. */
+  choices: DraftChoice[];
+  wanted: DraftChoice[];
+  /** How often it changed, not by their choice alone, since they last said that they looked. */
+  changed: number;
+  /** What it was made of (`madeOf`) when it was first shown or last changed. */
+  made: string;
+}
+
+/** The draft, project and components a review was made of. */
+export const madeOf = (r: DraftReview) => `${r.revision}/${r.project}/${r.components}`;
+
+/** All a review shows and writes, by row: not `needs`, which main looks for only as long as it has
+    time. Of a row just `turned`, not whether it is on. */
+function shownOf(review: DraftReview, turned: (index: number) => boolean) {
+  const { interrupted, applied, maybeApplied, steps } = review;
+  const rows = rowsOf(review);
+  // one for each change that goes in, in order
+  const writes = [...review.calls];
+  const shown = steps.map(({ call, change }, i) => {
+    const written = change.status === "selected" ? writes.shift() : null;
+    return turned(i)
+      ? { call, row: { ...rows[i], on: null } }
+      : { call, change: { ...change, needs: null }, written };
+  });
+  return { interrupted, applied, maybeApplied, shown };
+}
+
+/** Whether `now`, the answer to `choices`, is what is on screen but for the rows these turned. */
+export function onlyTurned(look: Look, now: DraftReview, choices: readonly DraftChoice[]) {
+  const turned = (i: number) => (look.choices[i] ?? null) !== (choices[i] ?? null);
+  return sameDocument(shownOf(look.review, turned), shownOf(now, turned));
+}
+
+/**
+ * `choices` made on `seen` as they hold for `now`, the answer to them for another version of the
+ * project or the draft; the same array when they all do. A call that isn't the one they saw is a new
+ * change, without a choice. A proposed value taken over the current one counts for that comparison
+ * only.
+ */
+export function carried(
+  seen: DraftReview,
+  now: DraftReview,
+  choices: DraftChoice[],
+): DraftChoice[] {
+  const rows = rowsOf(now);
+  const holds = (choice: DraftChoice, i: number) =>
+    sameDocument(seen.steps[i]?.call, now.steps[i]?.call) && (choice === "skip" || rows[i]?.on);
+  return choices.every((c, i) => c === null || holds(c, i))
+    ? choices
+    : choices.map((c, i) => (holds(c, i) ? c : null));
+}
+
+/** How many changes go in, how many are dropped, and how many meet the creator's own edits. */
+export function countsOf(rows: readonly Row[]) {
+  const kept = rows.filter((r) => (r.kind === "take" || r.kind === "both") && r.on).length;
+  const offered = rows.filter((r) => r.kind !== "unchanged").length;
+  const both = rows.filter((r) => r.kind === "both").length;
+  return { kept, dropped: offered - kept, both };
+}

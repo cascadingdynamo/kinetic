@@ -20,6 +20,7 @@ import type { LoadPayload } from "../worker/protocol.js";
 import { type ChecksFilter, DEFAULT_CHECKS } from "./checks/filter.js";
 import type { ToastAction, ToastTone } from "./look/kit/Toast.js";
 import type { Text } from "./look/kit/text.js";
+import { followSplits } from "./split-selection.js";
 import { MAIN_WINDOW, onWindowClosed, runningInWindow, uiWindowOf } from "./window-scope.js";
 
 export type Speed = 1 | 2 | 4 | -1 | -2 | -4;
@@ -294,7 +295,12 @@ export const useStore = create<StoreState>()((set, get) => ({
                 length,
               ),
         selection:
-          p.reason === "open" ? EMPTY_SELECTION : pruneSelection(s.selection, load.project),
+          p.reason === "open"
+            ? EMPTY_SELECTION
+            : pruneSelection(
+                followSplits(s.selection, s.project?.load.project, load.project),
+                load.project,
+              ),
         // a newly opened project shows its own remembered set (safe-zones.ts fills it at once)
         ...(p.reason === "open"
           ? { view: { ...s.view, safeZones: { ...s.view.safeZones, set: null, viewer: null } } }
@@ -365,7 +371,7 @@ export const useStore = create<StoreState>()((set, get) => ({
             ),
           }
         : {}),
-      selection: pruneSelection(s.selection, doc),
+      selection: pruneSelection(followSplits(s.selection, project.load.project, doc), doc),
     }));
   },
 

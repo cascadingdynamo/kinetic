@@ -82,7 +82,7 @@ import { HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { HeartbeatMonitor, ReopenTimer, RestartPolicy } from "./liveness.js";
 import { buildLoadPayload } from "./load-payload.js";
 import { checkMp4, sampleReader } from "./mp4-check.js";
-import { whyNotWrite } from "./output-guard.js";
+import { whyNotThrough, whyNotWrite } from "./output-guard.js";
 import type { LoadedProject } from "./project-folder.js";
 import { newerProjectHeader } from "./project-upgrade.js";
 import { RenderRecovery, recoveryFile, verifiedDraw } from "./render-recovery.js";
@@ -1125,6 +1125,8 @@ export class RenderHost {
     const out = resolve(outPath);
     const partial = `${out}.partial`;
     const folder = dirname(out);
+    const asar = await whyNotThrough(out, p.dir);
+    if (asar) throw new CannotWriteError(asar);
     // Fail before rendering anything if the file cannot be written.
     try {
       if (!(await stat(folder)).isDirectory()) throw new Error("not a folder");

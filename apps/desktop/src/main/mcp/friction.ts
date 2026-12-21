@@ -40,10 +40,13 @@ const CODES = new Set(
   moveClips.repeated moveClips.unreadableTrack operation.internal operation.unknown path.outside
   path.unusable project.gone project.linksOut project.needed project.notJson project.notObject
   project.notReachable project.tooDeep project.unreadable project.writeFailed read.expired
-  read.otherProject read.refresh setting.cursorGone setting.idAlone setting.oldValueTooLong
+  read.draft read.draftChanged read.draftView read.otherDraft read.otherProject read.refresh setting.cursorGone setting.idAlone setting.oldValueTooLong
   setting.valueOrReset setting.valueTooLong tool.failed track.locked track.notFound
   updateSettings.clipTooShort updateSettings.keysCollide updateSettings.propBelowMin
-  updateSettings.propPastMax values.badFrame values.none`.split(/\s+/),
+  updateSettings.propPastMax values.badFrame values.none workMode.bound workMode.creatorOnly
+  workMode.unreadable workMode.settingNotInDraft draft.invalid draft.unreadable draft.oversize
+  draft.missing draft.changed draft.denied draft.full draft.interrupted draft.accepted
+  draft.discarded draft.applied draft.maybeApplied`.split(/\s+/),
 );
 /** What every operation can be refused with, after its name and a dot. */
 const OF_OPERATIONS = ["badPayload", "tooDeep", "failed", "undoImpossible", "refused"];

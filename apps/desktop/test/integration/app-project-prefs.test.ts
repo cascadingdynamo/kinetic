@@ -74,11 +74,13 @@ describe("project prefs, Undo and Redo", () => {
     const items = await openMenu(a, "Edit");
     // your track, then agents' and other programs' (plan Task 18), which has nothing yet; then
     // the menu's other edits (Timeline edits of the selected clips, Stop Animating), each greyed
-    // with nothing selected: only Undo can run
+    // with nothing selected: only Undo can run, and Review Agent Drafts… (#401), which opens
     const labels = items.map((i) => i.label);
     expect(labels.slice(0, 4)).toEqual(["Undo", "Redo", "Undo Agent Change", "Redo Agent Change"]);
     expect(labels).toEqual(expect.arrayContaining(["Split Clips at Playhead", "Stop Animating"]));
-    expect(items.map((i) => i.off)).toEqual(labels.map((l) => l !== "Undo"));
+    expect(items.map((i) => i.off)).toEqual(
+      labels.map((l) => l !== "Undo" && l !== "Review Agent Drafts…"),
+    );
     await closeMenu(a);
     await a.settle();
 

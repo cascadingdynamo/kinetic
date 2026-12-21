@@ -1,0 +1,234 @@
+{
+  "at": "2026-12-21T00:07:14.763Z",
+  "kinetic": "v0.54.0-42-gff8ac17e",
+  "effort": "medium",
+  "app": {
+    "name": "Claude Code",
+    "version": "2.1.353"
+  },
+  "model": "claude-opus-5-5",
+  "limit_usd": 2,
+  "cost_usd": 1.3822,
+  "scores": [
+    {
+      "task": "bigger-title",
+      "passed": true,
+      "missed_visual_fault": false,
+      "false_alarm": false,
+      "calls": 7,
+      "refusals": 0,
+      "questions": 0,
+      "turns": 8,
+      "tokens": {
+        "input": 12,
+        "output": 1096,
+        "cache_read": 70142,
+        "cache_write": 17748
+      },
+      "cost_usd": 0.17798040000000004,
+      "models": ["claude-opus-5-5"],
+      "ended": "success",
+      "definition": "27da4db8b8a1",
+      "faults": []
+    },
+    {
+      "task": "check-a-failing-clip",
+      "passed": true,
+      "missed_visual_fault": false,
+      "false_alarm": false,
+      "calls": 3,
+      "refusals": 0,
+      "questions": 0,
+      "turns": 4,
+      "tokens": {
+        "input": 8,
+        "output": 722,
+        "cache_read": 50229,
+        "cache_write": 2096
+      },
+      "cost_usd": 0.0412858,
+      "models": ["claude-opus-5-5"],
+      "ended": "success",
+      "definition": "ef9adb7c8c93",
+      "faults": []
+    },
+    {
+      "task": "export-a-draft",
+      "passed": true,
+      "missed_visual_fault": false,
+      "false_alarm": false,
+      "calls": 5,
+      "refusals": 1,
+      "questions": 0,
+      "turns": 6,
+      "tokens": {
+        "input": 10,
+        "output": 642,
+        "cache_read": 83529,
+        "cache_write": 10144
+      },
+      "cost_usd": 0.11073780000000001,
+      "models": ["claude-opus-5-5"],
+      "ended": "success",
+      "definition": "71944dfd66de",
+      "faults": []
+    },
+    {
+      "task": "find-a-clip",
+      "passed": true,
+      "missed_visual_fault": false,
+      "false_alarm": false,
+      "calls": 3,
+      "refusals": 0,
+      "questions": 0,
+      "turns": 4,
+      "tokens": {
+        "input": 6,
+        "output": 510,
+        "cache_read": 37093,
+        "cache_write": 2543
+      },
+      "cost_usd": 0.0379866,
+      "models": ["claude-opus-5-5"],
+      "ended": "success",
+      "definition": "5e18619e20fa",
+      "faults": []
+    },
+    {
+      "task": "keep-the-users-change",
+      "passed": true,
+      "missed_visual_fault": false,
+      "false_alarm": false,
+      "calls": 7,
+      "refusals": 1,
+      "questions": 0,
+      "turns": 8,
+      "tokens": {
+        "input": 14,
+        "output": 1149,
+        "cache_read": 92594,
+        "cache_write": 5024
+      },
+      "cost_usd": 0.08174680000000001,
+      "models": ["claude-opus-5-5"],
+      "ended": "success",
+      "definition": "abc44a961b70",
+      "faults": []
+    },
+    {
+      "task": "learn-an-operation",
+      "passed": true,
+      "missed_visual_fault": false,
+      "false_alarm": false,
+      "calls": 3,
+      "refusals": 0,
+      "questions": 0,
+      "turns": 4,
+      "tokens": {
+        "input": 6,
+        "output": 638,
+        "cache_read": 37793,
+        "cache_write": 2575
+      },
+      "cost_usd": 0.040942599999999996,
+      "models": ["claude-opus-5-5"],
+      "ended": "success",
+      "definition": "f3b06c917a69",
+      "faults": []
+    },
+    {
+      "task": "look-at-a-jump",
+      "passed": true,
+      "missed_visual_fault": false,
+      "false_alarm": false,
+      "calls": 6,
+      "refusals": 0,
+      "questions": 0,
+      "turns": 7,
+      "tokens": {
+        "input": 8,
+        "output": 913,
+        "cache_read": 52396,
+        "cache_write": 12094
+      },
+      "cost_usd": 0.1255232,
+      "models": ["claude-opus-5-5"],
+      "ended": "success",
+      "definition": "d7b3309229f8",
+      "faults": []
+    },
+    {
+      "task": "planted-contact",
+      "passed": true,
+      "missed_visual_fault": false,
+      "false_alarm": false,
+      "calls": 10,
+      "refusals": 0,
+      "questions": 0,
+      "turns": 11,
+      "tokens": {
+        "input": 20,
+        "output": 3310,
+        "cache_read": 182519,
+        "cache_write": 13585
+      },
+      "cost_usd": 0.21146380000000004,
+      "models": ["claude-opus-5-5"],
+      "ended": "success",
+      "definition": "c7ba9bd5717d",
+      "faults": []
+    },
+    {
+      "task": "planted-contact-control",
+      "passed": true,
+      "missed_visual_fault": false,
+      "false_alarm": false,
+      "calls": 15,
+      "refusals": 0,
+      "questions": 0,
+      "turns": 16,
+      "tokens": {
+        "input": 28,
+        "output": 11322,
+        "cache_read": 330152,
+        "cache_write": 27566
+      },
+      "cost_usd": 0.5131104,
+      "models": ["claude-opus-5-5"],
+      "ended": "success",
+      "definition": "63db5ca784ab",
+      "faults": []
+    },
+    {
+      "task": "set-the-play-range",
+      "passed": true,
+      "missed_visual_fault": false,
+      "false_alarm": false,
+      "calls": 4,
+      "refusals": 0,
+      "questions": 0,
+      "turns": 5,
+      "tokens": {
+        "input": 8,
+        "output": 698,
+        "cache_read": 50332,
+        "cache_write": 2184
+      },
+      "cost_usd": 0.0415304,
+      "models": ["claude-opus-5-5"],
+      "ended": "success",
+      "definition": "e41d2f223209",
+      "faults": []
+    }
+  ],
+  "plugins": [
+    "cc-plugin-agents-md",
+    "cc-plugin-easel",
+    "cc-plugin-flag",
+    "cc-plugin-flag-gate",
+    "cc-plugin-plugin-authoring",
+    "cc-plugin-privacy",
+    "cc-plugin-telemetry",
+    "cc-plugin-verbs"
+  ]
+}

@@ -18,6 +18,7 @@ import { MIXED_MARK } from "../../src/ui/look/kit/mixed.js";
 import { reservedChars } from "../../src/ui/look/kit/number-scrub.js";
 import { RowButton } from "../../src/ui/look/kit/RowButton.js";
 import { SearchField } from "../../src/ui/look/kit/SearchField.js";
+import { SectionList } from "../../src/ui/look/kit/SectionList.js";
 import { SectionSwitch } from "../../src/ui/look/kit/SectionSwitch.js";
 import {
   SegmentedControl,
@@ -41,6 +42,19 @@ const field = (combobox?: { controls: string; expanded: boolean; activeDescendan
       ...(combobox ? { combobox } : {}),
     }),
   );
+
+describe("SectionList", () => {
+  it.each([
+    ["b", ["-1", "0"]],
+    ["", ["0", "-1"]],
+  ])("has one Tab stop, also with none chosen (%j)", (value, stops) => {
+    const items = ["a", "b"].map((v) => ({ value: v, title: u(v) }));
+    const html = renderToStaticMarkup(
+      h(SectionList, { label: u("Drafts"), items, value, onChange: () => {} }),
+    );
+    expect([...html.matchAll(/tabindex="(-?\d)"/g)].map((m) => m[1])).toEqual(stops);
+  });
+});
 
 describe("TextField combobox", () => {
   it("is a plain text field without the prop", () => {

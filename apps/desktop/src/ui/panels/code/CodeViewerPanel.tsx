@@ -156,6 +156,8 @@ function whyText(why: UnreadableWhy, file: string) {
       return t("code.viewer.why.folder", { name: userText(file.slice(file.lastIndexOf("/") + 1)) });
     case "noFolder":
       return t("code.viewer.why.noFolder");
+    case "asar":
+      return t("code.viewer.why.asar");
     case "unknown":
       return undefined;
   }

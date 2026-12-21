@@ -96,6 +96,8 @@ describe("the Kinetic menu is its name alone (the window's icon already shows th
     ]);
     expect(menuBarCategories(new Set(), false)).toEqual(["Settings"]);
     expect(menuBarCategories(new Set(["View"]), true)).toEqual(["Settings", "Edit", "View"]);
+    // Edit is a project's menu: a command of it waiting for a project keeps no Edit up
+    expect(menuBarCategories(new Set(["Edit", "View"]), false)).toEqual(["Settings", "View"]);
   });
 });
 

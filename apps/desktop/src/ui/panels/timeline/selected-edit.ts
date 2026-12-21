@@ -43,6 +43,8 @@ export interface SelectedEdit {
   calls: (clips: readonly ClipBox[], m: TimelineModel) => readonly (OperationCall | null)[];
   /** Repeated runs with the same key join one entry (the history's `merge`). */
   merge?: (clips: readonly ClipBox[]) => string;
+  /** Once its calls show in the document, with the clips and the model from before. */
+  shown?: (clips: readonly ClipBox[], m: TimelineModel) => void;
   /** A held key repeats it. */
   repeat?: true;
   /** The palette and its key only, in no menu. */
@@ -75,7 +77,12 @@ export function selectedEdit(o: SelectedEdit): Command {
       const m = currentTimelineModel();
       const clips = selectedBoxes(m);
       if (!when(clips, m)) return Promise.resolve();
-      return writeCalls(o.calls(clips, m), o.merge?.(clips));
+      const written = writeCalls(o.calls(clips, m), o.merge?.(clips));
+      if (!o.shown) return written;
+      // shown at once, except behind an Undo still being saved: then once it is written
+      if (currentTimelineModel() === m) return written.then(() => o.shown?.(clips, m));
+      o.shown(clips, m);
+      return written;
     },
   };
 }
