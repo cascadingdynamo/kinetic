@@ -389,19 +389,16 @@ export default defineComponent({
     await server.hello();
     const { told } = await lookWith(server, { at: "motion" });
     const { moving } = told as Told & {
-      moving: { from_frame: number; to_frame: number; x: number; y: number; width: number }[];
+      moving: { from_frame: number; to_frame: number }[];
     };
     // before, at and after each change: 10 and 11 where the square goes and comes back, 12 and 13
     expect(told.frames.map((f) => f.at_frame)).toEqual([9, 10, 11, 12, 13, 14]);
-    expect(moving.map((m) => [m.from_frame, m.to_frame])).toEqual([
-      [10, 10],
-      [12, 12],
+    // exactly the square's pixels
+    const square = { x: 100, y: 50, width: 20, height: 20 };
+    expect(moving).toEqual([
+      { from_frame: 10, to_frame: 10, ...square },
+      { from_frame: 12, to_frame: 12, ...square },
     ]);
-    for (const m of moving) {
-      expect(m.x).toBeLessThanOrEqual(100);
-      expect(m.x + m.width).toBeGreaterThanOrEqual(120);
-      expect(m.width).toBeLessThan(320);
-    }
   });
 
   it("make frames smaller as they always did", async () => {

@@ -23,7 +23,7 @@ import {
   withSandbox,
 } from "@kinetic/engine";
 import { type Project, validateProject } from "@kinetic/project";
-import { type ChangedBox, cellsOf, changedBox } from "../shared/picture-motion.js";
+import { type ChangedBox, changedBox } from "../shared/picture-motion.js";
 import { componentsOf, defineComponentInBundle, loadFailed, messageOf } from "./component-load.js";
 import { type ComponentInfo, describeComponents } from "./describe-components.js";
 import { fontFamily } from "./font-family.js";
@@ -335,7 +335,7 @@ const WARM_UP_FRAMES = 10;
 async function check(first: number, last: number, skip: Skip, motion = false): Promise<void> {
   const l = requireLoaded();
   const { width, height } = l.project.settings;
-  let cells: Uint32Array | undefined;
+  let before: Uint8ClampedArray | undefined;
   for (let frame = first; frame <= last; frame++) {
     // the boxes aren't used, but a bounds() that never ends is an error as well
     const cost: DrawCost = { ms: 0, clips: [] };
@@ -346,9 +346,9 @@ async function check(first: number, last: number, skip: Skip, motion = false): P
     if (frame - first < WARM_UP_FRAMES) cost.warmUp = true;
     let moved: { moved?: ChangedBox | null } = {};
     if (motion) {
-      const now = cellsOf(l.ctx.getImageData(0, 0, width, height).data, width, height);
-      if (cells) moved = { moved: changedBox(cells, now, width, height) };
-      cells = now;
+      const now = l.ctx.getImageData(0, 0, width, height).data;
+      if (before) moved = { moved: changedBox(before, now, width, height) };
+      before = now;
     }
     post({ type: "checked", frame, clipErrors, cost, ...moved });
   }

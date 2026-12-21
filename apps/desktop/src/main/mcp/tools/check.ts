@@ -229,15 +229,7 @@ async function draw(
   } catch (e) {
     context.signal.throwIfAborted();
     if (!signal.aborted) throw e;
-    // the clips that froze in it: the render window won't wait for them again
-    const stopped = ((e as { stopped?: string[] }).stopped ?? []).map((clipId) => ({
-      clipId,
-      component: "",
-      frame: next,
-      kind: "timed-out" as const,
-      message: say`draw() took too long and was stopped`,
-    }));
-    failed = failuresOf(stopped, clip, faults);
+    failed = failuresOf(stoppedIn(e, next), clip, faults);
     const unfinished: Found = {
       severity: "error",
       code: "frame-unfinished",
@@ -304,7 +296,18 @@ export function clipOf(project: Project | null) {
   return (id: string) => ({ id: cut(id), name: cut(names.get(id) ?? id) });
 }
 
-type Faults = Map<string, Found>;
+/** The clips that froze on `frame`, from the error of a job stopped there: the render window won't
+    wait for them again. */
+export const stoppedIn = (e: unknown, frame: number): ClipError[] =>
+  ((e as { stopped?: string[] }).stopped ?? []).map((clipId) => ({
+    clipId,
+    component: "",
+    frame,
+    kind: "timed-out",
+    message: say`draw() took too long and was stopped`,
+  }));
+
+export type Faults = Map<string, Found>;
 
 /** Each clip that failed, once per fault: the first frame and how many. `failed`: those of the
     frames before, which it adds to. */
