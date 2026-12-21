@@ -35,13 +35,21 @@ Not part of this practice: a milestone of its own, a review on every PR or relea
 
 The record a fresh session reads. After a review, replace the last-review lines (keep the commit line's form: `docs:size` reads it) and move the old entry to History in one line.
 
-- **Last review:** 2026-12-20. Perspective: human experience compared with agent experience; direct manipulation; feedback. Method: read-only code review by a fresh agent.
-- Last review commit: `b27279dba31ab2e9b6022148ede7ab242c44fcf4`
-- **Findings:** new issues #663 (a typed Inspector value silently replaces a change made while typing; Pre-M4), #664 (a drag that another change ends says so; Polish, first), #665 (click a shape in the Preview to select its clip), #666 (tell a person about drawing errors outside the current frame; an investigation), #667 (Undo and Redo name and show what they take back), #668 (show that a project is opening and that component code is rebuilding; related to #514), #669 (find a clip by name), #670 (Ctrl+S / Cmd+S does nothing). Comments on #323, #438, #484, #577 and #578. Also referenced: #440 and the earlier right-click research, #576 to #583.
-- **Relevant changes since:** none yet.
+- **Last review:** 2026-12-20. Perspective: a newcomer making a first edit, then ordinary editing. Method: hands-on; an independent AI agent used the packaged app (v0.56.0) on a Mac through desktop control, with a Blank and an Example project. It edited text, trimmed, moved and split clips, made keyframes, played back, and used Undo and Redo.
+- Last review commit: `24eab280c598bfad08ccf059f57b7ed41e219d11`
+- **Findings:**
+  - Blocker for a newcomer: a Blank project is a dead end, with no way to add a first element through the menus, the Timeline or the palette (hands-on; covered by #438).
+  - Meaningful friction: Split selects the wrong half, so the next edit changes a clip that isn't on screen (hands-on and code; #683).
+  - Meaningful friction: the palette lists titles that have nothing to do with the search (hands-on and code; #684).
+  - Meaningful friction: keyframe rows show no names in view, and their order differs from the Inspector's (hands-on, the names confirmed in code; #685).
+  - Meaningful friction: nothing shows that the selected clip is away from the playhead (hands-on; #686). The playhead and the Timeline must not move on every selection.
+- **Worked well, keep:** making keyframes from the Inspector, exact clip timing edits, History's names, going to a frame by number, and the visual identity. The review's conclusion: no visual redesign.
+- **Set aside by me for separate consideration, as matters of taste:** the contrast of quiet controls and the Timeline, transform handles over small text, and how History shows Redo.
+- **Limitations:** one tester and one session. Safe Zones, export and hover feedback were not covered. Dragging, scrubbing and dragging keyframes could not be tested fairly, because of a window targeting problem in the testing tool. Frame pacing and input delay could not be judged. The review's scores are impressions. I don't plan to repeat the whole audit after these fixes.
+- **Relevant changes since:** the fixes for #683 and #684 came with this record.
 - **Next checkpoint:** about 20 substantive merged PRs after that commit; and the milestone checkpoints at the end of Pre-M4 and of M4 (M4's question: can a person complete a production from creation to export?).
 - **Deferrals:** none.
 
 ### History
 
-- 2026-12-20: the first review, above.
+- 2026-12-20: human experience compared with agent experience, direct manipulation and feedback; a read-only code review by a fresh agent at `b27279db`. New issues #663, #664, #665, #666, #667, #668 (related to #514), #669 and #670; comments on #323, #438, #484, #577 and #578; also referenced: #440 and #576 to #583.
