@@ -117,9 +117,15 @@ export interface SnapshotInfo {
     data in them. It never goes to an agent, which gets `Refusal`, in Kinetic's sentences. */
 export type ShownRefusal = Omit<Refusal, "message"> & { message: string };
 
+/** What a saved copy holds that Kinetic can't use (a name ending in .asar), and the copy's folder in
+    the project: its files can still be taken from there. */
+export interface SnapshotAsar {
+  item: string;
+  folder: string;
+}
 export type SnapshotPreview =
   | { token: string; load: LoadPayload | null }
-  | { refusal: ShownRefusal };
+  | { refusal: ShownRefusal & { asar?: SnapshotAsar } };
 export type SnapshotAnswer =
   | { refusal: ShownRefusal }
   | {
@@ -190,7 +196,8 @@ export type OpenResult = { ok: true } | OpenFailure;
 /**
  * A failed open: `message` in English for Output; `project` marks the user's own problem (see
  * shared/project-error.ts); `dir` the folder; `cause`, for the user's own problem, why, which the
- * start screen says in the window's language (main sends no words for it, owner decision 3).
+ * start screen says in the window's language (main sends no words for it, owner decision 3);
+ * `item`, with the cause "asar", the file or folder to rename.
  */
 export type OpenFailure = {
   ok: false;
@@ -198,6 +205,7 @@ export type OpenFailure = {
   project?: true;
   dir?: string;
   cause?: OpenCause;
+  item?: string;
 };
 
 /** How the last window session ended (given once per launch; see `diagnostics.lastSession`). */

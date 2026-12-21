@@ -1,8 +1,11 @@
 import { projectLength } from "@kinetic/engine";
+import type { SnapshotAsar } from "../../shared/bridge.js";
 import { PreviewWorker } from "../preview/worker-client.js";
 import { clampFrame } from "../store.js";
 
-export type PreviewResult = { token: string; drawn: boolean } | { error: string };
+export type PreviewResult =
+  | { token: string; drawn: boolean }
+  | { error: string; asar?: SnapshotAsar };
 
 /** A snapshot can be restored even when one of its components fails to draw. A stale
  * request can neither paint the next selection nor enable its Restore button. */
@@ -14,7 +17,10 @@ export async function previewFrame(
 ): Promise<PreviewResult | null> {
   const bridge = window.kinetic.project;
   const result = await bridge.previewSnapshot(name);
-  if ("refusal" in result) return signal.aborted ? null : { error: result.refusal.code };
+  if ("refusal" in result) {
+    const { code, asar } = result.refusal;
+    return signal.aborted ? null : { error: code, ...(asar && { asar }) };
+  }
   const { load, token } = result;
   const missing = { token, drawn: false };
   const id = load?.previewId;

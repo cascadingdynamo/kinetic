@@ -8,12 +8,13 @@ import { access, constants, lstat, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { named, type Sentence, say } from "@kinetic/engine";
+import { isRefusal } from "@kinetic/project";
 import type { AccessRefusal } from "../../shared/agent-access.js";
 import { agentBy } from "../../shared/change-by.js";
 import { CodedError } from "../../shared/coded-error.js";
 import { userDataFromEnv } from "../launch-args.js";
 import { isInside } from "../library.js";
-import { wayOut } from "../way-out.js";
+import { AsarPathError, refuseAsarFile, wayOut } from "../way-out.js";
 import { quote, quotePath } from "./quote.js";
 
 /** A seam for tests: Windows paths on any computer. */
@@ -30,6 +31,7 @@ export async function resolveProjects(folders: readonly string[]): Promise<strin
     const real = await realpath(folder).catch(() => undefined);
     if (real === undefined || !(await stat(real)).isDirectory())
       throw new Error(`there is no folder ${folder}`);
+    refuseAsarFile(real);
     out.add(real);
   }
   return [...out];
@@ -88,16 +90,21 @@ export async function resolveProject(
       fix: say`Ask the user to put the folder back, or to start the server again with the right one.`,
     };
   // the command line follows these links; what an agent does stays in the folder the user named
-  for (const name of ["project.json", ".kinetic"] as const)
-    if (
-      (await wayOut(project, name, { path: o.path })) !== null ||
-      typeof (await confine(project, name, "project", o)) !== "string"
-    )
+  for (const name of ["project.json", ".kinetic"] as const) {
+    const out = await wayOut(project, name, { path: o.path }).catch(asarRefused("project"));
+    if (isRefusal(out))
+      return {
+        code: "project.linksOut",
+        message: out.message,
+        fix: say`Tell the user: ${name} leads there.`,
+      };
+    if (out !== null || typeof (await confine(project, name, "project", o)) !== "string")
       return {
         code: "project.linksOut",
         message: say`${name} in ${quotePath(project)} is a link that doesn't lead to a place inside the project folder.`,
         fix: say`Tell the user: these tools work only on a project whose own files are in its folder.`,
       };
+  }
   return project;
 }
 
@@ -116,6 +123,19 @@ export const outsideRefusal = (given: string, field: string): AccessRefusal => (
   field,
   fix: say`Give \`${named(field)}\` as a path inside the project folder, such as "exports/draft.mp4".`,
 });
+
+/** For a `catch`: the refusal of a path through a name that Electron takes for an archive. */
+export const asarRefused =
+  (field: string) =>
+  (e: unknown): AccessRefusal => {
+    if (!(e instanceof AsarPathError)) throw e;
+    return {
+      code: "path.unusable",
+      message: e.why,
+      field,
+      fix: say`Give \`${named(field)}\` as a path without that name, or tell the user to rename it.`,
+    };
+  };
 
 /**
  * The real path of `given` (from `root`, or in full) when it lies inside `root`, a folder from
@@ -139,6 +159,8 @@ export async function confine(
   const full = o.path.resolve(root, given);
   if (given.includes("\0") || !sameDrive(root, full, o)) return refusal;
   if ((await leadsTo(root, o)) !== root) return refusal;
+  const out = await wayOut(root, given, { path: o.path }).catch(asarRefused(field));
+  if (isRefusal(out)) return out;
   let there = full;
   for (;;) {
     let real: string;

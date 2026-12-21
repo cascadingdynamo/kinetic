@@ -10,7 +10,7 @@ import { parseJsonText } from "./atomic-file.js";
 import { readPlainFile } from "./bounded-file.js";
 import { pointEsbuildAtBundledBinary } from "./esbuild-binary.js";
 import { isInside } from "./library.js";
-import { readlinkOnce, wayOut } from "./way-out.js";
+import { AsarPathError, readlinkOnce, wayOut } from "./way-out.js";
 
 const BLOCKED = new Set<string>([...builtinModules, "electron"]);
 
@@ -329,6 +329,12 @@ function outsideCheck(projectDir: string, dependencyRoot: string, also: string) 
   };
 }
 
+/** The refusal of a check that met a name Electron takes for an archive (`wayOut`). */
+function asarWhy(e: unknown): Sentence {
+  if (e instanceof AsarPathError) return e.why;
+  throw e;
+}
+
 /** The files esbuild reads as code, by their ending: one without any too. */
 const CODE: Record<string, Loader> = {
   "": "js",
@@ -415,9 +421,10 @@ function componentsPlugin(
         let why: Sentence | null = null;
         // a whole name may hold a "?" or a "#", but esbuild also leaves out what follows one
         for (const path of new Set([spec, spec.replace(/(?<=.)[?#].*$/s, "")]))
-          why ??= bare
-            ? await outside.package(path, args.resolveDir, refusal)
-            : await outside.file(root, resolve(args.resolveDir, path), refusal, path);
+          why ??= await (bare
+            ? outside.package(path, args.resolveDir, refusal)
+            : outside.file(root, resolve(args.resolveDir, path), refusal, path)
+          ).catch(asarWhy);
         if (why) return refused(why);
         const r = await b.resolve(spec, {
           kind: args.kind,
@@ -466,7 +473,7 @@ function componentsPlugin(
         for (const m of await patternsIn(b, text, loader)) {
           const pattern = /"((?:\\.|[^"\\])*)"/.exec(m.text)?.[1]?.replaceAll("\\\\", "\\") ?? "..";
           const root = isInside(dependencies, args.path) ? dependencyRoot : projectDir;
-          const why = await outside.pattern(root, dirname(args.path), pattern);
+          const why = await outside.pattern(root, dirname(args.path), pattern).catch(asarWhy);
           if (why) errors.push({ ...ownError(why), location: { ...m.location, file } });
         }
         const contents = text.includes("sourceMappingURL")
@@ -543,7 +550,12 @@ export async function bundleComponents(
     files: [],
     problems: [{ severity: "error", code: "component-build", message, path: [] }],
   });
-  const out = await wayOut(dir, components, { also });
+  let out: string | null;
+  try {
+    out = await wayOut(dir, components, { also });
+  } catch (e) {
+    return refusedBundle(asarWhy(e));
+  }
   if (out !== null && out !== components)
     return refusedBundle(
       say`The components folder is a link that leads outside the project folder`,
@@ -562,7 +574,8 @@ export async function bundleComponents(
   }
   const dependencies = dependencyRoot ? await realpath(dependencyRoot) : dir;
   const outside = outsideCheck(dir, dependencies, also);
-  const why = files.length > 0 ? await outside.settings(await realpath(components)) : null;
+  const why =
+    files.length > 0 ? await outside.settings(await realpath(components)).catch(asarWhy) : null;
   if (why) return refusedBundle(why);
   // Keep the generated source map independent of the folder that a snapshot lives in.
   const entries = files.map((f) => `components/${f}`);

@@ -79,10 +79,11 @@ import { serveMcp } from "./mcp/server.js";
 import { type Lesson, lessonOf } from "./mcp/tools/learn.js";
 import { lookAt, input as lookInput } from "./mcp/tools/look.js";
 import { framesWithValues, NOT_IN_VALUES, valuesAt } from "./mcp/values.js";
-import { whyNotWrite } from "./output-guard.js";
+import { whyNotThrough, whyNotWrite } from "./output-guard.js";
 import { type LoadedProject, loadProjectFolder } from "./project-folder.js";
 import { NothingToExportError, RenderBlockedError, RenderHost } from "./render-host.js";
 import { keepRevision, newReadId, revisionOf } from "./revisions.js";
+import { AsarPathError, refuseAsarFile } from "./way-out.js";
 
 type Options = Record<string, string | true>;
 
@@ -573,9 +574,12 @@ class Cli {
       throw new UsageError(say`--${named(option)}: ${quoted(issue?.message ?? "")}`);
     }
     const outFile = userPath(o.out as string);
+    const dir = userPath(pos.dir as string);
+    const asar = await whyNotThrough(outFile, dir);
+    if (asar) throw new CommandError(asar);
     if (!(await stat(dirname(outFile)).catch(() => null))?.isDirectory())
       throw new CommandError(say`cannot write ${fileNamed(outFile)}: its folder doesn't exist`);
-    const loaded = await loadProjectFolder(userPath(pos.dir as string));
+    const loaded = await loadProjectFolder(dir);
     await spareProject(loaded, outFile);
     const seen = await lookAt(loaded, given.data, {
       renderer: () => this.renderHost(),
@@ -962,6 +966,8 @@ export async function runCli(argv: string[], diag: Diagnostics): Promise<number>
   const { positionals: pos, options: o } = parsed;
   diag.log("info", "cli command", { command: parsed.command });
   try {
+    for (const given of [pos.dir, pos.batch, o.project])
+      if (typeof given === "string") refuseAsarFile(userPath(given));
     // the one place access is enforced: a command only declares it (cli-commands.ts)
     const refusal = await accessRefusal(parsed.command, pos, o);
     if (refusal) {
@@ -1012,6 +1018,7 @@ export async function runCli(argv: string[], diag: Diagnostics): Promise<number>
     }
   } catch (e) {
     if (e instanceof CommandError) return fail(json, e.said, EXIT.problems);
+    if (e instanceof AsarPathError) return fail(json, e.why, EXIT.problems);
     if (e instanceof UsageError) return fail(json, e.said, EXIT.usage);
     const error = e instanceof Error ? e : new Error(String(e));
     const dir = await diag

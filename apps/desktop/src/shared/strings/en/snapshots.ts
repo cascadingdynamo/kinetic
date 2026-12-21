@@ -101,6 +101,16 @@ export const snapshots = {
     slot: "errorWhat",
     note: "A damaged or missing snapshot cannot be loaded.",
   },
+  "snapshots.error.asar": {
+    text: "Can't restore: Kinetic can't use {item} in this copy.",
+    slot: "errorWhat",
+    note: "The snapshot holds a folder with a name ending in .asar, which Kinetic refuses. {item} is its path, such as components/lib.asar. Restore stays off.",
+  },
+  "snapshots.error.asar.kept": {
+    text: "Nothing was deleted. You can copy its files from {folder}.",
+    slot: "emptyHint",
+    note: "In the preview's place, with the sentence above in the dialog's footer: the snapshot itself is still there. {folder} is its folder inside the project folder, such as .kinetic/snapshots/000001-2026-12-21T05-33-53-390Z.",
+  },
   "snapshots.error.backup": {
     text: "Couldn't back up the current files. Nothing changed.",
     slot: "errorWhat",
