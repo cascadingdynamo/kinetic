@@ -631,7 +631,8 @@ interface Motion {
   /** Whether the first run is the rest of one that began before `first`. */
   startsBefore: "yes" | "no" | "unknown";
 }
-/** Of the time a call has, what comparing every frame may take: drawing those shown comes after. */
+/** After this long no new frame is compared. What was begun may take 5 s more, and as long again when
+    it is tried once more: the frames shown are drawn in what is left of the call. */
 const MOTION_MS = 15_000;
 
 /** Why not even `first` could be compared. The same call again helps only after a clip froze: the
@@ -647,7 +648,7 @@ function notCompared(
   return {
     code: "look.stalled",
     message: sentences([
-      say`Nothing could be compared from frame ${first} on: ${restarted ? "a clip failed there, and drawing had to begin again" : say`that frame wasn't ready after ${MOTION_MS / 1000} seconds`}.`,
+      say`Nothing could be compared from frame ${first} on: ${restarted ? "a clip failed there, and drawing had to begin again" : "that frame wasn't ready in time"}.`,
       clips.length > 0 ? say`These clips failed: ${list(clips)}.` : frozenText([]),
     ]),
     fix: sentences([
@@ -733,6 +734,11 @@ async function motionOf(
       );
     const told = faults.size > 0 ? faults : (failed ?? faults);
     return notCompared(first, restarted.signal.aborted, [...told.values()]);
+  }
+  // tried once more, a clip that froze is left out from the start: tell where it froze
+  for (const [key, fault] of faults) {
+    const at = failed?.get(key)?.at_frame;
+    if (at !== undefined) fault.at_frame = at;
   }
   const movesFirst = moving[0]?.from_frame === first;
   // unknown counts as changed: rather a stop too many than one missed

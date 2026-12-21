@@ -1118,7 +1118,7 @@ describe('"motion": what changes in the picture', () => {
       const text = await refused({ at: "motion", from_frame: 10 });
       expect(text).toContain("Refused (look.stalled)");
       expect(text).toContain("frame 10");
-      expect(text).toContain("15 seconds");
+      expect(text).toContain("wasn't ready in time");
     }
     // stopped inside a frame, by a clip that never ended
     host.checkFrames.mockRejectedValue(
@@ -1352,7 +1352,10 @@ describe('"motion": what changes in the picture', () => {
     const seen = await told({ at: "motion", from_frame: 20 });
     expect(host.checkFrames).toHaveBeenCalledTimes(2);
     expect(seen.frames.map((f) => f.at_frame)).toEqual([39, 40, 41, 42]);
-    expect(seen.clip_errors).toMatchObject([{ code: "timed-out", clip: { id: "a" } }]);
+    expect(seen.clip_errors).toMatchObject([
+      // where it froze, not the frame before, which was drawn whole at first
+      { code: "timed-out", clip: { id: "a" }, at_frame: 20 },
+    ]);
     // stopped by the time inside that frame: the same call can work next, and the answer says so
     host.strip.mockClear();
     host.checkFrames.mockRejectedValue(
