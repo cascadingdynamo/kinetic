@@ -85,6 +85,7 @@ export async function reviewForCreator(
     choices: choicesOf(choices),
     ...(io ? { io } : {}),
   });
+  const needs = await r.needed();
   return {
     revision,
     project: hashOf(r.project),
@@ -96,7 +97,7 @@ export async function reviewForCreator(
       call,
       change: {
         ...(r.changes[i] ?? { status: "unchanged" }),
-        ...(r.needs.has(i) ? { needs: r.needs.get(i) } : {}),
+        ...(needs.has(i) ? { needs: needs.get(i) } : {}),
       } as DraftReview["steps"][number]["change"],
     })),
     calls: r.calls,
@@ -135,16 +136,19 @@ export function acceptanceHooks(
     const access = agentAccess("editing", await stored());
     if (access.access === "blocked") return { refusal: access.refusal };
     if (hashOf(bytes) !== a.project) return { refusal: reviewChanged };
-    let review: DraftReview;
+    let review: Awaited<ReturnType<typeof reviewDraft>>;
     try {
-      review = await reviewForCreator(dir, key, a.revision, a.choices, ctx, io);
+      review = await reviewDraft(dir, key, a.revision, ctx, {
+        choices: choicesOf(a.choices),
+        ...(io ? { io } : {}),
+      });
     } catch (e) {
       if (e instanceof DraftError) return { refusal: draftRefusal(e.code) };
       throw e;
     }
     if (review.interrupted && !a.interrupted) return { refusal: draftRefusal("interrupted") };
     if (
-      review.project !== a.project ||
+      hashOf(review.project) !== a.project ||
       !sameDocument(review.calls, calls) ||
       !sameDocument(review.ids, ids)
     )

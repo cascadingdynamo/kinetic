@@ -1,14 +1,24 @@
 /** When the draft review dialog asks main for a list or a review, on real drafts (#401). */
-import { rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createOperationContext, exampleProject, type OperationCall } from "@kinetic/project";
+import {
+  createOperationContext,
+  exampleProject,
+  type OperationCall,
+  seededContext,
+} from "@kinetic/project";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { DraftError, draftRefusal, listDrafts } from "../../src/main/agent-drafts.js";
-import { reviewForCreator } from "../../src/main/draft-review.js";
+import {
+  acceptanceHooks,
+  discardForCreator,
+  reviewForCreator,
+} from "../../src/main/draft-review.js";
 import { readDraftView } from "../../src/main/draft-view.js";
+import { applyProjectBatch } from "../../src/main/project-write.js";
 import type { DraftChoice, DraftReview } from "../../src/shared/bridge.js";
-import { acceptable } from "../../src/ui/drafts/review-model.js";
-import { draftSession } from "../../src/ui/drafts/review-session.js";
+import { acceptable, countsOf, rowsOf } from "../../src/ui/drafts/review-model.js";
+import { chosenOf, draftSession, type Kept, rowOf } from "../../src/ui/drafts/review-session.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
 type Answer = DraftReview | { refusal: { code: string; message: string } };
@@ -35,25 +45,31 @@ async function stage(id: string, revision: string | null, ...calls: OperationCal
 
 /** A session on the drafts in `dir`. `answer` stands in for a review when it gives one; `asked`
     counts the lists and keeps what each review was asked for. */
-function opened(answer: (nth: number) => Answer | undefined | Promise<never> = () => undefined) {
+function opened(
+  answer: (nth: number) => Answer | undefined | Promise<never> = () => undefined,
+  kept?: Kept,
+) {
   const asked = { lists: 0, reviews: [] as { id: string; choices: DraftChoice[] }[] };
-  const session = draftSession({
-    drafts: () => {
-      asked.lists++;
-      return listDrafts(dir) as ReturnType<Parameters<typeof draftSession>[0]["drafts"]>;
+  const session = draftSession(
+    {
+      drafts: () => {
+        asked.lists++;
+        return listDrafts(dir) as ReturnType<Parameters<typeof draftSession>[0]["drafts"]>;
+      },
+      reviewDraft: async (agent, id, revision, choices) => {
+        asked.reviews.push({ id, choices });
+        const given = await answer(asked.reviews.length);
+        if (given) return given;
+        try {
+          return await reviewForCreator(dir, { agent, id }, revision, choices, ctx);
+        } catch (e) {
+          if (e instanceof DraftError) return { refusal: draftRefusal(e.code) };
+          throw e;
+        }
+      },
     },
-    reviewDraft: async (agent, id, revision, choices) => {
-      asked.reviews.push({ id, choices });
-      const given = await answer(asked.reviews.length);
-      if (given) return given;
-      try {
-        return await reviewForCreator(dir, { agent, id }, revision, choices, ctx);
-      } catch (e) {
-        if (e instanceof DraftError) return { refusal: draftRefusal(e.code) };
-        throw e;
-      }
-    },
-  });
+    kept,
+  );
   const canAccept = () => {
     const { review, reviewedFor, choices } = session.get();
     return acceptable(review, reviewedFor, choices);
@@ -61,8 +77,54 @@ function opened(answer: (nth: number) => Answer | undefined | Promise<never> = (
   const statuses = () => session.get().review?.steps.map((s) => s.change.status);
   // an answer that asked again would do so after this
   const settle = () => new Promise((done) => setTimeout(done, 30));
-  return { session, asked, canAccept, statuses, settle };
+  /** What Accept writes now, as the dialog sends it: null when it is off, else the title and width
+      project.json then has and how many changes it asks about first. */
+  const accept = async () => {
+    const state = session.get();
+    const { review, reviewedFor, choices } = state;
+    const draft = chosenOf(state);
+    if (!draft || !("revision" in draft) || !acceptable(review, reviewedFor, choices)) return null;
+    const { agent, id } = draft;
+    const { revision, project, ids, calls } = review;
+    const r = await applyProjectBatch(
+      dir,
+      calls,
+      {},
+      undefined,
+      undefined,
+      seededContext(ctx, ids),
+      undefined,
+      acceptanceHooks(
+        dir,
+        { agent, id, revision, project, choices: review.steps.map((_, i) => choices[i] ?? null) },
+        calls,
+        ids,
+        ctx,
+        async () => ({ values: {} }) as never,
+      ),
+    );
+    if ("problem" in r) return { refused: r.refusal?.code };
+    return { id, ...values(), asksAbout: countsOf(rowsOf(review)).dropped };
+  };
+  return { session, asked, canAccept, statuses, settle, accept };
 }
+
+type Doc = { tracks: { clips: { id: string; props: Record<string, unknown> }[] }[] };
+const clip = (d: Doc, id: string) =>
+  d.tracks.flatMap((t) => t.clips).find((c) => c.id === id)?.props ?? {};
+const values = () => {
+  const d = JSON.parse(readFileSync(join(dir, "project.json"), "utf8"));
+  return { text: clip(d, "title").text, w: clip(d, "box").w };
+};
+/** The creator's own edit of the title; none puts the project back as it was. */
+function ownTitle(text?: string) {
+  const d = JSON.parse(JSON.stringify(exampleProject()));
+  if (text !== undefined) clip(d, "title").text = text;
+  writeFileSync(join(dir, "project.json"), JSON.stringify(d));
+}
+/** The row listed first: the names of the files are hashes. */
+const firstRow = async () => rowOf((await listDrafts(dir))[0] as never);
+const hello = "Hello";
 
 it("asks once for a review that always fails, and again only on an event", async () => {
   await stage("a", null, title("A"));
@@ -128,10 +190,10 @@ it.each([1, 8])("recovers in one list when a draft changed during a choice, of %
   await settle();
   expect(asked.lists - before.lists).toBe(1);
   expect(asked.reviews.length - before.reviews).toBeLessThanOrEqual(3);
-  expect(statuses()).toEqual(["selected", "selected"]);
+  // their choice stays, and the dialog says that there is more to look at
+  expect(statuses()).toEqual(["skipped", "selected"]);
   expect(canAccept()).toBe(true);
-  // their choice is gone, and the dialog says so
-  expect(session.get().refused).toBe("draft.changed");
+  expect(session.get().refused).toBe("draft.reviewChanged");
 });
 
 it("stops listing a draft that changes under every review", async () => {
@@ -163,4 +225,149 @@ it("drops the answers still on their way once it closed", async () => {
   await open;
   expect(asked.reviews).toEqual([]);
   expect(session.get().drafts).toBeNull();
+});
+
+it.each(["project.unsaved", "agentAccess.blocked", "tool.failed"])(
+  "writes only what the creator left on after a refused Accept (%s)",
+  async (code) => {
+    await stage("a", await stage("a", null, title("A")), width);
+    const { session, accept } = opened();
+    await session.open();
+    await session.toggle(0, false);
+    session.begin();
+    await session.end(code);
+    expect(session.get().refused).toBe(code);
+    expect(await accept()).toEqual({ id: "a", text: hello, w: 340, asksAbout: 1 });
+  },
+);
+
+it("keeps what is off when the draft grew, and says that it changed", async () => {
+  const first = await stage("a", null, title("A"));
+  const { session, accept } = opened();
+  await session.open();
+  await session.toggle(0, false);
+  expect(session.get().refused).toBe("");
+  await stage("a", first, width);
+  session.begin();
+  await session.end("draft.changed");
+  expect(session.get().refused).toBe("draft.reviewChanged");
+  expect(await accept()).toEqual({ id: "a", text: hello, w: 340, asksAbout: 1 });
+});
+
+it("shows a replaced change as a new one, and says so", async () => {
+  const revision = await stage("a", null, title("A"));
+  const { session, accept } = opened();
+  await session.open();
+  await session.toggle(0, false);
+  await discardForCreator(dir, { agent: "Agent", id: "a" }, revision);
+  rmSync(join(dir, ".kinetic", "drafts"), { recursive: true });
+  await stage("a", null, title("Other"));
+  await session.projectChanged();
+  expect(session.get().refused).toBe("draft.reviewChanged");
+  expect(await accept()).toMatchObject({ text: "Other", asksAbout: 0 });
+});
+
+it("stays on the draft it showed when another one is listed before it", async () => {
+  await stage("a", null, title("A"));
+  const { session, accept } = opened();
+  await session.open();
+  for (let i = 0; (await firstRow()) === "Agent/a"; i++) await stage(`n${i}`, null, title("New"));
+  session.begin();
+  await session.end("project.unsaved");
+  expect(await accept()).toMatchObject({ id: "a", text: "A" });
+});
+
+it("picks no other draft when the one on screen is gone, and says so", async () => {
+  const revision = await stage("a", null, title("A"));
+  const { session, accept } = opened();
+  await session.open();
+  await stage("b", null, title("B"));
+  await discardForCreator(dir, { agent: "Agent", id: "a" }, revision);
+  session.begin();
+  await session.end("draft.missing");
+  expect(chosenOf(session.get())).toBeUndefined();
+  expect(session.get().refused).toBe("draft.reviewChanged");
+  expect(await accept()).toBeNull();
+  await session.pick("Agent/b");
+  expect(await accept()).toMatchObject({ id: "b", text: "B" });
+});
+
+it("has no draft ready for a second Accept after one was accepted or discarded", async () => {
+  await stage("a", null, title("A"));
+  await stage("b", null, title("B"));
+  const { session, accept } = opened();
+  await session.open();
+  session.begin();
+  await accept();
+  await session.end();
+  expect(session.get()).toMatchObject({ drafts: [{}], review: null, refused: "", failed: "" });
+  expect(await accept()).toBeNull();
+});
+
+it("keeps the choices of each draft, also over a look at another and a closed dialog", async () => {
+  await stage("a", await stage("a", null, title("A")), width);
+  await stage("b", null, title("B"));
+  const kept: Kept = new Map();
+  const one = opened(undefined, kept);
+  await one.session.open();
+  await one.session.pick("Agent/a");
+  // not reviewed yet when the creator looks elsewhere
+  void one.session.toggle(0, false);
+  await one.session.pick("Agent/b");
+  expect(one.statuses()).toEqual(["selected"]);
+  await one.session.pick("Agent/a");
+  expect(one.statuses()).toEqual(["skipped", "selected"]);
+  one.session.close();
+  const two = opened(undefined, kept);
+  await two.session.open();
+  await two.session.pick("Agent/a");
+  expect(await two.accept()).toEqual({ id: "a", text: hello, w: 340, asksAbout: 1 });
+});
+
+it("never turns a change on by itself: Current stays when the project goes back", async () => {
+  await stage("a", await stage("a", null, title("A")), width);
+  ownTitle("Mine");
+  const { session, accept, statuses } = opened();
+  await session.open();
+  expect(statuses()).toEqual(["conflict", "selected"]);
+  ownTitle();
+  await session.projectChanged();
+  expect(await accept()).toEqual({ id: "a", text: hello, w: 340, asksAbout: 1 });
+});
+
+it("keeps Proposed when the project goes back to the value the draft started from", async () => {
+  await stage("a", null, title("A"));
+  ownTitle("Mine");
+  const { session, accept, statuses } = opened();
+  await session.open();
+  await session.toggle(0, true);
+  ownTitle();
+  await session.projectChanged();
+  expect(statuses()).toEqual(["selected"]);
+  expect(await accept()).toMatchObject({ text: "A", asksAbout: 0 });
+});
+
+it("goes back to Current, and says so, when the value compared with changed", async () => {
+  await stage("a", await stage("a", null, title("A")), width);
+  ownTitle("Mine");
+  const { session, accept, statuses } = opened();
+  await session.open();
+  await session.toggle(0, true);
+  ownTitle("Mine again");
+  await session.projectChanged();
+  expect(statuses()).toEqual(["conflict", "selected"]);
+  expect(session.get().refused).toBe("draft.reviewChanged");
+  expect(await accept()).toEqual({ id: "a", text: "Mine again", w: 340, asksAbout: 1 });
+});
+
+it("takes a choice made while the project changed as the creator's", async () => {
+  await stage("a", await stage("a", null, title("A")), width);
+  const { session, accept } = opened();
+  await session.open();
+  await session.toggle(0, false);
+  await session.toggle(1, false);
+  ownTitle("Hello");
+  writeFileSync(join(dir, "project.json"), `${readFileSync(join(dir, "project.json"), "utf8")}\n`);
+  await session.toggle(1, true);
+  expect(await accept()).toEqual({ id: "a", text: hello, w: 340, asksAbout: 1 });
 });

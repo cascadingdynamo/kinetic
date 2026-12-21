@@ -123,33 +123,47 @@ export async function readViewOf(dir: string, key: DraftKey, part: Partial<FileI
   return { revision: saved.revision, bytes: Buffer.from(JSON.stringify(doc)) };
 }
 
-/** shortcut: only the nearest choices to skip are tried, so a review stays quick; raise it if a draft
-    with more off names too little. */
-const MAX_TRIED = 32;
+/** shortcut: looking for what a blocked change needs stops after this long (and the replay it is
+    in), so in a very long draft a change may name nothing; replay only from the change put back if
+    that matters. */
+const LOOK_MS = 200;
 
-/** For each blocked change, the skipped one before it that alone keeps it out: with that one back
-    in, replay takes it or offers it. One that needs several, or that the project keeps out, has
-    none. */
-function neededSkips(
+/** For each blocked change, the one left out before it (skipped, or a conflict that keeps the
+    current value) that alone keeps it out: with that one in, replay takes it or offers it. One that
+    needs several, that the project keeps out, or that time ran out for has none. Main's other work
+    runs between two replays. */
+async function neededChanges(
   proposed: readonly Step[],
   steps: readonly Step[],
-  changes: readonly { status: string }[],
-  replayed: (steps: readonly Step[]) => readonly { status: string }[],
-): Map<number, number> {
+  changes: ReturnType<typeof changesOf>,
+  replayed: (steps: readonly Step[]) => ReturnType<typeof changesOf>,
+  now: () => number,
+): Promise<Map<number, number>> {
   const needs = new Map<number, number>();
   const blocked = changes.flatMap((c, i) => (c.status === "blocked" ? [i] : []));
-  const skipped = steps.flatMap((s, i) => (s.choice === "skip" ? [i] : []));
-  for (const at of skipped.reverse().slice(0, MAX_TRIED)) {
+  const until = now() + LOOK_MS;
+  for (let at = changes.length - 1; at >= 0; at--) {
+    const change = changes[at];
+    if (change?.status !== "skipped" && change?.status !== "conflict") continue;
     const open = blocked.filter((i) => i > at && !needs.has(i));
-    if (!open.length) continue;
-    const after = replayed(steps.map((s, i) => (i === at ? (proposed[i] ?? s) : s)));
+    const last = open.at(-1);
+    if (last === undefined) continue;
+    if (now() >= until) break;
+    await new Promise((next) => setImmediate(next));
+    const back = change.status === "conflict" ? { choice: change.field } : {};
+    const tried = steps.slice(0, last + 1);
+    tried[at] = { ...(proposed[at] as Step), ...back };
+    const after = replayed(tried);
     for (const i of open)
       if (["selected", "conflict"].includes(after[i]?.status ?? "")) needs.set(i, at);
   }
   return needs;
 }
 
-/** Choices belong to this review only. Keep the exact project bytes for the acceptance check. */
+const changesOf = (r: ReturnType<typeof replayDraft>) => ("problem" in r ? [] : r.changes);
+
+/** Choices belong to this review only. Keep the exact project bytes for the acceptance check.
+    `needed` looks for what each blocked change needs: for the creator's eyes, never at Accept. */
 export async function reviewDraft(
   dir: string,
   key: DraftKey,
@@ -173,10 +187,14 @@ export async function reviewDraft(
   const seen = draftObservations(base, current, observed, since);
   const result = replayDraft(base, current, selected, ctx, seen);
   if ("problem" in result) throw new DraftError("invalid");
-  const needs = neededSkips(steps, selected, result.changes, (tried) => {
-    const r = replayDraft(base, current, tried, ctx, seen);
-    return "problem" in r ? [] : r.changes;
-  });
+  const needed = (now = () => performance.now()) =>
+    neededChanges(
+      steps,
+      selected,
+      result.changes,
+      (tried) => changesOf(replayDraft(base, current, tried, ctx, seen)),
+      now,
+    );
   const proposed = steps.map((s) => s.call);
-  return { ...result, steps: proposed, needs, revision, project, interrupted: saved.interrupted };
+  return { ...result, steps: proposed, needed, revision, project, interrupted: saved.interrupted };
 }

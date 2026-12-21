@@ -1,4 +1,5 @@
 /** What the draft review dialog shows and sends (#401), apart from React so it can be tested. */
+import { sameDocument } from "@kinetic/project";
 import type { DraftChoice, DraftReview } from "../../shared/bridge.js";
 
 export type RowKind = "take" | "both" | "blocked" | "unchanged";
@@ -8,7 +9,7 @@ export interface Row {
   /** "take": goes in; "both": the agent's value is taken (else yours stays). */
   on: boolean;
   reason?: string;
-  /** Blocked: the row turned off before it that alone keeps it out, when replay found one. */
+  /** Blocked: the row left out before it that alone keeps it out, when replay found one. */
   needs?: number;
   current?: unknown;
   proposed?: unknown;
@@ -61,6 +62,34 @@ export function choose(
     next[index] = on ? (change.field ?? null) : null;
   else next[index] = on ? null : "skip";
   return next;
+}
+
+/** What the creator last saw of a draft and wants: `choices` can be newer than `review`, and `on`
+    says per row whether they saw it on, or turned it on since. */
+export interface Seen {
+  review: DraftReview;
+  choices: DraftChoice[];
+  on: boolean[];
+}
+
+/**
+ * `choices` as they still hold for `now`, the answer to them, once the project or the draft is
+ * another than the creator saw; the same array when they all do. What they left off stays off, also
+ * where the reason for it is gone. A proposed value they took over the current one counts for that
+ * comparison only. A call that isn't the one they saw is a new change, without a choice.
+ */
+export function carried(seen: Seen, now: DraftReview, choices: DraftChoice[]): DraftChoice[] {
+  const { review } = seen;
+  if (review.project === now.project && review.revision === now.revision) return choices;
+  const rows = rowsOf(now);
+  const next = now.steps.map(({ call }, i): DraftChoice => {
+    const choice = choices[i] ?? null;
+    const on = !!rows[i]?.on;
+    if (!sameDocument(call, review.steps[i]?.call)) return null;
+    if (choice === null) return on && !seen.on[i] ? "skip" : null;
+    return choice === "skip" || on ? choice : null;
+  });
+  return next.some((c, i) => c !== (choices[i] ?? null)) ? next : choices;
 }
 
 /** Accept writes `review` only while it is the review of the `choices` on screen (a choice made

@@ -8,7 +8,7 @@ import {
   type OperationCall,
   seededContext,
 } from "@kinetic/project";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   draftRefusal,
   endDraft,
@@ -23,11 +23,18 @@ import {
   draftAcceptanceOf,
   reviewForCreator,
 } from "../../src/main/draft-review.js";
-import { readDraftView } from "../../src/main/draft-view.js";
+import { readDraftView, reviewDraft } from "../../src/main/draft-view.js";
 import { applyProjectBatch } from "../../src/main/project-write.js";
 import type { StoredSettings } from "../../src/shared/agent-access.js";
 import type { DraftChoice } from "../../src/shared/bridge.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
+
+const replays = vi.hoisted(() => vi.fn());
+vi.mock("@kinetic/project", async (original) => {
+  const real = await original<typeof import("@kinetic/project")>();
+  replays.mockImplementation(real.replayDraft);
+  return { ...real, replayDraft: replays };
+});
 
 const key = { agent: "Agent", id: "request" };
 const ctx = createOperationContext();
@@ -298,6 +305,52 @@ it("names nothing when a change needs two that are off", async () => {
     status: "blocked",
     reason: "A required change was omitted.",
   });
+});
+
+it("names a conflict left on Current that keeps a change out", async () => {
+  const revision = await stage(await stage(null, title("A")), title("B"));
+  writeFileSync(project, Buffer.from(bytes.toString().replace('"Hello"', '"Creator"')));
+  const review = await reviewForCreator(dir, key, revision, [], ctx);
+  expect(review.steps.map((s) => s.change)).toMatchObject([
+    { status: "conflict" },
+    { status: "blocked", needs: 0 },
+  ]);
+});
+
+/** A title, `n` widths after it that are off, and a title that only needs the first. */
+async function farApart(n: number) {
+  const widths = Array.from({ length: n }, (_, i) => ({
+    ...width,
+    payload: { ...width.payload, value: 400 + i },
+  }));
+  const revision = await stage(null, title("A"), ...widths, title("B"), ...widths);
+  const choices = ["skip", ...widths.map(() => "skip"), undefined, ...widths.map(() => "skip")];
+  const r = await reviewDraft(dir, key, revision, ctx, { choices: choices as "skip"[] });
+  return { ...r, blocked: n + 1 };
+}
+
+it("names what a change needs however many others are off", async () => {
+  const { needed, blocked } = await farApart(40);
+  expect([...(await needed(() => 0))]).toEqual([[blocked, 0]]);
+});
+
+it("stops looking for it when the time is up, and then names nothing", async () => {
+  const { needed } = await farApart(3);
+  let now = 0;
+  expect((await needed(() => (now += 1000))).size).toBe(0);
+  expect(now).toBeLessThanOrEqual(3000);
+});
+
+it("replays once at Accept, without looking for it under the write lock", async () => {
+  const revision = await stage(await stage(await stage(null, title("A")), width), title("B"));
+  const choices: DraftChoice[] = ["skip"];
+  const { project: seen, calls, ids } = await reviewForCreator(dir, key, revision, choices, ctx);
+  const acceptance = { ...key, revision, project: seen, choices };
+  const { guard } = acceptanceHooks(dir, acceptance, calls, ids, ctx, allowed);
+  replays.mockClear();
+  const answer = await guard({ bytes: readFileSync(project) } as Parameters<typeof guard>[0]);
+  expect(answer).toMatchObject({ calls: [width] });
+  expect(replays).toHaveBeenCalledTimes(1);
 });
 
 it("blocks a later settings change once an earlier one is skipped: nothing to accept", async () => {

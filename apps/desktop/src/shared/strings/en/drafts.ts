@@ -47,6 +47,11 @@ export const drafts = {
     slot: "emptyTitle",
     note: "Shown when no agent prepared a draft for this project.",
   },
+  "drafts.pick": {
+    text: "Choose a draft",
+    slot: "emptyTitle",
+    note: "Shown when drafts wait but none is shown, such as after one was accepted.",
+  },
   "drafts.loading": {
     text: "Loading drafts",
     slot: "emptyTitle",
@@ -78,14 +83,14 @@ export const drafts = {
     note: "Tooltip of a change that no longer fits the project. {reason}: why, in English.",
   },
   "drafts.needs": {
-    text: "Can't go in without {name}: turn that on too",
+    text: "Can't go in without {name}: include that too",
     slot: "tooltip",
-    note: "Tooltip of a change that only works after an earlier change the user turned off. {name}: that earlier change, as History names it.",
+    note: "Tooltip of a change that only works after an earlier change the user left out (turned off, or kept the current value). {name}: that earlier change, as History names it.",
   },
   "drafts.nothing.needs": {
-    text: "{name} can't go in without {needed}. Turn {needed} back on.",
+    text: "{name} can't go in without {needed}. Include {needed} too.",
     slot: "notice",
-    note: "Why Accept is off: a change needs an earlier one the user turned off. {name}, {needed}: the changes, as History names them.",
+    note: "Why Accept is off: a change needs an earlier one the user left out (turned off, or kept the current value). {name}, {needed}: the changes, as History names them.",
   },
   "drafts.nothing": {
     text: "Nothing to accept. Every change is off or can't go in.",

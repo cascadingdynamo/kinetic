@@ -21,7 +21,7 @@ import { appendOutput } from "../output/log.js";
 import { useStore } from "../store.js";
 import { MAIN_WINDOW } from "../window-scope.js";
 import { acceptable, countsOf, rowsOf } from "./review-model.js";
-import { chosenOf, draftSession, rowOf } from "./review-session.js";
+import { chosenOf, draftSession, type Kept, rowOf } from "./review-session.js";
 import "./drafts.css";
 
 declare module "../commands/overlay-registry.js" {
@@ -47,11 +47,14 @@ function explain(code: string) {
   return t("drafts.error.other");
 }
 
+/** Closing the dialog, such as to look at the project, keeps the choices made in it. */
+const kept: Kept = new Map();
+
 const close = () => setOverlay(null, { in: MAIN_WINDOW });
 
 function DraftReviewDialog() {
   const doc = useStore((s) => s.project?.load.project);
-  const [session] = useState(() => draftSession(window.kinetic.project));
+  const [session] = useState(() => draftSession(window.kinetic.project, kept));
   const state = useSyncExternalStore(session.subscribe, session.get);
   const { drafts, choices, review, reviewedFor, failed, busy } = state;
   const error = state.refused || failed;
@@ -101,7 +104,7 @@ function DraftReviewDialog() {
     )
       return;
     session.begin();
-    let refused = "";
+    let refused = "tool.failed";
     try {
       const r = await applyBatchResult(review.calls, {
         by: `agent:${draft.agent}`,
@@ -116,10 +119,8 @@ function DraftReviewDialog() {
           ...(review.interrupted ? { interrupted: true as const } : {}),
         },
       });
-      if (!r.ok) {
-        refused = r.refusal.code;
-        appendOutput({ level: "error", source: "Project", text: r.refusal.message });
-      }
+      refused = r.ok ? "" : r.refusal.code;
+      if (!r.ok) appendOutput({ level: "error", source: "Project", text: r.refusal.message });
     } finally {
       void session.end(refused);
     }
@@ -138,15 +139,14 @@ function DraftReviewDialog() {
     )
       return;
     session.begin();
-    let refused = "";
+    let refused = "tool.failed";
     try {
       const r = draft
         ? await window.kinetic.project.discardDraft(draft.agent, draft.id, draft.revision)
         : await window.kinetic.project.discardUnreadableDraft(broken?.file ?? "");
-      if ("refusal" in r) {
-        refused = r.refusal.code;
+      refused = "refusal" in r ? r.refusal.code : "";
+      if ("refusal" in r)
         appendOutput({ level: "error", source: "Project", text: r.refusal.message });
-      }
     } finally {
       void session.end(refused);
     }
@@ -235,11 +235,11 @@ function DraftReviewDialog() {
     >
       <div data-drafts="" className="k-drafts" inert={busy}>
         <div className="k-drafts-pick">
-          {chosen && (
+          {items.length > 0 && (
             <SectionList
               label={t("drafts.list")}
               items={items}
-              value={rowOf(chosen)}
+              value={chosen ? rowOf(chosen) : ""}
               panel={panel}
               onChange={(v) => void session.pick(v)}
             />
@@ -349,7 +349,9 @@ function DraftReviewDialog() {
                     ? t("drafts.unreadable.empty")
                     : !drafts || draft
                       ? t("drafts.loading")
-                      : t("drafts.empty")
+                      : drafts.length > 0
+                        ? t("drafts.pick")
+                        : t("drafts.empty")
                 }
                 icon={broken || failed ? <ErrorIcon /> : <HistoryIcon />}
               />
