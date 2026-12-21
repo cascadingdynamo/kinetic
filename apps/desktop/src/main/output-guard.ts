@@ -151,7 +151,7 @@ async function outputConflict(file: string, project: Project): Promise<Sentence 
   const also = resolve(project.dir);
   const root = await realpath(also).catch(() => null);
   if (!root) throw new Unverified(say`Kinetic cannot check the project folder`);
-  const links = { also, readlink: readlinkOnce(), rejectUnreadable: true };
+  const links = { also, readlink: readlinkOnce() };
   const outside = (path: string) => wayOut(root, resolve(path), links);
   const target = resolve(file);
   if ((isInside(also, target) || isInside(root, target)) && (await outside(target)) !== null)

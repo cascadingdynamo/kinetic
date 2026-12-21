@@ -13,7 +13,7 @@ import { basename, delimiter, extname, isAbsolute, join, relative, resolve, sep 
 import { CODE_EXTENSIONS } from "../shared/code-files.js";
 import { CodedError } from "../shared/coded-error.js";
 import { readCodeFile } from "./code-files.js";
-import { AsarPathError, wayOut } from "./way-out.js";
+import { AsarPathError, LinkReadError, wayOut } from "./way-out.js";
 import {
   EditorLaunchError,
   findWindowsProgram,
@@ -101,19 +101,22 @@ export async function resolveInProject(dir: string, file: string): Promise<strin
   }
   const outside = () =>
     new CodedError("outside", { file }, "Couldn't open this file: it's outside the project folder");
+  const missing = () =>
+    new CodedError("missing", { file }, "Couldn't open this file: it doesn't exist");
   const root = await realpath(dir);
   const full = resolve(root, file);
   // before anything looks at the file itself; links that never end are a missing file
   const out = await wayOut(root, file, { also: resolve(dir) }).catch((e) => {
+    if (e instanceof LinkReadError) throw missing();
     if (!(e instanceof AsarPathError)) throw e;
     throw new CodedError("asar", { file, item: e.item }, `Couldn't open this file: ${e.why}`);
   });
-  if (out !== null && (out !== full || !inside(root, full))) throw outside();
+  if (out !== null) throw out === full && inside(root, full) ? missing() : outside();
   let real: string;
   try {
     real = await realpath(full);
   } catch {
-    throw new CodedError("missing", { file }, "Couldn't open this file: it doesn't exist");
+    throw missing();
   }
   if (!inside(root, real)) throw outside();
   if (!(await stat(real)).isFile())

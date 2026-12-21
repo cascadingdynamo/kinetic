@@ -82,7 +82,6 @@ export function projectFileReader(dir: string, io: FileIo): FileIo {
     const target = await traceLinks(root, resolve(file), {
       also: resolve(dir),
       readlink: io.readlink,
-      rejectUnreadable: true,
     }).catch((e) => {
       // Keep the existing disk error handling and busy-file retries.
       throw e instanceof LinkReadError ? e.cause : e;
@@ -180,11 +179,25 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
     const abs = resolve(root, a.path);
     const rel = relative(root, abs);
     const refused = isAbsolute(a.path) || rel === "" || rel.startsWith("..") || rel.startsWith(sep);
+    const unreadable = (code: string | undefined) => {
+      const reason =
+        code === "EACCES" || code === "EPERM" ? "permission denied" : "file unavailable";
+      loaded.problems.push({
+        severity: "error",
+        code: "unreadable-asset-file",
+        message: say`Kinetic can't read ${quoted(a.path)}: ${reason} (asset ${quoted(a.id)})`,
+        path: ["assets", a.index, "path"],
+      });
+    };
     // before anything looks at the file itself; links that never end are a missing file
     let out: string | null = null;
     try {
       if (!refused) out = await wayOut(realRoot, rel, links);
     } catch (e) {
+      if (e instanceof LinkReadError) {
+        unreadable((e.cause as NodeJS.ErrnoException).code);
+        continue;
+      }
       if (!(e instanceof AsarPathError)) throw e;
       loaded.problems.push({
         severity: "error",
@@ -212,14 +225,7 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== "ENOENT" && code !== "ENOTDIR" && code !== "ELOOP") {
-        const reason =
-          code === "EACCES" || code === "EPERM" ? "permission denied" : "file unavailable";
-        loaded.problems.push({
-          severity: "error",
-          code: "unreadable-asset-file",
-          message: say`Kinetic can't read ${quoted(a.path)}: ${reason} (asset ${quoted(a.id)})`,
-          path: ["assets", a.index, "path"],
-        });
+        unreadable(code);
         continue;
       }
     }

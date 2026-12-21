@@ -1,8 +1,17 @@
 /**
- * A link's text that isn't valid UTF-8 reads as another name than the one the disk follows, so where
- * the link leads can't be told: every way into a project refuses it and names the item.
+ * A path in a project goes on only past what the disk says is no link, or isn't there. Where the
+ * check can't tell where something leads, every way into a project refuses it and names the item.
  */
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, posix, win32 } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { bundleComponents } from "../../src/main/bundle-components.js";
@@ -11,7 +20,7 @@ import { resolveInProject } from "../../src/main/editor.js";
 import { confine } from "../../src/main/mcp/projects.js";
 import { whyNotWrite } from "../../src/main/output-guard.js";
 import { loadProjectFolder } from "../../src/main/project-folder.js";
-import { traceLinks, wayOut } from "../../src/main/way-out.js";
+import { LinkReadError, traceLinks, wayOut } from "../../src/main/way-out.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
 /** What Node puts in a text for bytes that aren't UTF-8. A name may also really hold it. */
@@ -45,6 +54,40 @@ describe("a link whose text can't be known", () => {
   });
 });
 
+describe("what the disk answers for a link", () => {
+  const at = (code: string | undefined, paths = posix) =>
+    wayOut(paths === posix ? "/p" : "C:\\p", "a/b.png", {
+      path: paths,
+      readlink: async () => {
+        throw Object.assign(new Error("answer"), { code });
+      },
+    });
+
+  it.each(["EINVAL", "ENOENT", "ENOTDIR"])("goes on after %s", async (code) => {
+    expect(await at(code)).toBeNull();
+  });
+
+  it.each([
+    "ENAMETOOLONG",
+    "EACCES",
+    "EPERM",
+    "EIO",
+    "EMFILE",
+    "EBUSY",
+    "ELOOP",
+    "UNKNOWN",
+    undefined,
+  ])("stops after %s and names the item", async (code) => {
+    await expect(at(code)).rejects.toThrow(LinkReadError);
+    await expect(at(code)).rejects.toThrow('"a"');
+  });
+
+  it("goes on after EISDIR only on Windows: a drive that can't hold links", async () => {
+    expect(await at("EISDIR", win32 as typeof posix)).toBeNull();
+    await expect(at("EISDIR")).rejects.toThrow(LinkReadError);
+  });
+});
+
 let base: string;
 let dir: string;
 beforeEach(() => {
@@ -54,7 +97,11 @@ beforeEach(() => {
   writeFileSync(join(base, "outside", "data.json"), '"OUTSIDE"');
   write("project.json", project("dir/data.json"));
 });
-afterEach(() => rmSync(base, { recursive: true, force: true }));
+afterEach(() => {
+  // rm goes in step by step, so it also removes what lies below a path over the system's limit
+  if (process.platform === "win32") rmSync(base, { recursive: true, force: true });
+  else execFileSync("rm", ["-rf", base]);
+});
 
 const write = (file: string, text: string) => {
   mkdirSync(dirname(join(dir, file)), { recursive: true });
@@ -157,5 +204,139 @@ describe.skipIf(process.platform === "win32")("a real link with such a text", ()
     );
     expect(await confine(dir, "dir/new.mp4", "out_file")).toMatchObject({ code: "path.outside" });
     await expect(resolveInProject(dir, "dir/data.json")).rejects.toThrow("outside the project");
+  });
+});
+
+/** Links in a row in `folder`: `first`, then names of their own, the last one leading to `end`. */
+const chain = (folder: string, first: string, count: number, end: string) => {
+  mkdirSync(join(dir, folder), { recursive: true });
+  for (let i = 0; i < count; i++)
+    symlinkSync(i === count - 1 ? end : `l${i + 1}`, join(dir, folder, i === 0 ? first : `l${i}`));
+};
+
+describe.skipIf(process.platform === "win32")("links the check can't follow to their end", () => {
+  /** `dir` leads to `end` (from the project folder) through folders so deep that the last link's
+      full path is over the system's limit. Built from the inside, by paths that are short. */
+  const deep = (end: string) => {
+    const names = ["a", "b", "c"].map((n) => n.repeat(200));
+    const chunks = process.platform === "darwin" ? 2 : 7;
+    const inner = join(base, "inner");
+    mkdirSync(inner);
+    symlinkSync("../".repeat(chunks * 4 + 1) + end, join(inner, "next"));
+    for (let i = 0; i < chunks; i++) {
+      const outer = join(base, "outer");
+      mkdirSync(join(outer, ...names), { recursive: true });
+      renameSync(inner, join(outer, ...names, "in"));
+      symlinkSync(join(...names, "in", "next"), join(outer, "next"));
+      renameSync(outer, inner);
+    }
+    renameSync(inner, join(dir, "deep"));
+    symlinkSync("deep/next", join(dir, "dir"));
+    expect(readdirSync(join(dir, "dir"))).toContain("data.json"); // the disk follows it
+  };
+
+  it.each([
+    ["an import", 'import("../dir/data.json")'],
+    ["an import as text", 'import("../dir/data.json", { with: { type: "text" } })'],
+    ["an import pattern", 'import("../dir/" + name + ".json")'],
+  ])("%s through a path over the system's limit", async (_, load) => {
+    deep("../outside");
+    component(load);
+    const { code, problems } = await bundleComponents(dir);
+    expect(code).toBeNull();
+    expect(problems[0]?.message).toMatch(/^Kinetic can't check where "deep\/.*too long$/);
+  });
+
+  it("an asset and a file to open through such a path", async () => {
+    deep("../outside");
+    const { assetFiles, problems } = await loadProjectFolder(dir);
+    expect(assetFiles.size).toBe(0);
+    expect(problems[0]).toMatchObject({ code: "unreadable-asset-file" });
+    expect(problems[0]?.message).toContain('"dir/data.json"');
+    // the same answer as for a file that isn't there: nothing is told about what is outside
+    for (const file of ["dir/data.json", "dir/none.json"])
+      await expect(resolveInProject(dir, file)).rejects.toThrow("it doesn't exist");
+    expect(await confine(dir, "dir/new.mp4", "out_file")).toMatchObject({ code: "path.unusable" });
+  });
+
+  it("an import pattern over more links than the check follows", async () => {
+    chain("hidden", "first", 41, "../../outside/data.json");
+    mkdirSync(join(dir, "own"));
+    symlinkSync("../hidden/first", join(dir, "own", "data.json"));
+    component('import("../own/" + name + ".json")');
+    const { code, problems } = await bundleComponents(dir);
+    expect(code).toBeNull();
+    expect(problems[0]?.message).toContain('"../own/**/*.json" is outside the project folder');
+  });
+
+  it("a components folder over more links than the check follows", async () => {
+    chain(".", "components", 41, "../outside");
+    const { code, problems } = await bundleComponents(dir);
+    expect(code).toBeNull();
+    expect(problems[0]?.message).toContain("The components folder is a link");
+  });
+});
+
+it.each([
+  ["LIB", "lib"],
+  ["ΑΣ", "ασ"], // a sigma at the end of a word lowers differently in JavaScript
+  ["i", "İ"], // two names on an ordinary Mac disk too
+])("an import pattern through %s refuses its twin %s", async (asked, twin) => {
+  // esbuild looks names up without case, and may take the twin
+  write(`${asked}/data.json`, '"INSIDE"');
+  write(`${asked}/sub/data.json`, '"INSIDE"');
+  mkdirSync(join(base, "outside", "sub"));
+  writeFileSync(join(base, "outside", "sub", "data.json"), '"OUTSIDE"');
+  if (existsSync(join(dir, twin))) return; // one name on this disk
+  symlinkSync("../outside", join(dir, twin), "junction");
+  for (const pattern of [`../${asked}/`, `../${asked}/sub/`]) {
+    component(`import("${pattern}" + name + ".json")`);
+    const { code, problems } = await bundleComponents(dir);
+    expect(code ?? "", pattern).not.toContain("OUTSIDE");
+    expect(problems[0]?.message).toContain("differ only in case");
+  }
+});
+
+describe("an ordinary project still loads", () => {
+  const link = (to: string, from: string) => {
+    mkdirSync(dirname(join(dir, from)), { recursive: true });
+    symlinkSync(join(dir, to), join(dir, from), "junction");
+  };
+  const loads = async (at = dir) => {
+    const { code, problems } = await bundleComponents(at);
+    expect(problems.filter((p) => p.severity === "error")).toEqual([]);
+    expect(code).toContain("INSIDE");
+  };
+
+  it("with links inside, as npm packages have them too, and by a link to its folder", async () => {
+    write("lib/data.json", '"INSIDE"');
+    link("lib", "near");
+    link("near", "dir");
+    write("node_modules/.store/pkg/index.js", 'export default "PACKAGE";');
+    write("node_modules/.store/pkg/package.json", '{ "name": "pkg", "main": "index.js" }');
+    link("node_modules/.store/pkg", "node_modules/pkg");
+    symlinkSync(dir, join(base, "alias"), "junction");
+    for (const load of ['import("../dir/data.json")', 'import("../dir/" + name + ".json")']) {
+      component(`[${load}, import("pkg")]`);
+      await loads();
+      await loads(join(base, "alias"));
+    }
+    expect([...(await loadProjectFolder(join(base, "alias"))).assetFiles.keys()]).toEqual(["a"]);
+  });
+
+  it("with a long path that the system takes", async () => {
+    const folder = ["a", "b", "c"].map((n) => n.repeat(200)).join("/");
+    if (process.platform === "win32") return; // its limit is shorter, unless a setting lifts it
+    write(`${folder}/data.json`, '"INSIDE"');
+    write("project.json", project(`${folder}/data.json`));
+    component(`import("../${folder}/" + name + ".json")`);
+    await loads();
+    expect((await loadProjectFolder(dir)).assetFiles.size).toBe(1);
+  });
+
+  it("with a missing file, named as missing", async () => {
+    const { problems } = await loadProjectFolder(dir);
+    expect(problems.map((p) => p.code)).toEqual(["missing-asset-file"]);
+    expect(await confine(dir, "new/a.mp4", "out_file")).toBe(join(dir, "new", "a.mp4"));
   });
 });

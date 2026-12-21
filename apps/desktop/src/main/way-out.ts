@@ -3,7 +3,7 @@
 import { statSync } from "node:fs";
 import { readlink } from "node:fs/promises";
 import path from "node:path";
-import type { Sentence } from "@kinetic/engine";
+import { quoted, type Sentence, say } from "@kinetic/engine";
 import { asarRefusal, isAsarName } from "../shared/asar-name.js";
 import { isInside } from "./library.js";
 
@@ -12,13 +12,27 @@ interface LinkOptions {
   path?: typeof path.posix;
   readlink?: Readlink;
   also?: string;
-  /** File edits and outputs stop on an uncertain link. Loaders diagnose read errors themselves. */
-  rejectUnreadable?: boolean;
 }
 
-/** A strict check failed before the file operation. Keep its errno on the cause so a busy
-    check isn't mistaken for a busy unlink and retried as one. */
-export class LinkReadError extends Error {}
+const codeOf = (e: unknown) => (e as NodeJS.ErrnoException | null)?.code;
+/** The disk says that nothing is at a path. Any other error leaves open what is there. */
+export const isAbsent = (e: unknown) => codeOf(e) === "ENOENT" || codeOf(e) === "ENOTDIR";
+
+/** The disk didn't say whether `item` is a link, or where it leads. Keep the errno on the cause so
+    a busy check isn't mistaken for a busy unlink and retried as one. */
+export class LinkReadError extends Error {
+  readonly why: Sentence;
+  constructor(
+    readonly item: string,
+    cause: unknown,
+  ) {
+    const tooLong = codeOf(cause) === "ENAMETOOLONG" ? say`: its path is too long` : "";
+    const why = say`Kinetic can't check where ${quoted(item)} leads${tooLong}`;
+    super(why, { cause });
+    this.name = "LinkReadError";
+    this.why = why;
+  }
+}
 
 /** A path goes through `item`, which Electron would open as an archive (`isAsarName`). */
 export class AsarPathError extends Error {
@@ -71,8 +85,9 @@ export function readlinkOnce(): Readlink {
 
 /**
  * Where `given` (from `root`, or in full) leaves the project folder `root`, a real path; null when it
- * stays inside. Endless links give `given` itself, in full. With `rejectUnreadable`, an uncertain
- * disk check throws `LinkReadError`. A way through a name that Electron takes for an archive throws
+ * stays inside. Links without an end, or more than 40, give `given` itself, in full: no caller may
+ * let it pass. The path goes on only past what the disk says is no link or isn't there; any other
+ * answer throws `LinkReadError`. A way through a name that Electron takes for an archive throws
  * `AsarPathError`, before anything looks at it. A link whose text isn't valid UTF-8 leads to an
  * unknown place: it counts as outside, and the folder above the project stands for it. Only
  * a link's own text is read, and the rest of the path is added to it. `also` is another name of the
@@ -111,10 +126,10 @@ export async function traceLinks(
     try {
       to = await read(next);
     } catch (error) {
-      // A plain file or missing path is fine. A disk failure cannot establish that it's safe.
-      const code = (error as NodeJS.ErrnoException | null)?.code;
-      if (o.rejectUnreadable && code !== "EINVAL" && code !== "ENOENT" && code !== "ENOTDIR")
-        throw new LinkReadError("could not check a project link", { cause: error });
+      // EINVAL: no link. EISDIR: a Windows drive that can't hold links (exFAT)
+      const code = codeOf(error);
+      if (code !== "EINVAL" && !(code === "EISDIR" && sep === "\\") && !isAbsent(error))
+        throw new LinkReadError(parts(relative(root, next)).join("/"), error);
       at = next;
       continue;
     }
