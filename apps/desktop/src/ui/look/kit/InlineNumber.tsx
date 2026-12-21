@@ -50,6 +50,7 @@ import {
 } from "react";
 import { t } from "../../../shared/strings/index.js";
 import { cueEnd, cueMs } from "./cue.js";
+import { type DraftWatch, useDraftGuard } from "./draft-guard.js";
 import { errorTip } from "./error-tip.js";
 import { focusModality, giveFocusBack, type Modality } from "./focus-modality.js";
 import { hostDocument, isHTMLElement } from "./host-window.js";
@@ -153,6 +154,9 @@ interface FieldBaseProps extends SharedProps {
   format?: (value: number) => string;
   /** Pending input, or null whenever the field goes back to showing its value. */
   onDraftChange?: (text: string | null) => void;
+  /** A typed entry over a value someone else changed while it was typed is held, not written
+      (`draft-guard.ts`): Enter again writes it, Esc takes the newer value. None: never held. */
+  watch?: DraftWatch;
   /** Reserve the target at press instead of first movement. A click then ends the gesture with false. */
   gestureStart?: "press" | "move";
   /** One gesture through `onGestureEnd`. The owner can cancel it before another edit. */
@@ -215,7 +219,8 @@ export function readEntry(
  * step or scrub, how far it moved them (`by`). A typed value or a key
  * step commits only when it differs from the value (a mixed field always: it sets them all); a
  * scrub's move always (the scrub reports only changes, and a cancel puts the start value back
- * through it). `now` reads the field's props at each call.
+ * through it). `now` reads the field's props at each call. A typed value that would write asks
+ * `hold` first (the draft guard): true holds it, and `typed` answers false.
  */
 export function fieldCommits(
   now: () => {
@@ -223,14 +228,24 @@ export function fieldCommits(
     mixed: boolean;
     onCommit: (value: number, via: CommitVia, by?: number) => void;
   },
-): Record<CommitVia, (n: number, by?: number) => void> {
-  const keyed = (via: "typed" | "step") => (n: number, by?: number) => {
+  hold: () => boolean = () => false,
+): {
+  typed: (n: number) => boolean;
+  step: (n: number, by?: number) => void;
+  scrub: (n: number, by?: number) => void;
+} {
+  const keyed = (via: CommitVia, n: number, by?: number) => {
     const f = now();
     if (n !== f.value || f.mixed) f.onCommit(n, via, ...(by === undefined ? [] : [by]));
   };
   return {
-    typed: keyed("typed"),
-    step: keyed("step"),
+    typed: (n) => {
+      const f = now();
+      if ((n !== f.value || f.mixed) && hold()) return false;
+      keyed("typed", n);
+      return true;
+    },
+    step: (n, by) => keyed("step", n, by),
     scrub: (n, by) => now().onCommit(n, "scrub", ...(by === undefined ? [] : [by])),
   };
 }
@@ -467,6 +482,7 @@ function InlineNumberField(props: InlineNumberFieldProps) {
     compact = false,
     mixed = false,
     onDraftChange,
+    watch,
     gestureStart = "move",
     onGestureStart,
     onGestureEnd,
@@ -501,8 +517,18 @@ function InlineNumberField(props: InlineNumberFieldProps) {
   const [draft, setDraftState] = useState<string | null>(null);
   /** The same, at once: a blur that Enter or Esc causes must see the draft already cleared. */
   const draftNow = useRef<string | null>(null);
+  const guard = useDraftGuard(
+    watch,
+    () => {
+      setDraft(null);
+      setInvalid(false);
+    },
+    input,
+  );
   const setDraft = (next: string | null) => {
     if (next === draftNow.current) return;
+    if (next === null) guard.end();
+    else if (draftNow.current === null) guard.begin();
     draftNow.current = next;
     setDraftState(next);
     onDraftChange?.(next);
@@ -543,21 +569,28 @@ function InlineNumberField(props: InlineNumberFieldProps) {
     else input.current?.blur();
   };
   /** The field's props as they are now, for its commits. */
-  const now = useRef({ value, mixed, onCommit });
-  now.current = { value, mixed, onCommit };
+  const now = useRef({ value, mixed, onCommit, formatted });
+  now.current = { value, mixed, onCommit, formatted };
+  /** True when a typed value must wait: someone else wrote the value since typing began. */
+  /** The typed value is committed by leaving the field (a blur, a press that scrubs). */
+  const leaving = useRef(false);
+  const held = () => !guard.mayWrite(() => now.current.formatted, leaving.current);
   const commits = useRef<ReturnType<typeof fieldCommits> | null>(null);
-  commits.current ??= fieldCommits(() => now.current);
+  commits.current ??= fieldCommits(() => now.current, held);
   const commit = commits.current;
-  /** Commits typed text; false when it is not a value (the error tip shows, unless `quiet`). */
-  const commitText = (typed: string, quiet = false): number | false | undefined => {
+  /** Commits typed text; false when it is not a value (the error tip shows, unless `quiet`),
+      "held" when the value changed since typing began (the draft stays, the row marks it). */
+  const commitText = (typed: string, quiet = false): number | false | undefined | "held" => {
     if (typed.trim() === "") return undefined;
     const n = readEntry(typed, min, max, parse, keep);
     if (n === undefined) {
       if (!quiet) setInvalid(true);
       return false;
     }
-    commit.typed(n);
-    return n;
+    leaving.current = quiet;
+    const kept = commit.typed(n);
+    leaving.current = false;
+    return kept ? n : "held";
   };
 
   // --- the scrub -------------------------------------------------------------------------------
@@ -744,12 +777,13 @@ function InlineNumberField(props: InlineNumberFieldProps) {
             if (mixed) reselect.current = true;
           }}
           onBlur={() => {
-            // a click away keeps a valid entry; anything else goes back to the value
-            if (draftNow.current !== null) commitText(draftNow.current, true);
+            // a click away keeps a valid entry, and a held one stays to be seen; anything else
+            // goes back to the value
+            const kept = draftNow.current === null ? undefined : commitText(draftNow.current, true);
             open.current = false;
             back.current = null;
             reselect.current = false;
-            setDraft(null);
+            if (kept !== "held") setDraft(null);
             setInvalid(false);
             setFocused(false);
             onEditingChange?.(false);
@@ -762,7 +796,10 @@ function InlineNumberField(props: InlineNumberFieldProps) {
             if (e.key === "Enter") {
               e.preventDefault();
               if (e.repeat) return;
-              if (draft !== null && commitText(draft) === false) return;
+              if (draft !== null) {
+                const kept = commitText(draft);
+                if (kept === false || kept === "held") return;
+              }
               setDraft(null);
               if (back.current) giveBack();
               else reselect.current = true;
@@ -793,6 +830,8 @@ function InlineNumberField(props: InlineNumberFieldProps) {
             if (n === undefined) return;
             e.preventDefault();
             if (abortScrub.current) return; // A step must never start from the pointer's preview.
+            // a step from typed text is a typed value too
+            if (typed !== undefined && n !== value && held()) return;
             setDraft(null);
             setInvalid(false);
             reselect.current = true;

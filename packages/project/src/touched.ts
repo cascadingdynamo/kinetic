@@ -246,6 +246,58 @@ function clipsById(doc: ProjectDoc): Map<string, Obj> {
   return out;
 }
 
+/**
+ * Each key of the clip moved by the same frames between `a` and `b` (keys by id, both sides):
+ * those frames; undefined when no key is on both sides; null when they moved apart (or one has no
+ * id or frame).
+ */
+function keysMovedBy(a: Obj, b: Obj): number | null | undefined {
+  const ka = keyFrames(a);
+  const kb = keyFrames(b);
+  if (!ka || !kb) return null;
+  let by: number | undefined;
+  for (const [id, f] of ka) {
+    if (!kb.has(id)) continue;
+    const g = kb.get(id);
+    if (typeof f !== "number" || typeof g !== "number") return null;
+    if (by !== undefined && g - f !== by) return null;
+    by = g - f;
+  }
+  return by;
+}
+
+const offsetOf = (c: Obj): unknown => c.offset ?? 0;
+
+/**
+ * For the conflict rule only (never the history, which undoes a move by its start): a marker for
+ * each clip `after` holds whose start changed without one whole-clip move (`shiftMarkers`) yet
+ * whose keys an agent's frames must follow. Moved and trimmed (#395): its keys and its content's
+ * start (`from - offset`, a start trim keeps it) moved by the same frames, the marker of that move.
+ * Else, when its keys or content moved, `["#shift", "?"]`: a move no call can follow
+ * (`staleCalls`). Keys that stayed, or no keys and content that stayed (a trim), need none.
+ */
+export function trimmedMoveMarkers(before: ProjectDoc, after: ProjectDoc): Touched[] {
+  if (!sameDocument(fpsOf(before), fpsOf(after))) return [];
+  const was = clipsById(before);
+  const out: Touched[] = [];
+  for (const [id, b] of clipsById(after)) {
+    const a = was.get(id);
+    if (a === undefined || a === b || sameDocument(a.from, b.from)) continue;
+    if (clipShift(a, b) !== undefined) continue;
+    const keys = keysMovedBy(a, b);
+    const ints = [a.from, b.from, offsetOf(a), offsetOf(b)].every(Number.isInteger);
+    const content = ints
+      ? (b.from as number) -
+        (offsetOf(b) as number) -
+        ((a.from as number) - (offsetOf(a) as number))
+      : null;
+    if (keys === 0 || (keys === undefined && content === 0)) continue;
+    const by = keys !== null && keys !== undefined && keys === content ? String(keys) : "?";
+    out.push({ clip: id, path: [SHIFT, by] });
+  }
+  return out;
+}
+
 const fpsOf = (doc: ProjectDoc): unknown => (isObj(doc.settings) ? doc.settings.fps : undefined);
 
 /** A marker for each clip `after` holds moved whole from `before`; none across a rate change

@@ -41,12 +41,15 @@ export const typeHex = (text: string): HexState => ({ draft: text, invalid: fals
  * Enter or leaving the box: a colour is kept (`commit` is its text, undefined when it is the value
  * already) and the box shows the value again; anything else keeps the draft and marks it invalid.
  * The box takes `#rrggbb`; a missing `#` is added; the value's alpha is kept (it is the % field's).
+ * A change is written only when `mayWrite` agrees (the draft guard); else nothing is committed and
+ * the draft stays as it is.
  */
 export function settleHex(
   state: HexState,
   value: string,
   /** Several colours: `value` is only the first's, so its own code is still a change. */
   mixed = false,
+  mayWrite: () => boolean = () => true,
 ): { state: HexState; commit: string | undefined } {
   if (state.draft === null) return { state, commit: undefined };
   const typed = state.draft.trim();
@@ -56,6 +59,7 @@ export function settleHex(
   const alpha = readColor(value)[3];
   const next = formatColor([read[0], read[1], read[2], alpha]);
   const same = !mixed && next === formatColor(readColor(value));
+  if (!same && !mayWrite()) return { state, commit: undefined };
   return { state: HEX_IDLE, commit: same ? undefined : next };
 }
 
@@ -67,8 +71,9 @@ export function blurHex(
   state: HexState,
   value: string,
   mixed = false,
+  mayWrite: () => boolean = () => true,
 ): { state: HexState; commit: string | undefined } {
-  const r = settleHex(state, value, mixed);
+  const r = settleHex(state, value, mixed, mayWrite);
   return r.state.invalid ? { state: HEX_IDLE, commit: undefined } : r;
 }
 

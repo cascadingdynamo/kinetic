@@ -16,7 +16,7 @@ import {
 } from "@kinetic/engine";
 import { countsFrames, FRAME_FIELD_PATHS } from "./frame-values.js";
 import { CURRENT_SCHEMA_VERSION, migrate } from "./migrate.js";
-import { registryOf } from "./operations/clips.js";
+import { isKeyed, mapKeyed, registryOf } from "./operations/clips.js";
 import type { OperationContext } from "./operations/context.js";
 import type { Conflict, Refusal } from "./operations/refusal.js";
 import type { OperationCall, ProjectDoc } from "./operations/types.js";
@@ -32,6 +32,7 @@ import {
   type Touched,
   touchedValues,
   touchesOverlap,
+  trimmedMoveMarkers,
 } from "./touched.js";
 
 export type Value = Exclude<Touched, { file: string }>;
@@ -43,14 +44,88 @@ const isValue = (t: Touched): t is Value => !("file" in t);
 
 /**
  * `doc` in the current format, as `now` is (a base read before an upgrade); null when it can't
- * be upgraded. shortcut: a v1 base gets fresh key ids, so its keys all count as changed (the
- * safe direction); match ids by place if a v1 base between read and write is ever seen.
+ * be upgraded. A v1 base gets fresh key ids; with `now`, each key takes the id of the key at its
+ * place there (same clip, value and index, same frame), so a key nobody edited isn't "now gone".
  */
-export function upgraded(doc: ProjectDoc): ProjectDoc | null {
+export function upgraded(doc: ProjectDoc, now?: ProjectDoc): ProjectDoc | null {
   const v = doc.schemaVersion;
   if (typeof v !== "number" || v >= CURRENT_SCHEMA_VERSION) return doc;
   const m = migrate(doc);
-  return "problem" in m || !isObj(m.json) ? null : m.json;
+  if ("problem" in m || !isObj(m.json)) return null;
+  return v < 2 && now ? keyIdsOf(m.json, now) : m.json;
+}
+
+/** `doc` with each key's id that of the key at its place in `now` (`upgraded`). */
+function keyIdsOf(doc: ProjectDoc, now: ProjectDoc): ProjectDoc {
+  const clips = new Map<unknown, Obj>();
+  for (const t of Array.isArray(now.tracks) ? now.tracks : [])
+    for (const c of isObj(t) && Array.isArray(t.clips) ? t.clips : [])
+      if (isObj(c)) clips.set(c.id, c);
+  const tracks = Array.isArray(doc.tracks) ? doc.tracks : [];
+  return {
+    ...doc,
+    tracks: tracks.map((t) =>
+      !isObj(t) || !Array.isArray(t.clips)
+        ? t
+        : {
+            ...t,
+            clips: t.clips.map((c) => {
+              const there = isObj(c) ? clips.get(c.id) : undefined;
+              if (!isObj(c) || !there) return c;
+              return mapKeyed(c, (value, at) => {
+                const host =
+                  at.in === "modifier"
+                    ? (Array.isArray(there.modifiers) ? there.modifiers : []).find(
+                        (m) =>
+                          isObj(m) &&
+                          Array.isArray(c.modifiers) &&
+                          m.id === (c.modifiers[at.index] as Obj | undefined)?.id,
+                      )?.props
+                    : there[at.in];
+                const keyed = isObj(host) ? host[at.name] : undefined;
+                if (!isKeyed(keyed)) return value;
+                const keyframes = value.keyframes.map((k, i) => {
+                  const w = keyed.keyframes[i];
+                  return w && typeof w.id === "string" && Object.is(w.frame, k.frame)
+                    ? { ...k, id: w.id }
+                    : k;
+                });
+                return { ...value, keyframes };
+              });
+            }),
+          },
+    ),
+  };
+}
+
+/**
+ * What changed from a read (`from`, in the current format) to `now` as the conflict rule counts
+ * it, with no limit: each value (`touchedValues`), a container made since (an object or a list
+ * with ids, but a clip or a track) by its members, as two writers may each add one (#404), and a
+ * clip moved and trimmed by its move (`trimmedMoveMarkers`, #395).
+ */
+export function changesFrom(from: ProjectDoc, now: ProjectDoc): Touched[] {
+  const touched = touchedValues(from, now, Number.POSITIVE_INFINITY);
+  if (touched.length === 0) return touched;
+  return [...touched.flatMap((t) => membersIfNew(from, now, t)), ...trimmedMoveMarkers(from, now)];
+}
+
+/** `[t]`, or each member of the value at `t` when `from` had none there (`changesFrom`). */
+function membersIfNew(from: ProjectDoc, now: ProjectDoc, t: Touched): Touched[] {
+  if (!isValue(t) || isShiftMarker(t) || t.path.length === 0) return [t];
+  if ((t.clip === undefined && t.path[0] === "tracks") || t.path.some((p) => p.startsWith("#")))
+    return [t];
+  if (valueAt(from, t) !== undefined) return [t];
+  // a new item of a list stays one value: a followed move would pass its frame (`clashing`)
+  if (Array.isArray(valueAt(now, { ...t, path: t.path.slice(0, -1) }))) return [t];
+  const v = valueAt(now, t);
+  const ids = Array.isArray(v) ? v.map((x) => (isObj(x) ? x.id : undefined)) : [];
+  const names = isObj(v)
+    ? Object.keys(v)
+    : ids.every((id) => typeof id === "string") && new Set(ids).size === ids.length
+      ? (ids as string[])
+      : [];
+  return names.length === 0 ? [t] : names.map((k) => ({ ...t, path: [...t.path, k] }));
 }
 
 const isRate = (t: Value) => t.clip === undefined && t.path.join(".") === "settings.fps";
@@ -74,10 +149,10 @@ export function changedSince(
   now: ProjectDoc,
   theirs: readonly Touched[] = [],
 ): Touched[] {
-  const from = upgraded(seen);
+  const from = upgraded(seen, now);
   if (from === null || theirs.some(isWhole)) return WHOLE;
   // uncapped: the cap applies to all of it, below
-  const all = addChanged(theirs, touchedValues(from, now, Number.POSITIVE_INFINITY));
+  const all = addChanged(theirs, changesFrom(from, now));
   if (all.some(isTrackList)) return WHOLE;
   let values = all.filter((t) => !isShiftMarker(t));
   // a frame rate change rewrites frames everywhere, and the rate alone stops every edit that
@@ -101,10 +176,13 @@ export function addChanged(theirs: readonly Touched[], since: readonly Touched[]
   return [...named.values(), ...merged.filter(isShiftMarker)];
 }
 
-/** `changed` with each clip moved whole counted as changed whole: no edit of it follows. */
+/** `changed` with each clip moved whole counted as changed whole: no edit of it follows. A move
+    no frame could follow (`trimmedMoveMarkers`) already stops each call with one (`staleCalls`). */
 export function unfollowed(changed: readonly Touched[]): Touched[] {
-  return changed.map((t) => (isShiftMarker(t) ? { ...t, path: [] } : t));
+  return changed.map((t) => (isShiftMarker(t) && !isUnfollowable(t) ? { ...t, path: [] } : t));
 }
+
+const isUnfollowable = (t: Touched): boolean => isShiftMarker(t) && isValue(t) && t.path[1] === "?";
 
 /** The frame members of project.json outside its clips, and those of a clip itself. */
 const PROJECT_FRAMES = FRAME_FIELD_PATHS.map((f) => f.split(".")).filter((p) => p[0] !== "tracks");
@@ -392,6 +470,15 @@ export function staleCalls(
         out.push({ clip, path: [name] });
     }
   }
+  // a clip moved in a way no frame can follow (`trimmedMoveMarkers`): a call carrying one is stale
+  for (const t of changed)
+    if (isUnfollowable(t) && isValue(t) && t.clip !== undefined) {
+      const rebased = rebaseCalls(calls, new Map([[t.clip, 1]]));
+      const carries =
+        rebased === null || rebased.some((c, i) => JSON.stringify(c) !== JSON.stringify(calls[i]));
+      if (carries && !out.some((o) => o.clip === t.clip && o.path[0] === "from"))
+        out.push({ clip: t.clip, path: ["from"] });
+    }
   if (out.length > 0 && changed.some((t) => isValue(t) && isRate(t))) out.push(FPS);
   return out;
 }

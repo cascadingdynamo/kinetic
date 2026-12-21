@@ -117,6 +117,14 @@ const bridge: KineticBridge = {
       return () => ipcRenderer.off("window:closeBlocked", on);
     },
   },
+  menu: {
+    show: (menu) => ipcRenderer.invoke("menu:show", menu),
+    onRun(cb) {
+      const on = (_e: unknown, id: string) => cb(id);
+      ipcRenderer.on("menu:run", on);
+      return () => ipcRenderer.off("menu:run", on);
+    },
+  },
   windows: {
     prepare: (spec) => ipcRenderer.invoke("windows:prepare", spec),
     close: (key) => ipcRenderer.invoke("windows:close", key),

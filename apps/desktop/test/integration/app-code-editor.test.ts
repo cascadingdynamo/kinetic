@@ -36,6 +36,7 @@ import { editingSizes, verifyEditingSize } from "./editing-sizes.js";
 import { removeTestDir } from "./electron-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
 import { MOD } from "./key-chars.js";
+import { MENU_ROW, openMenu } from "./menu-bar.js";
 import { previewCanvas, previewPixel } from "./preview-pixel.js";
 
 /** The app's Ctrl as aria-keyshortcuts names it: Cmd (Meta) on macOS (key-names.ts). */
@@ -339,6 +340,9 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
       press(s, "Escape");
       await s.waitFor(`!document.querySelector("[data-name-dialog]")`, { label: "dialog closed" });
     }
+    // the Mac's menu bar heard the dialog go: its commands can be chosen again
+    if (!MENU_ROW)
+      expect(await openMenu(app, "File")).toContainEqual({ label: "New Code File…", off: false });
     expect(existsSync(join(proj, "..", "escape.ts"))).toBe(false);
     expect(await settledText(app, proj, "project.json")).toBe(projectJson);
   });

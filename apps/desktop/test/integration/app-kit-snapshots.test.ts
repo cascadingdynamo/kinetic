@@ -32,6 +32,7 @@ import {
 import { removeTestDir } from "./electron-harness.js";
 import { layoutSettled } from "./layout-settled.js";
 import { machineId } from "./machine-id.js";
+import { MENU_ROW } from "./menu-bar.js";
 import {
   compareShot,
   keepFailedShot,
@@ -302,8 +303,9 @@ describe("kit snapshots", () => {
     // the tab order up to the showcase is pinned: each menu bar title (one stop each), then Play
     const titles = (await app.ui("document.querySelectorAll('.k-menubar-btn').length")) as number;
     const { presses, first } = await tabInto(app, ".k-kit");
-    expect(first).toMatch(/\bk-menubar-btn\b/);
-    expect(titles).toBeGreaterThan(0);
+    // (a Mac has no row in the window: Play comes first there)
+    if (MENU_ROW) expect(first).toMatch(/\bk-menubar-btn\b/);
+    expect(titles > 0).toBe(MENU_ROW);
     expect(presses).toBe(titles + 1);
     expect(await app.ui("document.activeElement?.getAttribute('aria-label')")).toBe("Play");
     await layoutSettled(app, "[role=tooltip]");

@@ -128,6 +128,7 @@ describe("a value built from shared references is refused before it is written o
       ],
     ],
     ["settings:restore", (v: unknown) => [v]],
+    ["menu:show", (v: unknown) => [{ menus: v, editing: false, standard: {} }]],
   ] as const) {
     it(`${channel}: refused, never written out`, async () => {
       await open();
@@ -151,6 +152,7 @@ describe("a value built from shared references is refused before it is written o
   for (const [channel, args] of [
     ["settings:set", (v: unknown) => ["user", "acme.view.zoom", v]],
     ["state:update", (v: unknown) => [{ layout: v }]],
+    ["menu:show", (v: unknown) => [{ menus: v, editing: false, standard: {} }]],
   ] as const) {
     it(`${channel}: a long sparse list is refused without walking its length`, async () => {
       const list = sparse();
