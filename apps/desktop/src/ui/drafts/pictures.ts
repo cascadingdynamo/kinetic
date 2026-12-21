@@ -109,16 +109,17 @@ export function draftPictures(
       const a = await bridge
         .previewDraft(key.agent, key.id, s.review.revision, choices, s.version)
         .catch(() => ({ refusal: { code: "drafts.unloaded" } }));
-      const id = "refusal" in a ? undefined : a.load?.previewId;
+      const id = "load" in a ? a.load?.previewId : undefined;
       if (s.over) {
         if (id !== undefined) bridge.endSnapshot(id);
         return;
       }
       if (id !== undefined) s.previewId = id;
+      if ("superseded" in a) return;
       const code = "refusal" in a ? a.refusal.code : "";
       if (
         ["draft.changed", "draft.missing", "draft.reviewChanged"].includes(code) ||
-        (!("refusal" in a) && !a.superseded && madeOf(a) !== madeOf(s.review))
+        (!("refusal" in a) && madeOf(a) !== madeOf(s.review))
       ) {
         if (stale === madeOf(s.review)) return fail(s, "draft.changed");
         stale = madeOf(s.review);
@@ -127,7 +128,6 @@ export function draftPictures(
         return on.stale();
       }
       if ("refusal" in a) return fail(s, code);
-      if (a.superseded) return;
       if (a.crashed) return fail(s, "drafts.crashed");
       const timing = a.load && editorTiming(a.load);
       if (!a.load || !timing || id === undefined)

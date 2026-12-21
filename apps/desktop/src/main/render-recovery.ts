@@ -305,6 +305,9 @@ export class PreviewRecovery {
     return turn;
   }
 
+  /** Whether `turn` is still the newest ask for the version, in the same project. */
+  asksDraft = (version: DraftVersion, turn: number) => this.asked.get(version) === turn;
+
   /** Null once a newer ask, or another project, took its place. "crashed": drawing the same lost
       the page, and no file of the project changed since. */
   prepareDraft(

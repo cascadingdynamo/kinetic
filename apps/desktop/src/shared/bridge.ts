@@ -130,12 +130,11 @@ export interface DraftPreview {
   revision: string;
   project: string;
   components: number;
-  /** Null when it can't be drawn (`problem` says why) or a newer ask took its place. */
+  /** Null when it can't be drawn: `problem` says why. */
   load: LoadPayload | null;
   problem?: string;
   /** Null as well: drawing the same crashed the page before. */
   crashed?: true;
-  superseded?: true;
 }
 
 /** Main's answer to a batch: the undo calls (reverse order), the values it touched, and, when it
@@ -616,7 +615,7 @@ export interface KineticBridge {
       revision: string,
       choices: DraftChoice[],
       version: DraftVersion,
-    ): Promise<DraftPreview | { refusal: DraftRefusal }>;
+    ): Promise<DraftPreview | { superseded: true } | { refusal: DraftRefusal }>;
     /** Discards the draft the creator saw at `revision`; the request ends for its agent. */
     discardDraft(
       agent: string,

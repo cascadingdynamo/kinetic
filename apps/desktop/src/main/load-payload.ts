@@ -22,8 +22,11 @@ export function rejectedReload(load: LoadPayload): Problem[] | null {
 
 /** An open resets History and transfers Preview to the new session. Report unusable
     timing with this read's other problems before the editor can make that switch. */
-export async function buildEditorLoad(p: LoadedProject): Promise<LoadPayload | null> {
-  const load = await buildLoadPayload(p);
+export async function buildEditorLoad(
+  p: LoadedProject,
+  over?: () => boolean,
+): Promise<LoadPayload | null> {
+  const load = await buildLoadPayload(p, over);
   if (!load || editorTiming(load)) return load;
   p.problems.push(...(rejectedReload(load) ?? []));
   return null;
@@ -34,9 +37,13 @@ export async function buildEditorLoad(p: LoadedProject): Promise<LoadPayload | n
  * (project.json missing, unparsable or failing the schema, or the components do not build).
  * That is the same rule as `RenderBlockedError`; any other problem still renders. A project from a
  * newer Kinetic arrives with only its version, marked `readOnly` so the page shows its notice
- * without sending anything to the preview worker.
+ * without sending anything to the preview worker. Null as well once `over` says before an asset that
+ * nobody waits for it any more.
  */
-export async function buildLoadPayload(p: LoadedProject): Promise<LoadPayload | null> {
+export async function buildLoadPayload(
+  p: LoadedProject,
+  over?: () => boolean,
+): Promise<LoadPayload | null> {
   if (p.json === null || p.componentCode === null) return null;
   const declared = (p.json as { assets?: unknown }).assets;
   const assets: LoadAsset[] = [];
@@ -45,6 +52,7 @@ export async function buildLoadPayload(p: LoadedProject): Promise<LoadPayload | 
     if (typeof id !== "string" || (type !== "image" && type !== "font")) continue;
     const file = p.assetFiles.get(id);
     if (!file) continue;
+    if (over?.()) return null;
     assets.push({ id, kind: type, bytes: new Uint8Array(await readFile(file)) });
   }
   const readOnly = readOnlyOf(p.json);

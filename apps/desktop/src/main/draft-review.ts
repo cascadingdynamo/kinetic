@@ -126,7 +126,8 @@ export async function reviewForCreator(
 }
 
 /** What the review's picture draws: project.json as reviewed, or the document that accepting the
-    same review writes. Reads only. `drawing` gets the draft's document before its files are read. */
+    same review writes. Reads only. `drawing` gets the draft's document before its files are read.
+    Null once `over` says between two steps that a newer ask took its place. */
 export async function previewForCreator(
   dir: string,
   key: DraftKey,
@@ -134,13 +135,21 @@ export async function previewForCreator(
   choices: readonly DraftChoice[],
   ctx: OperationContext,
   version: DraftVersion,
-  { io = {}, drawing }: { io?: Partial<FileIo>; drawing?: (doc: unknown) => void } = {},
-): Promise<DraftPreview> {
+  {
+    io = {},
+    drawing,
+    over = () => false,
+  }: { io?: Partial<FileIo>; drawing?: (doc: unknown) => void; over?: () => boolean } = {},
+): Promise<DraftPreview | null> {
+  if (over()) return null;
   const r = await reviewDraft(dir, key, revision, ctx, { choices: choicesOf(choices), io });
   const bytes = version === "current" ? r.project : Buffer.from(JSON.stringify(r.doc));
+  if (over()) return null;
   if (version === "draft") drawing?.(r.doc);
   const loaded = await loadProjectFolder(dir, { bytes, io });
-  const load = await buildEditorLoad(loaded);
+  if (over()) return null;
+  const load = await buildEditorLoad(loaded, over);
+  if (over()) return null;
   const problem = load ? undefined : loaded.problems.find((p) => p.severity === "error")?.message;
   return {
     revision,

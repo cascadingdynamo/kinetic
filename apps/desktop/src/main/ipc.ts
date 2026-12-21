@@ -34,6 +34,7 @@ import {
   redactReport,
 } from "../diagnostics/index.js";
 import type {
+  DraftVersion,
   FolderFailure,
   LastSession,
   OpenResult,
@@ -1449,6 +1450,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       reviewForCreator(dir, key, ask.revision, ask.choices, ctx, services.io ?? {}),
     );
   });
+  /** The read of a version's files that runs now: never two of one version. */
+  const drawing = new Map<DraftVersion, Promise<void>>();
   handle(
     "drafts:preview",
     (e, agent: unknown, id: unknown, revision: unknown, choices: unknown, version: unknown) => {
@@ -1459,15 +1462,21 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       const ctx = createOperationContext(components.get());
       return forDraft(async (dir) => {
         const turn = preview?.askDraft(shown);
-        const io = services.io ?? {};
-        const p = await previewForCreator(dir, key, ask.revision, ask.choices, ctx, shown, {
-          io,
+        // an overtaken read stops at its next step; every asset is in memory for each one that runs
+        while (drawing.has(shown)) await drawing.get(shown);
+        const reading = previewForCreator(dir, key, ask.revision, ask.choices, ctx, shown, {
+          io: services.io ?? {},
           drawing: (doc) => session?.dir === dir && session.follow(doc),
+          over: () => turn !== undefined && !preview?.asksDraft(shown, turn),
         });
+        const ended = () => void drawing.delete(shown);
+        drawing.set(shown, reading.then(ended, ended));
+        const p = await reading;
+        if (!p) return { superseded: true as const };
         if (!preview || turn === undefined || !p.load) return p;
         const load = preview.prepareDraft(shown, turn, dir, p.load);
         if (load === "crashed") return { ...p, load: null, crashed: true as const };
-        return load ? { ...p, load } : { ...p, load, superseded: true as const };
+        return load ? { ...p, load } : { superseded: true as const };
       });
     },
   );

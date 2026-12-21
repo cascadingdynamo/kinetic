@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { createOperationContext, type OperationCall } from "@kinetic/project";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { previewForCreator } from "../../src/main/draft-review.js";
+import { buildLoadPayload } from "../../src/main/load-payload.js";
+import type { LoadedProject } from "../../src/main/project-folder.js";
 import { RenderRecovery, recoveryFile } from "../../src/main/render-recovery.js";
 import type {
   DraftChoice,
@@ -33,6 +35,21 @@ vi.mock("electron", () => ({
   dialog: {},
   shell: {},
 }));
+/** How many reads of a version's files began, run now and ran at most at once. */
+const reads = { began: 0, now: 0, most: 0 };
+vi.mock("../../src/main/load-payload.js", async (original) => {
+  const real = await original<typeof import("../../src/main/load-payload.js")>();
+  const buildEditorLoad: typeof real.buildEditorLoad = async (...args) => {
+    reads.began++;
+    reads.most = Math.max(reads.most, ++reads.now);
+    try {
+      return await real.buildEditorLoad(...args);
+    } finally {
+      reads.now--;
+    }
+  };
+  return { ...real, buildEditorLoad };
+});
 vi.mock("../../src/main/project-session.js", () => {
   class FakeSession {
     constructor(readonly dir: string) {}
@@ -77,8 +94,16 @@ const reviewed = async (id: string, revision: string, choices: DraftChoice[]) =>
   if ("refusal" in r) throw new Error(r.refusal.code);
   return r;
 };
-const drawn = (id: string, revision: string, choices: DraftChoice[], version: DraftVersion) =>
-  previewForCreator(dir, { agent: "Agent", id }, revision, choices, ctx, version);
+const drawn = async (
+  id: string,
+  revision: string,
+  choices: DraftChoice[],
+  version: DraftVersion,
+) => {
+  const p = await previewForCreator(dir, { agent: "Agent", id }, revision, choices, ctx, version);
+  if (!p) throw new Error("overtaken");
+  return p;
+};
 
 it.each([
   ["all rows", undefined, () => []],
@@ -162,6 +187,36 @@ it("says why a version can't be drawn", async () => {
   });
 });
 
+it("stops between its steps, and between two assets, once a newer ask took its place", async () => {
+  mkdirSync(join(dir, "images"), { recursive: true });
+  writeFileSync(join(dir, "images", "logo.png"), PNG);
+  const revision = await stage(dir, "a", null, title("Proposal"));
+  const at = async (steps: number) => {
+    Object.assign(reads, { began: 0 });
+    let left = steps;
+    const over = () => left-- <= 0;
+    const key = { agent: "Agent", id: "a" };
+    const p = await previewForCreator(dir, key, revision, [], ctx, "draft", { over });
+    return [p === null, reads.began];
+  };
+  // before the review, the build of the components and the assets, before each asset, at the end
+  expect(await at(0)).toEqual([true, 0]);
+  expect(await at(1)).toEqual([true, 0]);
+  expect(await at(2)).toEqual([true, 0]);
+  expect(await at(3)).toEqual([true, 1]);
+  expect(await at(99)).toEqual([false, 1]);
+  const loaded = {
+    json: { assets: ["one", "two"].map((id) => ({ id, type: "image", path: `${id}.png` })) },
+    componentCode: "",
+    assetFiles: new Map([
+      ["one", join(dir, "images", "logo.png")],
+      ["two", join(dir, "not-there.png")],
+    ]),
+  } as unknown as LoadedProject;
+  let left = 1;
+  expect(await buildLoadPayload(loaded, () => left-- <= 0)).toBeNull();
+});
+
 const mainFrame = {};
 const wc = { mainFrame, isDestroyed: () => false, send: () => {} };
 const ui = { sender: wc, senderFrame: mainFrame };
@@ -215,6 +270,36 @@ it("checks its caller and input as drafts:review does", async () => {
   }
 });
 
+it("reads one version once at a time, and of the asks that wait only the newest", async () => {
+  const revision = await stage(dir, "a", null, title("Proposal"));
+  const { h, call } = await bridge();
+  try {
+    await call("project:open", dir);
+    Object.assign(reads, { began: 0, most: 0 });
+    const answers = (await Promise.all(
+      Array.from({ length: 10 }, (_, i) =>
+        call("drafts:preview", "Agent", "a", revision, i % 2 ? ["skip"] : [], "draft"),
+      ),
+    )) as (DraftPreview | { superseded: true })[];
+    expect(answers.map((a) => "superseded" in a)).toEqual([...Array(9).fill(true), false]);
+    expect(answers[9]).toMatchObject({ load: expect.any(Object) });
+    expect(reads).toEqual({ began: 1, now: 0, most: 1 });
+    // the other version doesn't wait for it
+    await Promise.all(
+      ["draft", "current"].map((v) => call("drafts:preview", "Agent", "a", revision, [], v)),
+    );
+    expect(reads.began).toBe(3);
+    // a failed read lets the next one through
+    await call("drafts:preview", "Agent", "a", "0".repeat(64), [], "draft");
+    expect(await call("drafts:preview", "Agent", "a", revision, [], "draft")).toHaveProperty(
+      "load",
+    );
+  } finally {
+    await h.finishSnapshots();
+    h.dispose();
+  }
+});
+
 it("keeps the newest render of each version, and none once the project closed", async () => {
   const revision = await stage(dir, "a", null, title("Proposal"));
   const { h, call } = await bridge();
@@ -231,7 +316,7 @@ it("keeps the newest render of each version, and none once the project closed", 
     // asked for: the picture before it is over, even while this one is read
     await vi.waitFor(async () => expect(await begin(first, 3)).toBe(false));
     const newest = await ask("draft");
-    expect(await older).toMatchObject({ load: null, superseded: true });
+    expect(await older).toEqual({ superseded: true });
     expect([await begin(newest, 3), await begin(newest, 60), await begin(current, 9)]).toEqual([
       true,
       true,
@@ -249,7 +334,8 @@ it("keeps the newest render of each version, and none once the project closed", 
     const late = ask("current");
     await call("project:close");
     expect(await begin(last, 3)).toBe(false);
-    expect((await late).load ?? null).toBeNull();
+    // read before the project closed or not: it can't be drawn
+    expect(await begin(await late, 9)).toBe(false);
   } finally {
     await h.finishSnapshots();
     h.dispose();
