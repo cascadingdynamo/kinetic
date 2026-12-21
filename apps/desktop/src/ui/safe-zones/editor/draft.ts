@@ -9,6 +9,7 @@ import {
   type ZoneSet,
 } from "@kinetic/project";
 import { t } from "../../../shared/strings/index.js";
+import { roundTo } from "../../look/kit/number-scrub.js";
 
 export type Area = ZoneSet["regions"][number];
 export type Handle = "move" | "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
@@ -160,18 +161,16 @@ function span<E extends Horizontal | Vertical>(
   from: E,
   to: E,
   previous?: { edge: E; near: number; far: number } | null,
-  pinned?: E,
 ) {
-  if (!pinned && start === 0 && end === length) return null;
+  if (start === 0 && end === length) return null;
   const exactFrom = start > insets[from] || (start === 0 && end >= insets[from]);
   const exactTo = length - end > insets[to] || (end === length && length - start >= insets[to]);
   const edge =
-    pinned ??
-    (exactFrom === exactTo
+    exactFrom === exactTo
       ? (previous?.edge ?? (start <= length - end ? from : to))
       : exactFrom
         ? from
-        : to);
+        : to;
   // A new drawing can snap to a bar. Never stretch an existing area to reach one.
   if (previous !== undefined && !(edge === from ? exactFrom : exactTo)) return previous;
   const inset = insets[edge];
@@ -182,25 +181,32 @@ function span<E extends Horizontal | Vertical>(
   };
 }
 
+/**
+ * Moves the area to that side's real edge, over the system bar, at the size it shows on this screen.
+ * Other screens follow their own bar. A full axis takes a third of this screen.
+ */
 export function anchor(d: Draft, edge: Anchor): Draft {
   const old = areaOf(d);
-  if (!old || old.h?.edge === edge || old.v?.edge === edge) return d;
+  if (!old) return d;
   if (edge === "width") return editArea(d, { h: null });
   if (edge === "height") return editArea(d, { v: null });
-  const screen = screenOf(d);
-  // Project only this axis. The other one can be entirely off the current screen.
   const horizontal = edge === "left" || edge === "right";
-  const [box] = screenAreas({ regions: [{ ...old, [horizontal ? "v" : "h"]: null }] }, screen);
-  if (!box) {
-    // No visible box to preserve here. Keep its distances from the chosen edge.
-    if (horizontal && old.h) return editArea(d, { h: { ...old.h, edge } });
-    if (!horizontal && old.v) return editArea(d, { v: { ...old.v, edge } });
-    return d;
-  }
+  const axis = horizontal ? old.h : old.v;
+  if (axis?.edge === edge && axis.near === 0) return d;
+  const screen = screenOf(d);
   const { w, h, insets } = screen;
-  return horizontal
-    ? editArea(d, { h: span(box.x0, box.x1, w, insets, "left", "right", old.h, edge) })
-    : editArea(d, { v: span(box.y0, box.y1, h, insets, "top", "bottom", old.v, edge) });
+  // Project only this axis. The other one can be entirely off the current screen.
+  const [box] = screenAreas({ regions: [{ ...old, [horizontal ? "v" : "h"]: null }] }, screen);
+  const size = !axis
+    ? Math.round((horizontal ? w : h) / 3)
+    : !box
+      ? axis.far - axis.near
+      : horizontal
+        ? box.x1 - box.x0
+        : box.y1 - box.y0;
+  // At least 1, so it still shows on a screen without a bar.
+  const far = Math.max(1, roundTo(size - insets[edge], 4));
+  return editArea(d, { [horizontal ? "h" : "v"]: { edge, near: 0, far } });
 }
 
 export function addArea(d: Draft, a?: Point, b?: Point): Draft {
