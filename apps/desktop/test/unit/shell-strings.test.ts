@@ -33,7 +33,7 @@ const items = (category: Parameters<typeof menuBarItems>[0]) =>
   menuBarItems(category).filter((e): e is MenuItemEntry => "label" in e);
 
 describe("the Kinetic menu (owner, option A)", () => {
-  it("is the first menu, holds Command Palette then Settings, and is the Settings group in the palette", async () => {
+  it("is the first menu, holds Command Palette, Settings and Check for Updates, and is the Settings group in the palette", async () => {
     vi.stubGlobal("window", { kinetic: {} });
     const { registerDefaultCommands } = await import("../../src/ui/commands/defaults.js");
     offs.push(registerDefaultCommands());
@@ -44,6 +44,7 @@ describe("the Kinetic menu (owner, option A)", () => {
     expect(items("Settings").map((i) => [i.label, i.shortcut])).toEqual([
       ["Command Palette", "Ctrl+K"],
       ["Settings", "Ctrl+,"],
+      ["Check for Updates", undefined],
     ]);
     // user-level items stay out of File (owner)
     expect(menuCommands("File").map((c) => c.id)).not.toContain("app.settings");

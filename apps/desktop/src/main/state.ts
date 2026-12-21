@@ -108,7 +108,12 @@ export class StateStore {
     ioPart: Partial<FileIo> = {},
     onBackupError?: ReadOptions["onBackupError"],
     log?: PendingLog,
-  ): Promise<{ store: StateStore; notice?: Notice; notices: Notice[] }> {
+  ): Promise<{
+    store: StateStore;
+    notice?: Notice;
+    notices: Notice[];
+    read: JsonRead<unknown>["kind"];
+  }> {
     const io = ioOf(ioPart);
     // the file as found, before any repair of Kinetic's own (see `KeyedFile.load`)
     const found = await stampOf(join(dir, NAME), io);
@@ -123,7 +128,7 @@ export class StateStore {
     const notices = r.notice ? [r.notice] : [];
     const notice = await r.store.startUp(read.kind, found);
     if (notice) notices.push(notice);
-    return { ...r, notices };
+    return { ...r, notices, read: read.kind };
   }
 
   private static from(

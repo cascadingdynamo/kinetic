@@ -143,6 +143,7 @@ describe("sections and rows", () => {
       "preview",
       "agents",
       "output",
+      "updates",
     ]);
     expect(app).not.toContain("layout");
   });

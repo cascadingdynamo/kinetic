@@ -315,6 +315,8 @@ describe("release-mac.yml", () => {
   it("keeps the release workflow's script rules", () => {
     const ci = Object.values(load("release.yml").jobs).flatMap((j) => j.steps);
     const pinned = new Set(ci.map((s) => s.uses));
+    // the upload job signs, so it pins commits: release-workflow.test.ts
+    for (const s of upload.steps) if (s.uses) pinned.add(s.uses);
     for (const s of Object.values(mac.jobs).flatMap((j) => j.steps)) {
       expect(s.run ?? "").not.toMatch(/\$\{\{/);
       if (s.run?.trim().includes("\n")) expect(s.run).toMatch(/^set -euo pipefail\n/);

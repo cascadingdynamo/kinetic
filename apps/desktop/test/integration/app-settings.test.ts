@@ -332,6 +332,7 @@ inWindow.each(SIZES)("Settings' window at %i×%i", (w, h) => {
       "preview",
       "agents",
       "output",
+      "updates",
       "appearance",
     ]) {
       await clickOn(s, `[data-settings] .k-seclist-item[data-value=${id}]`);
@@ -425,7 +426,16 @@ inWindow("Settings", () => {
     // Layout (presets only, managed from the Layout menu) has no section here
     expect(
       await s.ui("[...document.querySelectorAll('.k-seclist-item')].map(e => e.dataset.value)"),
-    ).toEqual(["appearance", "startup", "editing", "codeEditor", "preview", "agents", "output"]);
+    ).toEqual([
+      "appearance",
+      "startup",
+      "editing",
+      "codeEditor",
+      "preview",
+      "agents",
+      "output",
+      "updates",
+    ]);
     await clickOn(s, "[data-settings-more]");
     await until(s, "!!document.querySelector('[role=menu] [role=menuitem]')");
     expect(

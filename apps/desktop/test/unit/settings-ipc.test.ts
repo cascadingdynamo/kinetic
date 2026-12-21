@@ -325,6 +325,8 @@ describe("state:get and state:update", () => {
     await start([]);
     await expect(call("state:update", ui, { uiScale: 1.5 })).rejects.toThrow("unknown field");
     await expect(call("state:update", ui, { version: 9 })).rejects.toThrow("unknown field");
+    const updateChecks = { nextAt: 1, retryAt: 1 };
+    await expect(call("state:update", ui, { updateChecks })).rejects.toThrow("unknown field");
     await expect(call("state:update", ui, { recent: "x" })).rejects.toThrow();
     await expect(call("state:update", ui, null)).rejects.toThrow("expects an object");
   });
