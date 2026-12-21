@@ -13,6 +13,8 @@ let moved: unknown[] = [];
 /** The shade of each picture the worker reads, in turn; `reads`: how many it read. */
 let shades: number[] = [];
 let reads = 0;
+/** The options of each canvas context the worker made. */
+const contexts: (object | undefined)[] = [];
 /** A stand-in clock, set before the engine is loaded: its sandbox puts back the one it found. */
 const clock = vi.hoisted(() => {
   const clock = { now: 0 };
@@ -57,7 +59,10 @@ beforeAll(async () => {
   vi.stubGlobal(
     "OffscreenCanvas",
     class {
-      getContext = () => ctx;
+      getContext = (_kind: string, options?: object) => {
+        contexts.push(options);
+        return ctx;
+      };
       convertToBlob = toPng;
     },
   );
@@ -148,4 +153,29 @@ it("with motion, says which part of each frame changed since the one before", as
   await vi.waitFor(() => expect(moved).toHaveLength(3));
   expect(moved).toEqual(["none", "none", "none"]);
   expect(reads).toBe(0);
+});
+
+it("makes a canvas that is read often only for a job that reads it", async () => {
+  const load = (readsPixels?: true) => {
+    said.length = 0;
+    const settings = { width: 10, height: 10, fps: 30, durationFrames: 40, background: "#000000" };
+    const clip = { id: "c", name: "C", component: "Measured", from: 0, duration: 40, props: {} };
+    const tracks = [{ id: "t", name: "T", kind: "visual", clips: [clip] }];
+    const project = { schemaVersion: 3, settings, assets: [], tracks };
+    give({
+      type: "load",
+      project,
+      componentCode: "",
+      assets: [],
+      ...(readsPixels ? { readsPixels } : {}),
+    });
+  };
+  contexts.length = 0;
+  load(true);
+  await vi.waitFor(() => expect(said).toContain("loaded"));
+  expect(contexts[0]).toEqual({ willReadFrequently: true });
+  contexts.length = 0;
+  load();
+  await vi.waitFor(() => expect(said).toContain("loaded"));
+  expect(contexts[0]).toBeUndefined();
 });

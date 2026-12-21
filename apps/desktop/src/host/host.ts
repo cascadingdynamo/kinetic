@@ -139,7 +139,8 @@ class Run {
       this.fatal(workerStopped(e.message || "unknown error"));
     };
     this.stallGuard("loading the project");
-    worker.postMessage({ type: "load", ...this.job.load });
+    const reads = this.job.type === "check" && this.job.motion;
+    worker.postMessage({ type: "load", ...this.job.load, ...(reads ? { readsPixels: true } : {}) });
   }
 
   cancel(): void {

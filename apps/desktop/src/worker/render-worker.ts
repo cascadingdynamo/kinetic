@@ -182,7 +182,8 @@ async function load(m: Extract<ToWorker, { type: "load" }>): Promise<void> {
   if (v.project) {
     const { width, height } = v.project.settings;
     const canvas = new OffscreenCanvas(width, height);
-    const ctx = canvas.getContext("2d");
+    // only then: a canvas read often is kept in memory, drawn without the GPU
+    const ctx = canvas.getContext("2d", m.readsPixels ? { willReadFrequently: true } : undefined);
     if (!ctx) throw new Error("OffscreenCanvas 2D context unavailable");
     const assets = await loadAssets(m.assets, m.project, problems);
     loaded = {

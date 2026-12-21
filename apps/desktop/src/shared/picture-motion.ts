@@ -2,6 +2,7 @@
  * Which part of a drawn frame differs from the frame before, for agents asking what moves where no
  * key says so: motion written in a component's code. Drawing is deterministic, so any difference
  * counts, however small: no threshold. The render worker makes the cells; look reads the boxes.
+ * Not frame-prints.ts: its prints are blurred on purpose, to match a video's decoded frames.
  */
 
 /** A frame is compared as at most MOTION_GRID² cells: the box it gives is that coarse. */

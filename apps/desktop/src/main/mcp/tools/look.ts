@@ -283,6 +283,8 @@ function framesOf(
     const changes = motion
       ? motion.moving.flatMap((m) => [m.from_frame, m.to_frame + 1]).filter((f) => f <= motion.last)
       : [...new Set(projects.flatMap((p) => changesIn(p, first, last)))].sort((a, b) => a - b);
+    // time ran out before anything changed: where to go on, never "nothing changes"
+    if (motion?.next !== undefined && changes.length === 0) return { frames: [motion.last] };
     if (motion && changes.length === 0)
       return {
         code: "look.noMotion",
@@ -588,17 +590,21 @@ async function motionOf(
   signal: AbortSignal,
 ): Promise<Motion | Refused> {
   const moving: Motion["moving"] = [];
-  let done = first - 1;
   // the first frame is compared with the one before it, which isn't shown
   const from = Math.max(first - 1, 0);
-  const stop = AbortSignal.any([signal, AbortSignal.timeout(MOTION_MS + 5000)]);
+  let done = from;
+  const restarted = new AbortController();
+  const stop = AbortSignal.any([signal, restarted.signal, AbortSignal.timeout(MOTION_MS + 5000)]);
   try {
     await host.checkFrames(
       loaded,
       { first: from, last, until: Date.now() + MOTION_MS, motion: true },
       (frame, _errors, _cost, moved) => {
+        if (restarted.signal.aborted) return;
+        // the render window began again there and has nothing to compare it with: unknown, so
+        // what was compared ends before it
+        if (frame > from && moved === undefined) return restarted.abort();
         done = frame;
-        // undefined: the render window began again there and has nothing to compare it with
         if (frame < first || !moved) return;
         const run = moving.at(-1);
         if (run?.to_frame !== frame - 1) {
@@ -623,8 +629,7 @@ async function motionOf(
     // a clip that froze or no time left: what was compared still holds
     if (name !== "AbortError" && name !== "TimeoutError") throw e;
   }
-  const compared = Math.max(done, first);
-  return { moving, last: compared, ...(compared < last ? { next: compared + 1 } : {}) };
+  return { moving, last: done, ...(done < last ? { next: done + 1 } : {}) };
 }
 
 /** Draws the frames one by one, as `render-frame` does, then puts them into one picture. `earlier`:

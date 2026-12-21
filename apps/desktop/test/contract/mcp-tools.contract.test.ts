@@ -158,9 +158,16 @@ const context = (dir = base): CallContext => ({
         throw Object.assign(new DOMException("stopped", "AbortError"), { stopped: ["c1"] });
       return { png: new Uint8Array(), problems: [], clipErrors: [], bounds: {} };
     },
-    checkFrames: async () => {
+    checkFrames: async (
+      _: unknown,
+      { first, last }: { first: number; last: number },
+      onChecked: (frame: number, errors: [], cost?: undefined, moved?: null) => void,
+    ) => {
       if (dir.endsWith("stalls"))
         throw Object.assign(new DOMException("stopped", "AbortError"), { stopped: ["c1"] });
+      // every frame drawn alike
+      for (let f = first; f <= last; f++)
+        onChecked(f, [], undefined, f === first ? undefined : null);
     },
     strip: async () => new Uint8Array(),
     componentTable: () => null,

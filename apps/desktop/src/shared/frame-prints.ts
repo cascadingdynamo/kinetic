@@ -2,6 +2,7 @@
  * Small prints of whole frames, to tell whether each frame of a saved video shows the picture drawn
  * for it. The render host page makes them the same way from the drawn frame and from the decoded
  * one (`printer` in host/export-comparison.ts); main compares them (`unlikeFrames`).
+ * Not picture-motion.ts: that compares drawn frames with each other exactly, and says where.
  */
 
 /** A print is PRINT_SIDE² brightness values, each the mean of a GRAIN² block of the print canvas. */

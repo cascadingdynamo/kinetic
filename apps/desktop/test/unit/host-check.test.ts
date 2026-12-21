@@ -231,6 +231,7 @@ it("passes on how long a frame took to draw", () => {
 
 it("asks the worker for motion when the job does, and passes on what changed", () => {
   start({ first: 0, last: 2, motion: true });
+  expect(worker().got[0]).toMatchObject({ type: "load", readsPixels: true });
   expect(worker().got[1]).toMatchObject({ type: "check", first: 0, last: 2, motion: true });
   const box = { x: 0, y: 8, width: 16, height: 8 };
   worker().checked(0);
@@ -255,5 +256,6 @@ it("refuses a changed part that lies outside the frame", () => {
 
 it("doesn't ask for motion when the job doesn't", () => {
   start({ first: 0, last: 2 });
+  expect(worker().got[0]).not.toHaveProperty("readsPixels");
   expect(worker().got[1]).not.toHaveProperty("motion");
 });

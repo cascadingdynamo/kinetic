@@ -391,7 +391,8 @@ export default defineComponent({
     const { moving } = told as Told & {
       moving: { from_frame: number; to_frame: number; x: number; y: number; width: number }[];
     };
-    expect(told.frames.map((f) => f.at_frame)).toEqual([9, 10, 11, 12, 13]);
+    // before, at and after each change: 10 and 11 where the square goes and comes back, 12 and 13
+    expect(told.frames.map((f) => f.at_frame)).toEqual([9, 10, 11, 12, 13, 14]);
     expect(moving.map((m) => [m.from_frame, m.to_frame])).toEqual([
       [10, 10],
       [12, 12],

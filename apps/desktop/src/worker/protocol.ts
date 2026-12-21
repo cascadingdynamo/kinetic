@@ -120,7 +120,8 @@ export type WorkerProblem = { file?: string } & (
 // ---- host page (or the UI window's preview) -> worker ----
 /** `skip`: clips drawn as a placeholder (watchdog); `frameTimeoutMs` is for their error message. */
 export type ToWorker =
-  | ({ type: "load" } & LoadPayload)
+  /** `readsPixels`: the job reads the canvas back on every frame (a check with `motion`). */
+  | ({ type: "load"; readsPixels?: true } & LoadPayload)
   | { type: "render"; frame: number; skip: string[]; frameTimeoutMs: number }
   /** Preview and export: draw the frame and send the canvas as an ImageBitmap (no PNG encoding). */
   | { type: "bitmap"; frame: number; measure?: false; skip: string[]; frameTimeoutMs: number }

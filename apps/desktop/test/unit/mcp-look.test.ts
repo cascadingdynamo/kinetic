@@ -1052,6 +1052,29 @@ describe('"motion": what changes in the picture', () => {
     expect(seen.note).toContain("0 to 30");
   });
 
+  it("gives where to go on, not a refusal, when time ran out before anything changed", async () => {
+    write(60, [{ id: "a" }]);
+    moving({}, 30);
+    const seen = (await told({ at: "motion" })) as Told & { moving: object[] };
+    expect(seen.moving).toEqual([]);
+    expect(seen.frames.map((f) => f.at_frame)).toEqual([30]);
+    expect(seen.next_from_frame).toBe(31);
+  });
+
+  it("ends what it compared where the render window began again, with nothing to compare", async () => {
+    write(60, [{ id: "a" }]);
+    host.checkFrames.mockImplementation(
+      async (_p: LoadedProject, range: Range, onChecked: OnChecked) => {
+        for (let f = range.first; f <= range.last; f++)
+          onChecked(f, [], undefined, f === range.first || f === 25 ? undefined : top);
+      },
+    );
+    const seen = (await told({ at: "motion", from_frame: 20 })) as Told & { moving: object[] };
+    expect(seen.moving).toEqual([{ from_frame: 20, to_frame: 24, ...top }]);
+    expect(seen.frames.map((f) => f.at_frame)).toEqual([19, 20, 21]);
+    expect(seen.next_from_frame).toBe(25);
+  });
+
   it("fits the budget when the picture changes on every other frame", async () => {
     write(400, [{ id: "a" }]);
     moving(Object.fromEntries(Array.from({ length: 200 }, (_, i) => [2 * i + 1, corner])));
