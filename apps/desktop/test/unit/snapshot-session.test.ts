@@ -1,5 +1,5 @@
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { migrateText } from "@kinetic/project";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { ProjectSession } from "../../src/main/project-session.js";
@@ -44,6 +44,19 @@ async function taken() {
   if (!result.ok) throw new Error(result.reason);
   return result.name;
 }
+
+it("says which item an old copy can't be restored for, and keeps the copy", async () => {
+  const name = await taken();
+  const folder = `.kinetic/snapshots/${name}`;
+  const old = join(dir, folder, "components/lib.asar/e.ts");
+  mkdirSync(dirname(old), { recursive: true });
+  writeFileSync(old, "// e");
+  expect(await session.preview(name)).toMatchObject({
+    refusal: { code: "snapshot.asar", asar: { item: "components/lib.asar", folder } },
+  });
+  expect(readFileSync(old, "utf8")).toBe("// e");
+  expect(readFileSync(join(dir, folder, "project.json"))).toEqual(original);
+});
 
 it.each([
   [false, 31],

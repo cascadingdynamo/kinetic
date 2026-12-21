@@ -11,6 +11,7 @@ import { named, quoted, type Sentence, say, shortened } from "@kinetic/engine";
 import { isRefusal, type Problem, type Refusal } from "@kinetic/project";
 import { dropSecondName } from "../export-partial.js";
 import { CHECK_OUTPUT_FOLDERS, isAbsent, outputProblem } from "../output-guard.js";
+import { refuseAsarFile } from "../way-out.js";
 import { exportFileFits, MAX_EXPORT_FILE } from "./budgets.js";
 import { confine } from "./projects.js";
 import { quote } from "./quote.js";
@@ -147,6 +148,7 @@ export async function exportFile(
     // links followed as far as they lead: the checks below are of the file itself
     file = await realOf(resolve(project, given));
   }
+  refuseAsarFile(file);
   const folder = await stat(dirname(file)).catch(noStats);
   if (folder === undefined) return cannotCheck(say`Kinetic cannot check the output folder`);
   if (!folder?.isDirectory())

@@ -47,6 +47,11 @@ export function editorFailureText(e: unknown): UiText<"toast"> | null {
       return error(t("editor.file.what", { file }), t("editor.file.missing"));
     case "outside":
       return error(t("editor.file.what", { file }), t("editor.file.outside"));
+    case "asar":
+      return error(
+        t("editor.file.what", { file }),
+        t("project.asar.fix", { item: userText(v.item ?? "") }),
+      );
     case "invalid":
       return error(t("editor.file.what", { file }), t("editor.file.invalid"));
     case "notFile":

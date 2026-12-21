@@ -43,6 +43,24 @@ afterEach(() => {
   rmSync(at.dir, { recursive: true, force: true });
 });
 
+it("contact-sheet names a missing output folder first, and before it a name ending in .asar", async () => {
+  const diag = { log: () => {}, reportCrash: async () => undefined } as unknown as Diagnostics;
+  const none = join(at.dir, "no project");
+  writeFileSync(join(at.dir, "file.asar"), "a file");
+  mkdirSync(join(at.dir, "folder.asar"));
+  for (const [dir, out, why] of [
+    [none, "missing/a.png", "its folder doesn't exist"],
+    [none, "file.asar/a.png", "without “.asar”"],
+    [at.dir, "folder.asar/missing/a.png", 'Rename "folder.asar" without “.asar”'],
+  ] as const) {
+    printed = "";
+    const file = join(at.dir, out);
+    expect(await runCli(["contact-sheet", dir, "--out", file], diag), printed).toBe(1);
+    expect(printed).toContain(`cannot write ${fileNamed(file)}: `);
+    expect(printed).toContain(why);
+  }
+});
+
 it.each([["render-frame", "--frame", "0"], ["contact-sheet"]])(
   "%s keeps a file that became an asset while it drew",
   async (name, ...more) => {

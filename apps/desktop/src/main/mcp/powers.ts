@@ -65,7 +65,7 @@ import {
 } from "./export-file.js";
 import { inputsOf } from "./input-evidence.js";
 import { isObj, type Obj } from "./items.js";
-import { outsideRefusal, resolveProject } from "./projects.js";
+import { asarRefused, outsideRefusal, resolveProject } from "./projects.js";
 import { quote, quotePath } from "./quote.js";
 import type { SeenProjects } from "./seen.js";
 import type { Action, Asked, Drafted, Powers, ReadView, SettingsReader } from "./tool.js";
@@ -506,7 +506,10 @@ export function powersOf(
         }
         const bad = badName(outFile, platform);
         if (bad) return bad;
-        const out = await wayOut(project, outFile, { path: paths, readlink });
+        const out = await wayOut(project, outFile, { path: paths, readlink }).catch(
+          asarRefused("out_file"),
+        );
+        if (isRefusal(out)) return out;
         if (out !== null) {
           if (!outside) return outsideRefusal(outFile, "out_file");
           // nobody looks there before the yes: on Windows a look alone can send the user's login to
@@ -524,7 +527,7 @@ export function powersOf(
           overwrite,
           made,
           json,
-        });
+        }).catch(asarRefused("out_file"));
         if (isRefusal(target)) return target;
         if (
           asked &&

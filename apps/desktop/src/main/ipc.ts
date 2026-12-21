@@ -822,8 +822,15 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     } catch (e) {
       const message = ipcMessage(e);
       if (!isProjectError(e)) return { ok: false, message, dir };
-      const cause = e instanceof ProjectError ? e.openCause : undefined;
-      return { ok: false, message, project: true, dir, ...(cause ? { cause } : {}) };
+      const { openCause: cause, item } = e instanceof ProjectError ? e : {};
+      return {
+        ok: false,
+        message,
+        project: true,
+        dir,
+        ...(cause ? { cause } : {}),
+        ...(item ? { item } : {}),
+      };
     }
     if (!payload) return { ok: false, message: "Couldn't open this project", dir };
     const refuseCandidate = (p: ProjectPayload): OpenResult => {

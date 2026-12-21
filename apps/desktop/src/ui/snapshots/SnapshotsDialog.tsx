@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import type { SnapshotInfo } from "../../shared/bridge.js";
+import type { SnapshotAsar, SnapshotInfo } from "../../shared/bridge.js";
 import { t, userText } from "../../shared/strings/index.js";
 import { codeEditor } from "../code-editor/editor.js";
 import { registerOverlay } from "../commands/overlay-registry.js";
@@ -46,8 +46,10 @@ export function registerSnapshotsOverlay(): () => void {
   });
 }
 
-function explain(code: string) {
+function explain(code: string, asar?: SnapshotAsar) {
   switch (code) {
+    case "snapshot.asar":
+      return t("snapshots.error.asar", { item: userText(asar?.item ?? "") });
     case "snapshot.changed":
     case "snapshot.expired":
       return t("snapshots.error.changed");
@@ -132,6 +134,7 @@ function SnapshotsDialog() {
   const result = ready?.name === name ? ready?.result : null;
   const token = result && "token" in result ? result.token : null;
   const problem = error || (result && "error" in result ? result.error : "");
+  const asar = result && "asar" in result ? result.asar : undefined;
   const drawn = result && "drawn" in result && result.drawn;
   useEffect(() => {
     const el = canvas.current;
@@ -223,7 +226,7 @@ function SnapshotsDialog() {
                 tone="bad"
                 live={false}
                 icon={<ErrorIcon />}
-                text={{ what: explain(problem) }}
+                text={{ what: explain(problem, asar) }}
                 truncate
                 cutTip
                 as="span"
@@ -290,12 +293,18 @@ function SnapshotsDialog() {
           />
           {!drawn && (
             <div data-snapshot-empty="">
-              <EmptyState title={status} icon={<HistoryIcon />} />
+              <EmptyState
+                title={status}
+                icon={<HistoryIcon />}
+                {...(asar && {
+                  hint: t("snapshots.error.asar.kept", { folder: userText(asar.folder) }),
+                })}
+              />
             </div>
           )}
         </div>
       </div>
-      <Announce urgent>{problem ? explain(problem) : ""}</Announce>
+      <Announce urgent>{problem ? explain(problem, asar) : ""}</Announce>
     </Dialog>
   );
 }

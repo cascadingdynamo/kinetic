@@ -957,3 +957,11 @@ it("discards the partial if the host dies while writing", async () => {
     page.gone();
   }, /render host process gone/);
 });
+
+it("names an export's missing folder before the project's, and before both a name ending in .asar", async () => {
+  const missing = join(page.profile, "missing", "a.mp4");
+  await expect(host.exportMp4(project, missing)).rejects.toThrow("is missing or not writable");
+  writeFileSync(join(page.profile, "file.asar"), "a file");
+  const through = join(page.profile, "file.asar", "a.mp4");
+  await expect(host.exportMp4(project, through)).rejects.toThrow("without “.asar”");
+});
