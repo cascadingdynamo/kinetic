@@ -360,6 +360,47 @@ export default defineComponent({
     expect([at(-1, 12), at(12, -1)], "outside the cell").toEqual([48, 48]);
   });
 
+  it("find where the picture changes when only a component's code makes it change (#416)", async () => {
+    writeFileSync(
+      join(place.project, "components", "Blink.ts"),
+      `import { defineComponent } from "kinetic";
+export default defineComponent({
+  name: "Blink",
+  props: {},
+  draw(ctx, _props, time) {
+    if (time.frame === 10 || time.frame === 11) return;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(100, 50, 20, 20);
+  },
+});
+`,
+    );
+    const clip = { id: "eye", name: "Eye", component: "Blink", from: 0, duration: 30, props: {} };
+    writeFileSync(
+      join(place.project, "project.json"),
+      JSON.stringify({
+        schemaVersion: 3,
+        settings: { width: 320, height: 180, fps: 30, durationFrames: 30, background: "#000000" },
+        assets: [],
+        tracks: [{ id: "t", name: "Main", kind: "visual", clips: [clip] }],
+      }),
+    );
+    const server = await place.serve();
+    await server.hello();
+    const { told } = await lookWith(server, { at: "motion" });
+    const { moving } = told as Told & {
+      moving: { from_frame: number; to_frame: number }[];
+    };
+    // before, at and after each change: 10 and 11 where the square goes and comes back, 12 and 13
+    expect(told.frames.map((f) => f.at_frame)).toEqual([9, 10, 11, 12, 13, 14]);
+    // exactly the square's pixels
+    const square = { x: 100, y: 50, width: 20, height: 20 };
+    expect(moving).toEqual([
+      { from_frame: 10, to_frame: 10, ...square },
+      { from_frame: 12, to_frame: 12, ...square },
+    ]);
+  });
+
   it("make frames smaller as they always did", async () => {
     const out = join(place.base, "sheet.png");
     const r = await cli(

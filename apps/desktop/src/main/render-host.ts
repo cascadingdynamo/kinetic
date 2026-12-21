@@ -41,6 +41,7 @@ import { DIAGNOSTICS_CHANNEL, type Diagnostics, initDiagnostics } from "../diagn
 import { RENDER_HOST_CSP } from "../host/csp.js";
 import { type ComponentTable, tableAfterLoad } from "../shared/component-table.js";
 import { meanDrift, PRINT_BYTES, unlikeFrames } from "../shared/frame-prints.js";
+import type { ChangedBox } from "../shared/picture-motion.js";
 import {
   clipRecovery,
   crashProblems,
@@ -206,7 +207,13 @@ interface Pending {
   onProgress?: (done: number, total: number) => void;
   onChecked?: OnChecked;
 }
-type OnChecked = (frame: number, clipErrors: ClipError[], cost?: DrawCost) => void;
+/** `moved`: as the check's reply gives it (worker/protocol.ts), with `motion` only. */
+type OnChecked = (
+  frame: number,
+  clipErrors: ClipError[],
+  cost?: DrawCost,
+  moved?: ChangedBox | null,
+) => void;
 type JobFailure = Error | ((pending: Pending) => Error);
 
 function drawRange(job: HostJob): Pending["draw"] {
@@ -693,7 +700,12 @@ export class RenderHost {
         this.heartbeat.warm();
         if (p.draw) p.draw.frame++;
         p.stopped.length = 0; // they are in its clip errors
-        p.onChecked?.(msg.frame, withCrashes(msg.clipErrors, p.disabled, msg.frame), msg.cost);
+        p.onChecked?.(
+          msg.frame,
+          withCrashes(msg.clipErrors, p.disabled, msg.frame),
+          msg.cost,
+          msg.moved,
+        );
         if (!msg.ended) return;
         this.finish(msg.jobId);
         p.resolve(msg);
@@ -944,13 +956,14 @@ export class RenderHost {
 
   /**
    * Draws the frames `first` to `last` in one job and makes no picture: `onChecked` gets each one's
-   * clip errors as it is done, and how long drawing it took. From `until` on
+   * clip errors as it is done, and how long drawing it took; with `motion` also which part of the
+   * frame changed since the one before. From `until` on
    * (as `Date.now()`) no new frame is started, but one is always drawn. Stopped by `signal`, it
    * rejects as `renderFrame` does, about the frame it was at.
    */
   async checkFrames(
     p: LoadedProject,
-    range: { first: number; last: number; until: number },
+    range: { first: number; last: number; until: number; motion?: true },
     onChecked: OnChecked,
     signal?: AbortSignal,
     o?: JobOptions,

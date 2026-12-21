@@ -23,6 +23,7 @@ import {
   withSandbox,
 } from "@kinetic/engine";
 import { type Project, validateProject } from "@kinetic/project";
+import { type ChangedBox, changedBox } from "../shared/picture-motion.js";
 import { componentsOf, defineComponentInBundle, loadFailed, messageOf } from "./component-load.js";
 import { type ComponentInfo, describeComponents } from "./describe-components.js";
 import { fontFamily } from "./font-family.js";
@@ -181,7 +182,8 @@ async function load(m: Extract<ToWorker, { type: "load" }>): Promise<void> {
   if (v.project) {
     const { width, height } = v.project.settings;
     const canvas = new OffscreenCanvas(width, height);
-    const ctx = canvas.getContext("2d");
+    // only then: a canvas read often is kept in memory, drawn without the GPU
+    const ctx = canvas.getContext("2d", m.readsPixels ? { willReadFrequently: true } : undefined);
     if (!ctx) throw new Error("OffscreenCanvas 2D context unavailable");
     const assets = await loadAssets(m.assets, m.project, problems);
     loaded = {
@@ -327,10 +329,13 @@ const nextTurn = () =>
     components fill their caches. */
 const WARM_UP_FRAMES = 10;
 
-/** Clip errors come from running the clip's code, so no frame's pixels are read. But only a read
-    tells that the canvas is larger than one can be: the first frame is made a picture, as `render` does. */
-async function check(first: number, last: number, skip: Skip): Promise<void> {
+/** Clip errors come from running the clip's code, so no frame's pixels are read but with `motion`.
+    But only a read tells that the canvas is larger than one can be: the first frame is made a
+    picture, as `render` does. */
+async function check(first: number, last: number, skip: Skip, motion = false): Promise<void> {
   const l = requireLoaded();
+  const { width, height } = l.project.settings;
+  let before: Uint8ClampedArray | undefined;
   for (let frame = first; frame <= last; frame++) {
     // the boxes aren't used, but a bounds() that never ends is an error as well
     const cost: DrawCost = { ms: 0, clips: [] };
@@ -339,7 +344,13 @@ async function check(first: number, last: number, skip: Skip): Promise<void> {
     if (frame === first) await l.canvas.convertToBlob({ type: "image/png" });
     await nextTurn();
     if (frame - first < WARM_UP_FRAMES) cost.warmUp = true;
-    post({ type: "checked", frame, clipErrors, cost });
+    let moved: { moved?: ChangedBox | null } = {};
+    if (motion) {
+      const now = l.ctx.getImageData(0, 0, width, height).data;
+      if (before) moved = { moved: changedBox(before, now, width, height) };
+      before = now;
+    }
+    post({ type: "checked", frame, clipErrors, cost, ...moved });
   }
 }
 
@@ -351,7 +362,8 @@ scope.addEventListener("message", (e) => {
       if (m.type === "load") await load(m);
       else if (m.type === "render") await render(m.frame, { ids: new Set(m.skip) });
       else if (m.type === "bitmap") bitmap(m.frame, { ids: new Set(m.skip) }, m.measure);
-      else if (m.type === "check") await check(m.first, m.last, { ids: new Set(m.skip) });
+      else if (m.type === "check")
+        await check(m.first, m.last, { ids: new Set(m.skip) }, m.motion === true);
     } catch (err) {
       post({
         type: "fatal",

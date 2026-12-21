@@ -4,7 +4,7 @@
 import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Bounds, type ClipError, type Sentence, say } from "@kinetic/engine";
+import { type Bounds, type ClipError, joined, type Sentence, say } from "@kinetic/engine";
 import { isRefusal, type Problem } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Box } from "../../src/main/frame-strip.js";
@@ -35,12 +35,15 @@ const host = {
   strip: vi.fn(async (_: unknown, _strip: StripPicture, _signal?: AbortSignal) => PNG),
   componentTable: () => null,
 };
+const renderer = vi.fn(async () => host);
 beforeEach(() => {
   project = realTempDir("kinetic-look-");
   seen = new SeenProjects();
+  draft = null;
   cpSync(fileURLToPath(new URL("../fixtures/ok", import.meta.url)), project, { recursive: true });
   host.renderFrame.mockReset().mockImplementation(frameOf);
   host.strip.mockClear();
+  renderer.mockClear();
 });
 afterEach(() => {
   rmSync(project, { recursive: true, force: true });
@@ -66,6 +69,8 @@ function write(length: number, clips: Clip[], settings: object = {}) {
 }
 
 let seen: SeenProjects;
+/** The draft of the request a look names. */
+let draft: Buffer | null = null;
 /** The id of a find that shows the whole project as it is now. */
 async function readId(of = seen): Promise<string> {
   const bytes = readFileSync(join(project, "project.json"));
@@ -83,10 +88,13 @@ const call = (input: object = {}, signal = new AbortController().signal) =>
       if (!("before" in input)) throw new Error("look opened the record of what was seen");
       return seen.of(dir);
     },
+    view: async () => ({
+      draft: draft && { key: { agent: "test", id: "r1" }, revision: "v1", bytes: draft },
+    }),
     settings: settingsReader({ userDataDir: "/none", settings: [] }),
     agent: "agent:test",
     signal,
-    renderer: async () => host,
+    renderer,
     gate: () => Promise.reject(new Error("it only reads")),
     powers: () => ({}) as never,
     report: (e) => {
@@ -990,4 +998,456 @@ describe("showing and hiding clips", () => {
     expect(await refused({ only_clips: ["a"], hide_clips: ["b"] })).toContain("look.oneList");
     expect(await refused({ hide_clips: [] })).toContain("arguments.badValue");
   });
+});
+
+describe('"motion": what changes in the picture', () => {
+  type OnChecked = (f: number, e: ClipError[], cost?: undefined, moved?: Box | null) => void;
+  type Range = { first: number; last: number; until: number; motion?: true };
+  const top: Box = { x: 0, y: 0, width: 60, height: 30 };
+  const corner: Box = { x: 900, y: 1800, width: 180, height: 120 };
+  /** A render window that says which part of each frame changed: `changes[f]`, none where it has
+      none; `upTo`: the last frame there was time for. */
+  const moving = (changes: Record<number, Box>, upTo = Number.POSITIVE_INFINITY) =>
+    host.checkFrames.mockImplementation(
+      async (_p: LoadedProject, range: Range, onChecked: OnChecked) => {
+        for (let f = range.first; f <= Math.min(range.last, upTo); f++)
+          onChecked(f, [], undefined, f === range.first ? undefined : (changes[f] ?? null));
+      },
+    );
+  beforeEach(() => {
+    host.checkFrames.mockReset();
+  });
+
+  it("shows where the picture starts and stops changing, where no clip or key does", async () => {
+    write(60, [{ id: "a" }]);
+    moving({ 20: top, 21: corner, 40: top });
+    const seen = (await told({ at: "motion" })) as Told & { moving: object[] };
+    expect(seen.frames.map((f) => f.at_frame)).toEqual([19, 20, 21, 22, 23, 39, 40, 41, 42]);
+    expect(seen.moving).toEqual([
+      { from_frame: 20, to_frame: 21, x: 0, y: 0, width: 1080, height: 1920 },
+      { from_frame: 40, to_frame: 40, ...top },
+    ]);
+    expect(seen.note).toContain("`moving`");
+    const [, range] = host.checkFrames.mock.calls[0] as [unknown, Range];
+    expect(range).toMatchObject({ first: 0, last: 59, motion: true });
+  });
+
+  it("compares the range's first frame with the one before it", async () => {
+    write(60, [{ id: "a" }]);
+    moving({ 40: top });
+    expect(await framesOf({ at: "motion", from_frame: 40 })).toEqual([39, 40, 41, 42]);
+    expect(host.checkFrames.mock.calls[0]?.[1]).toMatchObject({ first: 38, last: 59 });
+  });
+
+  it("looks inside the chosen clips alone", async () => {
+    write(60, [{ id: "a" }, { id: "b" }]);
+    moving({ 10: top });
+    await told({ at: "motion", only_clips: ["a"] });
+    const [loaded] = host.checkFrames.mock.calls[0] as [LoadedProject];
+    const clips = (loaded.json as { tracks: { clips: Clip[] }[] }).tracks.flatMap((t) => t.clips);
+    expect(clips.map((c) => [c.id, c.enabled])).toEqual([
+      ["a", undefined],
+      ["b", false],
+    ]);
+  });
+
+  it("says how far it compared when there was no time for more", async () => {
+    write(60, [{ id: "a" }]);
+    moving({ 20: top }, 30);
+    const seen = await told({ at: "motion" });
+    expect(seen.frames.map((f) => f.at_frame)).toEqual([19, 20, 21, 22]);
+    expect(seen.next_from_frame).toBe(31);
+    expect(seen.note).toContain("0 to 30");
+    expect(seen.note).toContain("Go on with `from_frame` 31");
+    expect(seen.note).not.toContain("more frames than fit");
+  });
+
+  /** A render window with time for `time` frames in each call, the picture changing on `on`. */
+  const timed = (on: ReadonlySet<number>, time: number) =>
+    host.checkFrames.mockImplementation(
+      async (_p: LoadedProject, { first, last }: Range, onChecked: OnChecked) => {
+        for (let f = first; f <= Math.min(last, first + time - 1); f++)
+          onChecked(f, [], undefined, f === first ? undefined : on.has(f) ? top : null);
+      },
+    );
+  /** Every frame shown from `from` on, following `next_from_frame` to the end. */
+  async function followed(from: number): Promise<Set<number>> {
+    const shown = new Set<number>();
+    for (let next: number | undefined = from; next !== undefined; ) {
+      const answer = await call({ at: "motion", from_frame: next });
+      if (answer.isError) {
+        expect(textOf(answer)).toContain("look.noMotion");
+        return shown;
+      }
+      const page = JSON.parse(textOf(answer)) as Told;
+      for (const f of page.frames) shown.add(f.at_frame);
+      if (page.next_from_frame !== undefined) expect(page.next_from_frame).toBeGreaterThan(next);
+      next = page.next_from_frame;
+    }
+    return shown;
+  }
+
+  it("shows every start and stop when next_from_frame is followed, however little time there is", async () => {
+    const length = 60;
+    write(length, [{ id: "a" }]);
+    const runs = (...all: [number, number][]) =>
+      new Set(all.flatMap(([a, b]) => Array.from({ length: b - a + 1 }, (_, i) => a + i)));
+    // a fixed sequence that looks random
+    let seed = 7;
+    const chance = () => {
+      seed = (seed * 1103515245 + 12345) % 2 ** 31;
+      return seed / 2 ** 31;
+    };
+    const random = () => {
+      const [on, keeps] = [new Set<number>(), chance()];
+      for (let f = 1, now = false; f < length; f++) {
+        if (chance() > keeps) now = !now;
+        if (now) on.add(f);
+      }
+      return on;
+    };
+    const cases = [runs([10, 20], [30, 40], [50, 55]), ...Array.from({ length: 3 }, random)];
+    for (const on of cases)
+      for (const time of [3, 11, length]) {
+        timed(on, time);
+        const shown = await followed(0);
+        for (let f = 1; f < length; f++)
+          if (on.has(f) !== on.has(f - 1))
+            expect(shown, `frame ${f} of ${[...on]}, ${time} at a time`).toContain(f);
+      }
+  });
+
+  it("says that nothing could be compared, and why, instead of the same place to go on", async () => {
+    write(60, [{ id: "a" }]);
+    for (const time of [0, 1, 2]) {
+      timed(new Set([10]), time);
+      const text = await refused({ at: "motion", from_frame: 10 });
+      expect(text).toContain("Refused (look.stalled)");
+      expect(text).toContain("frame 10");
+      expect(text).toContain("wasn't ready in time");
+    }
+    // stopped inside a frame, by a clip that never ended
+    host.checkFrames.mockRejectedValue(
+      Object.assign(new Error("stopped"), { name: "AbortError", stopped: ["a"] }),
+    );
+    const froze = await refused({ at: "motion", from_frame: 10 });
+    expect(froze).toContain("Refused (look.stalled)");
+    expect(froze).toContain('These clips failed: "a"');
+  });
+
+  it("goes on where a clip failed before the range, and says so when it failed on its first frame", async () => {
+    write(60, [{ id: "a" }]);
+    const beganAgainOn = (again: number) =>
+      host.checkFrames.mockImplementation(
+        async (_p: LoadedProject, { first, last }: Range, onChecked: OnChecked) => {
+          for (let f = first; f <= last; f++)
+            onChecked(
+              f,
+              f >= again ? [fails(f, "timed-out")] : [],
+              undefined,
+              f === first || f === again ? undefined : null,
+            );
+        },
+      );
+    beganAgainOn(10);
+    const text = await refused({ at: "motion", from_frame: 10 });
+    expect(text).toContain("a clip failed there");
+    expect(text).toContain('These clips failed: "a"');
+    // whether the picture changed on 9 isn't known, so 10 may be a stop: it is shown
+    beganAgainOn(9);
+    const seen = await told({ at: "motion", from_frame: 10 });
+    expect(seen.frames.map((f) => f.at_frame)).toEqual([9, 10, 11]);
+    expect(seen.clip_errors).toMatchObject([{ code: "timed-out", at_frame: 9 }]);
+    expect(seen.next_from_frame).toBeUndefined();
+  });
+
+  const fails = (frame: number, kind: ClipError["kind"] = "draw-threw"): ClipError => ({
+    clipId: "a",
+    component: "Badge",
+    frame,
+    kind,
+    message: say`It broke`,
+  });
+
+  it("names a clip that can't be drawn, and doesn't say that nothing moves", async () => {
+    write(60, [{ id: "a" }, { id: "b" }]);
+    for (const kind of ["draw-threw", "timed-out"] as const) {
+      host.checkFrames.mockImplementation(
+        async (_p: LoadedProject, { first, last }: Range, onChecked: OnChecked) => {
+          for (let f = first; f <= last; f++)
+            onChecked(f, [fails(f, kind)], undefined, f === first ? undefined : null);
+        },
+      );
+      const seen = (await told({ at: "motion", from_frame: 5 })) as Told & { moving: object[] };
+      expect(seen.moving).toEqual([]);
+      expect(seen.frames.map((f) => f.at_frame)).toEqual([5]);
+      expect(seen.clip_errors).toMatchObject([{ code: kind, clip: { id: "a" } }]);
+      expect(seen.next_from_frame).toBeUndefined();
+      expect(seen.note).toContain("isn't known");
+      expect(seen.note).not.toContain("Every clip could be drawn");
+    }
+  });
+
+  it("names a clip that fails on a frame that isn't shown, beside what moves", async () => {
+    write(60, [{ id: "a" }]);
+    host.checkFrames.mockImplementation(
+      async (_p: LoadedProject, { first, last }: Range, onChecked: OnChecked) => {
+        for (let f = first; f <= last; f++)
+          onChecked(
+            f,
+            f === 30 ? [fails(f)] : [],
+            undefined,
+            f === 10 ? top : f ? null : undefined,
+          );
+      },
+    );
+    const seen = await told({ at: "motion" });
+    expect(seen.frames.map((f) => f.at_frame)).toEqual([9, 10, 11, 12]);
+    expect(seen.clip_errors).toMatchObject([{ clip: { id: "a" }, at_frame: 30 }]);
+  });
+
+  it("gives where to go on, not a refusal, when time ran out before anything changed", async () => {
+    write(60, [{ id: "a" }]);
+    moving({}, 30);
+    const seen = (await told({ at: "motion" })) as Told & { moving: object[] };
+    expect(seen.moving).toEqual([]);
+    expect(seen.frames.map((f) => f.at_frame)).toEqual([30]);
+    expect(seen.next_from_frame).toBe(31);
+  });
+
+  it("ends what it compared where the render window began again, with nothing to compare", async () => {
+    write(60, [{ id: "a" }]);
+    host.checkFrames.mockImplementation(
+      async (_p: LoadedProject, range: Range, onChecked: OnChecked) => {
+        for (let f = range.first; f <= range.last; f++)
+          onChecked(
+            f,
+            f === 25 ? [fails(f, "timed-out")] : [],
+            undefined,
+            f === range.first || f === 25 ? undefined : top,
+          );
+      },
+    );
+    const seen = (await told({ at: "motion", from_frame: 20 })) as Told & { moving: object[] };
+    expect(seen.moving).toEqual([{ from_frame: 20, to_frame: 24, ...top }]);
+    expect(seen.frames.map((f) => f.at_frame)).toEqual([19, 20, 21]);
+    expect(seen.next_from_frame).toBe(25);
+    expect(seen.clip_errors).toMatchObject([{ code: "timed-out", at_frame: 25 }]);
+    expect(seen.note).not.toContain("wasn't time");
+  });
+
+  it("fits the budget when the picture changes on every other frame", async () => {
+    write(400, [{ id: "a" }]);
+    moving(Object.fromEntries(Array.from({ length: 200 }, (_, i) => [2 * i + 1, corner])));
+    const answer = await call({ at: "motion" });
+    expect(textOf(answer).length).toBeLessThanOrEqual(MAX_ANSWER.concise);
+    expect(JSON.parse(textOf(answer)).left_out).toBeGreaterThan(0);
+  });
+
+  it("leaves room for the clips however often the picture changes", async () => {
+    write(400, [{ id: "a" }]);
+    moving(Object.fromEntries(Array.from({ length: 102 }, (_, i) => [2 * i + 1, corner])));
+    const seen = (await told({ at: "motion" })) as Told & { moving: { from_frame: number }[] };
+    expect(seen.clips).toHaveLength(1);
+    // those in the picture first
+    expect(seen.moving.slice(0, 3).map((m) => m.from_frame)).toEqual([1, 3, 5]);
+  });
+
+  it("doesn't say that a clip it never drew is still", async () => {
+    write(60, [
+      { id: "a" },
+      { id: "off", enabled: false },
+      { id: "late", from: 40, duration: 10 },
+      { id: "never", from: 90, duration: 10 },
+    ]);
+    const file = join(project, "project.json");
+    const json = JSON.parse(readFileSync(file, "utf8"));
+    json.tracks.push({ ...json.tracks[0], id: "t-hid", hidden: true });
+    json.tracks.at(-1).clips = [{ ...json.tracks[0].clips[0], id: "hid" }];
+    writeFileSync(file, JSON.stringify(json));
+    moving({});
+    const at = { at: "motion", from_frame: 5, to_frame: 20 };
+    for (const [id, why] of [
+      ["off", 'Also hidden in the project, so not drawn: "off"'],
+      ["hid", 'Also hidden in the project, so not drawn: "hid"'],
+      ["late", 'Not on screen on the frames compared: "late" (frames 40 to 49)'],
+      ["never", 'Not on screen on the frames compared: "never" (after the video\'s last frame)'],
+    ] as const) {
+      expect((await told({ ...at, only_clips: [id] })).note).toContain(why);
+      // beside one that was drawn, too
+      expect((await told({ ...at, only_clips: ["a", id] })).note).toContain(why);
+    }
+    host.strip.mockClear();
+    expect(await refused({ ...at, only_clips: ["a"] })).toContain("Refused (look.noMotion)");
+    // it goes off screen on 50: on 49 it was drawn
+    expect(await refused({ at: "motion", from_frame: 50, only_clips: ["late"] })).toContain(
+      "look.noMotion",
+    );
+  });
+
+  it("keeps room for what moves when many clips fail, and says when runs are left out", async () => {
+    const ids = Array.from({ length: 20 }, (_, i) => `clip-${i}`);
+    write(
+      400,
+      ids.map((id) => ({ id })),
+    );
+    const failing = (on: (f: number) => boolean) =>
+      host.checkFrames.mockImplementation(
+        async (_p: LoadedProject, { first, last }: Range, onChecked: OnChecked) => {
+          const long = joined(Array<Sentence>(60).fill(say`It broke.`), " ");
+          for (let f = first; f <= last; f++)
+            onChecked(
+              f,
+              ids.map((clipId) => ({ ...fails(f), clipId, message: long })),
+              undefined,
+              f === first ? undefined : on(f) ? top : null,
+            );
+        },
+      );
+    failing((f) => f === 10 || f === 30);
+    const seen = (await told({ at: "motion" })) as Told & { moving: object[] };
+    expect(seen.moving).toMatchObject([{ from_frame: 10 }, { from_frame: 30 }]);
+    expect(seen.clip_errors.length).toBeGreaterThan(0);
+    expect(seen.left_out).toBeGreaterThan(0);
+    expect(seen.note).not.toContain("runs");
+    failing((f) => f % 2 === 1);
+    const answer = await call({ at: "motion" });
+    expect(textOf(answer).length).toBeLessThanOrEqual(MAX_ANSWER.concise);
+    const many = JSON.parse(textOf(answer)) as Told & { moving: { to_frame: number }[] };
+    expect(many.moving.length).toBeGreaterThan(0);
+    // none of this page's runs is missing
+    expect(many.moving.at(-1)?.to_frame).toBeGreaterThanOrEqual((many.next_from_frame ?? 0) - 2);
+    expect(many.note).toContain(`\`moving\` has only the first ${many.moving.length} of 200 runs`);
+  });
+
+  it("says when a run goes on past the frames compared, or began before them", async () => {
+    write(60, [{ id: "a" }]);
+    const on = Object.fromEntries(Array.from({ length: 50 }, (_, i) => [5 + i, top]));
+    moving(on, 30);
+    const first = await told({ at: "motion" });
+    expect(first.next_from_frame).toBe(31);
+    expect(first.note).toContain("The run up to frame 30 may go on after it.");
+    expect(first.note).not.toContain("began before");
+    moving(on);
+    const then = await told({ at: "motion", from_frame: 31 });
+    expect(then.note).toContain("The run from frame 31 began before it.");
+    expect(then.note).not.toContain("may go on after");
+    // one that does start or end there is no part of another
+    const whole = await told({ at: "motion", from_frame: 5 });
+    expect(whole.note).not.toMatch(/began before|may go on after/);
+  });
+
+  it("compares once more when a clip first froze on the range's first frame", async () => {
+    write(60, [{ id: "a" }]);
+    // as the render window does: a clip that froze is left out from then on
+    let frozen = false;
+    host.checkFrames.mockImplementation(
+      async (_p: LoadedProject, { first, last }: Range, onChecked: OnChecked) => {
+        for (let f = first; f <= last; f++) {
+          const again = !frozen && f >= 20;
+          if (again) frozen = true;
+          onChecked(
+            f,
+            frozen ? [fails(f, "timed-out")] : [],
+            undefined,
+            again || f === first ? undefined : f === 40 ? top : null,
+          );
+        }
+      },
+    );
+    const seen = await told({ at: "motion", from_frame: 20 });
+    expect(host.checkFrames).toHaveBeenCalledTimes(2);
+    expect(seen.frames.map((f) => f.at_frame)).toEqual([39, 40, 41, 42]);
+    expect(seen.clip_errors).toMatchObject([
+      // where it froze, not the frame before, which was drawn whole at first
+      { code: "timed-out", clip: { id: "a" }, at_frame: 20 },
+    ]);
+    // stopped by the time inside that frame: the same call can work next, and the answer says so
+    host.strip.mockClear();
+    host.checkFrames.mockRejectedValue(
+      Object.assign(new Error("stopped"), { name: "AbortError", stopped: ["a"] }),
+    );
+    expect(await refused({ at: "motion", from_frame: 20 })).toContain("look again");
+  });
+
+  it("refuses a range where nothing changes, and with before", async () => {
+    write(60, [{ id: "a" }]);
+    moving({});
+    expect(await refused({ at: "motion" })).toContain("Refused (look.noMotion)");
+    const before = await readId();
+    host.checkFrames.mockClear();
+    expect(await refused({ at: "motion", before })).toContain("Refused (look.motionBefore)");
+    expect(await refused({ at: "motion", frames: [1] })).toContain("Refused (look.oneWay)");
+    expect(host.checkFrames).not.toHaveBeenCalled();
+    expect(host.renderFrame).not.toHaveBeenCalled();
+  });
+
+  it("compares the draft of a request, and says so, also when it refuses", async () => {
+    write(30, [{ id: "a" }]);
+    draft = readFileSync(join(project, "project.json"));
+    write(60, [{ id: "a" }]);
+    const inDraft = { at: "motion", request_id: "r1" };
+    moving({ 20: top });
+    const [seen, plain] = [await told(inDraft), await told({ at: "motion" })];
+    expect(host.checkFrames.mock.calls.map((c) => (c[1] as Range).last)).toEqual([29, 59]);
+    expect(seen.note).toContain("your request's draft");
+    expect(plain.note).not.toContain("draft");
+    host.strip.mockClear();
+    moving({});
+    const before = await readId();
+    for (const input of [{}, { before }]) {
+      expect(await refused({ ...inDraft, ...input })).toContain("your request's draft");
+      expect(await refused({ at: "motion", ...input })).not.toContain("draft");
+    }
+  });
+
+  it("counts what it says of a draft before it fills the answer", async () => {
+    const ids = Array.from({ length: 20 }, (_, i) => `clip-${i}`);
+    write(
+      400,
+      ids.map((id) => ({ id })),
+    );
+    draft = readFileSync(join(project, "project.json"));
+    // every length of a fault, so that one fills the answer to its last few characters
+    for (let more = 0; more < 60; more++) {
+      host.checkFrames.mockImplementation(
+        async (_p: LoadedProject, { first, last }: Range, onChecked: OnChecked) => {
+          const long = joined(Array<Sentence>(more + 1).fill(say`It broke.`), " ");
+          for (let f = first; f <= last; f++)
+            onChecked(
+              f,
+              ids.map((clipId) => ({ ...fails(f), clipId, message: long })),
+              undefined,
+              f === first ? undefined : f % 2 === 1 ? top : null,
+            );
+        },
+      );
+      const answer = await call({ at: "motion", request_id: "r1" });
+      expect(textOf(answer).length).toBeLessThanOrEqual(MAX_ANSWER.concise);
+    }
+  });
+
+  it("can't compare a project that can't be drawn", async () => {
+    write(60, [{ id: "a" }]);
+    const problems = [{ severity: "error", code: "component-build", message: "Broken.", path: [] }];
+    host.checkFrames.mockRejectedValue(
+      Object.assign(new Error("blocked"), { name: "RenderBlockedError", problems }),
+    );
+    expect(await refused({ at: "motion" })).toContain("Refused (look.cantDraw)");
+  });
+});
+
+it("starts no render window for a request it refuses for its frames", async () => {
+  write(60, [{ id: "a" }]);
+  const before = await readId();
+  for (const input of [
+    { frames: [900_000] },
+    { from_frame: 9, to_frame: 3 },
+    { at: "motion", from_frame: 9, to_frame: 3 },
+    { at: "motion", every_frames: 2 },
+    { at: "motion", before },
+    { at: "changes", from_frame: 1, to_frame: 2 },
+  ])
+    await refused(input);
+  expect(renderer).not.toHaveBeenCalled();
 });
