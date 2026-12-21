@@ -2,12 +2,13 @@ import { readdir, readFile, realpath } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { quoted, type Sentence, say } from "@kinetic/engine";
 import { componentHints, type Problem } from "@kinetic/project";
+import { asarRefusal } from "../shared/asar-name.js";
 import { isComponentEntry } from "../shared/code-files.js";
 import { codeLineHash } from "../shared/code-line-hash.js";
 import { LOADING, type Refusal } from "./bundler/components-plugin.js";
 import { type BuildMessage, type BuildOutcome, BundlerTimeout, bundler } from "./bundler/index.js";
 import { isInside } from "./library.js";
-import { wayOut } from "./way-out.js";
+import { AsarPathError, wayOut } from "./way-out.js";
 
 /** Only the opening build has a consumer for the exact input bytes. */
 export interface OpeningSources {
@@ -21,23 +22,35 @@ const isBare = (spec: string) =>
   !/^\.{1,2}(\/|$)/.test(spec) && !isAbsolute(spec) && !/^[A-Za-z]:[\\/]/.test(spec);
 
 /**
- * esbuild's "Could not resolve" in Kinetic's words, where the project boundary is why: a package
- * esbuild looks for only in the project, or a path that leads outside it (by its letters, or
- * through a link the boundary refused). `dir`: the folder built, `root`: the one readable.
+ * esbuild's "Could not resolve" in Kinetic's words, where the project boundary is why: a name ending
+ * in .asar, a package esbuild looks for only in the project, or a path that leads outside it (by its
+ * letters, or through a link the boundary refused). `dir`: the folder built, `root`: the one
+ * readable. `named` gets the item of each .asar refusal said here.
  */
 function unresolved(
   m: BuildMessage,
   dir: string,
   root: string,
-  refused: string[],
+  { refused, asar }: BuildOutcome,
+  named: Set<string>,
 ): Sentence | null {
   const said = /^Could not resolve "((?:[^"\\]|\\.)*)"$/.exec(m.text)?.[1];
   if (said === undefined) return null;
   const spec: string = JSON.parse(`"${said}"`);
-  if (isBare(spec))
+  const rename = (at: (path: string) => boolean) => {
+    const item = asar.find(([path]) => at(path))?.[1];
+    if (item === undefined) return null;
+    named.add(item);
+    return asarRefusal(item);
+  };
+  if (isBare(spec)) {
+    const name = spec.split("/", spec.startsWith("@") ? 2 : 1).join(sep);
+    const why = rename((p) => p.includes(`${sep}node_modules${sep}${name}${sep}`));
+    if (why) return why;
     return spec.startsWith("#")
       ? say`Could not resolve ${quoted(spec)} from the project folder`
       : say`Could not resolve ${quoted(spec)} from the project folder. Install it in the project's node_modules folder`;
+  }
   const from =
     m.location && m.location.file !== "<stdin>" ? dirname(join(dir, m.location.file)) : dir;
   // esbuild also leaves out what follows a "?" or a "#"
@@ -45,12 +58,13 @@ function unresolved(
   const targets = [spec, spec.replace(/(?<=.)[?#].*$/s, "")]
     .map((s) => resolve(from, s))
     .flatMap((t) => [t, t.replace(/\.[cm]?jsx?$/, "")]);
-  const inside = refused.filter((p) => isInside(root, p));
-  const out = targets.some(
-    (t) =>
-      (t !== root && !isInside(root, t)) ||
-      inside.some((p) => p === t || p.startsWith(t) || t.startsWith(p + sep)),
-  );
+  const meant = (p: string) =>
+    targets.some((t) => p === t || p.startsWith(t) || t.startsWith(p + sep));
+  const why = rename(meant);
+  if (why) return why;
+  const out =
+    targets.some((t) => t !== root && !isInside(root, t)) ||
+    refused.some((p) => isInside(root, p) && meant(p));
   return out ? say`${quoted(spec)} is outside the project folder` : null;
 }
 
@@ -120,7 +134,13 @@ export async function bundleComponents(
     files: [],
     problems: [{ severity: "error", code: "component-build", message, path: [] }],
   });
-  const out = await wayOut(dir, components, { also });
+  let out: string | null;
+  try {
+    out = await wayOut(dir, components, { also });
+  } catch (e) {
+    if (e instanceof AsarPathError) return refusedBundle(e.why);
+    throw e;
+  }
   if (out !== null && out !== components)
     return refusedBundle(
       say`The components folder is a link that leads outside the project folder`,
@@ -167,11 +187,12 @@ export async function bundleComponents(
   }
   for (const [file, bytes] of outcome.reads)
     opening?.read(file, bytes && Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
-  if (outcome.errors.length === 0) {
+  if (outcome.errors.length === 0 && outcome.asar.length === 0) {
     const own = outcome.inputs.filter((f) => PROJECT_CODE.test(f));
     const code = outcome.code;
     return { code, files: code === null ? [] : entries, problems: await hints(dir, own.sort()) };
   }
+  const named = new Set<string>();
   const problems = outcome.errors.map((m) => {
     // A missing default export is reported at the generated entry; name the file instead.
     const missing = /No matching export in "([^"]+)" for import "default"/.exec(m.text);
@@ -185,7 +206,10 @@ export async function bundleComponents(
         file: file.split(sep).join("/"),
       } satisfies Problem;
     }
-    return toProblem(m, unresolved(m, dir, root, outcome.refused));
+    return toProblem(m, unresolved(m, dir, root, outcome, named));
   });
+  // esbuild goes on without a settings file, a source map or a folder of an import pattern
+  for (const item of new Set(outcome.asar.map(([, i]) => i)))
+    if (!named.has(item)) problems.push(...refusedBundle(asarRefusal(item)).problems);
   return { code: null, files: [], problems };
 }

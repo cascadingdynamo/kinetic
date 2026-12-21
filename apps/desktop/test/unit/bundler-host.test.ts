@@ -23,7 +23,7 @@ process.once("message", () => process.on("message", ({ id, request }) => {
   if (request.entry === "crash") process.exit(3);
   const { execArgv, env, pid } = process;
   const code = request.entry === "started" ? JSON.stringify([execArgv, Object.keys(env).filter((k) => /^NODE_/i.test(k))]) : String(pid);
-  const outcome = { code, inputs: [], errors: [], reads: [], refused: [] };
+  const outcome = { code, inputs: [], errors: [], reads: [], refused: [], asar: [] };
   process.send({ id, outcome, last: false });
 }));`,
 );

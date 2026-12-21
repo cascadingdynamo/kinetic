@@ -1,7 +1,10 @@
 /** Where a path leaves the project folder, told without a look at anything outside it: on Windows a
     look at a network path can send the user's login to that computer. */
+import { statSync } from "node:fs";
 import { readlink } from "node:fs/promises";
 import path from "node:path";
+import type { Sentence } from "@kinetic/engine";
+import { asarRefusal, isAsarName } from "../shared/asar-name.js";
 import { isInside } from "./library.js";
 
 type Readlink = (p: string) => Promise<string>;
@@ -17,6 +20,37 @@ interface LinkOptions {
     check isn't mistaken for a busy unlink and retried as one. */
 export class LinkReadError extends Error {}
 
+/** A path goes through `item`, which Electron would open as an archive (`isAsarName`). */
+export class AsarPathError extends Error {
+  readonly why: Sentence;
+  constructor(readonly item: string) {
+    const why = asarRefusal(item);
+    super(why);
+    this.name = "AsarPathError";
+    this.why = why;
+  }
+}
+
+/** Whether something other than a folder is at `path`, as the disk has it. */
+function isFileOnDisk(path: string): boolean {
+  const before = process.noAsar;
+  process.noAsar = true; // or Electron calls an archive a folder
+  try {
+    return !statSync(path).isDirectory();
+  } catch {
+    return false; // nothing there: whoever uses the path says so
+  } finally {
+    process.noAsar = before;
+  }
+}
+
+/** Refuses a path the user gave (a project's folder, an output) that goes through an archive.
+    Electron reads a real folder named so as a folder, so a project in one works. */
+export function refuseAsarFile(given: string): void {
+  for (let at = path.resolve(given); at !== path.dirname(at); at = path.dirname(at))
+    if (isAsarName(path.basename(at)) && isFileOnDisk(at)) throw new AsarPathError(at);
+}
+
 /** `readlink` that asks the disk once for each path: for many files in the same folders. */
 export function readlinkOnce(): Readlink {
   const asked = new Map<string, Promise<string>>();
@@ -30,7 +64,8 @@ export function readlinkOnce(): Readlink {
 /**
  * Where `given` (from `root`, or in full) leaves the project folder `root`, a real path; null when it
  * stays inside. Endless links give `given` itself, in full. With `rejectUnreadable`, an uncertain
- * disk check throws `LinkReadError`. Only
+ * disk check throws `LinkReadError`. A way through a name that Electron takes for an archive throws
+ * `AsarPathError`, before anything looks at it. Only
  * a link's own text is read, and the rest of the path is added to it. `also` is another name of the
  * folder: the path it was opened by.
  * shortcut: a full path by a third name of the folder (through a link above it) counts as outside; to
@@ -48,7 +83,8 @@ export async function traceLinks(
   o: LinkOptions = {},
 ): Promise<{ path: string; outside: boolean }> {
   const { path: paths = path, readlink: read = readlink, also = root } = o;
-  const { isAbsolute, join, relative, resolve, sep } = paths;
+  const { basename, isAbsolute, join, relative, resolve, sep } = paths;
+  refuseAsarFile(root);
   const parts = (p: string) => p.split(sep === "\\" ? /[\\/]/ : sep);
   const full = resolve(root, given);
   const from = [root, also].find((name) => isInside(name, full, paths));
@@ -60,6 +96,8 @@ export async function traceLinks(
     const next = join(at, rest.shift() as string);
     if (next !== root && !isInside(root, next, paths))
       return { path: join(next, ...rest), outside: true };
+    if (next !== root && isAsarName(basename(next)))
+      throw new AsarPathError(parts(relative(root, next)).join("/"));
     let to: string;
     try {
       to = await read(next);

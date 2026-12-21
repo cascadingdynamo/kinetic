@@ -57,21 +57,26 @@ afterAll(() => rmSync(base, { recursive: true, force: true }));
 
 /** A build by the process of `workerFile`. Its host runs in Electron's Node mode too, as in the app:
     the two exchange V8's own format, which the Node that runs the tests may not read. */
-function inElectron(workerFile: string, entry: string, before = ""): BuildOutcome {
+function inElectron(
+  workerFile: string,
+  entry: string,
+  { before = "", dir = root } = {},
+): BuildOutcome {
   const code = `${before}
     const { guardedWasmBundler } = require(${JSON.stringify(host)});
     guardedWasmBundler(${JSON.stringify(workerFile)})
-      .build(${JSON.stringify({ root, projectDir: root, entry })})
+      .build(${JSON.stringify({ root: dir, projectDir: dir, entry })})
       .then((v) => process.stdout.write(JSON.stringify(v)), (e) => { console.error(e); process.exit(1); });`;
   const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
   const r = spawnSync(electron, ["-e", code], { env, encoding: "utf8" });
   expect(r.stderr).toBe("");
   return JSON.parse(r.stdout) as BuildOutcome;
 }
-const build = (entry: string) => {
-  const out = inElectron(worker, entry);
+const build = (entry: string, dir = root) => {
+  const out = inElectron(worker, entry, { dir });
   const [code = "", map = ""] = (out.code ?? "").split("base64,");
-  return { errors: out.errors, code, map: Buffer.from(map, "base64").toString() };
+  const asar = [...new Set(out.asar.map(([, item]) => item))];
+  return { errors: out.errors, asar, code, map: Buffer.from(map, "base64").toString() };
 };
 
 it("takes nothing from outside through an archive's unpacked files", () => {
@@ -87,22 +92,42 @@ it("takes nothing from outside through an archive's unpacked files", () => {
   });
   write(join(pkg, "index.js"), "console.log(1);\n//# sourceMappingURL=y.asar/m.map\n");
 
-  const { code, map } = build('import "./components/j.jsx"; import "pkg";');
+  const { asar, code, map } = build('import "./components/j.jsx"; import "pkg";');
   expect(code).toContain("console.log(1)");
   expect(code).not.toContain("OUTSIDE_SETTINGS");
   expect(map).toContain("pkg/index.js");
   expect(map).not.toContain("OUTSIDE_MAP");
+  expect(asar.sort()).toEqual(["node_modules/pkg/y.asar", "x.asar"]);
 });
 
-it("reads a folder and a file named .asar as a plain folder and a plain file", () => {
+it("refuses a folder and a file named .asar, and names each", () => {
   write(join(root, "lib.asar", "one.js"), 'export const one = "IN_FOLDER";');
   write(join(root, "note.asar"), "PLAIN_FILE");
-  const { errors, code } = build(
+  const { errors, code, asar } = build(
     'import { one } from "./lib.asar/one.js"; import note from "./note.asar" with { type: "text" }; console.log(one, note);',
   );
+  expect(code).toBe("");
+  expect(errors.map((e) => e.text)).toEqual([
+    'Could not resolve "./lib.asar/one.js"',
+    'Could not resolve "./note.asar"',
+  ]);
+  expect(asar).toEqual(expect.arrayContaining(["lib.asar", "note.asar"]));
+});
+
+it("builds a project in a real folder named so, whose files are plain ones", () => {
+  const inside = join(base, "real.asar", "proj");
+  write(join(inside, "one.js"), 'console.log("IN_FOLDER");');
+  const { errors, code } = build('import "./one.js";', inside);
   expect(errors).toEqual([]);
   expect(code).toContain("IN_FOLDER");
-  expect(code).toContain("PLAIN_FILE");
+});
+
+it("also turns archives off in the process, should a path ever get past that refusal", () => {
+  const code = `process.send = () => true;
+    require(${JSON.stringify(worker)});
+    process.stdout.write(String(process.noAsar), () => process.exit(0));`;
+  const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
+  expect(spawnSync(electron, ["-e", code], { env, encoding: "utf8" }).stdout).toBe("true");
 });
 
 it("starts the process without Node's own variables: Electron's fork gave it NODE_V8_COVERAGE back", () => {
@@ -111,13 +136,13 @@ it("starts the process without Node's own variables: Electron's fork gave it NOD
     standIn,
     `process.once("message", () => process.on("message", ({ id }) => {
   const code = Object.keys(process.env).filter((k) => /^NODE_/i.test(k)).join();
-  process.send({ id, outcome: { code, inputs: [], errors: [], reads: [], refused: [] }, last: false });
+  process.send({ id, outcome: { code, inputs: [], errors: [], reads: [], refused: [], asar: [] }, last: false });
 }));
 process.on("disconnect", () => process.exit(0));`,
   );
   const names = ["NODE_V8_COVERAGE", "NODE_COMPILE_CACHE", "NODE_OPTIONS"];
   const set = names.map((n) => `process.env.${n} = ${JSON.stringify(join(base, n))};`).join("");
-  expect(inElectron(standIn, "", set).code).toBe("");
+  expect(inElectron(standIn, "", { before: set }).code).toBe("");
 });
 
 it("would not start with a flag Electron's V8 doesn't know, so the builds above prove it takes ours", () => {

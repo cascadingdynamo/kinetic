@@ -16,8 +16,9 @@ interface Init {
   wasm: Uint8Array<ArrayBuffer>;
 }
 
-// Electron's fs opens an .asar archive as a folder, and the files beside it in `.asar.unpacked` through
-// any link: not the path the boundary checked. Off, every path means what it says. Electron asks at
+// The boundary refuses names ending in .asar (way-out.ts); this is the second layer. Electron's fs opens
+// an .asar archive as a folder, and the files beside it in `.asar.unpacked` through any link: not the
+// path the boundary checked. Off, every path means what it says. Electron asks at
 // each call, so the functions imported above follow it too; this file is already out of the app's archive.
 process.noAsar = true;
 const send = process.send?.bind(process);
@@ -52,11 +53,13 @@ const wire = (m: Message): BuildMessage => {
 
 async function start({ root, platform, wasm }: Init) {
   const refused: string[] = [];
+  const asar: BuildOutcome["asar"] = [];
   const touched: string[] = [];
   let tracing = 0;
   const fs = projectFs(root, {
     platform,
     refused: (p) => refused.push(p),
+    asar: (p, item) => asar.push([p, item]),
     touched: (p) => tracing > 0 && touched.push(p),
   });
   const g = globalThis as { fs?: unknown; self?: unknown };
@@ -69,10 +72,10 @@ async function start({ root, platform, wasm }: Init) {
   return async (request: ComponentBuild): Promise<BuildOutcome> => {
     if (active++ === 0) {
       fs.resetLinks();
-      refused.length = touched.length = 0;
+      refused.length = asar.length = touched.length = 0;
     }
     if (request.trace) tracing++;
-    const from = { refused: refused.length, touched: touched.length };
+    const from = { refused: refused.length, asar: asar.length, touched: touched.length };
     const reads: BuildOutcome["reads"] = [];
     const { projectDir, entry, openingMaxBytes } = request;
     try {
@@ -114,6 +117,7 @@ async function start({ root, platform, wasm }: Init) {
         ...outcome,
         reads,
         refused: refused.slice(from.refused),
+        asar: asar.slice(from.asar),
         ...(request.trace && { touched: touched.slice(from.touched) }),
       };
     } finally {

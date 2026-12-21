@@ -31,6 +31,8 @@ export interface BuildOutcome {
   reads: [file: string, bytes: Uint8Array | null][];
   /** Paths the boundary refused during the build. */
   refused: string[];
+  /** Those refused for a name that Electron takes for an archive, with the item so named. */
+  asar: [path: string, item: string][];
   /** With `trace`: every path the disk was asked about. */
   touched?: string[];
 }

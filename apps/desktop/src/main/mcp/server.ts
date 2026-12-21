@@ -27,7 +27,7 @@ import { ALLOW_ONCE, Approvals, DONT_ALLOW } from "./approval.js";
 import { EditQueue } from "./edit-queue.js";
 import { Friction } from "./friction.js";
 import { powersOf, settingsReader } from "./powers.js";
-import { agentOfClient, resolveProject } from "./projects.js";
+import { agentOfClient, asarRefused, resolveProject } from "./projects.js";
 import { listTools } from "./registry.js";
 import { type CallContext, runTool, type ToolAnswer } from "./run-tool.js";
 import { SeenProjects } from "./seen.js";
@@ -195,7 +195,9 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
           };
           const context: Omit<CallContext, "powers"> = {
             project: (given) => resolveProject(projects, given),
-            isOutside: async (dir, file) => (await wayOut(dir, file)) !== null,
+            // a path through an archive is refused when the call runs
+            isOutside: async (dir, file) =>
+              typeof (await wayOut(dir, file).catch(asarRefused("out_file"))) === "string",
             // heard here, before `runTool` can refuse the call
             reads: seen.hear(input, projects),
             settings,
