@@ -47,6 +47,7 @@ const shown = (v: unknown) => userText(typeof v === "string" ? v : (JSON.stringi
 
 function explain(code: string) {
   if (code === "draft.reviewChanged" || code === "draft.changed") return t("drafts.error.changed");
+  if (code === "project.switched") return t("drafts.switched");
   if (code === "draft.missing") return t("drafts.error.gone");
   if (code === "drafts.unloaded") return t("drafts.error.unloaded");
   if (code === "agentAccess.blocked") return t("drafts.error.blocked");
@@ -54,12 +55,16 @@ function explain(code: string) {
   return t("drafts.error.other");
 }
 
+/** The session of the review open now. */
+let onScreen: ReturnType<typeof draftSession> | undefined;
+
 /** Asks; a yes counts only while the project it was asked in is open. */
 async function sure(question: ConfirmOptions) {
   const asked = historyEra();
   if (!(await confirm(question))) return false;
   if (asked === historyEra()) return true;
-  useStore.getState().toast(t("drafts.switched"), "bad");
+  // in the review now open: a toast would sit behind it
+  onScreen?.refuse("project.switched");
   return false;
 }
 
@@ -78,6 +83,7 @@ function DraftReviewDialog() {
   const began = useRef(0);
 
   useEffect(() => {
+    onScreen = session;
     void session.open();
     return session.close;
   }, [session]);

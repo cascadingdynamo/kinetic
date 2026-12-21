@@ -43,7 +43,6 @@ const page = vi.hoisted(() => ({
   session: null as ReturnType<typeof draftSession> | null,
   /** Which open of a project the history is of. */
   era: 0,
-  toasts: [] as string[],
   confirm: async (): Promise<boolean> => true,
   apply: (async () => ({})) as (calls: never, o: never) => Promise<unknown>,
 }));
@@ -68,9 +67,7 @@ vi.mock("react", async (original) => {
 });
 vi.mock("../../src/ui/store.js", async (original) => ({
   ...(await original<object>()),
-  useStore: Object.assign((pick: (s: unknown) => unknown) => pick({ project: page.project }), {
-    getState: () => ({ toast: (text: string) => page.toasts.push(text) }),
-  }),
+  useStore: (pick: (s: unknown) => unknown) => pick({ project: page.project }),
 }));
 vi.mock("../../src/ui/history.js", async (original) => ({
   ...(await original<object>()),
@@ -206,7 +203,6 @@ function holdQuestion() {
 registerDraftReviewOverlay();
 beforeEach(() => {
   dirs = [];
-  page.toasts = [];
   page.confirm = async () => true;
   declareCard("images");
   sent = [];
@@ -404,7 +400,11 @@ it.each(["data-draft-accept", "data-draft-discard"])(
       expect(valuesIn(each)).toEqual(before);
       expect(await listDrafts(each)).toHaveLength(1);
     }
-    expect(page.toasts).toEqual([t("drafts.switched")]);
+    // said in the footer of the review now open, and read out by its one live region
+    const words = t("drafts.switched");
+    expect(marked("data-draft-error")?.props).toMatchObject({ text: { what: words }, live: false });
+    expect(kind(Announce).filter((e) => e.props.children === words)).toHaveLength(1);
+    expect(urgent()?.children).toBe(words);
   },
 );
 
@@ -481,16 +481,27 @@ async function sequence(
     ]);
   const display = () => shows(look()?.review);
   const idOf = () => picked().slice("Agent/".length);
+  /** The project and components as the creator knew them, by draft. */
+  const worlds: Record<string, { dir: string; card: Parameters<typeof declareCard>[0] }> = {};
+  const keepWorld = (id: string) => {
+    const copy = realTempDir("kinetic-draft-dialog-");
+    dirs.push(copy);
+    cpSync(dir, copy, { recursive: true });
+    worlds[id] = { dir: copy, card };
+  };
   /** After the screen settled: the first sight of a draft is known. */
   function account() {
     const id = idOf();
     if (!id || !look()) return;
     expect(on(), `seed ${seed}`).toEqual(rowsOf(look()?.review as DraftReview).map((r) => r.on));
+    if (known[id] === undefined) keepWorld(id);
     known[id] ??= display();
   }
-  /** Turns a row; what it then shows is known when nothing else had a part in it. */
+  /** Turns a row; what it then shows is known when no other row moved, or when they did as they
+      would have in the world the creator knew. */
   async function turn(meanwhile?: () => void) {
-    const free = rows().filter((r) => r.free);
+    const all = rows();
+    const free = all.filter((r) => r.free);
     const row = free[some(free.length)];
     const id = idOf();
     const before = look();
@@ -501,9 +512,27 @@ async function sequence(
     await settled();
     const now = look();
     if (idOf() !== id || !now || now === before) return;
-    const { revision } = now.review;
-    const same = await draftApi(dir).reviewDraft("Agent", id, revision, before.choices);
-    if (known[id] === saw && !("refusal" in same) && shows(same) === saw) known[id] = display();
+    const at = all.indexOf(row as (typeof all)[number]);
+    const others = (r: DraftReview) =>
+      JSON.stringify([
+        r.steps.map((s, i) => i !== at && { ...s, change: { ...s.change, needs: null } }),
+        rowsOf(r)[at]?.kind,
+      ]);
+    const world = worlds[id];
+    if (known[id] !== saw || !world) return;
+    declareCard(world.card);
+    const then = await draftApi(world.dir).reviewDraft(
+      "Agent",
+      id,
+      now.review.revision,
+      now.choices,
+    );
+    declareCard(card);
+    if (
+      others(before.review) === others(now.review) ||
+      (!("refusal" in then) && shows(then) === display())
+    )
+      known[id] = display();
   }
   /** Mark as Reviewed: known is what was on screen as the press began. */
   async function mark(meanwhile?: () => Promise<void>) {
@@ -511,6 +540,7 @@ async function sequence(
     count.looks++;
     const id = idOf();
     const saw = display();
+    keepWorld(id);
     pointerDown("data-draft-looked");
     await meanwhile?.();
     click("data-draft-looked");

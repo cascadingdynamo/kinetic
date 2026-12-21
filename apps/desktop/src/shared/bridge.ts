@@ -108,6 +108,8 @@ export type DraftChange =
 export interface DraftReview {
   revision: string;
   project: string;
+  /** Which of the component tables of this run it was made with: another number, another table. */
+  components: number;
   interrupted: boolean;
   /** The interrupted acceptance did write project.json; only its History entry is missing. */
   applied: boolean;

@@ -139,7 +139,7 @@ it.each([1, 8])("recovers in one list when a draft changed during a choice, of %
   await Promise.all([session.toggle(0, false), session.projectChanged()]);
   await settle();
   expect(asked.lists - before.lists).toBe(1);
-  expect(asked.reviews.length - before.reviews).toBeLessThanOrEqual(4);
+  expect(asked.reviews.length - before.reviews).toBeLessThanOrEqual(3);
   // their choice stays, and Accept waits until they have looked at the rest
   expect(statuses()).toEqual(["skipped", "selected"]);
   expect([session.get().look?.changed, canAccept()]).toEqual([1, false]);
@@ -170,7 +170,7 @@ it("waits for the review of a choice, and keeps the draft when Accept breaks off
 it("never sends one draft's choices for another", async () => {
   await stage(dir, "a", await stage(dir, "a", null, title("A")), width(340));
   await stage(dir, "b", null, title("B"));
-  const { session, asked } = opened((n) => (n === 5 ? no("draft.invalid") : undefined));
+  const { session, asked } = opened((n) => (n === 4 ? no("draft.invalid") : undefined));
   await session.open();
   await session.pick("Agent/a");
   await session.toggle(0, false);
@@ -284,7 +284,6 @@ it("waits for a look when a change comes on because the clash is gone", async ()
 it.each([
   ["a refused Accept", 0],
   ["a choice", 2],
-  ["a choice that is being reviewed", 3],
 ])("waits for a look when the components changed with %s", async (_, nth) => {
   await stage(dir, "a", await stage(dir, "a", null, width(340)), pics(2));
   writeProject(dir, undefined, "images/other.png");
@@ -299,6 +298,37 @@ it.each([
     await session.run(async () => "draft.reviewChanged");
   } else await session.toggle(0, false);
   expect([session.get().look?.changed, await accept()]).toEqual([1, null]);
+});
+
+it.each([true, false])(
+  "waits for a look when a choice brings on what changed unseen (heard of: %s)",
+  async (heard) => {
+    // the second change needs the first, and can't go in while the pictures are images
+    await stage(dir, "a", await stage(dir, "a", null, pics(0)), pics(2));
+    writeProject(dir, undefined, "images/other.png");
+    const { session, accept, statuses } = opened();
+    await session.open();
+    expect(statuses()).toEqual(["selected", "blocked"]);
+    await session.toggle(0, false);
+    expect(statuses()).toEqual(["skipped", "blocked"]);
+    declareCard("texts");
+    if (heard) await session.projectChanged();
+    expect([statuses(), session.get().look?.changed]).toEqual([["skipped", "blocked"], 0]);
+    await session.toggle(0, true);
+    expect(statuses()).toEqual(["selected", "selected"]);
+    expect([session.get().look?.changed, await accept()]).toEqual([1, null]);
+  },
+);
+
+it("asks once for a choice, and for no look when it alone brings on another change", async () => {
+  await stage(dir, "a", await stage(dir, "a", null, title("A")), title("B"));
+  const { session, asked, canAccept, statuses } = opened();
+  await session.open();
+  await session.toggle(0, false);
+  expect(statuses()).toEqual(["skipped", "blocked"]);
+  await session.toggle(0, true);
+  expect(statuses()).toEqual(["selected", "selected"]);
+  expect([asked.reviews.length, canAccept()]).toEqual([3, true]);
 });
 
 it("asks for no look when a choice meets a change that shows nothing else", async () => {

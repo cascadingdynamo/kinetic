@@ -72,6 +72,16 @@ const choicesOf = (choices: readonly DraftChoice[]) =>
       : never
     : never;
 
+/** `DraftReview.components` of each table; 0 is none. */
+const tables = new WeakMap<object, number>();
+let newest = 0;
+function tableOf({ components }: OperationContext) {
+  if (!components) return 0;
+  const known = tables.get(components) ?? ++newest;
+  tables.set(components, known);
+  return known;
+}
+
 /** The draft of `key` at `revision` replayed on project.json with the creator's `choices`. */
 export async function reviewForCreator(
   dir: string,
@@ -89,6 +99,7 @@ export async function reviewForCreator(
   return {
     revision,
     project: hashOf(r.project),
+    components: tableOf(ctx),
     interrupted: r.interrupted !== undefined,
     applied: r.interrupted?.after === hashOf(r.project),
     maybeApplied:

@@ -68,8 +68,8 @@ export const drafts = {
     note: "Why Accept is off: what the dialog shows isn't what the user last saw. {count}: how often that changed since. The button Mark as Reviewed is above the changes.",
   },
   "drafts.switched": {
-    text: "Nothing was accepted or discarded: another project opened",
-    slot: "toast",
+    text: "Nothing was accepted or discarded: another project opened.",
+    slot: "errorWhat",
     note: "The user confirmed Accept or Discard after another project had opened behind that question.",
   },
   "drafts.looked": {

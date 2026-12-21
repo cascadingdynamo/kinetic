@@ -3,17 +3,16 @@
  * tested. It lives as long as the open dialog. Two rules:
  * - Accept writes what is on screen, nothing else (main checks that again under the write lock).
  *   When a draft shows something else than the creator last saw there, and not by their own choice
- *   alone, Accept stays off until they say that they looked (`looked`). A review also depends on
- *   the components, which it doesn't name: so with a new choice, their choices from before are
- *   reviewed as well, and only that answer tells whether something else changed.
+ *   alone, Accept stays off until they say that they looked (`looked`). Once the
+ *   draft, the project or the components aren't those of their last look, a choice may move no
+ *   other row either: it could bring on what changed unseen.
  * - Only an event asks (opening, picking a draft, a choice, a changed project, the end of Accept or
  *   Discard), and each drops the answers still on their way. An answer never asks again, but for a
  *   draft that changed or went (listed anew, `RELISTS` times at most) and for choices that no
  *   longer fit what came back (`carried`).
  */
-import { sameDocument } from "@kinetic/project";
-import type { DraftChoice, DraftReview, DraftSummary, KineticBridge } from "../../shared/bridge.js";
-import { carried, choose, type Look } from "./review-model.js";
+import type { DraftSummary, KineticBridge } from "../../shared/bridge.js";
+import { carried, choose, type Look, madeOf, onlyTurned } from "./review-model.js";
 
 const RELISTS = 3;
 
@@ -44,13 +43,6 @@ export const chosenOf = ({ drafts, picked }: ReviewState): DraftSummary | undefi
 /** Whether Accept may write `look`: all of it is on screen, seen, and has something to write. */
 export const acceptable = ({ look, asking, busy }: ReviewState) =>
   !!look && !asking && !busy && !look.changed && look.review.calls.length > 0;
-
-/** All a review shows and writes: not which versions it was made of, nor `needs`, which main looks
-    for only as long as it has time. */
-const shownOf = ({ revision: _, project: __, steps, ...rest }: DraftReview) => ({
-  ...rest,
-  steps: steps.map(({ call, change }) => ({ call, change: { ...change, needs: null } })),
-});
 
 export function draftSession(api: Pick<KineticBridge["project"], "drafts" | "reviewDraft">) {
   const listeners = new Set<() => void>();
@@ -91,33 +83,25 @@ export function draftSession(api: Pick<KineticBridge["project"], "drafts" | "rev
     const draft = chosenOf(state);
     if (!draft || !("revision" in draft)) return set({ asking: false });
     set({ asking: true });
-    const before = looks.get(picked);
-    const ask = (choices: DraftChoice[]) =>
-      api
-        .reviewDraft(draft.agent, draft.id, draft.revision, choices)
-        .catch(() => ({ refusal: { code: "drafts.unloaded" } }));
-    const refused = (code: string) => {
-      if ((code === "draft.changed" || code === "draft.missing") && relists > 0)
-        return list(relists - 1);
-      // the choice that wasn't reviewed is off the screen again
-      const look = looks.get(picked);
-      if (look) looks.set(picked, { ...look, wanted: look.choices });
-      return set({ asking: false, failed: code });
-    };
-    let wanted = before?.wanted ?? [];
+    let wanted = looks.get(picked)?.wanted ?? [];
     let changed = false;
     // ends: with the draft at one revision, a pass only drops choices
     for (;;) {
-      const r = await ask(wanted);
+      const r = await api
+        .reviewDraft(draft.agent, draft.id, draft.revision, wanted)
+        .catch(() => ({ refusal: { code: "drafts.unloaded" } }));
       if (mine !== turn) return;
-      if ("refusal" in r) return refused(r.refusal.code);
-      // asked last, so that it also tells what changed while `r` was made
-      const same = before && wanted !== before.choices ? await ask(before.choices) : r;
-      if (mine !== turn) return;
-      if ("refusal" in same) return refused(same.refusal.code);
-      // read now: `looked` may have changed it meanwhile
       const look = looks.get(picked);
-      if (look && !sameDocument(shownOf(look.review), shownOf(same))) {
+      if ("refusal" in r) {
+        const { code } = r.refusal;
+        if ((code === "draft.changed" || code === "draft.missing") && relists > 0)
+          return list(relists - 1);
+        // the choice that wasn't reviewed is off the screen again
+        if (look) looks.set(picked, { ...look, wanted: look.choices });
+        return set({ asking: false, failed: code });
+      }
+      const made = madeOf(r);
+      if (look && look.made !== made && !onlyTurned(look, r, wanted)) {
         changed = true;
         const next = carried(look.review, r, wanted);
         if (next !== wanted) {
@@ -130,6 +114,7 @@ export function draftSession(api: Pick<KineticBridge["project"], "drafts" | "rev
         choices: wanted,
         wanted,
         changed: (look?.changed ?? 0) + (changed ? 1 : 0),
+        made: look && !changed ? look.made : made,
       });
       return set({ asking: false, failed: "" });
     }
@@ -144,6 +129,10 @@ export function draftSession(api: Pick<KineticBridge["project"], "drafts" | "rev
       };
     },
     open: () => list(),
+    /** Says why an act that began before this review was open did nothing. */
+    refuse(refused: string) {
+      set({ refused });
+    },
     /** Drops every answer still on its way. */
     close() {
       turn++;

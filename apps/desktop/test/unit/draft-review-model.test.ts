@@ -7,6 +7,7 @@ const call = { type: "setProp", payload: {} };
 const review = (...changes: DraftReview["steps"][number]["change"][]): DraftReview => ({
   revision: "r",
   project: "p",
+  components: 0,
   interrupted: false,
   applied: false,
   maybeApplied: false,

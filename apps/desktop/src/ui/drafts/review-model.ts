@@ -72,6 +72,33 @@ export interface Look {
   wanted: DraftChoice[];
   /** How often it changed, not by their choice alone, since they last said that they looked. */
   changed: number;
+  /** What it was made of (`madeOf`) when it was first shown or last changed. */
+  made: string;
+}
+
+/** The draft, project and components a review was made of. */
+export const madeOf = (r: DraftReview) => `${r.revision}/${r.project}/${r.components}`;
+
+/** All a review shows and writes, by row: not `needs`, which main looks for only as long as it has
+    time. Of a row just `turned`, not whether it is on. */
+function shownOf(review: DraftReview, turned: (index: number) => boolean) {
+  const { interrupted, applied, maybeApplied, steps } = review;
+  const rows = rowsOf(review);
+  // one for each change that goes in, in order
+  const writes = [...review.calls];
+  const shown = steps.map(({ call, change }, i) => {
+    const written = change.status === "selected" ? writes.shift() : null;
+    return turned(i)
+      ? { call, row: { ...rows[i], on: null } }
+      : { call, change: { ...change, needs: null }, written };
+  });
+  return { interrupted, applied, maybeApplied, shown };
+}
+
+/** Whether `now`, the answer to `choices`, is what is on screen but for the rows these turned. */
+export function onlyTurned(look: Look, now: DraftReview, choices: readonly DraftChoice[]) {
+  const turned = (i: number) => (look.choices[i] ?? null) !== (choices[i] ?? null);
+  return sameDocument(shownOf(look.review, turned), shownOf(now, turned));
 }
 
 /**
