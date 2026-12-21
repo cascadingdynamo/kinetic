@@ -22,6 +22,7 @@
     "app-layout-large.test.ts": 1145,
     "app-layout-small.test.ts": 1237,
     "app-look.test.ts": 829,
+    "app-mac-menu.test.ts": 15,
     "app-mcp.test.ts": 72,
     "app-new-project.test.ts": 325,
     "app-output.test.ts": 100,

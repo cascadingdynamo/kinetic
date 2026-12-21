@@ -12,6 +12,10 @@
   grid-template-rows: var(--k-bar-h) minmax(0, 1fr) var(--k-status-h);
   height: 100%;
 }
+/* a Mac's menus are in the system's menu bar: the dock has the row's height too */
+.k-app--no-menubar {
+  grid-template-rows: minmax(0, 1fr) var(--k-status-h);
+}
 /* an undo still planning (history.ts, historyBusy): the progress cursor everywhere, as the kit's
    busy icon button shows it */
 .k-app[aria-busy="true"],

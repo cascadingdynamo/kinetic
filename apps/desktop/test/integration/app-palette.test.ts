@@ -17,6 +17,7 @@ import {
   type WindowDriver,
 } from "./app-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
+import { FIRST_CONTROL, MENU_ROW } from "./menu-bar.js";
 import { settingsWindow } from "./settings-window.js";
 
 let app: AppHarness | undefined;
@@ -183,8 +184,8 @@ describe("palette → another overlay", () => {
   it("with a project open: saving a layout from the palette activates nothing and leaves the keyboard on the page", async () => {
     app = await launchApp({ size: [1280, 800], folder: EXAMPLE_PROJECT });
     await until(app, "!!window.__kineticPreview?.store.getState().project");
-    // a button holds the keyboard: an Enter keypress landing on it would open its menu
-    await tabInto(app, ".k-menubar-btn");
+    // a button holds the keyboard: an Enter keypress landing on it would press it (open its menu)
+    await tabInto(app, FIRST_CONTROL);
     await find(app, "save layout", "Save Layout Preset…");
     press(app, "Enter");
     await until(app, `document.activeElement === document.querySelector('${SAVE_FIELD}')`);
@@ -204,45 +205,48 @@ describe("palette → another overlay", () => {
     expect(await app.ui("!!document.activeElement?.closest('[data-dock]')")).toBe(true);
   });
 
-  it("a held Enter that saves in a dialog's field never reaches the button that opened it", async () => {
-    // Save Layout Preset… needs an open project (#174)
-    app = await launchApp({ size: [1280, 800], folder: EXAMPLE_PROJECT });
-    await until(app, "!!window.__kineticPreview?.store.getState().project");
-    // the Layout menu's title holds the keyboard; its menu opens the dialog
-    await tabInto(app, ".k-menubar-btn");
-    for (let i = 0; i < 12 && (await app.ui(FOCUSED_TEXT)) !== "Layout"; i++) {
-      press(app, "Tab");
+  it.skipIf(!MENU_ROW)(
+    "a held Enter that saves in a dialog's field never reaches the button that opened it",
+    async () => {
+      // Save Layout Preset… needs an open project (#174)
+      app = await launchApp({ size: [1280, 800], folder: EXAMPLE_PROJECT });
+      await until(app, "!!window.__kineticPreview?.store.getState().project");
+      // the Layout menu's title holds the keyboard; its menu opens the dialog
+      await tabInto(app, ".k-menubar-btn");
+      for (let i = 0; i < 12 && (await app.ui(FOCUSED_TEXT)) !== "Layout"; i++) {
+        press(app, "Tab");
+        await app.settle();
+      }
+      expect(await app.ui(FOCUSED_TEXT)).toBe("Layout");
+      press(app, "Enter");
+      await until(app, "!!document.querySelector('[role=menu]')");
+      for (let i = 0; i < 24 && (await app.ui(FOCUSED_ITEM)) !== "Save Layout Preset…"; i++) {
+        press(app, "Down");
+        await app.settle();
+      }
+      expect(await app.ui(FOCUSED_ITEM)).toBe("Save Layout Preset…");
+      press(app, "Enter");
+      await until(app, `document.activeElement === document.querySelector('${SAVE_FIELD}')`);
+      await app.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
+      typeText(app, "Mine");
+      // raw-key: a held Enter, its auto-repeats (each with its keypress), then its keyup
+      app.input({ type: "keyDown", keyCode: "Return" });
+      app.input({ type: "char", keyCode: "\r" });
+      for (let i = 0; i < 3; i++) {
+        app.input({ type: "keyDown", keyCode: "Return", modifiers: ["isautorepeat"] });
+        app.input({ type: "char", keyCode: "\r", modifiers: ["isautorepeat"] });
+      }
+      app.input({ type: "keyUp", keyCode: "Return" });
+      await until(app, SAVED);
+      await until(app, "!document.querySelector('[data-save-preset]')");
       await app.settle();
-    }
-    expect(await app.ui(FOCUSED_TEXT)).toBe("Layout");
-    press(app, "Enter");
-    await until(app, "!!document.querySelector('[role=menu]')");
-    for (let i = 0; i < 24 && (await app.ui(FOCUSED_ITEM)) !== "Save Layout Preset…"; i++) {
-      press(app, "Down");
-      await app.settle();
-    }
-    expect(await app.ui(FOCUSED_ITEM)).toBe("Save Layout Preset…");
-    press(app, "Enter");
-    await until(app, `document.activeElement === document.querySelector('${SAVE_FIELD}')`);
-    await app.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
-    typeText(app, "Mine");
-    // raw-key: a held Enter, its auto-repeats (each with its keypress), then its keyup
-    app.input({ type: "keyDown", keyCode: "Return" });
-    app.input({ type: "char", keyCode: "\r" });
-    for (let i = 0; i < 3; i++) {
-      app.input({ type: "keyDown", keyCode: "Return", modifiers: ["isautorepeat"] });
-      app.input({ type: "char", keyCode: "\r", modifiers: ["isautorepeat"] });
-    }
-    app.input({ type: "keyUp", keyCode: "Return" });
-    await until(app, SAVED);
-    await until(app, "!document.querySelector('[data-save-preset]')");
-    await app.settle();
-    await frames(app);
-    // the keyboard is back on Layout, which the repeats did not press again
-    expect(await app.ui(FOCUSED_TEXT)).toBe("Layout");
-    expect(await app.ui("document.querySelectorAll('[role=menu]').length")).toBe(0);
-    expect(await app.ui("!!document.querySelector('dialog[open]')")).toBe(false);
-  });
+      await frames(app);
+      // the keyboard is back on Layout, which the repeats did not press again
+      expect(await app.ui(FOCUSED_TEXT)).toBe("Layout");
+      expect(await app.ui("document.querySelectorAll('[role=menu]').length")).toBe(0);
+      expect(await app.ui("!!document.querySelector('dialog[open]')")).toBe(false);
+    },
+  );
 });
 
 describe("a setting row", () => {
@@ -295,7 +299,7 @@ describe("an entry that goes while it is highlighted", () => {
   });
 });
 
-describe("a held Enter on a menu item", () => {
+describe.skipIf(!MENU_ROW)("a held Enter on a menu item", () => {
   it("runs it once, and its repeats never reach the menu title it came from", async () => {
     app = await launchApp({ size: [1280, 800] });
     await app.ui(

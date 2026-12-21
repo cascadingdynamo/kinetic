@@ -459,5 +459,12 @@ describe("commands per window (plan Task 5)", () => {
     expect(inMain.run).not.toHaveBeenCalled();
     // a key nothing binds stays the browser's
     expect(press("y", "KeyY")).toBe(false);
+    // a Mac's page has no browser keys: the menu bar gets it (Cmd+W closes the window)
+    vi.stubGlobal("window", {
+      kinetic: { app: { facts: { ...FACT_PROFILES.windows, os: "mac" } } },
+    });
+    expect(press("l", "KeyL")).toBe(false);
+    expect(inMain.run).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
   });
 });

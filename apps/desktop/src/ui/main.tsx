@@ -35,6 +35,7 @@ import { Button } from "./look/kit/Button.js";
 import { onHeldChange } from "./look/kit/close-guard.js";
 import { confirm, confirmEdit } from "./look/kit/confirm.js";
 import { Dialog, focusTopDialog } from "./look/kit/Dialog.js";
+import { machineFacts } from "./machine-facts.js";
 import { addTemplates } from "./new-project/test-templates.js";
 import { appendOutput, listOutput } from "./output/log.js";
 import { followPageLanguage } from "./page-language.js";
@@ -55,6 +56,7 @@ import { registerBuiltInOverlays } from "./shell/builtin-overlays.js";
 import { lastSessionAnswer } from "./shell/CrashDialog.js";
 import { startCore } from "./shell/core.js";
 import { MenuBar } from "./shell/MenuBar.js";
+import { systemMenu } from "./shell/system-menu.js";
 import { toastTimers } from "./shell/Toasts.js";
 import { closeBlocked, holdCloseWhileUnsaved, questionHeld } from "./shell/unsaved-ending.js";
 import { exposeSmokeTexts } from "./smoke-texts.js";
@@ -142,6 +144,8 @@ exposeForTests("__kineticTest", {
       while the ending runs. */
   onEnding,
   confirmEdit,
+  /** What the Mac's menu bar should hold now, for a test that waits until it does. */
+  systemMenu,
   /** Opens the Settings window on a target, as "Open settings" on the editor warning does. */
   openSettings,
   /** Loads the stored language again, as the page does at start: a test of what follows a
@@ -261,7 +265,8 @@ void startPage({
   loadLanguage,
   startCore,
   startExtensions: () => activateExtensions(BUILT_IN_EXTENSIONS),
-  render: () => appRoot?.render(<App menuBar={<MenuBar />} />),
+  render: () =>
+    appRoot?.render(<App menuBar={machineFacts().os === "mac" ? undefined : <MenuBar />} />),
   failed: startFailed,
   disposed: () => disposed,
 });

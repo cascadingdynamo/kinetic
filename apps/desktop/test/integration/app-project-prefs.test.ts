@@ -14,6 +14,7 @@ import { copyExample } from "../helpers/example.js";
 import { type AppHarness, clickOn, editKey, launchApp, press } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
+import { closeMenu, openMenu } from "./menu-bar.js";
 import { openSettingsOn } from "./settings-window.js";
 
 let app: AppHarness | undefined;
@@ -54,8 +55,6 @@ async function openCopy(): Promise<{ file: string; original: string; a: AppHarne
 const prefsIn = (file: string) => JSON.parse(readFileSync(file, "utf8")).prefs;
 /** The file's text with the prefs member Kinetic adds cut out. */
 const withoutPrefs = (text: string) => text.replace(/,\n {2}"prefs": \{[^}]*\}/, "");
-const menuItems =
-  "[...document.querySelectorAll('[role=menu] [role=menuitem]')].map(b => [b.firstChild.textContent, b.getAttribute('aria-disabled') === 'true' || b.disabled === true])";
 
 describe("project prefs, Undo and Redo", () => {
   it("set → project.json gains the pref and nothing else; Ctrl+Z removes it; Ctrl+Shift+Z puts it back", async () => {
@@ -72,20 +71,15 @@ describe("project prefs, Undo and Redo", () => {
     );
 
     // the Edit menu: Undo available, Redo not yet
-    await a.ui(
-      "[...document.querySelectorAll('.k-menubar-btn')].find(b => b.textContent === 'Edit').click()",
-    );
-    await a.waitFor("!!document.querySelector('[role=menu]')", { label: "the Edit menu opened" });
-    const items = (await a.ui(menuItems)) as [string, boolean][];
+    const items = await openMenu(a, "Edit");
     // your track, then agents' and other programs' (plan Task 18), which has nothing yet; then
     // the menu's other edits (Timeline edits of the selected clips, Stop Animating), each greyed
     // with nothing selected: only Undo can run
-    const labels = items.map(([label]) => label);
+    const labels = items.map((i) => i.label);
     expect(labels.slice(0, 4)).toEqual(["Undo", "Redo", "Undo Agent Change", "Redo Agent Change"]);
     expect(labels).toEqual(expect.arrayContaining(["Split Clips at Playhead", "Stop Animating"]));
-    expect(items.map(([, off]) => off)).toEqual(labels.map((l) => l !== "Undo"));
-    press(a, "Escape");
-    await a.waitFor("!document.querySelector('[role=menu]')", { label: "the menu closed" });
+    expect(items.map((i) => i.off)).toEqual(labels.map((l) => l !== "Undo"));
+    await closeMenu(a);
     await a.settle();
 
     press(a, "Z", ["control"]);

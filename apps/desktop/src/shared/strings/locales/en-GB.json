@@ -22,6 +22,7 @@
   "kit.colorField.hexWhat": "Not a colour.",
   "kit.colorField.pick": "Pick Colour",
   "layout.tab.maximize": "Maximise",
+  "menu.mac.minimize": "Minimise",
   "modifiers.Shadow.color.description": "Opacity multiplies its alpha: a 50% colour at 50% Opacity draws at 25%.",
   "modifiers.Shadow.color.title": "Colour"
 }

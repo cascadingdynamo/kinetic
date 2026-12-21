@@ -23,6 +23,7 @@ import {
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
+import { closeMenu, openMenu as openBarMenu } from "./menu-bar.js";
 import { openSettingsOn, SETTINGS_CLOSED } from "./settings-window.js";
 
 const apps: AppHarness[] = [];
@@ -281,19 +282,10 @@ describe("safe zones: library and keyboard", () => {
       "later.json": userSet("Later Kit"),
     });
     const a = await open([1280, 800], dir);
-    await a.ui(
-      "[...document.querySelectorAll('.k-menubar-btn')].find((b) => b.textContent === 'View').click()",
-    );
-    await a.waitFor("!!document.querySelector('[role=menu][aria-label=View]')", {
-      label: "View menu open",
-    });
-    const view = (await a.ui(
-      "[...document.querySelectorAll('[role=menu][aria-label=View] [role^=menuitem]')].map((i) => i.textContent)",
-    )) as string[];
+    const view = (await openBarMenu(a, "View")).map((i) => i.label);
     expect(view.length).toBeGreaterThan(0);
     expect(view.filter((t) => /safe zones/i.test(t))).toEqual([]);
-    press(a, "Escape");
-    await a.waitFor("!document.querySelector('[role=menu][aria-label=View]')");
+    await closeMenu(a);
     press(a, "K", ["control"]);
     await a.waitFor("!!document.querySelector('[data-palette]')", {
       label: "palette open",

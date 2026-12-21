@@ -28,6 +28,7 @@ import { Toasts } from "./Toasts.js";
 import "./shell.css";
 
 export interface AppProps {
+  /** The menu row; none on a Mac, whose menus are in the system's menu bar. */
   menuBar?: ReactNode;
   children?: ReactNode;
 }
@@ -76,12 +77,18 @@ export function App({ menuBar, children }: AppProps) {
 
   return (
     <>
-      <div className="k-app" ref={content} aria-busy={busy || undefined}>
-        <header className="k-menubar" inert={covered}>
-          <nav className="k-menubar-slot" aria-label={t("app.menuBar")}>
-            {menuBar}
-          </nav>
-        </header>
+      <div
+        className={menuBar ? "k-app" : "k-app k-app--no-menubar"}
+        ref={content}
+        aria-busy={busy || undefined}
+      >
+        {menuBar && (
+          <header className="k-menubar" inert={covered}>
+            <nav className="k-menubar-slot" aria-label={t("app.menuBar")}>
+              {menuBar}
+            </nav>
+          </header>
+        )}
         <main className="k-dock" inert={covered}>
           {kit ? (
             <KitShowcase toast={toast} />

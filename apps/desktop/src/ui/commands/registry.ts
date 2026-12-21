@@ -11,7 +11,7 @@ import { notifyAll, reportListener } from "../listeners.js";
 import { modalOpen } from "../look/kit/close-guard.js";
 import { focusedByKeyboard, insideMenu } from "../look/kit/focus-modality.js";
 import type { Text } from "../look/kit/text.js";
-import { applies } from "../machine-facts.js";
+import { applies, machineFacts } from "../machine-facts.js";
 import { isOnScreen, subscribeOnScreen } from "../panels/on-screen.js";
 import { getPanel, panelName } from "../panels/registry.js";
 import { useStore } from "../store.js";
@@ -968,8 +968,9 @@ export function installKeyHandler(target: Window, windowKey: string): () => void
     const c = matchShortcut(e, windowKey);
     if (!c) {
       // bound, but only in other windows' scopes: nothing runs here, and the key keeps no
-      // browser meaning either (Ctrl+R reloading a pop-out, Ctrl+P printing it: review F5)
-      if (boundElsewhere(e, windowKey)) e.preventDefault();
+      // browser meaning either (Ctrl+R reloading a pop-out, Ctrl+P printing it: review F5). A
+      // Mac's page has none: the menu bar gets the key there (Cmd+W closes the window)
+      if (boundElsewhere(e, windowKey) && machineFacts().os !== "mac") e.preventDefault();
       return;
     }
     // Menu and MenuBar have already handled navigation, removals and typing.
