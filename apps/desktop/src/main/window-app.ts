@@ -6,11 +6,19 @@
 
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, type BrowserWindow, ipcMain, Menu, powerMonitor, screen } from "electron";
+import { quoted, say } from "@kinetic/engine";
+import { app, type BrowserWindow, dialog, ipcMain, Menu, powerMonitor, screen } from "electron";
 import { diagnosticsDir } from "../diagnostics/index.js";
 import type { LastSession } from "../shared/bridge.js";
-import type { Notice } from "../shared/notices.js";
-import { coreSetting, coreSettings, LANGUAGE_ID } from "../shared/settings/core.js";
+import { type Notice, restartFailure } from "../shared/notices.js";
+import {
+  AUTOMATIC_UPDATES_ID,
+  coreSetting,
+  coreSettings,
+  LANGUAGE_ID,
+  START_WITH_ID,
+} from "../shared/settings/core.js";
+import type { CheckResult, UpdateNotice } from "../shared/update-notice.js";
 import { appMenuTemplate, createSystemMenu } from "./app-menu.js";
 import { type FileIo, REAL_IO, slowIo, traceIo } from "./atomic-file.js";
 import {
@@ -37,9 +45,9 @@ import {
 } from "./end-run.js";
 import {
   type BridgeHandlers,
+  type JsonFileDialogs,
   registerBridgeHandlers,
-  type SettingsFileDialogs,
-  systemSettingsFileDialogs,
+  systemJsonFileDialogs,
 } from "./ipc.js";
 import { laterLaunches } from "./later-launch.js";
 import { reportedAppVersion, slowIoMs } from "./launch-args.js";
@@ -49,6 +57,7 @@ import { machineFacts } from "./machine-facts.js";
 import { type OutputRun, outputLimits, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
 import { endingPage, savePage } from "./page-ending.js";
 import { whenPrefsWritten } from "./project-local.js";
+import { RenderRecovery, WindowRestarts } from "./render-recovery.js";
 import {
   createRestart,
   type LaunchFacts,
@@ -58,7 +67,6 @@ import {
 } from "./restart.js";
 import { handleSessionEnd } from "./session-end.js";
 import { SettingsService, SettingsStores } from "./settings.js";
-import { DEFAULT_EXPORT_NAME } from "./settings-transfer.js";
 import { watchSettings } from "./settings-watch.js";
 import {
   installSmokeHook,
@@ -69,11 +77,13 @@ import {
 } from "./smoke.js";
 import { SNAPSHOT_STEPS } from "./snapshots.js";
 import { startApp } from "./start.js";
+import { projectAtStart } from "./start-project.js";
 import { finishQuitWrites, flushBoundMs, hiddenWaitBoundMs, LOG_SLICE_MS } from "./store-flush.js";
 import { CreatesInFlight, endingCreates } from "./templates/creates-in-flight.js";
 import { resourceRoot } from "./templates/resource-dir.js";
 import { sweepStaleBuilds } from "./templates/stale-builds.js";
 import { createUiWindow, PARTITION } from "./ui-window.js";
+import { createUpdateChecks } from "./update-checks.js";
 import {
   createWindowHost,
   type HostWindowLike,
@@ -102,7 +112,7 @@ export interface WindowAppOptions {
   onFolder?: (folder: string) => void;
   /** Tests: language files from this folder instead of the bundle's; needs `testHooks`. */
   localesDir?: string;
-  /** Tests: settings export and import use this file instead of asking; needs `testHooks`. */
+  /** Tests: settings and Safe Zones use this file instead of asking. Needs `testHooks`. */
   settingsFile?: string;
   /** Tests: what "Restart now" does after saving, in place of relaunching and exiting (a test
       can't follow a new process); needs `testHooks`. */
@@ -253,15 +263,43 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   }
   if (!marked || diagnostics.problem !== undefined) {
     const reason = String(diagnostics.problem ?? "the session marker couldn't be written");
-    process.stderr.write(`kinetic: this run isn't logged: ${reason}\n`);
+    process.stderr.write(`${say`kinetic: this run isn't logged: ${quoted(reason)}`}\n`);
     notices.push({ key: "app.notice.notLogged", reason });
   }
   const stopWatch = watchSettings(userData, () => void settings.refresh());
+  // the version the window shows (pinned under the test hooks)
+  const appVersion = reportedAppVersion(
+    typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "0.0.0-dev",
+    process.env,
+    o.testHooks === true,
+    app.isPackaged,
+  );
+  // Update checks (#27): they only tell; the page shows the badge. Tests give the answer instead.
+  const testCheck = o.testHooks === true ? process.env.KINETIC_TEST_UPDATE_CHECK : undefined;
+  const notify = () => settings.value(AUTOMATIC_UPDATES) === "notify";
+  let updateNotice: UpdateNotice | undefined;
+  const { os, install } = machineFacts();
+  const updates = createUpdateChecks(
+    { os, install, arch: process.arch, version: appVersion },
+    {
+      automatic: notify(),
+      timing: stores.updateTiming,
+      save: (updateChecks) => settings.state.update({ updateChecks }),
+      publish: (notice) => {
+        updateNotice = notice;
+        const win = currentWindow;
+        if (win && !win.isDestroyed()) win.webContents.send("updates:notice", notice ?? null);
+      },
+      ...(testCheck ? { look: async () => JSON.parse(testCheck) as CheckResult } : {}),
+    },
+  );
+  settings.onChanged(() => updates.setAutomatic(notify()));
   app.on("will-quit", () => {
     // a locked settings file is no longer tried; its pending file waits for the next start
     // (the clean-exit mark is endRun's, held in before-quit)
     settings.stop();
     stopWatch();
+    updates.stop();
   });
   // The system asking us to end (logout, shutdown, Ctrl+C) is a normal quit, not a crash. On
   // Windows, logoff and shutdown come as the window's session-end instead (below).
@@ -302,7 +340,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     prepare: async () => {
       // the project writes asked for land first; the open project becomes the last project
       await writesDone("prepare");
-      await settings.state.update({ lastProject: reopen });
+      await settings.state.update({ lastProject: reopen, reopenAtStart: true });
       diagnostics.log("info", "Restarting", { by: plan().by });
     },
     endRun: (o) => endRun(o),
@@ -328,6 +366,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   /** What the slow-disk mode adds to a snapshot (nothing on a real disk): a close and a restart
       wait for one under way. */
   const snapshotMs = SNAPSHOT_STEPS * slowMs;
+  const dialogs = jsonFileDialogs(o);
   handlers = registerBridgeHandlers({
     ...(process.platform === "darwin"
       ? {
@@ -342,6 +381,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
         }
       : {}),
     creates,
+    recovery: new RenderRecovery(userData, diagnostics),
     snapshotWaitMs: flushBoundMs(slowMs) + snapshotMs,
     settings,
     settingsAtStart,
@@ -352,6 +392,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
         await restart();
         return undefined;
       } catch (e) {
+        // the app runs on: a later normal start follows the setting again
+        void settings.state.update({ reopenAtStart: undefined }).catch(() => {});
         // a launch turned it back (#147): nothing failed; the app runs on, the folder opens
         if (e instanceof TurnedBackError) {
           diagnostics.log("info", "Restart: a launch turned it back, so the app keeps running");
@@ -372,14 +414,10 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     windows: () => windowHost,
     onCrashSeen: () => clearFatalCrash(userData),
     localesDir,
-    settingsFiles: settingsFileDialogs(o),
-    // the version the window shows (pinned under the test hooks)
-    appVersion: reportedAppVersion(
-      typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "0.0.0-dev",
-      process.env,
-      o.testHooks === true,
-      app.isPackaged,
-    ),
+    settingsFiles: dialogs,
+    safeZoneFiles: dialogs,
+    appVersion,
+    updates: { check: () => updates.check(), notice: () => updateNotice },
     safeZonesDir: safeZonesDir(userData),
     documentsDir: app.getPath("documents"),
     resourceRoot: resourceRoot({
@@ -390,7 +428,10 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     packaged: app.isPackaged,
     // Tests never open a file manager (it could appear on the owner's desktop): the folder is
     // still made, so a test can see it.
-    ...(o.testHooks ? { openFolder: async () => "", testHooks: true } : {}),
+    // Nor a browser: the update badge's page is never opened.
+    ...(o.testHooks
+      ? { openFolder: async () => "", openExternal: async () => {}, testHooks: true }
+      : {}),
   });
   const bridge = handlers;
   // build folders a crash left in the folder New Project used last (older than an hour)
@@ -489,8 +530,10 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     quitting: () => quitting,
   });
   windowHost = host;
-  // a display unplugged: a window left where no user can reach it comes onto a connected one
-  screen.on("display-removed", () => host.displaysChanged());
+  // A work area can shrink even while every display stays connected.
+  screen.on("display-removed", host.displaysChanged);
+  screen.on("display-added", host.displaysChanged);
+  screen.on("display-metrics-changed", host.displaysChanged);
   // the zoom main gave the page at start (later changes come through window:setZoom)
   host.setZoom(settings.value(UI_SCALE));
   // every new webContents of the page's session (a window the page opens) is locked down as it
@@ -704,15 +747,22 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     flushDiagnostics: () => diagnostics.flushSync(),
   });
   currentWindow = window;
+  // A restart's mark is for this start only, also when a folder came instead (a launch that took
+  // the lock first): left behind, a later plain start would reopen the last project
+  const { lastProject, reopenAtStart } = settings.state.get();
+  if (reopenAtStart) void settings.state.update({ reopenAtStart: undefined }).catch(() => {});
   if (o.folder) {
     o.onFolder?.(o.folder);
     handlers.openFolder(o.folder);
   } else {
-    // No folder asked for: continue with the last project, if it is still there.
-    // After a crash it waits for the dialog's "Reopen project" instead: if that project is what
-    // brought the app down, opening it again at once would only repeat it.
-    const last = prior.crashed ? undefined : settings.state.get().lastProject;
-    if (last) handlers.openFolder(last, { restore: true });
+    // No folder asked for: the start screen, or the last project (the setting, or a restart)
+    const last = projectAtStart({
+      startWith: settings.value(START_WITH),
+      ...(lastProject ? { lastProject } : {}),
+      crashed: prior.crashed,
+      restarting: reopenAtStart === true,
+    });
+    if (last) handlers.openFolder(last.folder, { restore: last.restore });
   }
   app.on("window-all-closed", () => app.quit());
   await new Promise<void>((resolve) => {
@@ -731,26 +781,27 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
 
 declare const __APP_VERSION__: string | undefined;
 
-/** The file pickers of settings export and import: the system dialogs, starting in Documents; with
-    the test hooks, `settingsFile` instead of a dialog (tests never show one). */
-function settingsFileDialogs(o: WindowAppOptions): SettingsFileDialogs {
-  const file = o.testHooks === true ? o.settingsFile : undefined;
-  if (file) return { chooseExport: async () => file, chooseImport: async () => file };
-  let start = DEFAULT_EXPORT_NAME;
+/** Settings and Safe Zones use the same JSON pickers. Tests never open a native dialog. */
+function jsonFileDialogs(o: WindowAppOptions): JsonFileDialogs {
+  if (o.testHooks) {
+    const pick = async () => o.settingsFile ?? null;
+    return { chooseExport: pick, chooseImport: pick };
+  }
+  let start = "";
   try {
-    start = join(app.getPath("documents"), DEFAULT_EXPORT_NAME);
+    start = app.getPath("documents");
   } catch {
     // no Documents folder known: the dialog's own starting folder
   }
-  return systemSettingsFileDialogs(start);
+  return systemJsonFileDialogs(start);
 }
 
 const SAVE_FAILED: Notice = { key: "settings.notice.saveFailed" };
 const RESTARTED: Notice = { key: "app.notice.restarted" };
 
 const UI_SCALE = coreSetting("kinetic.appearance.uiScale", "number");
-/** Reloads per session: a page that dies every time it loads is not reloaded forever. */
-const MAX_RELOADS = 3;
+const START_WITH = coreSetting(START_WITH_ID, "enum");
+const AUTOMATIC_UPDATES = coreSetting(AUTOMATIC_UPDATES_ID, "enum");
 
 /**
  * The UI page's renderer died (killed, out of memory, a GPU fault). Its crash report is written by
@@ -766,15 +817,32 @@ function recoverFromRendererCrash(
   /** Closes the dead page's extra windows (the host's `closeAll`), before the reload. */
   closeWindows: () => void,
 ): void {
-  let reloads = 0;
+  const restarts = new WindowRestarts();
   win.webContents.on("render-process-gone", (_e, details) => {
     if (details.reason === "clean-exit") return;
     markFatalCrash(userData);
     diagnostics.log("error", "UI window renderer gone", { reason: details.reason });
-    if (win.isDestroyed() || reloads >= MAX_RELOADS) return;
-    reloads++;
-    handlers.queueNotice(RESTARTED);
+    if (win.isDestroyed()) return;
     closeWindows();
-    win.webContents.reload();
+    const next = restarts.next();
+    if (next === "stop") {
+      // Even the start screen cannot load. Do not leave a dead window or keep restarting it.
+      const { title, message } = restartFailure();
+      dialog.showErrorBox(title, message);
+      app.quit();
+      return;
+    }
+    void handlers
+      .rendererGone(next === "close-project")
+      .catch(() => {
+        // The normal close may still be waiting for a save. Keep the project and its hold.
+        diagnostics.log("error", "Could not close the project after repeated renderer losses");
+      })
+      .then((project) => {
+        if (win.isDestroyed()) return;
+        if (project) restarts.projectClosed();
+        handlers.queueNotice(project ? { key: "app.notice.crashClosed", project } : RESTARTED);
+        win.webContents.reload();
+      });
   });
 }

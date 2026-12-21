@@ -1,3 +1,4 @@
+import type { Sentence } from "@kinetic/engine";
 import { en } from "./en/index.js";
 import { formatMessage, MessageError, strict } from "./format.js";
 import type { Slot, UiText, Values } from "./types.js";
@@ -84,6 +85,15 @@ export function t<K extends StringKey>(key: K, values: Values = {}): UiText<Slot
     return text as UiText<SlotOf<K>>;
   }
 }
+
+/** The text for a key as a sentence of Kinetic's, where a problem or a refusal holds it: the
+    table's words (the app's own, or a language the user put in) with only Kinetic's sentences and
+    numbers for values, so no project text is in it. The one cast to `Sentence` outside quote.ts
+    (the guard in mcp-project-text.test.ts lets this one through). */
+export const ownText = <K extends StringKey>(
+  key: K,
+  values: Readonly<Record<string, Sentence | number>> = {},
+): Sentence => t(key, values) as string as Sentence;
 
 /** The user's own data (file, clip and project names): shown as is, never translated. */
 export function userText(s: string): UiText<"data"> {

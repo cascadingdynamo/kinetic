@@ -7,22 +7,21 @@
  * rename could silently replace the other's change. Each write now holds this lock from its read
  * through its rename.
  *
- * The lock is a directory made exclusively. Its sole file, `<token>.json`, holds
+ * The lock is a directory made exclusively. The writer renames its finished `<token>.tmp`
+ * to `<token>.json` before entering. Cleanup of an abandoned temp file either prevents the
+ * rename or misses it, so it cannot remove a published lock. The token file holds
  * `{ pid, token }` and, on Linux, `boot` (the kernel's boot id) and `ticks` (the process's start,
  * in raw clock ticks since that boot, from `/proc`): a random token, so only its owner removes
- * it, and the facts that tell a reused pid apart without a clock. It is a lease: its holder
- * touches the file (its mtime) every `HEARTBEAT_MS` while it holds it.
+ * it, and the facts that tell a reused pid apart without a clock. The holder still touches the
+ * file every `HEARTBEAT_MS` for earlier versions of Kinetic that rely on that heartbeat.
  *
  * A lock is stale, and removed, when:
  * - its process is gone, or it is this process's own but not held (a crash, and the pid came back);
- * - (Linux) it is from another boot, or the process with its pid started at other ticks (reused);
- * - without proof of a matching process start (Windows included, where pids come back soon),
- *   it has not been touched for `LEASE_MS`, or not since before the system started (`os.uptime`).
- * The last rule reads wall-clock times, which jump (an NTP step, a clock set by hand), so it also
- * needs the lock to have stayed exactly as it was (bytes and mtime) for `CONFIRM_MS` of this
- * process's monotonic clock while it watched: a live holder touches it within that, after any
- * jump. The wait itself runs on the monotonic clock too. A lock that is empty or unreadable is one
- * being written this instant: stale once older than `EMPTY_LOCK_GRACE_MS` and unchanged as above.
+ * - (Linux) it is from another boot, or the process with its pid started at other ticks (reused).
+ * A paused holder can resume at its final rename. A missed heartbeat or a timestamp before
+ * system startup cannot prove it is gone. If a pid looks live and reuse cannot be proven,
+ * wait for release or exit. An empty directory or temp file must be older
+ * than `EMPTY_LOCK_GRACE_MS` and unchanged for `CONFIRM_MS` on the monotonic clock.
  * Otherwise the write waits, checking every `POLL_MS`, for at most `WAIT_MS`, then is refused:
  * another Kinetic is writing. An abort (`signal`: Ctrl+C in `kinetic apply`) ends the wait,
  * writing nothing.
@@ -42,29 +41,34 @@
  * A delayed unlink cannot delete a successor's file, and rmdir cannot remove a populated lock.
  * A legacy file has no owner-specific path. Wait for a live one. A stale legacy file must
  * be moved aside by the user because another old client might reclaim it before unlink.
+ * This also applies to an empty .json file an older client could still be filling in place.
  *
  * A file or link in place of `.kinetic` cannot hold a lock. Other setup failures refuse the
  * write: another process may be able to take the lock even if this one cannot.
  */
+
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
 import {
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmdirSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { utimes } from "node:fs/promises";
-import { uptime as osUptime } from "node:os";
-import { join, resolve } from "node:path";
-import { type FileIo, ioOf, readStoreFile, unlinkWithRetry } from "./atomic-file.js";
+import { dirname, join, resolve } from "node:path";
+import { type Sentence, say } from "@kinetic/engine";
+import { type FileIo, ioOf, readStoreFile, readStoreSync, unlinkWithRetry } from "./atomic-file.js";
+import { FileSizeChanged } from "./bounded-file.js";
 import { pidAlive } from "./export-partial.js";
 import { ensureFolderSync, ensureLocalFolder, kindOf, LOCAL_DIR } from "./local-folder.js";
 
 export const WRITE_LOCK = "write.lock";
-/** How long a write waits for another Kinetic's write before it is refused. */
+/** How long a write waits in all, including this process's folder queue. */
 export const WAIT_MS = 10_000;
 /** How long a synchronous write waits: Windows gives a session's end only so long. */
 export const SYNC_WAIT_MS = 300;
@@ -75,15 +79,12 @@ export const POLL_MS = 25;
 export const DENIED_MS = 2_000;
 /** How long this process's writes may follow each other before another process gets a turn. */
 export const TURN_MS = 1_000;
-/** How old an empty or unreadable lock must be before it counts as left over (as an export's
+/** How old a lock under construction must be before it counts as left over (as an export's
     `.partial`: seconds, for coarse file times). */
 export const EMPTY_LOCK_GRACE_MS = 10_000;
 /** How often a holder touches its lock. */
 export const HEARTBEAT_MS = 2_000;
-/** A lock not touched for this long is left over, whatever its pid. */
-export const LEASE_MS = 2 * WAIT_MS;
-/** How long a lock must stay exactly as it was, on the monotonic clock, before a wall-clock rule
-    may call it left over: more than two heartbeats, for file times as coarse as 2 s (FAT). */
+/** How long an unfinished lock must stay unchanged, even with file times as coarse as 2 s (FAT). */
 export const CONFIRM_MS = 5_000;
 
 interface LockBody {
@@ -102,8 +103,6 @@ export interface WriteLockSeam {
   startOf?: (pid: number) => number | undefined;
   /** This boot's id, when known (Linux); else undefined. */
   bootId?: () => string | undefined;
-  /** Seconds since the system started (`os.uptime`). */
-  uptime?: () => number;
   /** Wall-clock time (ms), as file times are. */
   now?: () => number;
   /** A clock that never jumps (ms); `now` when a test gives only that. */
@@ -111,7 +110,6 @@ export interface WriteLockSeam {
   pid?: number;
   waitMs?: number;
   pollMs?: number;
-  leaseMs?: number;
   sleep?: (ms: number) => Promise<void>;
   /** Sets a file's times (ms): the heartbeat. */
   touch?: (path: string, ms: number) => Promise<void>;
@@ -122,19 +120,21 @@ export interface WriteLockSeam {
   signal?: AbortSignal;
 }
 
-/** Another Kinetic held the lock through the whole wait. */
+/** Another write held up this one through the whole wait. */
 export class WriteLocked extends Error {
+  /** The message as Kinetic's sentence. */
+  readonly sentence: Sentence;
   constructor(
     readonly holder: number | null,
     readonly legacy = false,
   ) {
-    super(
-      legacy
-        ? "An older Kinetic left a write lock. Stop other writes and move .kinetic/write.lock aside before retrying."
-        : holder === null
-          ? "another Kinetic is writing this project"
-          : `another Kinetic (process ${holder}) is writing this project`,
-    );
+    const sentence = legacy
+      ? say`An older Kinetic left a write lock. Stop other writes and move .kinetic/write.lock aside before retrying.`
+      : holder === null
+        ? say`another Kinetic is writing this project`
+        : say`another Kinetic (process ${holder}) is writing this project`;
+    super(sentence);
+    this.sentence = sentence;
   }
 }
 
@@ -147,11 +147,16 @@ export class WriteLockFailed extends Error {
 
 /** Tokens of the locks this process holds now (a lock with our pid and no token here is stale). */
 const held = new Set<string>();
-/** Locks this process is making, holds or is removing: one with no token in it is its own. */
-const ours = new Set<string>();
-/** This process's writes of each folder: the last one queued, when one last ended, and since when
-    they have followed each other too closely for another process's poll. */
-const queues = new Map<string, { last: Promise<void>; ended: number; since: number }>();
+/** Only a published lock, before release begins, can be shared with a shutdown save. */
+const active = new Map<string, Buffer>();
+interface WriteQueue {
+  /** The first writer has the turn. A stuck writer must not retain cancelled ones behind it. */
+  writers: Set<() => void>;
+  ended: number; // End of the last turn.
+  since: number; // Start of the run of writes without a gap for another process to poll.
+  pause?: ReturnType<typeof setTimeout>;
+}
+const queues = new Map<string, WriteQueue>();
 /** Set inside a write, and in what it starts: a write there must not queue behind it. */
 const inWrite = new AsyncLocalStorage<true>();
 
@@ -187,48 +192,133 @@ function bodyOf(bytes: Buffer): LockBody | null {
   return null;
 }
 
+function claimText(pid: number, token: string, boot?: string, ticks?: number) {
+  return JSON.stringify({ pid, token, boot, ticks });
+}
+
+/** Complete any partial numbers and Linux boot id, then check every byte against the writer. */
+function stagedClaim(entry: string, bytes: Buffer) {
+  const text = bytes.toString("utf8");
+  const token = entry.slice(0, -4);
+  const pid = Number(/^\{"pid":(\d{1,10})/.exec(text)?.[1] ?? 1);
+  const ticks = Number(/,"ticks":(\d{1,16})/.exec(text)?.[1] ?? 0);
+  if (!pid || pid > 0xffffffff || !Number.isSafeInteger(ticks)) return false;
+  const prefix = /,"boot":"([0-9a-f-]{0,36})/.exec(text)?.[1] ?? "";
+  const boot = prefix + "00000000-0000-4000-8000-000000000000".slice(prefix.length);
+  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(boot)) return false;
+  return [undefined, boot].some(
+    (id) =>
+      claimText(pid, token, id).startsWith(text) ||
+      claimText(pid, token, id, ticks).startsWith(text),
+  );
+}
+
+function newClaim(path: string, pid: number, boot?: string, ticks?: number) {
+  const token = randomBytes(8).toString("hex");
+  const name = `${token}.json`;
+  const tempName = `${token}.tmp`;
+  return {
+    token,
+    name,
+    owner: join(path, name),
+    tempName,
+    temp: join(path, tempName),
+    bytes: Buffer.from(claimText(pid, token, boot, ticks)),
+  };
+}
+
 const aborted = (signal: AbortSignal): unknown =>
   signal.reason ?? new DOMException("The wait was stopped", "AbortError");
 
+const firstWriter = (queue: WriteQueue) => queue.writers.values().next().value;
+
+function giveTurn(queue: WriteQueue) {
+  const first = firstWriter(queue);
+  if (!first) return;
+  const now = performance.now();
+  if (now - queue.ended > POLL_MS) queue.since = now;
+  else if (now - queue.since >= TURN_MS) {
+    // The pause belongs to the folder. Its first writer may have stopped waiting by the end.
+    queue.pause = setTimeout(() => {
+      delete queue.pause;
+      queue.since = performance.now();
+      firstWriter(queue)?.();
+    }, 2 * POLL_MS);
+    return;
+  }
+  first();
+}
+
 /**
- * Runs `fn` holding `<projectDir>/.kinetic/write.lock`, waiting for another Kinetic's write first.
- * Rejects with `WriteLocked` (having run nothing) when that write held it through the wait, which
- * begins once this process's earlier writes of the folder have ended.
+ * Runs `fn` holding `<projectDir>/.kinetic/write.lock`. The wait begins at the call and covers
+ * this process's earlier writes of the folder and the lock on disk. A timeout rejects with
+ * `WriteLocked` without running `fn`. Once started, the write has no time limit.
  */
-export function withWriteLock<T>(
+export async function withWriteLock<T>(
   projectDir: string,
   fn: () => Promise<T>,
   o: WriteLockSeam = {},
 ): Promise<T> {
-  if (inWrite.getStore()) return takeLock(projectDir, fn, o);
-  const key = resolve(projectDir);
-  const queue = queues.get(key) ?? { last: Promise.resolve(), ended: 0, since: 0 };
-  queues.set(key, queue);
-  const run = queue.last.then(async () => {
-    const now = performance.now();
-    if (now - queue.ended > POLL_MS) queue.since = now;
-    else if (now - queue.since >= TURN_MS) {
-      await new Promise((r) => setTimeout(r, 2 * POLL_MS));
-      queue.since = performance.now();
-    }
-    return inWrite.run(true, () => takeLock(projectDir, fn, o));
-  });
-  const ended = () => {
-    queue.ended = performance.now();
+  const monotonic = o.monotonic ?? o.now ?? (() => performance.now());
+  const waitMs = o.waitMs ?? WAIT_MS;
+  const deadline = monotonic() + waitMs;
+  const { signal } = o;
+  // Both a successful claim and the no-folder fallback await I/O just before the write.
+  const enter = () => {
+    if (signal?.aborted) throw aborted(signal);
+    if (waitMs > 0 && monotonic() >= deadline) throw new WriteLocked(null);
+    return fn();
   };
-  queue.last = run.then(ended, ended);
-  return run;
+  const run = () => takeLock(projectDir, enter, o, monotonic, deadline);
+  if (inWrite.getStore()) return run();
+  if (signal?.aborted) throw aborted(signal);
+  const key = resolve(projectDir);
+  const queue: WriteQueue = queues.get(key) ?? { writers: new Set(), ended: 0, since: 0 };
+  queues.set(key, queue);
+  const turn = Promise.withResolvers<void>();
+  const first = queue.writers.size === 0;
+  queue.writers.add(turn.resolve);
+  try {
+    if (first) giveTurn(queue);
+    if (!first || queue.pause) {
+      if (waitMs <= 0) throw new WriteLocked(null);
+      const stop = () => turn.reject(signal && aborted(signal));
+      const timer = setTimeout(() => turn.reject(new WriteLocked(null)), waitMs);
+      signal?.addEventListener("abort", stop);
+      try {
+        await turn.promise;
+        if (monotonic() >= deadline) throw new WriteLocked(null);
+      } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", stop);
+      }
+    }
+    return await inWrite.run(true, run);
+  } finally {
+    const head = firstWriter(queue) === turn.resolve;
+    queue.writers.delete(turn.resolve);
+    if (head && !queue.pause) {
+      queue.ended = performance.now();
+      giveTurn(queue);
+    } else if (!queue.writers.size) {
+      clearTimeout(queue.pause);
+      delete queue.pause;
+    }
+  }
 }
 
-async function takeLock<T>(projectDir: string, fn: () => Promise<T>, o: WriteLockSeam): Promise<T> {
+async function takeLock<T>(
+  projectDir: string,
+  fn: () => Promise<T>,
+  o: WriteLockSeam,
+  monotonic: () => number,
+  deadline: number,
+): Promise<T> {
   const io = ioOf(o.io);
   const alive = o.alive ?? pidAlive;
   const startOf = o.startOf ?? linuxStartOf;
   const now = o.now ?? Date.now;
-  const monotonic = o.monotonic ?? o.now ?? (() => performance.now());
-  const uptime = o.uptime ?? osUptime;
   const pid = o.pid ?? process.pid;
-  const leaseMs = o.leaseMs ?? LEASE_MS;
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const touch = o.touch ?? ((p: string, ms: number) => utimes(p, ms / 1000, ms / 1000));
   const every =
@@ -268,47 +358,42 @@ async function takeLock<T>(projectDir: string, fn: () => Promise<T>, o: WriteLoc
     if (lock.status === "rejected") throw lock.reason;
     return lock.value.isDirectory();
   };
-
-  /** The lock as last seen (bytes and mtime) and since when, on the monotonic clock. */
-  let seen: { key: string; since: number } | undefined;
-  /** Whether the lock has stayed exactly as it is for `CONFIRM_MS` while this write watched. */
-  const unchanged = (bytes: Buffer, mtime: number): boolean => {
-    const key = `${mtime}:${bytes.toString("hex")}`;
-    if (seen?.key !== key) seen = { key, since: monotonic() };
-    return monotonic() - seen.since >= CONFIRM_MS;
-  };
-
-  /** Whether the lock read as `bytes` is left over. */
-  const stale = async (file: string, bytes: Buffer): Promise<boolean> => {
-    const mtime = (await io.stat(file)).mtimeMs;
-    const age = now() - mtime;
-    const b = bodyOf(bytes);
-    if (b === null) return age > EMPTY_LOCK_GRACE_MS && unchanged(bytes, mtime);
-    if (b.pid === pid) return !held.has(b.token);
-    if (!alive(b.pid)) return true;
-    if (b.boot !== undefined && boot !== undefined) {
-      if (b.boot !== boot) return true;
-      const start = b.ticks === undefined ? undefined : startOf(b.pid);
-      if (start !== undefined) return start !== b.ticks; // a match proves the holder is still alive
+  const sameBytes = async (file: string, bytes: Buffer) => {
+    try {
+      return (await io.readFile(file, bytes.length)).equals(bytes);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === "EFBIG" || e instanceof FileSizeChanged) return false;
+      if (code === "ELOOP" || code === "ENOTFILE" || code === "EISDIR") return false;
+      throw e;
     }
-    // not touched for the lease, or not since the system started
-    const untouched = age > leaseMs || mtime < now() - uptime() * 1000 - 1000;
-    return untouched && unchanged(bytes, mtime);
   };
+  const plainFile = async (file: string) => {
+    if (!(await plainDirectory())) return;
+    const entry = await io.lstat(file);
+    if (entry.isFile()) return entry;
+  };
+  const matches = async (file: string, bytes: Buffer) =>
+    !!(await plainFile(file)) && sameBytes(file, bytes);
 
   /** Removes a lock: its token's file `name`, then the folder. Windows can deny either for an
       instant, and still lists a file that is going away; an empty lock left behind would hold up
       every write until it counts as left over. Another token in it is never waited for. */
-  const remove = async (name: string) => {
+  const remove = async (name: string, check: () => Promise<boolean>, missingOk = false) => {
     let tries = 0;
+    let removed = false;
     await unlinkWithRetry(io, join(path, name), async (file) => {
       try {
+        if (!(await check())) return;
         await io.unlink(file);
       } catch (e) {
-        // the try before removed it after all
-        if (tries++ === 0 || (e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+        // A failed write or an earlier unlink attempt may already have removed it.
+        if ((!missingOk && tries++ === 0) || (e as NodeJS.ErrnoException).code !== "ENOENT")
+          throw e;
       }
+      removed = true;
     });
+    if (!removed) return false;
     await unlinkWithRetry(io, path, async () => {
       try {
         await io.rmdir(path);
@@ -320,100 +405,153 @@ async function takeLock<T>(projectDir: string, fn: () => Promise<T>, o: WriteLoc
         throw going ? Object.assign(new Error("the lock is going away"), { code: "EBUSY" }) : e;
       }
     });
+    return true;
   };
 
-  const deadline = monotonic() + (o.waitMs ?? WAIT_MS);
   let holder: number | null = null;
+  const poll = async () => {
+    const left = deadline - monotonic();
+    if (left <= 0) throw new WriteLocked(holder);
+    await sleep(Math.min(o.pollMs ?? POLL_MS, left));
+    if (signal?.aborted) throw aborted(signal);
+    if (monotonic() >= deadline) throw new WriteLocked(holder);
+  };
   // A late rmdir can at worst take a new, still-empty directory. If we wrote our
   // token into a replacement, never enter while anyone else's token is present.
   let stopping = false;
   const claim = async () => {
-    ours.add(resolve(path));
     try {
       await io.mkdir(path, false);
     } catch (e) {
-      ours.delete(resolve(path));
       if ((e as NodeJS.ErrnoException).code === "EEXIST") return;
       throw e;
     }
-    const token = randomBytes(8).toString("hex");
-    const name = `${token}.json`;
-    const owner = join(path, name);
+    const { token, name, owner, tempName, temp, bytes } = newClaim(path, pid, boot, ticks);
+    let publishing = false;
     let verifiedAtStop = false;
-    const mine = async () => {
-      if (!(await plainDirectory()) || !(await io.lstat(owner)).isFile()) return false;
-      // Only a token read begun after the write ended can authorize release.
-      const final = stopping;
-      const owned = bodyOf(await readStoreFile(io, owner))?.token === token;
-      if (final && owned) verifiedAtStop = true;
-      return owned;
+    const verify = async (file: string, expected: string) => {
+      const [names, plain, entry, own] = await Promise.all([
+        io.readdir(path),
+        plainDirectory(),
+        io.lstat(file),
+        sameBytes(file, bytes),
+      ]);
+      if (!plain || !entry.isFile() || !own || names.length !== 1 || names[0] !== expected)
+        throw new WriteLocked(null);
     };
     const release = async () => {
+      active.delete(resolve(owner));
       try {
-        let own = verifiedAtStop;
-        // Windows can deny the look at it for an instant, as it can the removal
-        if (!own)
-          await unlinkWithRetry(io, owner, async () => {
-            own = await mine();
+        if (publishing)
+          await remove(name, async () => {
+            if (!verifiedAtStop) return matches(owner, bytes);
+            verifiedAtStop = false;
+            return true;
           });
-        if (own) await remove(name);
       } catch {
         // Gone already or unreadable. A later write judges the lease.
       } finally {
         held.delete(token);
-        ours.delete(resolve(path));
       }
     };
     held.add(token);
     try {
       if (!(await plainDirectory())) throw new WriteLocked(null);
-      await io.writeNew(owner, JSON.stringify({ pid, token, boot, ticks }));
-      const names = await io.readdir(path);
-      if (names.length === 1 && names[0] === name)
-        return {
-          release,
-          beat: async () => {
-            if ((await mine()) && !stopping) await touch(owner, now());
-          },
-        };
+      await io.writeNew(temp, bytes);
+      await verify(temp, tempName);
+      publishing = true;
+      await io.rename(temp, owner);
+      await verify(owner, name);
+      active.set(resolve(owner), bytes);
+      return {
+        release,
+        beat: async () => {
+          if (!(await plainFile(owner))) return;
+          // Only a read started after the write ended can authorize the first unlink.
+          const final = stopping;
+          if (!(await sameBytes(owner, bytes))) return;
+          if (final) verifiedAtStop = true;
+          else if (!stopping) await touch(owner, now());
+        },
+      };
     } catch (e) {
-      // A close error can follow a fully written token. Verify it before cleanup.
+      // A close or rename can fail after the file was written.
       await release();
-      await io.rmdir(path).catch(() => {});
+      if (publishing || (e as NodeJS.ErrnoException).code !== "EEXIST")
+        await remove(tempName, () => matches(temp, bytes), true).catch(() => {});
       throw e;
     }
-    await release();
   };
 
+  type Entry = Awaited<ReturnType<FileIo["lstat"]>>;
+  type Observation = { file: string; entry: Entry; bytes: Buffer; mtime: number; since: number };
+  let seen: Observation | undefined;
   // Return true to retry immediately. A foreign entry is never removed.
-  const reap = async (): Promise<boolean> => {
+  const reap = async (prior: Observation | undefined): Promise<boolean> => {
+    const stale = async (file: string, entry: Entry, bytes: Buffer, b: LockBody | null) => {
+      if (b === null) {
+        const mtime = (await io.stat(file)).mtimeMs;
+        if (now() - mtime <= EMPTY_LOCK_GRACE_MS) return false;
+        const same =
+          prior?.file === file &&
+          prior.entry.dev === entry.dev &&
+          prior.entry.ino === entry.ino &&
+          prior.entry.isDirectory() === entry.isDirectory() &&
+          prior.mtime === mtime &&
+          prior.bytes.equals(bytes);
+        if (same && monotonic() - prior.since >= CONFIRM_MS) return true;
+        seen = same ? prior : { file, entry, bytes, mtime, since: monotonic() };
+        return false;
+      }
+      if (b.pid === pid) return !held.has(b.token);
+      if (!alive(b.pid)) return true;
+      if (b.boot !== undefined && boot !== undefined) {
+        if (b.boot !== boot) return true;
+        const start = b.ticks === undefined ? undefined : startOf(b.pid);
+        if (start !== undefined) return start !== b.ticks; // a match proves the holder is still alive
+      }
+      return false;
+    };
     const st = await io.lstat(path);
     if (st.isSymbolicLink() || !(await io.lstat(folder)).isDirectory()) return false;
     if (st.isFile()) {
       const bytes = await readStoreFile(io, path);
-      holder = bodyOf(bytes)?.pid ?? null;
-      if (await stale(path, bytes)) throw new WriteLocked(holder, true);
+      const b = bodyOf(bytes);
+      holder = b?.pid ?? null;
+      if (await stale(path, st, bytes, b)) throw new WriteLocked(holder, true);
       return false;
     }
     if (!st.isDirectory()) return false;
     const names = await io.readdir(path);
     if (names.length === 0) {
-      if (!(await stale(path, Buffer.alloc(0)))) return false;
+      if (!(await stale(path, st, Buffer.alloc(0), null))) return false;
       await io.rmdir(path);
     } else {
       const entry = names[0];
-      if (!entry || !/^[0-9a-f]{16}\.json$/.test(entry)) return false;
+      if (!entry || !/^[0-9a-f]{16}\.(?:json|tmp)$/.test(entry)) return false;
       const file = join(path, entry);
-      if (!(await io.lstat(file)).isFile()) return false;
+      const stat = await io.lstat(file);
+      if (!stat.isFile()) return false;
       const bytes = await readStoreFile(io, file);
-      const b = bodyOf(bytes);
-      if (bytes.length && (!b || entry !== `${b.token}.json`)) return false;
-      holder = b?.pid ?? null;
-      if (!(await stale(file, bytes))) return false;
-      if (!(await plainDirectory())) return false;
-      if (!(await readStoreFile(io, file)).equals(bytes) || !(await stale(file, bytes)))
+      const temp = entry.endsWith(".tmp");
+      // Only a published token identifies a holder, even when a stage looks complete.
+      const b = temp ? null : bodyOf(bytes);
+      if (temp ? !stagedClaim(entry, bytes) : bytes.length && (!b || entry !== `${b.token}.json`))
         return false;
-      await remove(entry);
+      holder = b?.pid ?? null;
+      if (!(await stale(file, stat, bytes, b))) return false;
+      let interrupted = false;
+      return remove(entry, async () => {
+        // A failed read breaks confirmation even on an immediate Windows retry.
+        if (interrupted) return false;
+        interrupted = b === null;
+        const current = await plainFile(file);
+        if (!current || !(await sameBytes(file, bytes))) return false;
+        if (!(await stale(file, current, bytes, b))) return false;
+        if (!temp && !bytes.length) throw new WriteLocked(null, true);
+        interrupted = false;
+        return true;
+      });
     }
     return true;
   };
@@ -424,10 +562,19 @@ async function takeLock<T>(projectDir: string, fn: () => Promise<T>, o: WriteLoc
   for (;;) {
     if (signal?.aborted) throw aborted(signal);
     holder = null;
+    // Only a matching observation on this poll can carry confirmation into the next one.
+    const prior = seen;
+    seen = undefined;
     try {
       lease = await claim();
       if (lease) break;
-      if (await reap()) {
+      const removed = await reap(prior).catch((e) => {
+        if (!(e instanceof FileSizeChanged)) throw e;
+        // A writer may still be filling the token. Start any stale check over.
+        holder = null;
+        return false;
+      });
+      if (removed) {
         // Give even a zero-wait caller one immediate try after freeing a stale lock.
         if (reclaimed && monotonic() >= deadline) throw new WriteLocked(holder);
         reclaimed = true;
@@ -444,16 +591,14 @@ async function takeLock<T>(projectDir: string, fn: () => Promise<T>, o: WriteLoc
         deniedSince ??= monotonic();
         const lasts = monotonic() - deniedSince >= DENIED_MS;
         if (process.platform !== "win32" || lasts) return setupFailed(e);
-        if (monotonic() >= deadline) throw new WriteLocked(holder);
-        await sleep(o.pollMs ?? POLL_MS);
+        await poll();
         continue;
       }
       if (e instanceof WriteLocked) throw e;
       if (code !== "EBUSY" && code !== "ENOTEMPTY") throw new WriteLockFailed(e);
     }
     deniedSince = undefined;
-    if (monotonic() >= deadline) throw new WriteLocked(holder);
-    await sleep(o.pollMs ?? POLL_MS);
+    await poll();
   }
   // Wait for the last heartbeat before release, including slow touches.
   const { beat, release } = lease;
@@ -478,15 +623,21 @@ async function takeLock<T>(projectDir: string, fn: () => Promise<T>, o: WriteLoc
 
 const sleepSync = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
+function matchesSync(file: string, bytes: Buffer): boolean {
+  const path = dirname(file);
+  if (!lstatSync(dirname(path)).isDirectory() || !lstatSync(path).isDirectory()) return false;
+  const entry = lstatSync(file);
+  return entry.isFile() && entry.size === bytes.length && readStoreSync(file).equals(bytes);
+}
+
 /** True when this process holds the lock at `path` (a write of its own is under way). */
 function heldHere(path: string): boolean {
   try {
-    const names = readdirSync(path);
-    if (names.length > 0) return names.some((name) => held.has(name.replace(/\.json$/, "")));
-    if (!ours.has(resolve(path))) return false;
-    // another process that made it this instant names it within the pause; this one can't
-    sleepSync(POLL_MS);
-    return readdirSync(path).length === 0;
+    const [name, other] = readdirSync(path);
+    if (!name || other) return false;
+    const file = resolve(path, name);
+    const bytes = active.get(file);
+    return !!bytes && matchesSync(file, bytes);
   } catch {
     return false;
   }
@@ -517,31 +668,54 @@ export function withWriteLockSync<T>(
       sleepSync(POLL_MS);
     }
   }
-  const token = randomBytes(8).toString("hex");
-  const owner = join(path, `${token}.json`);
   const { pid } = process;
+  const { name, owner, tempName, temp, bytes } = newClaim(
+    path,
+    pid,
+    linuxBootId(),
+    linuxStartOf(pid),
+  );
+  let staged = false;
+  let published = false;
+  const verify = (file: string, expected: string) => {
+    const names = readdirSync(path);
+    return names.length === 1 && names[0] === expected && matchesSync(file, bytes);
+  };
   try {
-    const body: LockBody = { pid, token };
-    const boot = linuxBootId();
-    const ticks = linuxStartOf(pid);
-    if (boot !== undefined) body.boot = boot;
-    if (ticks !== undefined) body.ticks = ticks;
-    writeFileSync(owner, JSON.stringify(body), { flag: "wx" });
+    writeFileSync(temp, bytes, { flag: "wx" });
+    staged = true;
+    if (!verify(temp, tempName)) return undefined;
+    renameSync(temp, owner);
+    published = true;
     // a late rmdir of the holder before can take the empty folder, and another process it after
-    if (readdirSync(path).length !== 1) return undefined;
+    if (!verify(owner, name)) return undefined;
     return { value: fn() };
   } catch {
     return undefined;
   } finally {
-    try {
-      unlinkSync(owner);
-    } catch {
-      // never written
-    }
-    try {
-      rmdirSync(path);
-    } catch {
-      // another process's now, or left for the next write to judge
-    }
+    // A scanner can still hold the token or its directory. Use only the remaining shutdown wait.
+    const remove = (step: () => void) => {
+      for (;;) {
+        try {
+          step();
+          return;
+        } catch (e) {
+          const code = (e as NodeJS.ErrnoException).code ?? "";
+          if (
+            process.platform !== "win32" ||
+            !["EPERM", "EACCES", "EBUSY", "ENOTEMPTY"].includes(code) ||
+            performance.now() >= deadline
+          )
+            return;
+          sleepSync(POLL_MS);
+        }
+      }
+    };
+    const file = published ? owner : temp;
+    if (staged)
+      remove(() => {
+        if (matchesSync(file, bytes)) unlinkSync(file);
+      });
+    remove(() => rmdirSync(path));
   }
 }

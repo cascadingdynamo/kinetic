@@ -7,12 +7,13 @@
  * - A project component's prop: the words its code declares, the user's own text, shown as
  *   written (never translated, never a built-in's key); then the prop's name.
  *
- * A built-in's name is always the built-in, as the operations check it (`page-components.ts`): a
- * project component named like one shows the built-in's words, the props an edit accepts. Other
- * names are looked up in the page's component table (the Preview worker's description); before it
- * arrives, the prop's name.
+ * A name means what the operations' lookup says (`registryOf`, over the page's component table
+ * from the Preview worker's description): a project component named like a built-in shows its own
+ * words once described (#254), the props an edit accepts; before that a built-in's name shows the
+ * built-in's and any other name the prop's name.
  */
 import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, type PropDef } from "@kinetic/engine";
+import { registryOf } from "@kinetic/project";
 import {
   LIST_ITEM,
   modifierSummaryKey,
@@ -110,11 +111,14 @@ function projectWords(def: PropDef | undefined, path: readonly string[]): Words 
 }
 
 /** The words of a component's prop (`path` within its props). */
-export function propWords(component: string, path: readonly string[]): Words {
-  if (BUILTIN_COMPONENTS.has(component))
-    return builtInWords({ component }, BUILTIN_COMPONENTS.get(component)?.props, path);
-  const table = pageComponents();
-  const def = table?.has(component) ? table.get(component) : undefined;
+export function propWords(
+  component: string,
+  path: readonly string[],
+  components = registryOf({ components: pageComponents() }),
+): Words {
+  const def = components.get(component);
+  if (def !== undefined && def === BUILTIN_COMPONENTS.get(component))
+    return builtInWords({ component }, def.props, path);
   return projectWords(at(def?.props, path), path);
 }
 

@@ -6,17 +6,31 @@
  * file whose own code doesn't end makes the project unrenderable, with that file named. Any other phase that makes no
  * progress for `stallTimeoutMs` fails the job. A heartbeat tells main this page itself is alive.
  */
-import type { ClipError } from "@kinetic/engine";
+import { type ClipError, quoted, say } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
+import { PRINT_BYTES, PRINT_CANVAS } from "../shared/frame-prints.js";
+import { SlowDraw } from "../shared/render-recovery.js";
+import {
+  type Expected,
+  pictureOf,
+  workerMessage,
+  workerStopped,
+} from "../shared/worker-messages.js";
+import { checkLoad, clipErrorsOf } from "../shared/worker-words.js";
 import {
   type DiagMessage,
+  decodesEvery,
+  disabledMessage,
   type FromWorker,
   HEARTBEAT_INTERVAL_MS,
   type HostJob,
   type HostReply,
   type StripPicture,
+  type WorkerClipError,
   watchdogMessage,
 } from "../worker/protocol.js";
+import { type VideoEncoderBackend, WebCodecsMp4Encoder } from "./encoder.js";
+import { exportSamples, printer } from "./export-comparison.js";
 import type { HostApi } from "./host-api.js";
 
 const api = (window as unknown as { hostApi: HostApi }).hostApi;
@@ -27,7 +41,7 @@ const describe = (e: unknown) =>
     : { message: String(e) };
 
 /** Running jobs by id (insertion order: the last one is the newest). */
-const runs = new Map<number, Run>();
+const runs = new Map<number, Pick<Run, "cancel">>();
 
 /** Host-page events are tagged with the newest running job, so main applies per-job limits. */
 function tag(): { jobId?: number } {
@@ -67,17 +81,30 @@ function log(
   api.diagnostics({ type: "log", payload, jobId });
 }
 
-type Job = Exclude<HostJob, { type: "cancel" | "strip" }>;
+type Job = Exclude<HostJob, { type: "cancel" | "strip" | "compare" }>;
+
+/** The render host's rule for its skips (`skipsFor` in `main/render-host.ts`). */
+const until = say`its code or project.json changes`;
 
 class Run {
   private worker: Worker | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private readonly notice = new SlowDraw();
   private readonly skip: Set<string>;
   /** Clips the watchdog stopped during this job (they already have a "stopped" clip error). */
   private readonly newSkips = new Set<string>();
   private readonly watchdogErrors: ClipError[] = [];
   private problems: Problem[] | undefined;
-  private reported = 0;
+  private encoder: VideoEncoderBackend | undefined;
+  private drawn: OffscreenCanvasRenderingContext2D | undefined;
+  /** The prints of the frames drawn so far, for main's check of every frame of the file. */
+  private prints: { print: ReturnType<typeof printer>; bytes: Uint8Array } | undefined;
+  private readonly errors = new Map<string, ClipError>();
+  private readonly picture: ReturnType<typeof pictureOf>;
+  private readonly files: Set<string>;
+  private readonly drawing = new Set<string>();
+  private readonly loading = new Set<string | undefined>();
+  private phase: Expected = "load";
   /** A `check`: the first frame not checked yet. */
   private next = 0;
   private ended = false;
@@ -87,19 +114,29 @@ class Run {
     private readonly onEnd: () => void,
   ) {
     this.skip = new Set(job.skip);
+    this.picture = pictureOf(job.load.project);
+    this.files = new Set(job.files);
+    if (job.type === "render") this.next = job.frame;
     if (job.type === "check") this.next = job.first;
   }
 
   start(): void {
     const worker = new Worker("render-worker.js", { type: "module" });
     this.worker = worker;
+    this.phase = "load";
+    this.loading.clear();
     worker.onmessage = (e: MessageEvent<FromWorker>) => {
-      if (this.worker === worker) this.handle(e.data);
+      if (this.worker !== worker) return;
+      try {
+        this.handle(workerMessage(e.data, this.phase, this.next, this.picture, this.files));
+      } catch (err) {
+        this.fatal((err as Error).message);
+      }
     };
     worker.onerror = (e) => {
       if (this.worker !== worker) return;
       e.preventDefault();
-      this.fatal(`render worker failed to start: ${e.message || "unknown error"}`);
+      this.fatal(workerStopped(e.message || "unknown error"));
     };
     this.stallGuard("loading the project");
     worker.postMessage({ type: "load", ...this.job.load });
@@ -114,7 +151,7 @@ class Run {
   }
 
   private arm(ms: number, fn: () => void): void {
-    clearTimeout(this.timer);
+    this.disarm();
     this.timer = setTimeout(fn, ms);
   }
 
@@ -127,9 +164,12 @@ class Run {
   private disarm(): void {
     clearTimeout(this.timer);
     this.timer = undefined;
+    this.notice.clear();
   }
 
   private end(): void {
+    if (this.ended) return;
+    void this.encoder?.cancel().catch(() => {});
     this.disarm();
     this.worker?.terminate();
     this.worker = undefined;
@@ -152,7 +192,7 @@ class Run {
   private loadGuard(file: string): void {
     const ms = this.job.loadTimeoutMs;
     this.arm(ms, () => {
-      const message = `${file} didn't finish loading in ${ms / 1000} s: a loop that never ends, or slow code outside draw`;
+      const message = say`${quoted(file)} didn't finish loading in ${ms / 1000} s: a loop that never ends, or slow code outside draw`;
       log(this.job.jobId, "warn", "stopped a component that didn't finish loading", { file });
       this.fatal(message, true, {
         severity: "error",
@@ -168,29 +208,69 @@ class Run {
     const { jobId } = this.job;
     switch (m.type) {
       case "diag":
-        api.diagnostics({ ...m.msg, jobId });
+        api.diagnostics({
+          ...m.msg,
+          payload: { ...m.msg.payload, proc: "worker" },
+          jobId,
+        } as DiagMessage & { jobId: number });
         return;
       case "loading":
+        if (this.loading.has(m.file) || this.loading.has(undefined)) {
+          this.fatal("The render worker sent an invalid message");
+          return;
+        }
+        this.loading.add(m.file);
+        this.reply({ type: "loading", jobId, file: m.file ?? null });
         if (m.file === undefined) this.stallGuard("loading the project");
         else this.loadGuard(m.file);
         return;
-      case "loaded":
-        this.stallGuard(this.job.type === "export" ? "starting the encoder" : "starting the frame");
-        if (this.problems === undefined) {
-          this.problems = m.problems;
-          this.reply({ type: "loaded", jobId, problems: m.problems, components: m.components });
+      case "loaded": {
+        this.phase = "busy";
+        const { projectLoaded, problems } = checkLoad(
+          m.problems,
+          this.job.load.project,
+          m.components,
+        );
+        if (!this.problems || problems.some((p) => p.severity === "error")) {
+          this.problems = problems;
+          this.reply({ type: "loaded", jobId, problems, components: m.components });
         }
         if (this.job.type === "inspect") {
           this.reply({ type: "inspected", jobId, components: m.components });
           this.end();
           return;
         }
+        if (!projectLoaded) {
+          this.fatal("The project cannot be rendered", true);
+          return;
+        }
+        if (this.job.type === "export") {
+          // Main decides whether the reported problems block output. Do not start encoding them.
+          if (problems.some((p) => p.severity === "error")) {
+            this.end();
+            return;
+          }
+          if (!this.encoder) {
+            void this.startEncoder(this.job);
+            return;
+          }
+        }
         this.draw(this.job);
         return;
+      }
       case "drawing":
+        if (this.drawing.has(m.clipId) || this.skip.has(m.clipId)) {
+          this.fatal("The render worker sent an invalid message");
+          return;
+        }
+        this.drawing.add(m.clipId);
         this.arm(this.job.frameTimeoutMs, () => this.restart(m.clipId, m.component, m.frame));
+        // If this process dies, only main can say which draw was in progress.
+        this.notice.start(m, (draw) => this.reply({ type: "slow-draw", jobId, draw }));
         return;
       case "drew":
+        this.phase =
+          this.job.type === "render" ? "frame" : this.job.type === "check" ? "checked" : "bitmap";
         this.stallGuard(
           this.job.type === "render"
             ? "encoding the PNG"
@@ -202,48 +282,174 @@ class Run {
       case "checked":
         this.checked(m);
         return;
-      case "progress":
-        this.stallGuard("rendering the next frame or finishing the file");
-        // after a watchdog restart the export starts over; report only new progress
-        if (m.done > this.reported) {
-          this.reported = m.done;
-          this.reply({ type: "progress", jobId, done: m.done, total: m.total });
-        }
-        return;
       case "frame":
-        this.reply({
-          type: "frame",
-          jobId,
-          png: m.png,
-          clipErrors: this.clipErrors(m.clipErrors),
-          bounds: m.bounds,
-        });
-        this.end();
+        this.phase = "busy";
+        void this.pictureReply(m);
         return;
-      case "done":
-        this.reply({
-          type: "done",
-          jobId,
-          mp4: m.mp4,
-          clipErrors: this.clipErrors(m.clipErrors),
-        });
-        this.end();
+      case "bitmap":
+        this.phase = "busy";
+        void this.encode(m);
         return;
       case "fatal":
-        this.fatal(m.message, m.blocked === true);
+        this.fatal(workerStopped(m.message));
         return;
+    }
+  }
+
+  private async pictureReply(m: Extract<FromWorker, { type: "frame" }>): Promise<void> {
+    try {
+      const image = await createImageBitmap(new Blob([m.png.slice()], { type: "image/png" }));
+      const matches = image.width === this.picture.width && image.height === this.picture.height;
+      image.close();
+      if (!matches) throw new Error();
+    } catch {
+      this.fatal(`Frame ${m.frame} came back as an invalid picture`);
+      return;
+    }
+    this.reply({
+      type: "frame",
+      jobId: this.job.jobId,
+      png: m.png,
+      clipErrors: this.clipErrors(m.clipErrors),
+      bounds: m.bounds,
+    });
+    this.end();
+  }
+
+  private encoderFailed(error: unknown) {
+    this.fatal(
+      say`The video encoder failed (${quoted(describe(error).message)}). Try the export again.`,
+    );
+  }
+
+  /** A missing comparison never discards an otherwise successful export. */
+  private drawnLost(error: unknown): void {
+    this.drawn = undefined;
+    log(this.job.jobId, "warn", "export comparison: the drawn frames were lost", {
+      error: describe(error).message,
+    });
+  }
+
+  /** Missing prints never discard an otherwise successful export either. */
+  private printsLost(error: unknown): void {
+    this.prints = undefined;
+    log(this.job.jobId, "warn", "export frame check: the prints were lost", {
+      error: describe(error).message,
+    });
+  }
+
+  private async startEncoder(job: Extract<Job, { type: "export" }>): Promise<void> {
+    this.stallGuard("starting the encoder");
+    if (job.pairs) {
+      try {
+        this.drawn = stripContext(job.pairs);
+      } catch (error) {
+        this.drawnLost(error);
+      }
+    }
+    const { total } = job.video;
+    // main checks no longer a video frame by frame: it needs no prints
+    if (decodesEvery(total)) {
+      try {
+        this.prints = { print: printer(), bytes: new Uint8Array(total * PRINT_BYTES) };
+      } catch (error) {
+        this.printsLost(error);
+      }
+    }
+    this.encoder = new WebCodecsMp4Encoder(async (position, data) => {
+      if (this.ended || !(await api.chunk(job.jobId, position, data)))
+        throw new Error("The export was stopped");
+    });
+    try {
+      await this.encoder.start(job.video);
+      if (!this.ended) this.draw(job);
+    } catch (error) {
+      this.encoderFailed(error);
+    }
+  }
+
+  private async encode(m: Extract<FromWorker, { type: "bitmap" }>): Promise<void> {
+    const { job, encoder } = this;
+    try {
+      if (job.type !== "export" || !encoder) throw new Error("The export was stopped");
+      for (const e of this.clipErrors(m.clipErrors)) {
+        const key = `${e.clipId}\0${e.kind}`;
+        if (!this.errors.has(key)) this.errors.set(key, e);
+      }
+      if (job.pairs && this.drawn) {
+        const cell = job.pairs.cells[2 * job.pairs.frames.indexOf(this.next)];
+        if (cell) {
+          try {
+            this.drawn.drawImage(m.bitmap, cell.x, cell.y, cell.width, cell.height);
+          } catch (error) {
+            this.drawnLost(error);
+          }
+        }
+      }
+      if (this.prints) {
+        try {
+          const { bitmap } = m;
+          const draw = (c: OffscreenCanvasRenderingContext2D) =>
+            c.drawImage(bitmap, 0, 0, PRINT_CANVAS, PRINT_CANVAS);
+          this.prints.print(draw, this.prints.bytes, this.next * PRINT_BYTES);
+        } catch (error) {
+          this.printsLost(error);
+        }
+      }
+      await encoder.addFrame(m.bitmap, this.next);
+    } catch (error) {
+      this.encoderFailed(error);
+      return;
+    } finally {
+      m.bitmap.close();
+    }
+    if (this.ended) return;
+    const total = job.video.total;
+    this.reply({ type: "progress", jobId: job.jobId, done: ++this.next, total });
+    if (this.next < total) {
+      this.draw(job);
+      return;
+    }
+    this.stallGuard("finishing the file");
+    try {
+      await encoder.finish();
+      this.encoder = undefined;
+      let drawn: Uint8Array | undefined;
+      if (!this.ended && job.pairs && this.drawn) {
+        try {
+          const { data } = this.drawn.getImageData(0, 0, job.pairs.width, job.pairs.height);
+          if (this.drawn.isContextLost()) throw new Error("The canvas was lost");
+          drawn = new Uint8Array(data.buffer);
+        } catch (error) {
+          this.drawnLost(error);
+        }
+      }
+      this.reply({
+        type: "done",
+        jobId: job.jobId,
+        frames: this.next,
+        clipErrors: [...this.errors.values()],
+        ...(drawn ? { drawn } : {}),
+        ...(this.prints ? { prints: this.prints.bytes } : {}),
+      });
+      this.end();
+    } catch (error) {
+      this.encoderFailed(error);
     }
   }
 
   /** Tells the worker what to draw, once it has the project. */
   private draw(job: Exclude<Job, { type: "inspect" }>): void {
+    this.phase = "draw";
+    this.drawing.clear();
+    this.stallGuard("starting the frame");
     const how = { skip: [...this.skip], frameTimeoutMs: job.frameTimeoutMs };
     this.worker?.postMessage(
       job.type === "render"
         ? { type: "render", frame: job.frame, ...how }
         : job.type === "check"
           ? { type: "check", first: this.next, last: job.last, ...how }
-          : { type: "export", ...how },
+          : { type: "bitmap", frame: this.next, measure: false, ...how },
     );
   }
 
@@ -252,6 +458,8 @@ class Run {
     if (job.type !== "check") return;
     this.stallGuard("drawing the next frame");
     this.next = frame + 1;
+    this.phase = "draw";
+    this.drawing.clear();
     // asked here, where no component code runs
     const ended = frame >= job.last || Date.now() >= job.until;
     this.reply({
@@ -268,11 +476,16 @@ class Run {
     if (ended) this.end();
   }
 
-  private clipErrors(fromWorker: ClipError[]): ClipError[] {
-    return [...this.watchdogErrors, ...fromWorker.filter((e) => !this.newSkips.has(e.clipId))];
+  private clipErrors(fromWorker: WorkerClipError[]): ClipError[] {
+    const disabled = disabledMessage(this.job.frameTimeoutMs, until);
+    return [
+      ...this.watchdogErrors,
+      ...clipErrorsOf(fromWorker, disabled).filter((e) => !this.newSkips.has(e.clipId)),
+    ];
   }
 
   private restart(clipId: string, component: string, frame: number): void {
+    this.disarm();
     const ms = this.job.frameTimeoutMs;
     this.worker?.terminate();
     this.worker = undefined;
@@ -295,8 +508,7 @@ class Run {
   }
 }
 
-/** Draws the labels here and not in the worker, where component code could change them. */
-async function drawStrip({ width, height, crop, cells }: StripPicture): Promise<Uint8Array> {
+function stripContext({ width, height }: Pick<StripPicture, "width" | "height">) {
   const canvas = new OffscreenCanvas(width, height);
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("OffscreenCanvas 2D context unavailable");
@@ -305,16 +517,36 @@ async function drawStrip({ width, height, crop, cells }: StripPicture): Promise<
   ctx.fillStyle = "#ffffff";
   ctx.font = "bold 17px sans-serif";
   ctx.imageSmoothingQuality = "high";
+  return ctx;
+}
+
+/** Only the host page places labels. Project code never draws into this canvas. */
+function labelCell(
+  ctx: OffscreenCanvasRenderingContext2D,
+  cell: StripPicture["crop"],
+  right: StripPicture["crop"] | undefined,
+  label: string,
+) {
+  const room = (right && right.y === cell.y ? right.x : ctx.canvas.width) - cell.x - 8;
+  ctx.save();
+  ctx.translate(cell.x, cell.y - 8);
+  // not fillText's own limit: Chromium then puts some labels beside their place
+  ctx.scale(Math.min(1, room / ctx.measureText(label).width), 1);
+  ctx.fillText(label, 0, 0);
+  ctx.restore();
+}
+
+async function stripPng(ctx: OffscreenCanvasRenderingContext2D) {
+  const blob = await ctx.canvas.convertToBlob({ type: "image/png" });
+  if (ctx.isContextLost()) throw new Error("The strip canvas was lost");
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+async function drawStrip({ width, height, crop, cells }: StripPicture): Promise<Uint8Array> {
+  const ctx = stripContext({ width, height });
   // one by one: 16 decoded 4K frames would take half a gigabyte
   for (const [i, cell] of cells.entries()) {
-    const right = cells[i + 1];
-    const room = (right && right.y === cell.y ? right.x : width) - cell.x - 8;
-    ctx.save();
-    ctx.translate(cell.x, cell.y - 8);
-    // not fillText's own limit: Chromium then puts some labels beside their place
-    ctx.scale(Math.min(1, room / ctx.measureText(cell.label).width), 1);
-    ctx.fillText(cell.label, 0, 0);
-    ctx.restore();
+    labelCell(ctx, cell, cells[i + 1], cell.label);
     const frame = await createImageBitmap(new Blob([cell.png.slice()], { type: "image/png" }));
     const { x, y } = cell.crop ?? crop;
     ctx.drawImage(
@@ -335,8 +567,44 @@ async function drawStrip({ width, height, crop, cells }: StripPicture): Promise<
     }
     frame.close();
   }
-  const blob = await canvas.convertToBlob({ type: "image/png" });
-  return new Uint8Array(await blob.arrayBuffer());
+  return stripPng(ctx);
+}
+
+async function compareExport(
+  { jobId, every, pairs, drawn, video, size }: Extract<HostJob, { type: "compare" }>,
+  signal: AbortSignal,
+) {
+  const ctx = pairs && drawn ? stripContext(pairs) : undefined;
+  if (ctx && pairs && drawn)
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(drawn), pairs.width, pairs.height), 0, 0);
+  const print = every ? printer() : undefined;
+  const prints = every ? new Uint8Array(video.total * PRINT_BYTES) : undefined;
+  await exportSamples(
+    {
+      video,
+      size,
+      frames: every ? Array.from({ length: video.total }, (_, i) => i) : (pairs?.frames ?? []),
+      signal,
+      async read(position, length) {
+        const bytes = await api.sample(jobId, position, length);
+        if (!bytes) throw new Error("The export sample is unavailable");
+        return bytes;
+      },
+    },
+    (frame, sample) => {
+      if (print && prints)
+        print((c) => sample.draw(c, 0, 0, PRINT_CANVAS, PRINT_CANVAS), prints, frame * PRINT_BYTES);
+      const i = pairs ? 2 * pairs.frames.indexOf(frame) : -1;
+      if (!ctx || !pairs || i < 0) return;
+      const left = pairs.cells[i];
+      const right = pairs.cells[i + 1];
+      if (!left || !right) throw new Error("Missing frame pair");
+      labelCell(ctx, left, right, `${frame} drawn`);
+      labelCell(ctx, right, pairs.cells[i + 2], `${frame} MP4`);
+      sample.draw(ctx, right.x, right.y, right.width, right.height);
+    },
+  );
+  return { png: ctx ? await stripPng(ctx) : null, ...(prints ? { prints } : {}) };
 }
 
 api.onJob((job) => {
@@ -344,11 +612,26 @@ api.onJob((job) => {
     runs.get(job.jobId)?.cancel();
     return;
   }
-  if (job.type === "strip") {
+  if (job.type === "strip" || job.type === "compare") {
     const { jobId } = job;
-    drawStrip(job.strip).then(
-      (png) => api.reply({ type: "strip", jobId, png }),
-      (e) => api.reply({ type: "fatal", jobId, message: describe(e).message }),
+    const stop = new AbortController();
+    runs.set(jobId, {
+      cancel: () => {
+        runs.delete(jobId);
+        stop.abort();
+      },
+    });
+    const picture =
+      job.type === "strip"
+        ? drawStrip(job.strip).then((png) => ({ png }))
+        : compareExport(job, stop.signal);
+    picture.then(
+      (r) => {
+        if (runs.delete(jobId)) api.reply({ type: "strip", jobId, ...r });
+      },
+      (e) => {
+        if (runs.delete(jobId)) api.reply({ type: "fatal", jobId, message: describe(e).message });
+      },
     );
     return;
   }

@@ -8,13 +8,19 @@ export function Kbd({
   children,
   className,
   cap,
+  inControl,
 }: {
   children: ReactNode;
   className?: string;
   cap?: boolean;
+  /** The control already exposes this key through aria-keyshortcuts. */
+  inControl?: boolean;
 }) {
   return (
-    <kbd className={["k-kbd", cap && "k-kbd--cap", className].filter(Boolean).join(" ")}>
+    <kbd
+      className={["k-kbd", cap && "k-kbd--cap", className].filter(Boolean).join(" ")}
+      aria-hidden={inControl}
+    >
       {children}
     </kbd>
   );

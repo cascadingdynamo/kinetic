@@ -29,7 +29,7 @@
  *   close, leaving the project and the app's ending use it.
  */
 
-import type { Refusal } from "@kinetic/project";
+import type { ShownRefusal } from "../../shared/bridge.js";
 import type { CodeAnswer, CodeChange, CodeFile } from "../../shared/code-files.js";
 import { t } from "../../shared/strings/index.js";
 import { nameRefusedError } from "./words.js";
@@ -57,7 +57,7 @@ export interface EditorState {
 }
 
 export interface SessionDeps {
-  read(file: string): Promise<CodeFile | { refusal: Refusal }>;
+  read(file: string): Promise<CodeFile | { refusal: ShownRefusal }>;
   /** A change through the shared history, by you (`applyCodeChange`). */
   apply(change: CodeChange, current?: () => boolean): Promise<CodeAnswer>;
   merge?(base: string, typed: string, disk: string): Promise<string | null>;
@@ -71,10 +71,10 @@ export interface SessionDeps {
   /** Every code change written (`onCodeApplied`): the editor's own and the history's. */
   onApplied(fn: (change: CodeChange, restoredDraft?: string) => void): () => void;
   /** A save of `file` was refused (once until one succeeds): the window's one notice. */
-  say(file: string, refusal: Refusal): void;
+  say(file: string, refusal: ShownRefusal): void;
 }
 
-export type Done = { ok: true } | { refusal: Refusal };
+export type Done = { ok: true } | { refusal: ShownRefusal };
 /** A tab not closed (nor its file deleted): a refused save holds typing; ask with `drop`. */
 export type Unsaved = { unsaved: true };
 
@@ -205,7 +205,7 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
   const holdsQuit = (tab: Held) =>
     (tab.dirty || tab.composing || tab.save === "saving") && !tab.accepted;
 
-  function failed(tab: Held, refusal: Refusal) {
+  function failed(tab: Held, refusal: ShownRefusal) {
     tab.save = "failed";
     tab.dirty = tab.text !== tab.saved || tab.draftBase !== undefined;
     tab.refusal = refusal.code;
@@ -569,7 +569,7 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
 
   /** The hash a change of `file` expects: its open tab's, else the disk's (a refusal when it
       can't be read). */
-  async function hashOf(file: string): Promise<string | { refusal: Refusal }> {
+  async function hashOf(file: string): Promise<string | { refusal: ShownRefusal }> {
     const tab = tabOf(file);
     if (tab) return tab.hash;
     const f = await deps.read(file);

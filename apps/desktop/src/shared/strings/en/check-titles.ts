@@ -5,6 +5,11 @@ import type { StringEntry } from "../types.js";
     Each is shown in quotes inside those, so it reads as a name: sentence case, no final period.
     Merged with the other areas in ./index.ts. */
 export const checkTitles = {
+  "checks.title.crashed": {
+    text: "Rendering stopped",
+    slot: "status",
+    note: "Name of the Live Checks error after the process drawing a frame crashed.",
+  },
   "checks.title.jsonSyntax": {
     text: "JSON syntax",
     slot: "status",
@@ -89,6 +94,11 @@ export const checkTitles = {
     text: "Component build",
     slot: "status",
     note: "Name of the Live Checks check that finds a component file that doesn't build, shown in quotes in its Mute and Unmute buttons.",
+  },
+  "checks.title.shadowsBuiltin": {
+    text: "Hides a built-in",
+    slot: "status",
+    note: "Name of the Live Checks warning that a project's own component has the same name as a built-in component (Rect, Text...), so the project's one is used instead, shown in quotes in its Mute and Unmute buttons.",
   },
   "checks.title.unreadableAssetFile": {
     text: "Unreadable asset file",

@@ -1,8 +1,10 @@
+import { quoted, say } from "@kinetic/engine";
 import { z } from "zod";
 import { assetUses, holdsText } from "../asset-uses.js";
 import { assetsIn } from "./add-asset.js";
 import { idField, isObj, type Place, tracksOf } from "./clips.js";
 import type { OperationContext } from "./context.js";
+import { neighboursAt } from "./neighbours.js";
 import { notFound } from "./refusal.js";
 import { outsideClipsResultProblem } from "./rules.js";
 import type { Operation, ProjectDoc } from "./types.js";
@@ -73,14 +75,14 @@ export const removeAsset: Operation<RemoveAssetPayload> = {
     if (!assetsIn(doc).some((a) => isObj(a) && a.id === p.asset))
       return notFound(
         "asset.notFound",
-        "asset",
+        say`asset`,
         p.asset,
         assetsIn(doc).flatMap((a) => (isObj(a) && typeof a.id === "string" ? [a.id] : [])),
         { field: "asset" },
       );
     const user = userOf(doc, p.asset, ctx);
     if (user !== undefined)
-      return `Asset "${p.asset}" is used by clip "${user}". Change or remove that clip first.`;
+      return say`Asset ${quoted(p.asset)} is used by clip ${quoted(user)}. Change or remove that clip first.`;
     return null;
   },
 
@@ -96,6 +98,9 @@ export const removeAsset: Operation<RemoveAssetPayload> = {
     const assets = assetsIn(before).flatMap((asset, index) =>
       isObj(asset) && asset.id === p.asset ? [{ asset, index }] : [],
     );
-    return { type: "restoreAsset", payload: { assets } };
+    // one asset goes back next to its neighbours; the same id twice (#259) by index alone
+    const only = assets.length === 1 ? (assets[0] as { index: number }) : undefined;
+    const place = only ? neighboursAt(assetsIn(before), only.index) : {};
+    return { type: "restoreAsset", payload: { assets: assets.map((a) => ({ ...a, ...place })) } };
   },
 };

@@ -16,12 +16,15 @@
  */
 import { useSyncExternalStore } from "react";
 import { componentFiles, publishedTable } from "../../../shared/component-table.js";
+import { retryTarget } from "../../../shared/render-recovery.js";
 import { soloView } from "../../../shared/solo.js";
+import { t } from "../../../shared/strings/index.js";
 import { type ComponentInfo, componentsBuilt } from "../../../worker/describe-components.js";
 import type { ClipGeometry, LoadPayload } from "../../../worker/protocol.js";
 import { gestureInProgress, subscribeGesture } from "../../history.js";
 import { layout } from "../../layout/index.js";
 import { notifyAll } from "../../listeners.js";
+import { keepFocusAcross } from "../../look/kit/focus-modality.js";
 import { setPageComponents } from "../../page-components.js";
 import { isSuperseded, PreviewWorker } from "../../preview/worker-client.js";
 import { subscribeSettings } from "../../settings/registry.js";
@@ -38,15 +41,18 @@ const DROP_HOLD_MS = 1000;
 export interface PreviewUiState {
   full: boolean;
   error: string | null;
+  /** Keep the affected checks in place until the new picture answers. */
+  retrying: ReadonlySet<string> | null;
   /** The frame that failed to draw; null when the project failed to load in the Preview. */
   errorFrame: number | null;
 }
 
-let ui: PreviewUiState = { full: false, error: null, errorFrame: null };
+let ui: PreviewUiState = { full: false, error: null, errorFrame: null, retrying: null };
 const uiListeners = new Set<() => void>();
 function setUi(next: Partial<PreviewUiState>): void {
   const merged = { ...ui, ...next };
-  if (merged.full === ui.full && merged.error === ui.error) return;
+  if (merged.full === ui.full && merged.error === ui.error && merged.retrying === ui.retrying)
+    return;
   ui = merged;
   layout.setCovering(ui.full ? "preview" : null);
   for (const l of uiListeners) l();
@@ -65,11 +71,13 @@ export function usePreviewUi(): PreviewUiState {
 
 let worker: PreviewWorker | undefined;
 let loaded: LoadPayload | undefined;
+/** A palette retry releases the Preview watchdog only when main confirms the same request. */
+let retryAll: number | undefined;
 /** What the worker should draw for `loaded`: the same, or its solo view (`drawnOf`). */
 let drawn: LoadPayload | undefined;
 let canvas: { element: HTMLCanvasElement; ctx: ImageBitmapRenderingContext } | undefined;
 /** A gesture frame may still show intermediate pixels until this same gesture ends. */
-let inFlight: "gesture" | "frame" | null = null;
+let inFlight: "gesture" | "frame" | "before-retry" | null = null;
 let loadPending = false;
 /** The frame on the canvas, or null when the canvas needs drawing (new canvas or new project). */
 let shown: PreviewGeometry | null = null;
@@ -167,6 +175,7 @@ export function startPlayback(): () => void {
     worker?.dispose();
     worker = undefined;
     loaded = undefined;
+    retryAll = undefined;
     drawn = undefined;
     loadPending = false;
     inFlight = null;
@@ -174,7 +183,7 @@ export function startPlayback(): () => void {
     clockFrame = null;
     failedFrame = null;
     if (ui.full) void setPreviewFull(false);
-    setUi({ error: null });
+    setUi({ error: null, retrying: null });
   };
 }
 
@@ -182,7 +191,8 @@ function sync(s: StoreState, prev: StoreState): void {
   const load = s.project?.load;
   const previousSolo = soloCache?.solo;
   const view = load && !load.readOnly ? drawnOf(load) : load;
-  if (load !== loaded || view !== drawn) {
+  const opened = s.opens !== prev.opens;
+  if (opened || load !== loaded || view !== drawn) {
     // showDocument replaces only the project. A file reload or solo change breaks the drag's
     // continuity even when the selected clip and frame number stay the same.
     if (
@@ -194,21 +204,51 @@ function sync(s: StoreState, prev: StoreState): void {
     ) {
       inFlight = "frame";
     }
+    const codeChanged = loaded?.componentCode !== load?.componentCode;
+    const paused = load?.recovery?.unknown === 2;
+    if (
+      load?.previewId !== loaded?.previewId ||
+      load?.recovery?.revision !== loaded?.recovery?.revision
+    ) {
+      if (
+        retryAll !== undefined &&
+        retryAll === load?.previewId &&
+        load.recovery &&
+        !load.recovery.crashes.length &&
+        (load.recovery.retries?.some(
+          (r) => r.component === null && r.revision === load.recovery?.revision,
+        ) ??
+          load.recovery.unknown === 0)
+      )
+        worker?.retry();
+      else if (worker?.disabled.size && load?.recovery && load.previewId === loaded?.previewId) {
+        // Checks retries the component, including its other instances. Wait for main's
+        // published release and leave unrelated watchdog stops alone.
+        const held = new Set(load.recovery.crashes.map((c) => c.component));
+        for (const e of prev.clipErrors)
+          if (e.kind === "crashed" && !held.has(e.component)) worker.retry(e.clipId);
+      }
+      retryAll = undefined;
+      setUi({ retrying: null });
+    }
     loaded = load;
     drawn = view;
     failedFrame = null;
-    if (previousSolo !== soloCache?.solo || !samePicture(prev.project, s.project)) setShown(null);
-    if (!load || load.readOnly) {
-      // no project, or one from a newer Kinetic: nothing to draw. The worker never sees a newer
-      // project, so the Preview's read-only notice is the one place that says why.
+    if (opened || previousSolo !== soloCache?.solo || !samePicture(prev.project, s.project))
+      setShown(null);
+    if (opened || !load || load.readOnly || paused) {
+      // Even projects with identical component code and clip ids have separate watchdogs.
       worker?.dispose();
       worker = undefined;
       inFlight = null;
       loadPending = false;
-      setUi({ error: null });
+      setUi({ error: null, retrying: null });
       if (load) clearCanvas();
       else if (ui.full) void setPreviewFull(false);
-    } else {
+      if (paused && s.project) publishComponents(s.project.dir, null, false);
+    }
+    if (load && !load.readOnly && !paused) {
+      if (codeChanged && ui.retrying) setUi({ retrying: null });
       worker ??= new PreviewWorker();
       loadPending = true;
     }
@@ -317,6 +357,71 @@ function loadWorker(w: PreviewWorker, load: LoadPayload, view: LoadPayload): voi
   );
 }
 
+function heldByMain(clip?: string | null): boolean {
+  const recovery = loaded?.recovery;
+  if (!recovery) return false;
+  if (clip === null) return recovery.unknown === 2;
+  if (clip === undefined) return recovery.unknown === 2 || recovery.crashes.length > 0;
+  return store().clipErrors.some((e) => e.clipId === clip && e.kind === "crashed");
+}
+
+function previewRetry(clip?: string | null) {
+  if (heldByMain(clip)) return ui.retrying ? undefined : { held: true };
+  if (clip === null) return;
+  const disabled = worker?.disabled;
+  if (!disabled?.size) return;
+  if (clip !== undefined)
+    return disabled.has(clip) && !ui.retrying?.has(clip) ? { held: false } : undefined;
+  // During a second timeout the skip returns before the replacement worker answers.
+  if (ui.retrying && [...ui.retrying].some((id) => disabled.has(id))) return;
+  if (loaded?.previewId === undefined) return { held: false };
+  const timedOut = retryTarget(loaded.project, disabled);
+  if (timedOut !== undefined) return { held: false, timedOut };
+}
+
+export function canRetryPreview(clip?: string | null): boolean {
+  return previewRetry(clip) !== undefined;
+}
+
+/** Repaint even a paused or failed frame. The old bitmap still has the placeholder. */
+export function retryPreview(clip?: string | null): boolean {
+  const retry = previewRetry(clip);
+  if (!retry) return false;
+  const id = loaded?.previewId;
+  const { held, timedOut } = retry;
+  if (held || timedOut !== undefined) {
+    const state = loaded?.recovery;
+    if (id === undefined || (!state && timedOut === undefined)) return false;
+    const ids = store()
+      .clipErrors.filter((e) => e.kind === "crashed")
+      .map((e) => e.clipId);
+    if (clip === undefined) {
+      retryAll = id;
+      if (worker) ids.push(...worker.disabled);
+    }
+    setUi({ retrying: new Set(ids) });
+    // The main process publishes a new state before we redraw. Never optimistically release a skip.
+    void window.kinetic.project
+      .retryRender(id, state?.revision, timedOut === undefined ? clip : { timedOut })
+      .catch(() => false)
+      .then((ok) => {
+        if (ok || id !== loaded?.previewId || state !== loaded.recovery) return;
+        retryAll = undefined;
+        setUi({ retrying: null });
+        store().toast(t("preview.retryFailed"), "bad");
+      });
+    return true;
+  }
+  if (!worker || clip === null) return false;
+  const ids = worker.retry(clip);
+  if (inFlight) inFlight = "before-retry";
+  failedFrame = null;
+  setShown(null);
+  setUi({ retrying: new Set([...(ui.retrying ?? []), ...ids]) });
+  pump();
+  return true;
+}
+
 /** Asks the worker for the store's frame when nothing is in flight and the canvas is behind. */
 function pump(): void {
   const w = worker;
@@ -339,8 +444,9 @@ function pump(): void {
         return;
       }
       const interim = inFlight === "gesture" && want === store().playback.frame;
+      const stale = inFlight === "before-retry";
       inFlight = null;
-      if (asked.view !== drawn) {
+      if (stale || asked.view !== drawn) {
         // Keep a continuous drag moving, but never expose obsolete handles or clip errors.
         if (interim) present(bitmap, want, null);
         else bitmap.close();
@@ -350,7 +456,7 @@ function pump(): void {
       failedFrame = null;
       present(bitmap, want, clips);
       store().setClipErrors(clipErrors);
-      setUi({ error: null });
+      setUi({ error: null, retrying: null });
       const s = store();
       const raw = clockRaw();
       if (raw !== null && asked.raw !== null && asked.gen === anchor.gen) {
@@ -365,12 +471,15 @@ function pump(): void {
     },
     (e: unknown) => {
       if (w !== worker) return;
+      const stale = inFlight === "before-retry";
       inFlight = null;
-      if (asked.view === drawn && !isSuperseded(e)) {
+      if (!stale && asked.view === drawn) {
+        // Main can retire this document before the next reload reaches us.
+        if (isSuperseded(e)) return;
         // Show it and move on: the next frame is asked for as usual.
         failedFrame = want;
         setShown(null);
-        setUi({ error: messageOf(e), errorFrame: want });
+        setUi({ error: messageOf(e), errorFrame: want, retrying: null });
       }
       pump();
     },
@@ -404,10 +513,12 @@ function messageOf(e: unknown): string {
 
 // ---- preview full screen ----
 
-/** Shows the preview alone, filling the screen (F), or puts it back (F again, Esc). */
+/** Shows the preview alone, filling the screen (F), or puts it back (F again, Esc). The panel's
+    body moves between the dock and the window's top layer, drawn anew, so the keyboard follows
+    the control that had it. */
 export async function setPreviewFull(full: boolean): Promise<void> {
   if (full === ui.full) return;
-  setUi({ full });
+  keepFocusAcross(() => setUi({ full }));
   const win = window.kinetic?.window;
   if (!win) return;
   try {

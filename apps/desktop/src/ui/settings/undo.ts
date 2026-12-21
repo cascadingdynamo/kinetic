@@ -27,7 +27,15 @@
 import { type EntryStep, historyClock, type LaterOwn } from "../history.js";
 import { useStore } from "../store.js";
 import { carryWindow } from "../window-scope.js";
-import { getValue, isBad, listSettings, resetValue, setValue, storedValue } from "./registry.js";
+import {
+  getValue,
+  isBad,
+  isProjectSetting,
+  putAsideDrafts,
+  resetValue,
+  setValue,
+  storedValue,
+} from "./registry.js";
 
 /** The name of the value Settings' undo reads at `path` (a Video value's row name), if any. */
 export function undoFactNameAt(path: readonly string[]): string | undefined {
@@ -209,6 +217,8 @@ export async function recordAction<T>(
     /** What the settings held before, when the action already shows its values as it starts (a
         scrub's moves): read now otherwise. */
     before?: ReadonlyMap<string, SettingSnap>;
+    /** A multi-row reset knows which writes succeeded, even if another edit already shows. */
+    after?: ReadonlyMap<string, SettingSnap>;
     /** Told the entry it recorded (the footer's Undo undoes that one). */
     entry?: (e: SettingsUndoEntry) => void;
   } = {},
@@ -241,10 +251,11 @@ export async function recordAction<T>(
     return answer;
   }
   const changes = ids
+    .filter((id) => !o.after || o.after.has(id))
     .map((id) => {
       const b = before.get(id);
       const now = put.get(id);
-      return { id, before: b, after: same(b, now) ? snapOf(id) : now };
+      return { id, before: b, after: o.after ? o.after.get(id) : same(b, now) ? snapOf(id) : now };
     })
     .filter((c) => (o.undo ? !same(c.before, c.after) : undoable(c)));
   if (changes.length > 0) {
@@ -464,7 +475,10 @@ async function stepNow(
     skip(e.changes.filter((c) => !holds(c)));
     /** The entry leaves `from`; what this step changed goes to `to` as one entry. */
     const settle = (changes: readonly SettingChange[]) => {
-      from.pop();
+      // Another edit may already have taken the top spot while a row was saving.
+      const at = from.indexOf(e);
+      if (at < 0) return;
+      from.splice(at, 1);
       if (changes.length > 0) {
         const { moved: _m, ...rest } = e;
         // who changes them after this step is read from the history after it (I7)
@@ -507,9 +521,14 @@ async function stepNow(
       }
     } else {
       const written: SettingChange[] = [];
+      const edits = putAsideDrafts(live.map((c) => c.id));
       try {
         // written as from this window: who wrote it last is Settings' (re-review minor 4)
         for (const c of live) {
+          if (!holds(c) || !edits.get(c.id)?.current()) {
+            skip([c]);
+            continue;
+          }
           await back(() => write(c.id, dir === "undo" ? c.before : c.after));
           written.push(c);
         }
@@ -524,11 +543,16 @@ async function stepNow(
           };
           startedAt.set(rest, startedAt.get(e) ?? 0);
           replacedBy.set(e, rest);
-          from[from.length - 1] = rest;
+          const at = from.indexOf(e);
+          if (at >= 0) from[at] = rest;
           changed();
         }
         throw error;
+      } finally {
+        for (const c of live) edits.get(c.id)?.finish?.(written.includes(c));
       }
+      settle([...moved, ...written]);
+      break;
     }
     settle([...moved, ...live]);
     break;
@@ -586,12 +610,7 @@ export function clearSettingsUndo(): void {
 
 /** Drops the entries that changed a project setting (the project closed, or another opened). */
 function dropProjectEntries(): void {
-  const project = new Set(
-    listSettings()
-      .filter((d) => d.scope === "project" || d.scope === "project-local")
-      .map((d) => d.id),
-  );
-  const belongs = (id: string) => project.has(id) || facts.has(id);
+  const belongs = (id: string) => isProjectSetting(id) || facts.has(id);
   for (const [order, action] of pending)
     if ([...action.before.keys()].some(belongs)) pending.delete(order);
   const keep = (e: SettingsUndoEntry) => !e.changes.some((c) => belongs(c.id));

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { withMutesBack, withoutGoneMutes } from "./clip-mutes.js";
 import { findClip, idField, noClip, withClips } from "./clips.js";
+import { clipPlace } from "./neighbours.js";
 import type { Operation } from "./types.js";
 
 export interface RemoveClipPayload {
@@ -8,7 +9,7 @@ export interface RemoveClipPayload {
 }
 
 /** Removes a clip, with its muted checks (`clip-mutes.ts`). The inverse adds it back as it was,
-    at the same place, and its muted checks with it. */
+    between the clips it sat between (`neighbours.ts`), and its muted checks with it. */
 export const removeClip: Operation<RemoveClipPayload> = {
   type: "removeClip",
   about: {
@@ -40,7 +41,7 @@ export const removeClip: Operation<RemoveClipPayload> = {
     const at = findClip(before, p.clip) as NonNullable<ReturnType<typeof findClip>>;
     return withMutesBack(before, after, {
       type: "addClip",
-      payload: { track: at.track.id, index: at.ci, clip: at.clip },
+      payload: { ...clipPlace(at), clip: at.clip },
     });
   },
 };

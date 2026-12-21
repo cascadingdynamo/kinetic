@@ -3,7 +3,15 @@
 // The scripts run for real with npm and gh stubbed; smoke-mac.sh runs on a tiny app,
 // with hdiutil stubbed (a real disk image takes seconds to make and mount).
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +21,7 @@ const yaml = createRequire(import.meta.url)("js-yaml") as { load(text: string): 
 const root = join(import.meta.dirname, "../..");
 
 interface Step {
+  id?: string;
   name?: string;
   run?: string;
   uses?: string;
@@ -23,6 +32,8 @@ interface Step {
   "continue-on-error"?: boolean;
 }
 interface Job {
+  env?: Record<string, string>;
+  outputs?: Record<string, string>;
   "runs-on": string;
   needs?: string | string[];
   if?: string;
@@ -129,13 +140,31 @@ describe("release-mac.yml", () => {
     expect(at("build-mac.sh")).toBeGreaterThan(-1);
     expect(at("smoke-mac.sh")).toBeGreaterThan(at("build-mac.sh"));
     expect(at("actions/upload-artifact@")).toBeGreaterThan(at("smoke-mac.sh"));
+    expect(at("observe mac ")).toBeGreaterThan(at("build-mac.sh"));
+    expect(at("observe mac ")).toBeLessThan(at("smoke-mac.sh"));
+    expect(at("observe macos ")).toBeGreaterThan(at("smoke-mac.sh"));
+    expect(at("actions/upload-artifact@")).toBeGreaterThan(at("observe macos "));
+    expect(build.outputs).toEqual({
+      commit: expr("steps.source.outputs.commit"),
+      mac: expr("steps.built.outputs.mac"),
+      macos: expr("steps.tested.outputs.macos"),
+    });
+    for (const step of build.steps.filter((s) => s.run?.includes("observe "))) {
+      expect(step.run).toContain(".evidence/scripts/package/release-evidence.mjs");
+      expect(step.env?.TAG).toBe(expr("inputs.tag"));
+      expect(step.env?.COMMIT).toBe(expr("steps.source.outputs.commit"));
+    }
   });
 
   it("uploads in a job of its own, only with a tag, only after the smoke test", () => {
     expect(upload.needs).toBe("build");
-    expect(upload.if).toBe("inputs.tag != ''");
+    expect(upload.if).toBe("inputs.tag != '' && github.ref == 'refs/heads/main'");
     expect(upload["runs-on"]).toBe("ubuntu-latest");
-    expect(upload.permissions).toEqual({ contents: "write" });
+    expect(upload.permissions).toEqual({
+      contents: "write",
+      "id-token": "write",
+      attestations: "write",
+    });
     expect(runs(upload)).toContain("scripts/package/upload-mac.sh");
     // Nothing in the workflow keeps the next release's Mac build waiting: only uploads to the
     // same release take turns.
@@ -150,18 +179,91 @@ describe("release-mac.yml", () => {
     expect(down?.with?.name).toBe(up?.with?.name);
   });
 
+  it("binds the upload to one release and attests only after checking its DMG", () => {
+    const [claim, add, prepare, attest, finish] = upload.steps.slice(-5);
+    expect(claim?.run).toContain("release-evidence.mjs claim mac");
+    expect(add?.if).toBe("steps.claim.outputs.upload == 'true'");
+    expect(add?.run).toContain("upload-mac.sh");
+    expect(add?.env?.RELEASE_ID).toBe(expr("steps.claim.outputs.release"));
+    expect(prepare?.run).toContain("release-evidence.mjs prepare mac");
+    expect(attest?.uses).toBe("actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6");
+    expect(attest?.with).toEqual({
+      "subject-path": expr("steps.prepared.outputs.manifest"),
+      "create-storage-record": false,
+    });
+    expect(finish?.run).toContain("release-evidence.mjs finish mac");
+    expect(finish?.env?.BUNDLE).toBe(expr("steps.attest.outputs.bundle-path"));
+    for (const step of [prepare, finish])
+      expect(step?.env?.RELEASE_ID).toBe(expr("steps.claim.outputs.release"));
+    for (const step of [claim, prepare, attest, finish]) {
+      expect(step?.if).toBeUndefined();
+      expect(step?.["continue-on-error"]).toBeUndefined();
+    }
+    expect(upload.env).toMatchObject({
+      COMMIT: expr("needs.build.outputs.commit"),
+      BUILD: expr("needs.build.outputs.mac"),
+      MACOS: expr("needs.build.outputs.macos"),
+      TAG: expr("inputs.tag"),
+    });
+    expect(
+      Object.values(mac.jobs)
+        .flatMap((j) => j.steps)
+        .filter((s) => s.uses?.startsWith("actions/attest@")),
+    ).toEqual([attest]);
+  });
+
   it("builds the tag but never checks it out where the token can write", () => {
     const checkout = (j: Job) => j.steps.filter((s) => s.uses?.startsWith("actions/checkout@"));
     expect(checkout(build).map((s) => s.with?.ref)).toEqual([
       expr("inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref"),
+      expr("github.sha"),
     ]);
+    expect(checkout(build)[1]?.with).toMatchObject({
+      path: ".evidence",
+      "persist-credentials": false,
+    });
     expect(checkout(upload).map((s) => s.with)).toEqual([{ "persist-credentials": false }]);
     expect(checkout(missing)).toEqual([]);
   });
 
+  it("can measure an older tagged build without a helper or an npm installation in the tag", () => {
+    const dir = tmp();
+    const checkout = build.steps.find((s) => s.with?.path === ".evidence");
+    const sparse = String(checkout?.with?.["sparse-checkout"]).trim().split("\n");
+    const paths = [
+      "/scripts/is-main.mjs",
+      "/scripts/package/",
+      "/apps/desktop/electron-builder.config.cjs",
+    ];
+    expect(sparse).toEqual(paths);
+    for (const p of paths) cpSync(join(root, p), join(dir, ".evidence", p), { recursive: true });
+    const out = join(dir, "apps/desktop/release/out");
+    mkdirSync(out, { recursive: true });
+    writeFileSync(join(out, "Kinetic-1.2.3-mac-arm64.dmg"), "fake image");
+    const output = join(dir, "observations");
+    const env = cleanEnv(dir, { TAG: "v1.2.3", COMMIT: "a".repeat(40), GITHUB_OUTPUT: output });
+    for (const id of ["built", "tested"]) {
+      const step = build.steps.find((s) => s.id === id);
+      const result = spawnSync("bash", ["-c", step?.run ?? "exit 1"], {
+        cwd: dir,
+        env,
+        encoding: "utf8",
+      });
+      expect(result.status, result.stderr).toBe(0);
+      const line = readFileSync(output, "utf8").trim().split("\n").at(-1);
+      const job = id === "built" ? "mac" : "macos";
+      expect(line).toMatch(new RegExp(`^${job}=`));
+      const report = line?.slice(job.length + 1) ?? "";
+      expect(JSON.parse(report)).toMatchObject({ job, tag: "v1.2.3", packages: [{ bytes: 10 }] });
+      Object.assign(env, { BUILD: report });
+    }
+  });
+
   it("gives each script the typed tag itself, so an empty one stays a dry run", () => {
     for (const j of [build, upload, missing]) {
-      const tags = j.steps.filter((s) => /\$\{?TAG/.test(s.run ?? "")).map((s) => s.env?.TAG);
+      const tags = j.steps
+        .filter((s) => /\$\{?TAG/.test(s.run ?? ""))
+        .map((s) => s.env?.TAG ?? j.env?.TAG);
       expect(tags).toEqual([expr("inputs.tag")]);
     }
   });
@@ -195,6 +297,8 @@ describe("release-mac.yml", () => {
       expect(r.stdout).toContain(`gh issue create --title ${title} --assignee the-owner --body`);
       expect(r.stdout).toContain("https://github.com/o/r/actions/runs/7");
       expect(r.stdout).toContain("gh workflow run release-mac.yml -f tag=v1.2.3");
+      expect(r.stdout).toContain("rerun the failed upload job");
+      expect(r.stdout).toContain("Kinetic-mac.sigstore.json");
     });
 
     it("opens no second issue for the tag, none for a typo, and none when it can't look", () => {
@@ -211,6 +315,8 @@ describe("release-mac.yml", () => {
   it("keeps the release workflow's script rules", () => {
     const ci = Object.values(load("release.yml").jobs).flatMap((j) => j.steps);
     const pinned = new Set(ci.map((s) => s.uses));
+    // the upload job signs, so it pins commits: release-workflow.test.ts
+    for (const s of upload.steps) if (s.uses) pinned.add(s.uses);
     for (const s of Object.values(mac.jobs).flatMap((j) => j.steps)) {
       expect(s.run ?? "").not.toMatch(/\$\{\{/);
       if (s.run?.trim().includes("\n")) expect(s.run).toMatch(/^set -euo pipefail\n/);
@@ -308,34 +414,34 @@ describe("build-mac.sh", () => {
 
 describe("upload-mac.sh", () => {
   const file = "Kinetic-0.2.0-mac-arm64.dmg";
-  const run = (tag: string, name: string, isDraft: string) => {
+  const run = (tag: string, name: string, published: string) => {
     const dir = tmp();
     // whatever else lands in the folder stays there
     for (const f of [name, "latest.yml", "Kinetic-0.1.0-mac-arm64.dmg"]) {
       writeFileSync(join(dir, f), "x");
     }
     const gh = `gh() {
-  if [ "$2" = view ]; then ${isDraft === "error" ? "return 1" : `echo ${isDraft}; return`}; fi
+  if [ "$2" = view ]; then ${published === "error" ? "return 1" : `echo ${published}; return`}; fi
   echo "gh $*"
 }`;
-    return withStub(gh, "scripts/package/upload-mac.sh", [tag, "."], dir);
+    return withStub(gh, "scripts/package/upload-mac.sh", [tag, "."], dir, { RELEASE_ID: "27" });
   };
 
-  it("adds the one Mac file to the published release (again, when rerun)", () => {
-    const r = run("v0.2.0", file, "false");
+  it("adds the one Mac file without replacing an existing download", () => {
+    const r = run("v0.2.0", file, "27");
     expect(r.stderr).toBe("");
-    // --clobber replaces only an asset of the same name, so no other file can be touched.
-    expect(r.stdout.trim()).toBe(`gh release upload v0.2.0 ./${file} --clobber`);
+    expect(r.stdout.trim()).toBe(`gh release upload v0.2.0 ./${file}`);
   });
 
   it("uploads nothing to a draft, when GitHub can't say, for another version or a bad tag", () => {
     const cases: [string, string, string][] = [
-      ["v0.2.0", file, "true"],
+      ["v0.2.0", file, "draft"],
+      ["v0.2.0", file, "28"],
       ["v0.2.0", file, "error"],
-      ["v0.2.0", "Kinetic-0.3.0-mac-arm64.dmg", "false"],
-      ["v0.2.0", "latest.yml", "false"],
-      ["v0.2.0 --help", file, "false"],
-      ["", file, "false"],
+      ["v0.2.0", "Kinetic-0.3.0-mac-arm64.dmg", "27"],
+      ["v0.2.0", "latest.yml", "27"],
+      ["v0.2.0 --help", file, "27"],
+      ["", file, "27"],
     ];
     for (const c of cases) {
       const r = run(...c);

@@ -92,6 +92,7 @@ describe("what Enter does, in words (#132)", () => {
       "app.settings.import",
       "layout.savePreset",
       "layout.movePanel",
+      "view.safeZones.edit",
       "view.safeZones.showFolder",
     ])
       expect(all.find((c) => c.id === id)?.opens, id).toBe(true);

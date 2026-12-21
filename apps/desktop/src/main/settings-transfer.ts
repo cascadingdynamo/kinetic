@@ -32,6 +32,7 @@ import {
   type SettingsService,
 } from "./settings.js";
 import { isMovedV1Key } from "./settings-migrate.js";
+import { jsonTextWithin } from "./store-json.js";
 
 /** The `kind` of an exported settings file. */
 export const SETTINGS_FILE_KIND = "kinetic-settings";
@@ -118,11 +119,8 @@ export function exportSettings(
     if (exportable(id, stored[id], core)) put(values, id, stored[id]);
   }
   const file = { kind: SETTINGS_FILE_KIND, version: EXPORT_VERSION, app: appVersion, values };
-  const pretty = `${JSON.stringify(file, null, 2)}\n`;
-  if (Buffer.byteLength(pretty, "utf8") <= MAX_IMPORT_BYTES) return { text: pretty };
-  const compact = `${JSON.stringify(file)}\n`;
-  if (Buffer.byteLength(compact, "utf8") <= MAX_IMPORT_BYTES) return { text: compact };
-  return { problem: { key: "settings.export.tooLarge" } };
+  const text = jsonTextWithin(file, MAX_IMPORT_BYTES);
+  return text === undefined ? { problem: { key: "settings.export.tooLarge" } } : { text };
 }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -166,7 +164,7 @@ function verdict(
 function valuesOf(text: string): Record<string, unknown> | undefined {
   let json: unknown;
   try {
-    json = JSON.parse(text.startsWith("﻿") ? text.slice(1) : text);
+    json = JSON.parse(text.startsWith("﻿") ? text.slice(1) : text) as unknown;
   } catch {
     return undefined;
   }

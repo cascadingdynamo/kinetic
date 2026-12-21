@@ -117,7 +117,7 @@ A merge into `main` releases automatically (`.github/workflows/release.yml`), bu
 1. **Draft:** the workflow works out the version and creates a *draft* release with the changelog. A draft is invisible to the public, and GitHub doesn't create the version tag yet.
 2. **Package:** one Ubuntu machine first leaves out the same unpublished tags the draft did (`scripts/package/release-tags.sh`, shared by both jobs; it stops if GitHub's release list can't be read, or if more than 5 tags in a row have no published release), then builds all three files (with wine for Windows) as a release (plain version, checked against `npm run version:next`), runs `scripts/package/verify.mjs --kind release`, and uploads them to the draft (`.github/actions/build-packages/`). This is the only job that builds a release.
 3. **Smoke test:** on fresh Ubuntu 22.04 and 24.04 machines it installs the `.deb`, starts it, renders a project, reads and changes one through its MCP server, and does the same with the AppImage (`.github/actions/smoke-packages/`, which runs `scripts/package/smoke.sh`). It also checks the sandbox: on for the `.deb` everywhere, on for the AppImage on 22.04, off on 24.04. On a Windows machine it installs the Windows installer silently for the current user and starts it (`.github/actions/smoke-windows/`, which runs `scripts/package/smoke-windows.ps1`): the sandbox on, and Settings opened in its own window. It uses the MCP server there too, once as installed and once from a copy in a folder with spaces and non-ASCII letters: on Windows the setup starts a go-between inside Kinetic, which needs Electron's Node mode (the RunAsNode fuse) and its place in app.asar. Every start, on both systems, must open Settings' window and see it drawn (`settingsWindow` in the smoke line).
-4. **Publish:** only when every check passes does the draft become a public release. GitHub creates the tag now.
+4. **Publish** checks the package bytes against the build and every smoke job, adds the [attested manifest](#update-files), checks the draft and its files again, then publishes that draft by ID. GitHub creates the tag now.
 5. **Mac file:** the release starts a second workflow, which adds the Mac app ([below](#the-mac-file)). The release is done by then and doesn't wait for it.
 
 If anything fails, the draft stays unpublished and no tag exists. Fix the problem and merge again: the same version is worked out again, and the old draft is replaced.
@@ -129,12 +129,13 @@ GitHub has few Macs: a job can wait an hour and then be dropped. So the Mac app 
 
 1. **Build** (`scripts/package/build-mac.sh`), on an Apple silicon Mac: it checks out the release's tag and builds the disk image with exactly that version.
 2. **Smoke test** (`scripts/package/smoke-mac.sh`), on the same Mac: it copies the app out of the disk image, checks its version, signature, licence files and Example template, starts it, opens Settings, renders a project and uses the MCP server, as on Linux.
-3. **Upload** (`scripts/package/upload-mac.sh`), only if that passed: it adds the one file to the published release. It can't replace any other file, only an earlier Mac file of the same version.
-4. **Report:** if the Mac file isn't added, the workflow opens an issue, "Mac build failed for" and the release's tag, which links the run and is assigned to the repo's owner. A failed rerun opens one too, even if an earlier Mac file is still there. If the release couldn't even start this workflow, its own run shows a warning.
+3. **Upload** rechecks the tagged commit and the smoke-tested bytes on Linux. `scripts/package/upload-mac.sh` adds a missing DMG. The workflow checks GitHub's copy before attesting the Mac manifest. It never overwrites a published file.
+4. **Report** opens an issue if the build, upload or attestation fails. It links the run, names the tag and is assigned to the repo's owner. A failed rerun opens one too, even if an earlier Mac file is still there. If the release couldn't even start this workflow, its own run shows a warning.
 
 **Add the Mac file again:** if a release has no Mac file, start this workflow by hand. Running the whole **Release** workflow again doesn't help: it sees that the version is already out and stops. Open the **Actions** tab, pick **Release Mac app**, click **Run workflow**, keep the branch `main` and type the release's tag, such as `v1.2.3`. Or run `gh workflow run release-mac.yml -f tag=v1.2.3`. Then close the issue.
 
 - The build and smoke test scripts come from the release's tag. So this works only for releases whose tag contains `scripts/package/build-mac.sh`, and a bug in those scripts can't be fixed for a release that is already out; the next release gets the fix.
+- If the upload failed after the DMG appeared, rerun the failed job while the original workflow artifact is available. It can finish a missing proof for those exact bytes. A different DMG or an existing verification bundle stops the upload. Check the published files before retrying.
 - If the build says the version doesn't fit or there is nothing to release, look for a version tag without a published release, on an older commit or on the release's own commit. It makes the version come out wrong: delete it, then start the build again.
 
 **Dry run:** the same with the tag left empty. It builds a numbered build from the branch you pick, smoke-tests it and keeps it for 3 days as a download named `kinetic-mac`. It never touches a release.
@@ -142,5 +143,17 @@ GitHub has few Macs: a job can wait an hour and then be dropped. So the Mac app 
 Why the release works this way: [decision 0008](../decisions/0008-packaging-and-release.md).
 
 ## Update files
+
+Each [update manifest](../superpowers/specs/2026-12-18-verified-updates.md) records the stable tag, tested commit and each package's exact name, platform, architecture, byte count and SHA-256. The corresponding Sigstore bundle covers the bytes of the manifest.
+
+| Workflow on `main` | Manifest | Verification bundle | Packages |
+|---|---|---|---|
+| [release.yml](../../.github/workflows/release.yml) | Kinetic-release.json | Kinetic-release.sigstore.json | Windows x64 installer, Linux x64 AppImage and `.deb` |
+| [release-mac.yml](../../.github/workflows/release-mac.yml) | Kinetic-mac.json | Kinetic-mac.sigstore.json | Apple silicon DMG |
+
+`scripts/package/release-manifest.mjs` compares each build with its smoke observations. Both Ubuntu runs must match both Linux files. Windows must match the installer. `scripts/package/release-evidence.mjs` checks GitHub's asset sizes and SHA-256 digests against those observations. The primary manifest records `workflow_run.head_sha`, the commit CI tested. Only the publish and tagged Mac upload jobs can [attest](https://github.com/actions/attest/blob/v4.2.2/README.md). Those two jobs pin every action they use to a commit. Dry runs compare the numbered files without creating release proofs.
+
+The Mac helper comes from the workflow revision so releases that predate it can still receive a missing DMG. A Mac offer requires both proofs for the same tag and commit, including the primary proof that older releases lack. The editor checks for a verified newer release once a day and on request, shows a badge and opens the release page; it never downloads or installs ([settings](settings.md#automatic-update-checks)).
+
 <!-- docs-check: ignore-next-line -->
 Each release also carries `latest.yml` (for Windows) and `latest-linux.yml` (for the AppImage). They name the newest version and its file, size and checksum. Nothing reads them yet: they are there so a future built-in updater ([issue #27](https://github.com/cascadingdynamo/kinetic/issues/27)) can update from every release made from now on.

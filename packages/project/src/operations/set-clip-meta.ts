@@ -1,3 +1,4 @@
+import { say } from "@kinetic/engine";
 import { z } from "zod";
 import { CLIP_LABELS, type ClipLabel } from "../schema.js";
 import { clipResultProblem, findClip, idField, noClip } from "./clips.js";
@@ -60,7 +61,7 @@ export const setClipMeta: Operation<SetClipMetaPayload> = {
   }) as z.ZodType<SetClipMetaPayload>,
 
   validate(doc, p) {
-    if (changes(p).length === 0) return "Give the clip a name, label or enabled to change";
+    if (changes(p).length === 0) return say`Give the clip a name, label or enabled to change`;
     return findClip(doc, p.clip) ? null : noClip(doc, p.clip);
   },
 

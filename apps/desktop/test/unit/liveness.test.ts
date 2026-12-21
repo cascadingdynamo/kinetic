@@ -38,6 +38,22 @@ describe("HeartbeatMonitor", () => {
     }
   });
 
+  it("counts silence from the latest frame when heartbeats stop", () => {
+    const c = clock();
+    const m = new HeartbeatMonitor({
+      timeoutMs: 5000,
+      coldTimeoutMs: 30000,
+      tickMs: 500,
+      now: c.now,
+    });
+    run(m, c, 500);
+    m.warm();
+    expect(run(m, c, 4500)).toBeUndefined();
+    m.warm();
+    expect(run(m, c, 4500)).toBeUndefined();
+    expect(run(m, c, 500)).toBe(5000);
+  });
+
   it("says how late its own checks ran since the last beat: main's event-loop lag", () => {
     const c = clock();
     const m = new HeartbeatMonitor({ timeoutMs: 5000, tickMs: 500, now: c.now });

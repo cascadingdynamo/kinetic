@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { Notice } from "../shared/notices.js";
 import { type AppState, DEFAULT_STATE, StateSchema } from "../shared/state-schema.js";
+import { StoreWriter } from "./atomic-file.js";
 import {
   type FileIo,
   FoldedWrites,
@@ -23,13 +24,11 @@ import {
   type WriteOptions,
   WriteQueue,
   writeJsonAtomic,
-  writeJsonSync,
 } from "./keyed-file.js";
 import {
   APPLIED_FIELD,
   applyPending,
   type FileStamp,
-  isStale,
   lockedNotice,
   newRecord,
   PendingLock,
@@ -77,11 +76,10 @@ function applyChange(current: AppState, change: StateChange) {
 
 export class StateStore {
   private readonly writes = new WriteQueue();
+  private readonly writer = new StoreWriter();
   private readonly folded = new FoldedWrites<StateChange, void>(this.writes, (patches, outcomes) =>
     this.writePatches(patches, outcomes),
   );
-  /** Patches given to `update` whose write hasn't finished, oldest first (for `flushSync`). */
-  private readonly pending: StateChange[] = [];
   /** While the file is locked: this session's changes (in `state.json.pending`) and the watch. */
   private lock: PendingLock | undefined;
   private log: PendingLog | undefined;
@@ -110,7 +108,12 @@ export class StateStore {
     ioPart: Partial<FileIo> = {},
     onBackupError?: ReadOptions["onBackupError"],
     log?: PendingLog,
-  ): Promise<{ store: StateStore; notice?: Notice; notices: Notice[] }> {
+  ): Promise<{
+    store: StateStore;
+    notice?: Notice;
+    notices: Notice[];
+    read: JsonRead<unknown>["kind"];
+  }> {
     const io = ioOf(ioPart);
     // the file as found, before any repair of Kinetic's own (see `KeyedFile.load`)
     const found = await stampOf(join(dir, NAME), io);
@@ -125,7 +128,7 @@ export class StateStore {
     const notices = r.notice ? [r.notice] : [];
     const notice = await r.store.startUp(read.kind, found);
     if (notice) notices.push(notice);
-    return { ...r, notices };
+    return { ...r, notices, read: read.kind };
   }
 
   private static from(
@@ -251,11 +254,9 @@ export class StateStore {
       // not JSON: below
     }
     let raw: Record<string, unknown>;
-    let stale: Notice | undefined;
-    if (read && lock.written && (await isStale(lock.record, this.path, this.io))) {
-      stale = await setAsideStale(this.path, this.io, this.log);
-      raw = read;
-    } else if (read) raw = lock.written ? StateStore.withPending(read, lock.record) : read;
+    const stale = read !== undefined && (await lock.checkStale());
+    if (stale === "retry") return false;
+    if (read) raw = lock.written && !stale ? StateStore.withPending(read, lock.record) : read;
     else {
       // broken: kept as .corrupt (once); what this session uses replaces it
       await lock.keepCorrupt(bytes);
@@ -263,11 +264,10 @@ export class StateStore {
     }
     const save = () => writeJsonAtomic(this.dir, NAME, raw, this.io);
     if (raw !== read && !(await lock.join(save))) return false;
-    // before the delete: a last save during it goes to the file, not to a file about to go
     this.lock = undefined;
     this.adopt(raw);
-    if (lock.written && !stale) await removePending(this.path, this.io, this.log);
-    if (stale) this.onLateNotice?.(stale);
+    const notice = await lock.finish(stale, this.log);
+    if (notice) this.onLateNotice?.(notice);
     return true;
   }
 
@@ -299,11 +299,8 @@ export class StateStore {
     return this.writes.failures;
   }
 
-  /** The folded patches, each validated on the state the ones before it leave, in one write. */
-  private async writePatches(
-    patches: readonly StateChange[],
-    outcomes: FoldOutcome<void>[],
-  ): Promise<void> {
+  /** The folded patches, each validated on the state the ones before it leave. */
+  private planChanges(patches: readonly StateChange[], outcomes: FoldOutcome<void>[]) {
     let next = this.current;
     const kept = { ...this.kept };
     const patch: Partial<AppState> = {};
@@ -318,6 +315,14 @@ export class StateStore {
         outcomes.push({ ok: false, error: e });
       }
     }
+    return { next, kept, patch };
+  }
+
+  private async writePatches(
+    patches: readonly StateChange[],
+    outcomes: FoldOutcome<void>[],
+  ): Promise<void> {
+    const { next, kept, patch } = this.planChanges(patches, outcomes);
     if (outcomes.every((o) => !o.ok)) return;
     // nothing changed since this run's last write (a kept raw field set is a change)
     if (
@@ -329,13 +334,14 @@ export class StateStore {
       return;
     if (this.lock) {
       // locked: only this session's changes, beside it; never the file or its backup
-      await this.lock.add(patch);
+      if (!(await this.lock.add(patch))) return;
     } else if (!this.memoryOnly) {
-      await writeJsonAtomic(this.dir, NAME, { ...next, ...kept }, this.io);
+      if (!(await this.writer.write(this.path, { ...next, ...kept }, this.io))) return;
       this.written = true;
     } else this.unsaved = true;
     this.current = next;
     this.kept = kept;
+    this.folded.applied();
   }
 
   /**
@@ -344,14 +350,7 @@ export class StateStore {
    * state (`FoldedWrites`), so a burst of them is one more write, not one each.
    */
   update(patch: StateChange, options?: WriteOptions): Promise<void> {
-    this.pending.push(patch);
-    const run = this.folded.add(patch, options);
-    const done = () => {
-      const i = this.pending.indexOf(patch);
-      if (i >= 0) this.pending.splice(i, 1);
-    };
-    run.then(done, done);
-    return run;
+    return this.folded.add(patch, options);
   }
 
   /**
@@ -369,36 +368,20 @@ export class StateStore {
     } catch {
       // the rest is still worth writing
     }
-    const updates = [...this.pending, last];
+    const updates = [...this.folded.pending(), last];
     const nothingNew = updates.every((p) => typeof p !== "function" && Object.keys(p).length === 0);
     // memory-only: fine while it holds nothing a restart would lose
     if (this.memoryOnly) return nothingNew && !this.unsaved;
     if (nothingNew) return true;
-    let next = this.current;
-    const kept = { ...this.kept };
-    const changes: { patch: Partial<AppState> }[] = [];
-    for (const change of updates) {
-      try {
-        const result = applyChange(next, change);
-        next = result.state;
-        for (const key of Object.keys(result.patch)) delete kept[key];
-        changes.push({ patch: result.patch });
-      } catch {
-        // As in writePatches, a rejected change cannot block the rest.
-      }
-    }
+    const outcomes: FoldOutcome<void>[] = [];
+    const { next, kept, patch: combined } = this.planChanges(updates, outcomes);
     if (this.lock) {
       // locked: the changes go beside it
-      if (this.lock.addSync(this.dir, NAME, changes)) {
-        this.current = next;
-        this.kept = kept;
-        return true;
-      }
-      return false;
-    }
-    if (!writeJsonSync(this.dir, NAME, { ...next, ...kept })) return false;
+      if (!this.lock.addSync(this.dir, NAME, [{ patch: combined }])) return false;
+    } else if (!this.writer.saveSync(this.dir, NAME, { ...next, ...kept })) return false;
     this.current = next;
     this.kept = kept;
+    this.folded.savedSync(outcomes);
     return true;
   }
 }

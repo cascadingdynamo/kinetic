@@ -9,7 +9,9 @@ import type {
 import { DIAGNOSTICS_CHANNEL, DIAGNOSTICS_WORKER_CHANNEL } from "../shared/diagnostics-channel.js";
 import { factsFromArgv } from "../shared/machine-facts.js";
 import type { Notice } from "../shared/notices.js";
+import type { RenderState } from "../shared/render-recovery.js";
 import { testHooksFromArgv } from "../shared/test-hooks-arg.js";
+import type { UpdateNotice } from "../shared/update-notice.js";
 import type { SavedPlace } from "../shared/windows.js";
 
 // The main process passes its version as `--kinetic-version=<x>` (additionalArguments).
@@ -42,6 +44,16 @@ const bridge: KineticBridge = {
   },
   help: {
     openSandboxGuide: () => ipcRenderer.invoke("help:openSandboxGuide"),
+  },
+  updates: {
+    notice: () => ipcRenderer.invoke("updates:notice"),
+    onNotice(cb) {
+      const on = (_e: unknown, notice: UpdateNotice | null) => cb(notice);
+      ipcRenderer.on("updates:notice", on);
+      return () => ipcRenderer.off("updates:notice", on);
+    },
+    check: () => ipcRenderer.invoke("updates:check"),
+    open: () => ipcRenderer.invoke("updates:open"),
   },
   settings: {
     all: () => ipcRenderer.invoke("settings:all"),
@@ -138,6 +150,10 @@ const bridge: KineticBridge = {
   },
   library: {
     safeZones: () => ipcRenderer.invoke("library:safeZones"),
+    openSafeZoneSet: (file) => ipcRenderer.invoke("library:openSafeZoneSet", file),
+    saveSafeZoneSet: (set, source) => ipcRenderer.invoke("library:saveSafeZoneSet", set, source),
+    importSafeZoneSet: () => ipcRenderer.invoke("library:importSafeZoneSet"),
+    exportSafeZoneSet: (set) => ipcRenderer.invoke("library:exportSafeZoneSet", set),
     showSafeZonesFolder: () => ipcRenderer.invoke("library:showSafeZonesFolder"),
   },
   clipboard: {
@@ -199,10 +215,21 @@ const bridge: KineticBridge = {
     applyBatch: (calls, meta) => ipcRenderer.invoke("project:applyBatch", calls, meta),
     publishComponents: (dir, components, complete) =>
       ipcRenderer.send("project:components", dir, components, complete),
+    beginPreview: (id, revision) => ipcRenderer.invoke("project:beginPreview", id, revision),
+    slowDraw: (id, draw) => ipcRenderer.send("project:slowDraw", id, draw),
+    retryRender: (id, revision, clip) =>
+      ipcRenderer.invoke("project:retryRender", id, revision, clip),
+    onRenderState(cb) {
+      const on = (_e: unknown, id: number, state: RenderState | undefined) => cb(id, state);
+      ipcRenderer.on("project:renderState", on);
+      return () => ipcRenderer.off("project:renderState", on);
+    },
     localPrefs: () => ipcRenderer.invoke("project:localPrefs"),
     snapshotCount: () => ipcRenderer.invoke("project:snapshotCount"),
     listSnapshots: () => ipcRenderer.invoke("project:listSnapshots"),
     previewSnapshot: (name) => ipcRenderer.invoke("project:previewSnapshot", name),
+    beginSnapshot: (id, frame) => ipcRenderer.invoke("project:beginSnapshot", id, frame),
+    endSnapshot: (id) => ipcRenderer.send("project:endSnapshot", id),
     restoreSnapshot: (request) => ipcRenderer.invoke("project:restoreSnapshot", request),
 
     waveformKey: (source, owner) => ipcRenderer.invoke("project:waveformKey", source, owner),

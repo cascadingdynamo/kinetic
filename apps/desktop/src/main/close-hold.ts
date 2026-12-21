@@ -95,7 +95,8 @@ export function holdExtraWindowClose(
   win.on("close", (e) => {
     if (o.passes()) return;
     e.preventDefault();
-    if (closeHeld(win as never)) o.page()?.send("window:closeBlocked", o.key);
+    if (closeHeld(win as unknown as Parameters<typeof closeHeld>[0]))
+      o.page()?.send("window:closeBlocked", o.key);
     else o.requested();
   });
 }

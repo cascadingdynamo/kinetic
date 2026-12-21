@@ -8,7 +8,8 @@
  * One setting has a control of its own (`CUSTOM`): Editor Command, a text field with a list of
  * known editors at its end.
  */
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { schemaOf } from "../../shared/settings/define.js";
 import type { AnySettingDef, EnumSetting, NumberSetting } from "../../shared/settings/types.js";
 import { t, userText } from "../../shared/strings/index.js";
@@ -22,13 +23,18 @@ import { Slider } from "../look/kit/Slider.js";
 import { TextField } from "../look/kit/TextField.js";
 import { Toggle } from "../look/kit/Toggle.js";
 import type { Text } from "../look/kit/text.js";
+import { onEndingInput } from "../shell/app-ending.js";
+import { holdEndingInput } from "../shell/unsaved-ending.js";
+import { focusAppWindow } from "../window-scope.js";
 import { resetSetting, saveSetting } from "./feedback.js";
 import { settingGuard } from "./guards.js";
 import { previewInterfaceSize, UI_SCALE_ID } from "./interface-size.js";
+import { getValue, onSettingReplacement } from "./registry.js";
+import { useRestarting } from "./restart.js";
 import { controlKind, keyText, numberText, percentUnit } from "./text.js";
 import { recorded } from "./undo.js";
 import { useBad, useSetting } from "./use-setting.js";
-import { inSettings } from "./window-key.js";
+import { inSettings, SETTINGS_WINDOW } from "./window-key.js";
 
 export interface ControlProps {
   def: AnySettingDef;
@@ -223,39 +229,91 @@ interface TextControlProps extends ControlProps {
 
 function TextControl({ def, labelId, describedBy, end, placeholder, onError }: TextControlProps) {
   const value = useSetting<string>(def.id);
-  const [text, setText] = useState(value);
+  // The registry shows writes before they land. A rollback must not erase the edit that
+  // failed or newer typing. With no edit the field follows resets and outside changes.
+  const [draft, showDraft] = useState<{ text?: string }>({});
+  const latest = useRef(draft);
+  const pending = useRef<typeof draft | undefined>(undefined);
+  const setDraft = useCallback((next: typeof draft) => {
+    latest.current = next;
+    showDraft(next);
+  }, []);
+  useLayoutEffect(
+    () =>
+      onSettingReplacement(def.id, () => {
+        const edit = latest.current;
+        const cleared = {};
+        pending.current = cleared;
+        setDraft(cleared);
+        return (saved) => {
+          if (pending.current !== cleared) return;
+          pending.current = undefined;
+          if (!saved && latest.current === cleared) setDraft(edit);
+          else if (latest.current.text === getValue(def.id)) setDraft({});
+        };
+      }),
+    [def.id, setDraft],
+  );
+  const text = draft.text ?? value;
   // The error shows once a save was tried (Enter, or leaving the field) and stays until fixed.
   const [tried, setTried] = useState(false);
-  const latest = useRef(value);
-  useEffect(() => {
-    // a change from elsewhere (a reset, an import) shows here
-    latest.current = value;
-    setText(value);
-    setTried(false);
-  }, [value]);
   const error = textError(def, text);
-  const showsError = tried && error !== undefined;
+  const invalid = error !== undefined;
+  const restarting = useRestarting();
+  // A late correction is valid but cannot be sent until main turns the restart back.
+  const blocked = invalid || (restarting && text !== value);
+  const input = useRef<HTMLInputElement>(null);
+  // Quit can arrive before blur. Put the field's accessible description in place before focus.
+  useLayoutEffect(() => {
+    if (!blocked) return;
+    return holdEndingInput(SETTINGS_WINDOW, () => {
+      flushSync(() => setTried(invalid));
+      focusAppWindow(SETTINGS_WINDOW);
+      input.current?.focus();
+    });
+  }, [blocked, invalid]);
+  const showsError = tried && invalid;
   const told = useRef(onError);
   told.current = onError;
   useEffect(() => told.current?.(showsError), [showsError]);
-  const save = (next = latest.current) => {
-    if (textError(def, next) !== undefined) {
+  // Only a reset or import can be pending without text of its own.
+  const replacing = () => pending.current !== undefined && pending.current.text === undefined;
+  const change = (next: string) => {
+    // Retyping our pending value still depends on its write succeeding.
+    if (pending.current?.text === next) setDraft(pending.current);
+    else setDraft(next === value && !replacing() ? {} : { text: next });
+    if (!invalid || textError(def, next) === undefined) setTried(false);
+  };
+  const save = () => {
+    const edit = latest.current;
+    if (edit.text === undefined || edit === pending.current) return;
+    if (textError(def, edit.text) !== undefined) {
       setTried(true);
       return;
     }
-    if (next !== value) void commitValue(def, next);
+    if (edit.text === getValue(def.id)) {
+      if (!replacing()) setDraft({});
+      return;
+    }
+    if (restarting) return;
+    pending.current = edit;
+    void commitValue(def, edit.text).then((saved) => {
+      if (pending.current === edit) pending.current = undefined;
+      if (saved && latest.current === edit) setDraft({});
+    });
   };
   const saveRef = useRef(save);
   saveRef.current = save;
+  // An unfocused document can clear its active field without dispatching blur. Settle it too.
+  useLayoutEffect(() => onEndingInput(() => saveRef.current()), []);
   useEffect(() => () => saveRef.current(), []);
   const fill = (next: string) => {
-    latest.current = next;
-    setText(next);
-    setTried(false);
-    save(next);
+    change(next);
+    save();
   };
   return (
     <TextField
+      inputRef={input}
       label={keyText(def.title)}
       labelledBy={labelId}
       describedBy={describedBy}
@@ -264,13 +322,14 @@ function TextControl({ def, labelId, describedBy, end, placeholder, onError }: T
       {...(placeholder !== undefined ? { placeholder } : {})}
       error={showsError && error !== undefined ? keyText(error) : undefined}
       reserveError
-      onChange={(v) => {
-        latest.current = v;
-        setText(v);
-        if (textError(def, v) === undefined) setTried(false);
+      onChange={change}
+      onEnter={save}
+      onBlur={() => {
+        // A window losing focus can leave this field active, even as a restart returns to it.
+        const field = input.current;
+        if (field && field.ownerDocument.activeElement === field) return;
+        save();
       }}
-      onEnter={() => save()}
-      onBlur={() => save()}
       {...(end ? { end: end(fill) } : {})}
     />
   );

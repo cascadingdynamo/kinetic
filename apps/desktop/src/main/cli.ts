@@ -6,7 +6,7 @@
  * exit 1 or 2. Anything else is a crash: a crash report is written and the exit code is 70.
  */
 import { readFile, stat, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   BUILTIN_COMPONENTS,
@@ -14,7 +14,18 @@ import {
   type ClipError,
   exportWarnings,
   FIT_TO_CLIPS,
+  fileNamed,
+  joined,
+  jsonOf,
+  listed,
+  named,
+  noHiddenBreaks,
+  oneLine,
   projectLength,
+  quoted,
+  renamed,
+  type Sentence,
+  say,
 } from "@kinetic/engine";
 import {
   createOperationContext,
@@ -35,6 +46,7 @@ import {
   agentAccess,
 } from "../shared/agent-access.js";
 import { AGENT_NAME, AGENT_NAME_RULE, agentBy, DEFAULT_AGENT } from "../shared/change-by.js";
+import { CodedError } from "../shared/coded-error.js";
 import { ipcMessage } from "../shared/project-error.js";
 import { coreSettings } from "../shared/settings/core.js";
 import { propInfoLine } from "../worker/describe-components.js";
@@ -56,12 +68,13 @@ import {
   usageText,
 } from "./cli-commands.js";
 import { runSettings } from "./cli-settings.js";
+import { CannotWriteError } from "./export-partial.js";
 import { KeptHost } from "./kept-host.js";
 import { userPath } from "./launch-args.js";
 import { listLocales, localesDirFor } from "./locales.js";
 import { frictionReport, frictionText } from "./mcp/friction.js";
 import { itemsOf, resolveItem } from "./mcp/items.js";
-import { isOutside, ownSetupBlock, resolveProjects } from "./mcp/projects.js";
+import { appNotInstalled, isOutside, ownSetupBlock, resolveProjects } from "./mcp/projects.js";
 import { serveMcp } from "./mcp/server.js";
 import { type Lesson, lessonOf } from "./mcp/tools/learn.js";
 import { lookAt, input as lookInput } from "./mcp/tools/look.js";
@@ -73,17 +86,31 @@ import { keepRevision, newReadId, revisionOf } from "./revisions.js";
 
 type Options = Record<string, string | true>;
 
-class UsageError extends Error {}
+class UsageError extends Error {
+  constructor(readonly said: Sentence) {
+    super(said);
+  }
+}
 /** An expected failure that is not a project problem (exit 1, no crash report). */
-class CommandError extends Error {}
+class CommandError extends UsageError {}
 
+/** `text` and a line break, without the characters that could steer the terminal, and with no
+    line breaks but the ones Kinetic writes: JSON and the project's text keep theirs escaped. */
 function write(stream: NodeJS.WriteStream, text: string): Promise<void> {
+  const line = `${noHiddenBreaks(text).replace(/[^\P{Cc}\n\t]/gu, "")}\n`;
   return new Promise((res) => {
-    stream.write(text, () => res());
+    stream.write(line, () => res());
   });
 }
-const out = (text: string) => write(process.stdout, `${text}\n`);
-const err = (text: string) => write(process.stderr, `${text}\n`);
+/** Kinetic's own lines: the project's text is in them only quoted (the type sees to it). */
+const out = (text: Sentence) => write(process.stdout, text);
+const err = (text: Sentence) => write(process.stderr, text);
+/** A JSON answer on one line: the project's text in it is JSON's quoted strings, as data. */
+const outJson = (v: unknown) => write(process.stdout, JSON.stringify(v));
+/** A text another module made for a person: a lesson, settings, help, a config block.
+    shortcut: not typed as Kinetic's sentences yet; type them when those commands' words are. */
+const outText = (text: string) => write(process.stdout, text);
+const errText = (text: string) => write(process.stderr, text);
 
 /** Kinetic's settings, with the languages this build has, as the app reads them. */
 const settingsHere = async () =>
@@ -109,47 +136,63 @@ function exitFor(problems: Problem[], clipErrors: ClipError[] = []): number {
   return hasErrors(problems) || clipErrors.length > 0 ? EXIT.problems : EXIT.ok;
 }
 
-function formatClipErrors(errors: ClipError[]): string {
-  return [
-    "Clips that failed to draw:",
-    ...errors.map(
-      (e) => `  ${e.clipId} (${e.component}) at frame ${e.frame}: ${e.message} [${e.kind}]`,
-    ),
-  ].join("\n");
+function formatClipErrors(errors: ClipError[]): Sentence {
+  return joined(
+    [
+      say`Clips that failed to draw:`,
+      ...errors.map(
+        (e) =>
+          say`  ${named(e.clipId)} (${named(e.component)}) at frame ${e.frame}: ${oneLine(e.message)} [${e.kind}]`,
+      ),
+    ],
+    "\n",
+  );
 }
 
-function summary(problems: Problem[]): string {
+function summary(problems: Problem[]): Sentence {
   const count = (severity: Problem["severity"]) =>
     problems.filter((p) => p.severity === severity).length;
   const suggestions = count("suggestion");
-  const n = (k: number, w: string) => `${k} ${w}${k === 1 ? "" : "s"}`;
-  const base = `${n(count("error"), "error")}, ${n(count("warning"), "warning")}`;
-  return suggestions > 0 ? `${base}, ${n(suggestions, "suggestion")}` : base;
+  const n = (k: number, w: Problem["severity"]) => say`${k} ${w}${k === 1 ? "" : "s"}`;
+  const base = say`${n(count("error"), "error")}, ${n(count("warning"), "warning")}`;
+  return suggestions > 0 ? say`${base}, ${n(suggestions, "suggestion")}` : base;
 }
 
-/** A text of someone else's, without the characters that could steer the terminal. */
-const plain = (text: string) => text.replace(/[^\P{Cc}\n\t]/gu, "");
-
-/** A lesson for a person (a technique's files are someone else's). */
-function lessonText({ title, summary, note, body, files, topics, skipped }: Lesson): string {
+/** A lesson for a person (a technique's files are someone else's): a project's names, title and
+    summaries quoted, its body below them as the document it is. */
+function lessonText({
+  title,
+  source,
+  summary,
+  note,
+  body,
+  files,
+  topics,
+  skipped,
+}: Lesson): string {
+  const own = (t: string, from: Lesson["source"]) => (from === "project" ? quoted(t) : t);
   const line = (t: NonNullable<Lesson["topics"]>[number]) =>
-    `${t.topic}  ${t.summary}${t.source === "project" ? " (from the project)" : ""}`;
+    t.source === "project"
+      ? `${named(t.topic)}  ${quoted(t.summary)} (from the project)`
+      : `${t.topic}  ${t.summary}`;
   const lines = [
-    title,
-    ...(summary ? [summary] : []),
+    own(title, source),
+    ...(summary ? [own(summary, source)] : []),
     ...(note ? ["", note] : []),
     ...(topics ? ["", ...topics.map(line)] : []),
     ...(body ? ["", body.trimEnd()] : []),
-    ...(files?.length ? ["", "Files:", ...files.map((f) => `  ${f.file} (${f.bytes} bytes)`)] : []),
-    ...(skipped ? ["", "Skipped:", ...skipped.map((s) => `  ${s.folder}: ${s.why}`)] : []),
+    ...(files?.length
+      ? ["", "Files:", ...files.map((f) => `  ${fileNamed(f.file)} (${f.bytes} bytes)`)]
+      : []),
+    ...(skipped ? ["", "Skipped:", ...skipped.map((s) => `  ${named(s.folder)}: ${s.why}`)] : []),
   ];
-  return plain(lines.join("\n"));
+  return lines.join("\n");
 }
 
 /** Prints problems and clip errors in human mode. */
 async function report(problems: Problem[], clipErrors: ClipError[] = []): Promise<void> {
-  if (problems.length > 0) await out(plain(`${formatProblems(problems)}\n${summary(problems)}`));
-  if (clipErrors.length > 0) await out(plain(formatClipErrors(clipErrors)));
+  if (problems.length > 0) await out(say`${formatProblems(problems)}\n${summary(problems)}`);
+  if (clipErrors.length > 0) await out(formatClipErrors(clipErrors));
 }
 
 /** Stops when `outFile` would replace a file of the project. */
@@ -164,15 +207,15 @@ async function writePicture(loaded: LoadedProject, outFile: string, png: Uint8Ar
   try {
     await writeFile(outFile, png);
   } catch (e) {
-    throw new CommandError(`cannot write ${outFile}: ${(e as Error).message}`);
+    throw new CommandError(say`cannot write ${quoted(outFile)}: ${quoted((e as Error).message)}`);
   }
 }
 
 /** Where a refusal that isn't one call's fault is. */
-const NO_CALL = { index: null, type: null, at: "" };
+const NO_CALL = { index: null, type: null, at: "" } as const;
 
 /** What the command line calls the names in the texts of the `look` and `find` tools. */
-const SHEET_NAMES: Record<string, string> = {
+const SHEET_NAMES = {
   item: "--clip",
   values_at_frames: "--frames",
   frames: "--frames",
@@ -184,16 +227,16 @@ const SHEET_NAMES: Record<string, string> = {
   safe_zone: "--safe-zone",
   clip_errors: "the clips that failed",
   check: "kinetic validate",
-};
+} as const;
+const SHEET_FIELDS: Readonly<Record<string, string>> = SHEET_NAMES;
 /** A text of a tool as the command line says it. */
-const sheetText = (text: string) =>
-  text.replace(/`(\w+)`/g, (whole, name: string) => SHEET_NAMES[name] ?? whole);
+const sheetText = (text: Sentence) => renamed(text, SHEET_NAMES);
 
 /** A tool's refusal as the command line says it. */
-const sheetRefusal = (refusal: Refusal & { fix?: string }) => ({
+const sheetRefusal = (refusal: Refusal & { fix?: Sentence }) => ({
   ...refusal,
-  message: zoneText(sheetText(refusal.message)),
-  ...(refusal.field ? { field: SHEET_NAMES[refusal.field] ?? refusal.field } : {}),
+  message: oneLine(sheetText(refusal.message)),
+  ...(refusal.field ? { field: SHEET_FIELDS[refusal.field] ?? refusal.field } : {}),
   ...(refusal.fix ? { fix: sheetText(refusal.fix) } : {}),
 });
 
@@ -204,7 +247,7 @@ function wholeNumbers(o: Options, name: string, count: number): number[] | undef
   const all = String(given).split(",");
   if (all.some((n) => !/^\d{1,15}$/.test(n)) || (count > 0 && all.length !== count))
     throw new UsageError(
-      `--${name} must be ${count === 1 ? "a whole number" : `${count > 0 ? `${count} ` : ""}whole numbers with commas between them`}`,
+      say`--${named(name)} must be ${count === 1 ? "a whole number" : say`${count > 0 ? say`${count} ` : ""}whole numbers with commas between them`}`,
     );
   return all.map(Number);
 }
@@ -213,15 +256,14 @@ function wholeNumbers(o: Options, name: string, count: number): number[] | undef
 const MAX_VALUE_FRAMES = 10_000;
 
 /** The one JSON shape of a refused command, whoever refuses it. */
-const refusedLine = (refusal: Refusal, problems: Problem[] = []): string =>
-  JSON.stringify({
-    type: "error",
-    ok: false,
-    problems,
-    clipErrors: [],
-    refused: { ...NO_CALL, ...refusal },
-    error: refusal.message,
-  });
+const refusedLine = (refusal: Refusal, problems: Problem[] = []) => ({
+  type: "error",
+  ok: false,
+  problems,
+  clipErrors: [],
+  refused: { ...NO_CALL, ...refusal },
+  error: refusal.message,
+});
 
 /** Why the user's settings don't let an agent run `command` with these options, or null when they
     do, or when no agent runs it. */
@@ -278,25 +320,23 @@ class Cli {
       (t) => t.locked || t.hidden || t.muted,
     );
     if (o.json) {
-      await out(
-        JSON.stringify({
-          ok: code === EXIT.ok,
-          problems,
-          clipErrors: [],
-          tracks: toggled.map(({ id, name, kind, locked, hidden, muted }) => ({
-            id,
-            name,
-            kind,
-            locked,
-            ...(kind === "visual" ? { hidden } : { muted }),
-          })),
-        }),
-      );
+      await outJson({
+        ok: code === EXIT.ok,
+        problems,
+        clipErrors: [],
+        tracks: toggled.map(({ id, name, kind, locked, hidden, muted }) => ({
+          id,
+          name,
+          kind,
+          locked,
+          ...(kind === "visual" ? { hidden } : { muted }),
+        })),
+      });
       return code;
     }
-    if (problems.length === 0) await out(`${dir}: no problems`);
+    if (problems.length === 0) await out(say`${fileNamed(dir)}: no problems`);
     else await report(problems);
-    for (const t of toggled) await out(`note: ${trackStateLine(t)}`);
+    for (const t of toggled) await out(say`note: ${trackStateLine(t)}`);
     return code;
   }
 
@@ -305,23 +345,27 @@ class Cli {
     const listed = wholeNumbers(o, "frames", 0);
     const [from, to, every] = ["from", "to", "every"].map((n) => wholeNumbers(o, n, 1)?.[0]);
     if (listed && [from, to, every].some((n) => n !== undefined))
-      throw new UsageError("give --frames or a range (--from, --to, --every), not both");
-    if (every === 0) throw new UsageError("--every must be at least 1");
+      throw new UsageError(say`give --frames or a range (--from, --to, --every), not both`);
+    if (every === 0) throw new UsageError(say`--every must be at least 1`);
     if (from !== undefined && to !== undefined && from > to)
-      throw new UsageError(`--from (${from}) must not be after --to (${to})`);
+      throw new UsageError(say`--from (${from}) must not be after --to (${to})`);
     const { loaded, problems, components } = await this.inspectProject(dir);
     const project = structure(loaded);
     if (!project) return this.blocked(problems, o);
 
-    const refuse = async (refusal: Refusal & { fix?: string }) => {
+    const refuse = async (refusal: Refusal & { fix?: Sentence }) => {
       const { message, accepted, fix } = refusal;
       const near = (Array.isArray(accepted) ? accepted : []) as { id: string; where: string }[];
-      const lines = [`error: ${message}`, ...near.map((n) => `  ${n.id}  (${n.where})`), fix];
+      const lines = [
+        say`error: ${oneLine(message)}`,
+        ...near.map((n) => say`  ${named(n.id)}  (${quoted(n.where)})`),
+        ...(fix ? [oneLine(fix)] : []),
+      ];
       // why no components loaded: a refusal alone can't say
       const why = Object.keys(components).length === 0 ? problems : [];
-      if (o.json) await out(refusedLine(refusal, why));
+      if (o.json) await outJson(refusedLine(refusal, why));
       else {
-        await err(plain(lines.filter(Boolean).join("\n")));
+        await err(joined(lines, "\n"));
         await report(why);
       }
       return EXIT.problems;
@@ -329,7 +373,7 @@ class Cli {
     const atMost = (count: number) => {
       if (count > MAX_VALUE_FRAMES)
         throw new UsageError(
-          `that is ${count} frames, and at most ${MAX_VALUE_FRAMES} fit: give fewer, or a range with --every`,
+          say`that is ${count} frames, and at most ${MAX_VALUE_FRAMES} fit: give fewer, or a range with --every`,
         );
     };
     const clips = itemsOf(project).filter((i) => i.kind === "clip");
@@ -339,8 +383,8 @@ class Cli {
         clip.code === "item.notFound"
           ? {
               ...clip,
-              message: `No clip has the id or exact name ${JSON.stringify(o.clip)}. Use one that inspect lists.`,
-              fix: "`kinetic inspect <dir>` without --clip lists every clip.",
+              message: say`No clip has the id or exact name ${quoted(o.clip)}. Use one that inspect lists.`,
+              fix: say`\`kinetic inspect <dir>\` without --clip lists every clip.`,
             }
           : clip,
       );
@@ -360,14 +404,13 @@ class Cli {
     const code = exitFor(problems);
     if (o.json) {
       const told = { clip: clip.short, frames: values, note: NOT_IN_VALUES };
-      await out(JSON.stringify({ ok: code === EXIT.ok, problems, clipErrors: [], ...told }));
+      await outJson({ ok: code === EXIT.ok, problems, clipErrors: [], ...told });
       return code;
     }
     const why = clip.short.not_on_screen as string[] | undefined;
-    if (why) await out(`note: it isn't on screen: ${why.join(", ")}`);
-    for (const { at_frame, ...rest } of values)
-      await out(plain(`frame ${at_frame}: ${JSON.stringify(rest)}`));
-    await out(`note: ${NOT_IN_VALUES}`);
+    if (why) await out(say`note: it isn't on screen: ${joined(why.map(quoted), ", ")}`);
+    for (const { at_frame, ...rest } of values) await out(say`frame ${at_frame}: ${jsonOf(rest)}`);
+    await out(say`note: ${NOT_IN_VALUES}`);
     await report(problems);
     return code;
   }
@@ -376,7 +419,7 @@ class Cli {
     const dir = pos.dir as string;
     if (o.clip !== undefined) return this.clipValues(dir, o);
     const alone = ["frames", "from", "to", "every"].find((n) => o[n] !== undefined);
-    if (alone) throw new UsageError(`--${alone} needs --clip`);
+    if (alone) throw new UsageError(say`--${named(alone)} needs --clip`);
     const readAt = Date.now();
     const { loaded, problems, components } = await this.inspectProject(dir);
     const project = structure(loaded);
@@ -412,41 +455,42 @@ class Cli {
       ? newReadId(await keepRevision(loaded.dir, bytes).catch(() => revisionOf(bytes)), readAt)
       : null;
     if (o.json) {
-      await out(
-        JSON.stringify({
-          ok: code === EXIT.ok,
-          problems,
-          clipErrors: [],
-          settings: project?.settings ?? null,
-          length,
-          revision,
-          tracks,
-          components,
-        }),
-      );
+      await outJson({
+        ok: code === EXIT.ok,
+        problems,
+        clipErrors: [],
+        settings: project?.settings ?? null,
+        length,
+        revision,
+        tracks,
+        components,
+      });
       return code;
     }
-    const lines: string[] = [];
-    if (revision) lines.push(`Revision: ${revision}`);
+    const lines: Sentence[] = [];
+    if (revision) lines.push(say`Revision: ${named(revision)}`);
     if (project) {
       const s = project.settings;
       lines.push(
-        `${dir}: ${s.width}x${s.height}, ${s.fps} fps, ${length} frames (${sec(length ?? 0)} s${s.durationFrames === FIT_TO_CLIPS ? ", matching the final clip" : ""}), background ${s.background}`,
-        "",
-        "Tracks (clip frames: from-to, to is exclusive):",
+        say`${fileNamed(dir)}: ${s.width}x${s.height}, ${s.fps} fps, ${length ?? 0} frames (${sec(length ?? 0)} s${s.durationFrames === FIT_TO_CLIPS ? ", matching the final clip" : ""}), background ${quoted(s.background)}`,
+        say``,
+        say`Tracks (clip frames: from-to, to is exclusive):`,
       );
       for (const t of tracks) {
-        const states = [
-          t.kind,
-          ...(t.locked ? ["locked"] : []),
-          ...("hidden" in t && t.hidden ? ["hidden"] : []),
-          ...("muted" in t && t.muted ? ["muted"] : []),
-        ];
-        lines.push(`  ${t.id} "${t.name}" (${states.join(", ")})`);
+        const states = listed(
+          [
+            t.kind,
+            ...(t.locked ? (["locked"] as const) : []),
+            ...("hidden" in t && t.hidden ? (["hidden"] as const) : []),
+            ...("muted" in t && t.muted ? (["muted"] as const) : []),
+          ],
+          ", ",
+        );
+        lines.push(say`  ${named(t.id)} ${quoted(t.name)} (${states})`);
         for (const c of t.clips) {
-          const what = "component" in c ? c.component : `audio ${c.asset}`;
+          const what = "component" in c ? say`${named(c.component)}` : say`audio ${named(c.asset)}`;
           lines.push(
-            `    ${c.id}  ${what}  ${c.from}-${c.to}  (${c.fromSeconds}-${c.toSeconds} s)`,
+            say`    ${named(c.id)}  ${what}  ${c.from}-${c.to}  (${c.fromSeconds}-${c.toSeconds} s)`,
           );
         }
       }
@@ -459,21 +503,22 @@ class Cli {
         Number(components[b]?.source === "project") - Number(components[a]?.source === "project") ||
         a.localeCompare(b),
     );
-    if (names.length > 0) lines.push("", "Components:");
+    if (names.length > 0) lines.push(say``, say`Components:`);
     for (const name of names) {
       const c = components[name];
       if (!c) continue;
-      lines.push(`  ${name} (${c.source}${used.has(name) ? ", used" : ""})`);
-      for (const [prop, d] of Object.entries(c.props)) lines.push(`    ${propInfoLine(prop, d)}`);
+      lines.push(say`  ${named(name)} (${c.source}${used.has(name) ? ", used" : ""})`);
+      for (const [prop, d] of Object.entries(c.props))
+        lines.push(say`    ${propInfoLine(prop, d)}`);
     }
-    await out(lines.join("\n"));
+    await out(joined(lines.map(oneLine), "\n"));
     await report(problems);
     return code;
   }
 
   async renderFrame(pos: Record<string, string>, o: Options): Promise<number> {
     const frameText = o.frame as string;
-    if (!/^\d+$/.test(frameText)) throw new UsageError("--frame must be a whole number");
+    if (!/^\d+$/.test(frameText)) throw new UsageError(say`--frame must be a whole number`);
     const frame = Number(frameText);
     const outFile = userPath(o.out as string);
     const loaded = await loadProjectFolder(userPath(pos.dir as string));
@@ -481,7 +526,7 @@ class Cli {
     // a project of length 0 still has frame 0: its background
     const last = shape ? Math.max(projectLength(shape), 1) - 1 : undefined;
     if (last !== undefined && frame > last) {
-      throw new UsageError(`frame must be between 0 and ${last}`);
+      throw new UsageError(say`frame must be between 0 and ${last}`);
     }
     await spareProject(loaded, outFile);
     let r: { png: Uint8Array; problems: Problem[]; clipErrors: ClipError[] };
@@ -494,17 +539,15 @@ class Cli {
     await writePicture(loaded, outFile, r.png);
     const code = exitFor(r.problems, r.clipErrors);
     if (o.json) {
-      await out(
-        JSON.stringify({
-          ok: code === EXIT.ok,
-          problems: r.problems,
-          clipErrors: r.clipErrors,
-          frame,
-          out: outFile,
-        }),
-      );
+      await outJson({
+        ok: code === EXIT.ok,
+        problems: r.problems,
+        clipErrors: r.clipErrors,
+        frame,
+        out: outFile,
+      });
     } else {
-      await out(`Wrote ${outFile} (frame ${frame})`);
+      await out(say`Wrote ${fileNamed(outFile)} (frame ${frame})`);
       await report(r.problems, r.clipErrors);
     }
     return code;
@@ -527,11 +570,11 @@ class Cli {
       const option = String(issue?.path[0])
         .replace(/_(frame|frames)$/, "")
         .replace("_", "-");
-      throw new UsageError(`--${option}: ${issue?.message}`);
+      throw new UsageError(say`--${named(option)}: ${quoted(issue?.message ?? "")}`);
     }
     const outFile = userPath(o.out as string);
     if (!(await stat(dirname(outFile)).catch(() => null))?.isDirectory())
-      throw new CommandError(`cannot write ${outFile}: its folder doesn't exist`);
+      throw new CommandError(say`cannot write ${fileNamed(outFile)}: its folder doesn't exist`);
     const loaded = await loadProjectFolder(userPath(pos.dir as string));
     await spareProject(loaded, outFile);
     const seen = await lookAt(loaded, given.data, {
@@ -541,8 +584,8 @@ class Cli {
     if (isRefusal(seen)) {
       const refusal = sheetRefusal(seen);
       await (o.json
-        ? out(refusedLine(refusal))
-        : err(`error: ${formatRefusal({ ...refusal, ...NO_CALL }, 0)}`));
+        ? outJson(refusedLine(refusal))
+        : err(say`error: ${formatRefusal({ ...refusal, ...NO_CALL }, 0)}`));
       return EXIT.problems;
     }
     await writePicture(loaded, outFile, seen.png);
@@ -551,18 +594,18 @@ class Cli {
     const code = told.not_drawn_frames ? EXIT.problems : exitFor(problems, clipErrors);
     if (o.json) {
       const { clip_errors: _, ...rest } = told;
-      await out(
-        JSON.stringify({ ok: code === EXIT.ok, problems, clipErrors, out: outFile, ...rest, note }),
-      );
+      await outJson({ ok: code === EXIT.ok, problems, clipErrors, out: outFile, ...rest, note });
       return code;
     }
-    await out(`Wrote ${outFile} (frames ${told.frames.map((f) => f.at_frame).join(", ")})`);
-    await out(zoneText(note));
+    const frames = joined(
+      told.frames.map((f) => say`${f.at_frame}`),
+      ", ",
+    );
+    await out(say`Wrote ${fileNamed(outFile)} (frames ${frames})`);
+    await out(oneLine(note));
     for (const c of told.outside_safe_zone ?? [])
       await out(
-        zoneText(
-          `note: ${c.clip.name} is outside the safe zone at frames ${c.at_frames.join(", ")}: ${c.covered_by.join(", ")}`,
-        ),
+        say`note: ${quoted(c.clip.name)} is outside the safe zone at frames ${joined(c.at_frames.map(named), ", ")}: ${joined(c.covered_by.map(quoted), ", ")}`,
       );
     await report(problems, clipErrors);
     return code;
@@ -570,7 +613,7 @@ class Cli {
 
   async export(pos: Record<string, string>, o: Options): Promise<number> {
     if (typeof o.as === "string" && agentBy(o.as) === null)
-      throw new UsageError(`--as must be ${AGENT_NAME_RULE}`);
+      throw new UsageError(say`--as must be ${AGENT_NAME_RULE}`);
     const outFile = userPath(o.out as string);
     const loaded = await loadProjectFolder(userPath(pos.dir as string));
     const settings = structure(loaded)?.settings;
@@ -594,59 +637,49 @@ class Cli {
         loaded,
         outFile,
         (done, total) => {
-          if (o.json) void out(JSON.stringify({ type: "progress", done, total }));
+          if (o.json) void outJson({ type: "progress", done, total });
           else if (tty) process.stdout.write(`\rRendering ${done}/${total}`);
         },
         ac.signal,
       );
     } catch (e) {
-      if (tty) await out("");
+      if (tty) await out(say``);
       if (stoppedBy && e instanceof Error && e.name === "AbortError") {
-        const message = `export stopped by ${stoppedBy}; no file was written`;
+        const message = say`export stopped by ${stoppedBy}; no file was written`;
         if (o.json) {
-          await out(
-            JSON.stringify({
-              type: "error",
-              ok: false,
-              problems: [],
-              clipErrors: [],
-              error: message,
-            }),
-          );
+          await outJson({ type: "error", ok: false, problems: [], clipErrors: [], error: message });
         } else await err(message);
         return STOP_EXIT[stoppedBy];
       }
       if (e instanceof RenderBlockedError) return this.blocked(e.problems, o, { type: "error" });
-      if (e instanceof NothingToExportError) throw new CommandError(e.message);
-      if (e instanceof Error && e.message.startsWith("cannot write")) {
-        throw new CommandError(e.message);
-      }
+      if (e instanceof NothingToExportError || e instanceof CannotWriteError)
+        throw new CommandError(e.said);
       throw e;
     } finally {
       for (const [sig, on] of handlers) process.off(sig, on);
     }
-    if (tty) await out("");
+    if (tty) await out(say``);
     const renderSeconds = Math.round((Date.now() - started) / 100) / 10;
     const shape = structure(loaded);
     const seconds = settings && shape ? projectLength(shape) / settings.fps : null;
     const warnings = shape ? exportWarnings(shape) : [];
     const code = exitFor(r.problems, r.clipErrors);
     if (o.json) {
-      await out(
-        JSON.stringify({
-          type: "done",
-          ok: code === EXIT.ok,
-          problems: r.problems,
-          clipErrors: r.clipErrors,
-          warnings,
-          out: outFile,
-          seconds,
-          renderSeconds,
-        }),
-      );
+      await outJson({
+        type: "done",
+        ok: code === EXIT.ok,
+        problems: r.problems,
+        clipErrors: r.clipErrors,
+        warnings,
+        out: outFile,
+        seconds,
+        renderSeconds,
+      });
     } else {
-      await out(`Wrote ${outFile} (${seconds ?? "?"} s of video) in ${renderSeconds} s`);
-      for (const w of warnings) await out(`warning: ${w}`);
+      await out(
+        say`Wrote ${fileNamed(outFile)} (${seconds ?? "?"} s of video) in ${renderSeconds} s`,
+      );
+      for (const w of warnings) await out(say`warning: ${w}`);
       await report(r.problems, r.clipErrors);
     }
     return code;
@@ -654,24 +687,26 @@ class Cli {
 
   async apply(pos: Record<string, string>, o: Options): Promise<number> {
     const agent = typeof o.as === "string" ? o.as : DEFAULT_AGENT;
-    if (agentBy(agent) === null) throw new UsageError(`--as must be ${AGENT_NAME_RULE}`);
+    if (agentBy(agent) === null) throw new UsageError(say`--as must be ${AGENT_NAME_RULE}`);
     const dryRun = o["dry-run"] === true;
     const revision = typeof o.base === "string" ? o.base : undefined;
     const request = typeof o.request === "string" ? o.request : undefined;
     if (request !== undefined && !AGENT_NAME.test(request))
-      throw new UsageError(`--request must be ${AGENT_NAME_RULE}`);
+      throw new UsageError(say`--request must be ${AGENT_NAME_RULE}`);
     const base = { problems: [], clipErrors: [] };
     const batchFile = userPath(pos.batch as string);
     let text: string;
     try {
       text = await readFile(batchFile, "utf8");
     } catch (e) {
-      throw new CommandError(`cannot read ${batchFile}: ${(e as Error).message}`);
+      throw new CommandError(
+        say`cannot read ${fileNamed(batchFile)}: ${quoted((e as Error).message)}`,
+      );
     }
     const read = readBatch(text);
     const total = "calls" in read ? read.calls.length : read.total;
     const refused = async (refusal: ApplyRefusal) => {
-      if (o.json) await out(refusedLine(refusal));
+      if (o.json) await outJson(refusedLine(refusal));
       else await err(formatRefusal(refusal, total));
       return EXIT.problems;
     };
@@ -722,21 +757,19 @@ class Cli {
     if (stoppedBy) {
       const written = r?.ok === true && r.written;
       const snapshot = r?.ok === true ? (r.snapshot ?? null) : null;
-      const message = `apply stopped by ${stoppedBy}; ${written ? "the batch was written whole" : "nothing was written"}`;
+      const message = say`apply stopped by ${stoppedBy}; ${written ? "the batch was written whole" : "nothing was written"}`;
       // a write refused meanwhile says why too
       const refusal = r?.ok === false ? r.refusal : undefined;
       if (o.json)
-        await out(
-          JSON.stringify({
-            ok: false,
-            ...base,
-            stopped: stoppedBy,
-            written,
-            snapshot,
-            ...(refusal ? { refused: refusal } : {}),
-            error: message,
-          }),
-        );
+        await outJson({
+          ok: false,
+          ...base,
+          stopped: stoppedBy,
+          written,
+          snapshot,
+          ...(refusal ? { refused: refusal } : {}),
+          error: message,
+        });
       else {
         if (refusal) await err(formatRefusal(refusal, total));
         await err(message);
@@ -746,29 +779,27 @@ class Cli {
     if (!r) throw new Error("apply: no result");
     if (!r.ok) return refused(r.refusal);
     if (o.json)
-      await out(
-        JSON.stringify({
-          ok: true,
-          ...base,
-          // before what reads as done
-          written: r.written,
-          ...(r.dryRun ? { dryRun: true, wouldWrite: r.wouldWrite === true } : {}),
-          // the shared ChangeResult: applied, changed, created, verify, warnings
-          ...r.result,
-          ...(read.label ? { label: read.label } : {}),
-          // where to restore from: the project as it was before this write (or why there is none)
-          snapshot: r.snapshot ?? null,
-          // the --base of a next write that builds on this one; null when it can't be one
-          revision: r.revision,
-        }),
-      );
+      await outJson({
+        ok: true,
+        ...base,
+        // before what reads as done
+        written: r.written,
+        ...(r.dryRun ? { dryRun: true, wouldWrite: r.wouldWrite === true } : {}),
+        // the shared ChangeResult: applied, changed, created, verify, warnings
+        ...r.result,
+        ...(read.label ? { label: read.label } : {}),
+        // where to restore from: the project as it was before this write (or why there is none)
+        snapshot: r.snapshot ?? null,
+        // the --base of a next write that builds on this one; null when it can't be one
+        revision: r.revision,
+      });
     else await out(formatApplied(join(pos.dir as string, "project.json"), total, r));
     return EXIT.ok;
   }
 
   async settings(pos: Record<string, string>, o: Options): Promise<number> {
     if (typeof o.as === "string" && agentBy(o.as) === null)
-      throw new UsageError(`--as must be ${AGENT_NAME_RULE}`);
+      throw new UsageError(say`--as must be ${AGENT_NAME_RULE}`);
     const r = await runSettings(pos, {
       userDataDir: app.getPath("userData"),
       settings: await settingsHere(),
@@ -776,39 +807,42 @@ class Cli {
       ...(typeof o.as === "string" ? { agent: o.as } : {}),
     });
     if (!r.ok) {
-      await (o.json ? out(refusedLine(r.refusal)) : err(r.text));
+      await (o.json ? outJson(refusedLine(r.refusal)) : errText(r.text));
       return EXIT.problems;
     }
-    await out(
-      o.json ? JSON.stringify({ ok: true, problems: [], clipErrors: [], ...r.json }) : r.text,
-    );
+    await (o.json
+      ? outJson({ ok: true, problems: [], clipErrors: [], ...r.json })
+      : outText(r.text));
     return EXIT.ok;
   }
 
   async learn(pos: Record<string, string>, o: Options): Promise<number> {
     const given = typeof o.project === "string" ? [userPath(o.project)] : [];
     const [project = null] = await resolveProjects(given).catch((e: Error) => {
-      throw new UsageError(`learn: ${e.message}`);
+      throw new UsageError(say`learn: ${quoted(e.message)}`);
     });
     const r = await lessonOf(pos.topic === undefined ? {} : { topic: pos.topic }, project);
     if (isRefusal(r)) {
       const near = (r.accepted as string[] | undefined) ?? [];
-      await (o.json ? out(refusedLine(r)) : err([r.message, ...near].join("\n  ")));
+      await (o.json
+        ? outJson(refusedLine(r))
+        : err(joined([r.message, ...near.map(quoted)].map(oneLine), "\n  ")));
       return EXIT.problems;
     }
-    await out(
-      o.json ? JSON.stringify({ ok: true, problems: [], clipErrors: [], ...r }) : lessonText(r),
-    );
+    await (o.json
+      ? outJson({ ok: true, problems: [], clipErrors: [], ...r })
+      : outText(lessonText(r)));
     return EXIT.ok;
   }
 
   async mcp(folders: readonly string[], o: Options): Promise<number> {
     const unusable = (e: Error) => {
-      throw new UsageError(`mcp: ${ipcMessage(e)}`);
+      const own = e instanceof CodedError && e.code === "appNotInstalled";
+      throw new UsageError(say`mcp: ${own ? appNotInstalled : quoted(ipcMessage(e))}`);
     };
     const given = folders.map((f) => userPath(f));
     if (o.config) {
-      await out(await ownSetupBlock(given, o.dev ? ["--dev"] : []).catch(unusable));
+      await outText(await ownSetupBlock(given, o.dev ? ["--dev"] : []).catch(unusable));
       return EXIT.ok;
     }
     const projects = await resolveProjects(given).catch(unusable);
@@ -821,19 +855,18 @@ class Cli {
       stopSignals: STOP_SIGNALS,
       dev: o.dev === true,
     });
-    if (end instanceof Error) throw new CommandError(`mcp: the server ended: ${end.message}`);
+    if (end instanceof Error)
+      throw new CommandError(say`mcp: the server ended: ${quoted(end.message)}`);
     return end ? STOP_EXIT[end as StopSignal] : EXIT.ok;
   }
 
   async friction(o: Options): Promise<number> {
     const versions = await frictionReport(app.getPath("userData")).catch((e: Error) => {
-      throw new CommandError(`friction: its log can't be read: ${e.message}`);
+      throw new CommandError(say`friction: its log can't be read: ${quoted(e.message)}`);
     });
-    await out(
-      o.json
-        ? JSON.stringify({ ok: true, problems: [], clipErrors: [], versions })
-        : frictionText(versions),
-    );
+    await (o.json
+      ? outJson({ ok: true, problems: [], clipErrors: [], versions })
+      : outText(frictionText(versions)));
     return EXIT.ok;
   }
 
@@ -842,18 +875,23 @@ class Cli {
     switch (pos.action) {
       case "path": {
         const path = diagnosticsDir();
-        await out(o.json ? JSON.stringify({ ...base, path }) : path);
+        await (o.json ? outJson({ ...base, path }) : outText(path));
         return EXIT.ok;
       }
       case "list": {
         const reports = await this.diag.listReports();
-        if (o.json) await out(JSON.stringify({ ...base, reports }));
-        else if (reports.length === 0) await out("No crash reports.");
+        if (o.json) await outJson({ ...base, reports });
+        else if (reports.length === 0) await out(say`No crash reports.`);
         else {
+          // a report's own fields are what a crash wrote, a worker's included: values, one line each
           await out(
-            reports
-              .map((r) => `${r.id}  ${r.time}  ${r.kind} (${r.proc})  ${r.message}`)
-              .join("\n"),
+            joined(
+              reports.map(
+                (r) =>
+                  say`${named(r.id)}  ${quoted(r.time)}  ${named(r.kind)} (${named(r.proc)})  ${quoted(r.message)}`,
+              ),
+              "\n",
+            ),
           );
         }
         return EXIT.ok;
@@ -863,9 +901,9 @@ class Cli {
         try {
           crash = await this.diag.readReport(pos.id as string);
         } catch (e) {
-          throw new CommandError((e as Error).message);
+          throw new CommandError(say`${quoted((e as Error).message)}`);
         }
-        await out(
+        await outText(
           JSON.stringify(o.json ? { ...base, report: crash } : crash, null, o.json ? 0 : 2),
         );
         return EXIT.ok;
@@ -879,9 +917,9 @@ class Cli {
     o: Options,
     extra: Record<string, unknown> = {},
   ): Promise<number> {
-    if (o.json) await out(JSON.stringify({ ...extra, ok: false, problems, clipErrors: [] }));
+    if (o.json) await outJson({ ...extra, ok: false, problems, clipErrors: [] });
     else {
-      await err("The project cannot be rendered:");
+      await err(say`The project cannot be rendered:`);
       await report(problems);
     }
     return EXIT.problems;
@@ -889,12 +927,17 @@ class Cli {
 }
 
 /** Says why a command could not run (JSON on stdout, or text on stderr) and returns `code`. */
-async function fail(json: boolean, message: string, code: number, usage?: string): Promise<number> {
+async function fail(
+  json: boolean,
+  message: Sentence,
+  code: number,
+  usage?: string,
+): Promise<number> {
   if (json) {
-    await out(JSON.stringify({ ok: false, problems: [], clipErrors: [], error: message }));
+    await outJson({ ok: false, problems: [], clipErrors: [], error: message });
   } else {
-    await err(`error: ${message}`);
-    if (usage) await err(`\n${usage}`);
+    await err(say`error: ${oneLine(message)}`);
+    if (usage) await errText(`\n${usage}`);
   }
   return code;
 }
@@ -904,7 +947,7 @@ const wantsJson = (parsed: ReturnType<typeof parseArgs>) =>
 
 /** A command that can't start at all (its profile folder can't be used): a usage error. */
 export const usageFailure = (argv: string[], message: string): Promise<number> =>
-  fail(wantsJson(parseArgs(argv)), message, EXIT.usage);
+  fail(wantsJson(parseArgs(argv)), say`${quoted(message)}`, EXIT.usage);
 
 /** Runs one CLI invocation and returns its exit code. */
 export async function runCli(argv: string[], diag: Diagnostics): Promise<number> {
@@ -922,7 +965,7 @@ export async function runCli(argv: string[], diag: Diagnostics): Promise<number>
     // the one place access is enforced: a command only declares it (cli-commands.ts)
     const refusal = await accessRefusal(parsed.command, pos, o);
     if (refusal) {
-      if (json) await out(refusedLine(refusal));
+      if (json) await outJson(refusedLine(refusal));
       else await err(formatRefusal({ ...refusal, ...NO_CALL }, 0));
       return EXIT.problems;
     }
@@ -952,19 +995,24 @@ export async function runCli(argv: string[], diag: Diagnostics): Promise<number>
       default: {
         // help
         if (pos.command === undefined) {
-          await out(usageText());
+          await outText(usageText());
           return EXIT.ok;
         }
         const cmd = findCommand(pos.command);
         if (!cmd)
-          return await fail(json, `unknown command: ${pos.command}`, EXIT.usage, usageText());
-        await out(commandHelp(cmd));
+          return await fail(
+            json,
+            say`unknown command: ${named(pos.command)}`,
+            EXIT.usage,
+            usageText(),
+          );
+        await outText(commandHelp(cmd));
         return EXIT.ok;
       }
     }
   } catch (e) {
-    if (e instanceof UsageError) return fail(json, e.message, EXIT.usage);
-    if (e instanceof CommandError) return fail(json, e.message, EXIT.problems);
+    if (e instanceof CommandError) return fail(json, e.said, EXIT.problems);
+    if (e instanceof UsageError) return fail(json, e.said, EXIT.usage);
     const error = e instanceof Error ? e : new Error(String(e));
     const dir = await diag
       .reportCrash({
@@ -977,7 +1025,7 @@ export async function runCli(argv: string[], diag: Diagnostics): Promise<number>
       .catch(() => undefined);
     return fail(
       json,
-      `unexpected error: ${error.message}${dir ? ` (crash report: ${dir})` : ""}`,
+      say`unexpected error: ${quoted(error.message)}${dir ? say` (crash report: ${fileNamed(dir)})` : ""}`,
       EXIT.crash,
     );
   } finally {
@@ -1017,14 +1065,16 @@ function trackStates(
 
 /** One line for a track with a toggle on: what it does to the video and to edits. A lock is the
     user's, so the line names no call that undoes it (#55): the agent asks the user first. */
-function trackStateLine(t: TrackState): string {
+function trackStateLine(t: TrackState): Sentence {
   const what = [
-    ...(t.hidden ? ["hidden: its clips are not drawn in the Preview or the export"] : []),
-    ...(t.muted ? ["muted: its clips are not heard in the Preview or the export"] : []),
-    ...(t.hidden || t.muted ? ["setTrackMeta changes it"] : []),
+    ...(t.hidden ? [say`hidden: its clips are not drawn in the Preview or the export`] : []),
+    ...(t.muted ? [say`muted: its clips are not heard in the Preview or the export`] : []),
+    ...(t.hidden || t.muted ? [say`setTrackMeta changes it`] : []),
     ...(t.locked
-      ? ["locked by the user: changes to its clips are refused; ask the user before unlocking it"]
+      ? [
+          say`locked by the user: changes to its clips are refused; ask the user before unlocking it`,
+        ]
       : []),
   ];
-  return `track ${t.id} "${t.name}" is ${what.join("; ")}`;
+  return say`track ${named(t.id)} ${quoted(t.name)} is ${joined(what, "; ")}`;
 }

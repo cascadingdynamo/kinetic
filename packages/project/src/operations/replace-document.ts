@@ -1,3 +1,4 @@
+import { say } from "@kinetic/engine";
 import { z } from "zod";
 import { isWritableJson } from "../plain-json.js";
 import { documentResultProblem } from "./rules.js";
@@ -24,7 +25,7 @@ export const replaceDocument: Operation<ReplaceDocumentPayload> = {
   }) as z.ZodType<ReplaceDocumentPayload>,
 
   validate(_doc, p) {
-    return isWritableJson(p.doc) ? null : "The document is not plain JSON";
+    return isWritableJson(p.doc) ? null : say`The document is not plain JSON`;
   },
 
   apply(_doc, p) {

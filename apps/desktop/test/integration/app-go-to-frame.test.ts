@@ -18,6 +18,7 @@ import {
   typeText,
 } from "./app-harness.js";
 import { hitAreas } from "./hit-areas.js";
+import { layoutSettled } from "./layout-settled.js";
 
 let app: AppHarness | undefined;
 afterEach(async () => {
@@ -93,12 +94,11 @@ describe("go to frame: the readout", () => {
     expect(await a.ui(`document.activeElement?.matches(${JSON.stringify(VALUE)})`)).toBe(true);
     expect(await a.ui("document.activeElement.tagName")).toBe("BUTTON");
     expect(await a.ui("document.activeElement.getAttribute('aria-label')")).toBe("Frame 42");
-    // Keyboard focus shows the tip at once, and the readout is described by it.
+    // Keyboard focus shows the full tip. The control exposes the hint and shortcut separately.
     await vi.waitFor(async () => expect(await tipText(a)).toBe("Double-click to edit (G)"), {
       timeout: INPUT_WAIT_MS,
     });
-    // The focused button itself is described by the hint, and names its shortcut.
-    expect(await a.ui(DESCRIPTION)).toBe("Double-click to edit (G)");
+    expect(await a.ui(DESCRIPTION)).toBe("Double-click to edit");
     expect(await a.ui("document.activeElement.getAttribute('aria-keyshortcuts')")).toBe("G");
 
     press(a, "Enter");
@@ -524,19 +524,18 @@ describe("tooltips: what a screen reader hears", () => {
     const zones = '.k-transport [aria-label^="Safe Zones:"]';
     expect(await a.ui(`!!document.querySelector(${JSON.stringify(zones)})`)).toBe(true);
     expect(await attr(a, zones, "aria-describedby")).toBe(null);
-    // No control anywhere is described by its own name again.
-    const repeats = await a.ui(`[...document.querySelectorAll('[aria-describedby]')].filter((e) => {
-      const name = (e.getAttribute('aria-label') ?? e.textContent ?? '').trim();
-      const desc = e.getAttribute('aria-describedby').split(/\\s+/)
-        .map((id) => document.getElementById(id)?.textContent ?? '').join(' ').trim();
-      return desc === name || desc.startsWith(name + ' (') || name.startsWith(desc + ':');
-    }).map((e) => e.getAttribute('aria-label') ?? e.textContent)`);
-    expect(repeats).toEqual([]);
+    const { names, problems } = await a.axNames();
+    expect(names).toContain("Play");
+    expect(problems).toEqual([]);
   });
 
   it("a tip that adds something still describes the control, from a copy hidden from browsing", async () => {
     const a = await open();
-    expect(await describedAs(a, VALUE)).toBe("Double-click to edit (G)");
+    expect(await describedAs(a, VALUE)).toBe("Double-click to edit");
+    // The zoom gesture is part of the hint itself.
+    const zoom = '.k-transport [aria-label^="Zoom:"]';
+    expect(await describedAs(a, zoom)).toContain("+wheel");
+    expect(await attr(a, zoom, "aria-keyshortcuts")).toBe(null);
     // The copy is read through aria-describedby only, never as page text of its own.
     expect(
       await a.ui(`[...document.querySelectorAll('.k-tip-anchor > .k-visually-hidden')]
@@ -576,22 +575,25 @@ describe("tooltips: what a screen reader hears", () => {
   });
 });
 
+const setWidth = (a: AppHarness, n: number) =>
+  a.ui(`document.querySelector('[data-transport-bar]').style.width = "${n}px"`);
+
 describe("go to frame: a narrow Preview", () => {
   it("hides the frame number; G opens the editor over the timecode without moving anything", async () => {
-    const a = await open([520, 700]);
-    await a.waitFor(
-      "document.querySelector('[data-transport-bar]').getBoundingClientRect().width < 460",
-      {
-        label: "the preview is narrow",
-      },
+    const a = await open();
+    await a.whenSettled();
+    // The window minimum and dock layout can leave the transport too wide to fold.
+    await setWidth(a, 330);
+    // The readout can hide while the dock is resizing and when the clock also disappears.
+    const { x, y, width, height } = await layoutSettled(
+      a,
+      `.k-transport-row[data-compact]:not([data-tiny]) ${TIMECODE}`,
     );
-    await a.waitFor(
-      `getComputedStyle(document.querySelector('[data-frame-readout]')).visibility === "hidden"`,
-      {
-        label: "the frame number is hidden",
-      },
-    );
-    const timecode = await rect(a, TIMECODE);
+    expect(width).toBeGreaterThan(0);
+    expect(
+      await a.ui(`getComputedStyle(document.querySelector('[data-frame-readout]')).visibility`),
+    ).toBe("hidden");
+    const timecode: Rect = [x, y, width, height];
     const controls = await rect(a, ".k-transport-controls");
     press(a, "G");
     await vi.waitFor(async () => expect(await editing(a)).toBe(true), { timeout: INPUT_WAIT_MS });
@@ -605,7 +607,7 @@ describe("go to frame: a narrow Preview", () => {
     expect(await rect(a, ".k-transport-controls")).toEqual(controls);
     typeText(a, "00:00:01:03");
     await a.waitFor("document.activeElement?.value === '00:00:01:03'", { label: "long timecode" });
-    await a.ui("document.querySelector('[data-transport-bar]').style.width = '120px'");
+    await setWidth(a, 120);
     await a.waitFor("!!document.querySelector('.k-transport-row[data-tiny]')", {
       label: "tiny while editing",
     });
@@ -696,18 +698,16 @@ it("keeps folded controls reachable and follows keyboard focus through resize (#
   const more = ".k-transport-tools .k-morebtn";
   const focused = (selector: string) =>
     `document.activeElement?.matches(${JSON.stringify(selector)})`;
-  const setWidth = (n: number) =>
-    a.ui(`document.querySelector('[data-transport-bar]').style.width = "${n}px"`);
   const menu = ".k-transport-tools [role=menu]";
   const asking = "document.activeElement?.matches('[data-palette-ask] input')";
   await a.ui(`${STORE}.setLoop(true); 0`);
-  await setWidth(720);
+  await setWidth(a, 720);
   await tabInto(a, "[data-transport=loop]");
   // With four tools still on the bar, folded jumps have their own menu entries.
   await a.ui(`(() => {const bar=document.querySelector('[data-transport-bar]');
     bar.style.setProperty('--k-text-lg','17px');
     bar.style.setProperty('--k-text-sm','14px');})()`);
-  await setWidth(520);
+  await setWidth(a, 520);
   await a.waitFor(`document.querySelector('${more}')?.checkVisibility({visibilityProperty:true})`, {
     label: "the jumps moved to More",
   });
@@ -722,7 +722,7 @@ it("keeps folded controls reachable and follows keyboard focus through resize (#
   press(a, "Escape");
   await a.waitFor(focused(more), { label: "back to More" });
   await a.ui("document.querySelector('[data-transport=loop]').focus()");
-  await setWidth(60);
+  await setWidth(a, 60);
   await a.waitFor(focused(more), { label: "Loop folded into More" });
   press(a, "Enter");
   await a.waitFor(`!!document.querySelector('${menu}')`, { label: "More is open" });
@@ -754,23 +754,23 @@ it("keeps folded controls reachable and follows keyboard focus through resize (#
   await a.waitFor(`!!document.querySelector('${menu}[aria-label="Zoom"]')`, {
     label: "Zoom via More",
   });
-  await setWidth(520);
+  await setWidth(a, 520);
   await a.waitFor(
     `document.querySelector('[data-transport=loop]').checkVisibility({visibilityProperty:true}) && !document.querySelector('${menu}')`,
     { label: "More no longer owns Zoom" },
   );
-  await setWidth(60);
+  await setWidth(a, 60);
   await a.waitFor("!!document.querySelector('.k-transport-row[data-tiny]')", {
     label: "folded again",
   });
   await tabInto(a, more);
   press(a, "Enter");
   await a.waitFor(`!!document.querySelector('${menu}')`, { label: "More reopened from keyboard" });
-  await setWidth(460);
+  await setWidth(a, 460);
   await a.waitFor(`!document.querySelector('${menu}') && ${focused(more)}`, {
     label: "More still fits, menu contents changed",
   });
-  await setWidth(60);
+  await setWidth(a, 60);
   await a.waitFor("!!document.querySelector('.k-transport-row[data-tiny]')", {
     label: "tiny again",
   });
@@ -787,7 +787,7 @@ it("keeps folded controls reachable and follows keyboard focus through resize (#
   await a.waitFor(`!document.querySelector('[data-palette-ask]')`, { label: "ask closed" });
   await clickOn(a, more);
   await a.waitFor(`!!document.querySelector('${menu}')`, { label: "More reopened" });
-  await setWidth(720);
+  await setWidth(a, 720);
   await a.waitFor(`!document.querySelector('${menu}')`, {
     label: "no duplicate menu after widening",
   });

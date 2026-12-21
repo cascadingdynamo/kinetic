@@ -29,8 +29,10 @@
  * a rename or a link's creation can still be acted on; no portable call closes that gap. Two
  * Kinetics editing one component are told apart by `expect`, without the project's write lock.
  */
+
 import { createHash } from "node:crypto";
-import { dirname, join, relative, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { listed, named, type Sentence, say } from "@kinetic/engine";
 import { notFound, type Refusal } from "@kinetic/project";
 import {
   CODE_FOLDER,
@@ -59,6 +61,7 @@ import {
   unlinkWithRetry,
 } from "./atomic-file.js";
 import { isInside } from "./library.js";
+import { LinkReadError, wayOut } from "./way-out.js";
 
 /** Whether file names on this machine ignore case (Windows and macOS by default). */
 export const NAMES_IGNORE_CASE = process.platform === "win32" || process.platform === "darwin";
@@ -75,60 +78,65 @@ const isRefused = (v: unknown): v is Refused =>
   typeof v === "object" && v !== null && "refusal" in v;
 
 /** The refusal for a file step that failed with a system error (`doing`: "write", "read", ...). */
-function diskRefusal(e: unknown, file: string, doing: "read" | "write" | "delete" | "rename") {
-  const code = errno(e) ?? "no code";
-  const said = `Couldn't ${doing} "${shownName(file)}"`;
+function diskRefusal(
+  e: unknown,
+  file: string,
+  doing: "read" | "write" | "delete" | "rename",
+): Refused {
+  if (e instanceof LinkReadError) return diskRefusal(e.cause, file, "read");
+  const code = named(errno(e) ?? "no-code");
+  const said = say`Couldn't ${doing} ${shownName(file)}`;
   if (code === "ENOSPC" || code === "EDQUOT")
     return refused({
       code: "code.diskFull",
-      message: `${said}: the disk is full (${code}). Make some space first.`,
+      message: say`${said}: the disk is full (${code}). Make some space first.`,
     });
   if (code === "EROFS" || ((code === "EACCES" || code === "EPERM") && doing !== "read"))
     return refused({
       code: "code.readOnly",
-      message: `${said}: it or its folder is read-only (${code}). Make it writable first.`,
+      message: say`${said}: it or its folder is read-only (${code}). Make it writable first.`,
     });
   if (code === "EACCES" || code === "EPERM")
     return refused({
       code: "code.unreadable",
-      message: `${said}: Kinetic isn't allowed to read it (${code}). Change its permissions first.`,
+      message: say`${said}: Kinetic isn't allowed to read it (${code}). Change its permissions first.`,
     });
   if (code === "EBUSY")
     return refused({
       code: "code.busy",
-      message: `${said}: another program holds it (${code}). Close that program first.`,
+      message: say`${said}: another program holds it (${code}). Close that program first.`,
     });
   return refused({
     code: "code.ioFailed",
-    message: `${said}: the disk refused (${code}). Check the disk, then make the change again.`,
+    message: say`${said}: the disk refused (${code}). Check the disk, then make the change again.`,
   });
 }
 
 const changedRefusal = (file: string): Refused =>
   refused({
     code: "code.changed",
-    message: `"${shownName(file)}" changed on disk since it was read. Read it again first, then make the change on that text.`,
+    message: say`${shownName(file)} changed on disk since it was read. Read it again first, then make the change on that text.`,
     field: "expect",
   });
 
 const outsideRefusal = (file: string, field = "file"): Refused =>
   refused({
     code: "code.outsideComponents",
-    message: `"${shownName(file)}" leads outside "${CODE_FOLDER}/" through a link. Only files inside "${CODE_FOLDER}/" are code files.`,
+    message: say`${shownName(file)} leads outside "${CODE_FOLDER}/" through a link. Only files inside "${CODE_FOLDER}/" are code files.`,
     field,
   });
 
 const notTextRefusal = (file: string, field = "file"): Refused =>
   refused({
     code: "code.notText",
-    message: `"${shownName(file)}" is not text (UTF-8 without NUL bytes). Code files must be text.`,
+    message: say`${shownName(file)} is not text (UTF-8 without NUL bytes). Code files must be text.`,
     field,
   });
 
 const tooLargeRefusal = (file: string, field = "file"): Refused =>
   refused({
     code: "code.tooLarge",
-    message: `"${shownName(file)}" is over ${MAX_CODE_BYTES / 1024 / 1024} MiB. Code files must be at most ${MAX_CODE_BYTES} bytes.`,
+    message: say`${shownName(file)} is over ${MAX_CODE_BYTES / 1024 / 1024} MiB. Code files must be at most ${MAX_CODE_BYTES} bytes.`,
     field,
   });
 
@@ -156,6 +164,7 @@ function bytesOf(text: string, file: string): Buffer | Refused {
 interface Roots {
   root: string;
   components: string | undefined;
+  outside: (path: string) => Promise<string | null>;
 }
 
 async function rootsOf(dir: string, io: FileIo): Promise<Roots | Refused> {
@@ -165,10 +174,14 @@ async function rootsOf(dir: string, io: FileIo): Promise<Roots | Refused> {
   } catch (e) {
     return diskRefusal(e, ".", "read");
   }
+  // Read each link before anything follows it. The real path still decides membership in components/.
+  const outside = (path: string) =>
+    wayOut(root, path, { also: resolve(dir), readlink: io.readlink, rejectUnreadable: true });
   try {
+    if ((await outside(CODE_FOLDER)) !== null) return outsideRefusal(CODE_FOLDER);
     const components = await io.realpath(join(root, CODE_FOLDER));
     if (!isInside(root, components)) return outsideRefusal(CODE_FOLDER);
-    return { root, components };
+    return { root, components, outside };
   } catch (e) {
     if (errno(e) !== "ENOENT") return diskRefusal(e, CODE_FOLDER, "read");
     // nothing there, or a link to nothing: that is no folder to make files in. A link to
@@ -179,10 +192,10 @@ async function rootsOf(dir: string, io: FileIo): Promise<Roots | Refused> {
     if (there?.isSymbolicLink())
       return refused({
         code: "code.unavailable",
-        message: `"${CODE_FOLDER}" is a link to a folder that isn't there now. Reconnect its drive, point it at a folder inside the project, or remove it.`,
+        message: say`"${CODE_FOLDER}" is a link to a folder that isn't there now. Reconnect its drive, point it at a folder inside the project, or remove it.`,
         field: "file",
       });
-    return { root, components: undefined };
+    return { root, components: undefined, outside };
   }
 }
 
@@ -193,10 +206,10 @@ const pathIn = (root: string, file: string) => join(root, ...file.split("/"));
 async function missingRefusal(dir: string, file: string, io: FileIo, field = "file") {
   const names = await listCodeFiles(dir, io).catch(() => []);
   return refused(
-    notFound("code.missing", "code file", file, names, {
+    notFound("code.missing", say`code file`, file, names, {
       field,
-      subject: `There is no "${shownName(file)}".`,
-      plural: "code files",
+      subject: say`There is no ${shownName(file)}.`,
+      plural: say`code files`,
     }),
   );
 }
@@ -229,6 +242,7 @@ async function existing(
   const named = pathIn(roots.root, name);
   let real: string;
   try {
+    if ((await roots.outside(named)) !== null) return outsideRefusal(name, field);
     real = await io.realpath(named);
   } catch (e) {
     if (errno(e) === "ENOENT" || errno(e) === "ENOTDIR")
@@ -241,7 +255,7 @@ async function existing(
     if (!info.isFile())
       return refused({
         code: "code.notFile",
-        message: `"${shownName(name)}" is a folder, not a file. Give the path of a file inside it.`,
+        message: say`${shownName(name)} is a folder, not a file. Give the path of a file inside it.`,
         field,
       });
     if (info.size > MAX_CODE_BYTES) return tooLargeRefusal(name, field);
@@ -292,6 +306,7 @@ export async function listCodeFiles(dir: string, io: FileIo = REAL_IO): Promise<
         if (info.isDirectory()) await walk(p, rel);
         else if (info.isFile()) out.push(rel);
         else if (info.isSymbolicLink()) {
+          if ((await roots.outside(p)) !== null) continue;
           const real = await io.realpath(p);
           if (isInside(components, real) && (await io.lstat(real)).isFile()) out.push(rel);
         }
@@ -309,23 +324,34 @@ export async function listCodeFiles(dir: string, io: FileIo = REAL_IO): Promise<
 interface Spot {
   path: string;
   made: string[];
+  outside: Roots["outside"];
 }
 
-/** Removes the folders a failed change made (each only while empty). */
+/** Removes the folders a failed change made, only while still verifiable and empty. */
 async function unmake(io: FileIo, spot: Spot): Promise<void> {
-  for (const d of spot.made) await io.rmdir(d).catch(() => {});
+  for (const d of spot.made) {
+    try {
+      if ((await spot.outside(d)) !== null) return;
+      await io.rmdir(d);
+    } catch (e) {
+      if (errno(e) !== "ENOENT") return;
+    }
+  }
 }
 
 /** Check a validated name without creating anything. A restore checks all
     destinations before touching the first file. Creation checks again. */
 export async function codeVacancy(
-  root: string,
+  dir: string | Roots,
   file: string,
   io: FileIo,
   field = "file",
 ): Promise<Refused | null> {
-  const path = pathIn(root, file);
+  const roots = typeof dir === "string" ? await rootsOf(dir, io) : dir;
+  if (isRefused(roots)) return roots;
+  const path = pathIn(roots.root, file);
   try {
+    if ((await roots.outside(dirname(path))) !== null) return outsideRefusal(file, field);
     await io.lstat(path);
     return existsRefusal(file, field);
   } catch (e) {
@@ -346,13 +372,13 @@ async function freeSpot(
   roots: Roots,
 ): Promise<Spot | Refused> {
   const path = pathIn(roots.root, file);
-  const occupied = await codeVacancy(roots.root, file, io, field);
+  const occupied = await codeVacancy(roots, file, io, field);
   if (occupied) return occupied;
   // the nearest folder there is must be inside components/ (or be the project, before
   // components/ is made): a folder link leading outside is never written through
   const within = (real: string, comps: string | undefined) =>
     comps !== undefined ? real === comps || isInside(comps, real) : real === roots.root;
-  const spot: Spot = { path, made: [] };
+  const spot: Spot = { path, made: [], outside: roots.outside };
   let up = dirname(path);
   for (;;) {
     try {
@@ -369,6 +395,7 @@ async function freeSpot(
   try {
     await io.mkdir(dirname(path), true);
     // made now: checked once more, so a folder swapped for a link meanwhile isn't written into
+    if ((await roots.outside(dirname(path))) !== null) return outsideRefusal(file, field);
     const comps = await io.realpath(join(roots.root, CODE_FOLDER));
     if (!isInside(roots.root, comps)) return outsideRefusal(CODE_FOLDER, field);
     if (!within(await io.realpath(dirname(path)), comps)) return outsideRefusal(file, field);
@@ -384,34 +411,37 @@ async function freeSpot(
 const outsideOrBad = (file: string, field: string): Refused =>
   refused({
     code: "code.badPath",
-    message: `"${shownName(file)}" goes through a file as if it were a folder. Use a path whose folders are folders.`,
+    message: say`${shownName(file)} goes through a file as if it were a folder. Use a path whose folders are folders.`,
     field,
   });
 
 /** The change in `v` (from the page or an agent), or why it isn't one. */
 function changeOf(v: unknown): CodeChange | Refused {
-  const bad = (message: string, field?: string): Refused =>
+  const bad = (message: Sentence, field?: string): Refused =>
     refused({ code: "code.badChange", message, ...(field ? { field } : {}) });
   if (typeof v !== "object" || v === null || Array.isArray(v))
     return bad(
-      'A code change must be an object, like { "kind": "write", "file", "text", "expect" }.',
+      say`A code change must be an object, like { "kind": "write", "file", "text", "expect" }.`,
     );
   const c = v as Record<string, unknown>;
-  const kinds = ["write", "create", "rename", "delete"];
-  if (typeof c.kind !== "string" || !kinds.includes(c.kind))
-    return bad(`kind must be one of ${kinds.join(", ")}.`, "kind");
+  const kinds = ["write", "create", "rename", "delete"] as const;
+  if (typeof c.kind !== "string" || !(kinds as readonly string[]).includes(c.kind))
+    return bad(say`kind must be one of ${listed(kinds, ", ")}.`, "kind");
   if (typeof c.file !== "string")
-    return bad('file must be a path, like "components/Title.ts".', "file");
+    return bad(say`file must be a path, like "components/Title.ts".`, "file");
   const needsText = c.kind === "write" || c.kind === "create";
   if (needsText && typeof c.text !== "string")
-    return bad(`text must be the file's whole text, as a string, for a ${c.kind}.`, "text");
+    return bad(
+      say`text must be the file's whole text, as a string, for a ${named(c.kind)}.`,
+      "text",
+    );
   if (c.kind !== "create" && (typeof c.expect !== "string" || !CODE_HASH.test(c.expect)))
     return bad(
-      "expect must be the hash a read gave (64 hex digits): it names the bytes the change was made on.",
+      say`expect must be the hash a read gave (64 hex digits): it names the bytes the change was made on.`,
       "expect",
     );
   if (c.kind === "rename" && typeof c.to !== "string")
-    return bad('to must be the new path, like "components/Heading.ts".', "to");
+    return bad(say`to must be the new path, like "components/Heading.ts".`, "to");
   return v as CodeChange;
 }
 
@@ -515,6 +545,7 @@ async function create(
 function codeGuard(io: FileIo, f: Existing, source: Awaited<ReturnType<FileIo["lstat"]>>) {
   const check = entryGuard(io, source);
   return async (path: string) => {
+    if ((await f.roots.outside(path)) !== null) throw new TargetChanged();
     await check(path);
     const real = await io.realpath(path);
     if (
@@ -553,7 +584,7 @@ async function remove(
 const existsRefusal = (file: string, field: string): Refused =>
   refused({
     code: "code.exists",
-    message: `"${shownName(file)}" already exists. Use another name, or change that file instead.`,
+    message: say`${shownName(file)} already exists. Use another name, or change that file instead.`,
     field,
   });
 
@@ -609,7 +640,7 @@ async function keptRefusal(
   const keptFile = `${file.slice(0, file.lastIndexOf("/") + 1)}${kept.slice(kept.lastIndexOf(sep) + 1)}`;
   return refused({
     code: "code.kept",
-    message: `Another file took "${shownName(file)}" meanwhile, so yours is now "${shownName(keptFile)}". Rename that one instead.`,
+    message: say`Another file took ${shownName(file)} meanwhile, so yours is now ${shownName(keptFile)}. Rename that one instead.`,
     field: "file",
   });
 }
@@ -639,7 +670,7 @@ async function rename(
   if (isLink && dirname(to) !== dirname(f.named))
     return refused({
       code: "code.linkMove",
-      message: `"${shownName(c.file)}" is a link: in another folder it would lead elsewhere. Rename it in its own folder, or move the file it leads to instead.`,
+      message: say`${shownName(c.file)} is a link: in another folder it would lead elsewhere. Rename it in its own folder, or move the file it leads to instead.`,
       field: "to",
     });
   // a link is moved by its name alone (a hard link of it would be its target on macOS)

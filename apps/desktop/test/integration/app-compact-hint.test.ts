@@ -59,6 +59,8 @@ async function primed(size: [number, number]): Promise<string> {
   const userDataDir = profile();
   const a = await launch({ size, userDataDir, folder: EXAMPLE_PROJECT });
   await a.waitFor(`!${START}`);
+  // Close waits for the opening copy. Give that work its own wait before timing the menu action.
+  await a.snapshotsTaken();
   await closeProject(a);
   await a.quit();
   apps.splice(apps.indexOf(a), 1);

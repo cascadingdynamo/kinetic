@@ -8,6 +8,11 @@ export const appSettings = {
     slot: "title",
     note: "Settings window, App tab: section with the interface size and language.",
   },
+  "settings.section.startup": {
+    text: "Startup",
+    slot: "title",
+    note: "Settings window, App tab: section with what Kinetic shows when it starts.",
+  },
   "settings.section.editing": {
     text: "Editing",
     slot: "title",
@@ -37,6 +42,11 @@ export const appSettings = {
     text: "Output",
     slot: "title",
     note: "Settings window, App tab: section with how many log runs are kept and what a crash report includes.",
+  },
+  "settings.section.updates": {
+    text: "Updates",
+    slot: "title",
+    note: "Settings window, App tab: section about checks for new releases of Kinetic.",
   },
   "settings.section.video": {
     text: "Video",
@@ -68,6 +78,21 @@ export const appSettings = {
     text: "Language",
     slot: "label",
     note: "Settings row label: the language of the interface; applies after a restart.",
+  },
+  "settings.startup.startWith.title": {
+    text: "When Kinetic Starts",
+    slot: "label",
+    note: "Settings row label, Startup: what Kinetic shows when it starts without a project to open. A project given on the command line always opens.",
+  },
+  "settings.startup.startWith.startScreen": {
+    text: "Start Screen",
+    slot: "label",
+    note: "A When Kinetic Starts choice: the screen with New Project, Open Project and the recent projects.",
+  },
+  "settings.startup.startWith.lastProject": {
+    text: "Last Project",
+    slot: "label",
+    note: "A When Kinetic Starts choice: the project that was open last time opens again.",
   },
   "settings.editing.editorCommand.title": {
     text: "Editor Command",
@@ -246,6 +271,11 @@ export const appSettings = {
     slot: "toast",
     note: "Warning toast at start: settings from an older version couldn't be moved to the new files (a full disk, say); this session keeps changes in memory only. The cause goes to the diagnostics log.",
   },
+  "settings.notice.skipped": {
+    text: "{count, plural, one {# setting} other {# settings}} left in {kept} during upgrade",
+    slot: "toast",
+    note: "Warning on upgrading settings. {count} values were nested too deeply for the new file. {kept} names the original backup, such as settings.v1.json.",
+  },
   "settings.notice.badValues": {
     text: "{count, plural, one {# setting had an unusable value; it uses its default} other {# settings had unusable values; they use their defaults}}",
     slot: "toast",
@@ -320,6 +350,21 @@ export const appSettings = {
     text: "Include System Info",
     slot: "label",
     note: "Checkbox label in the crash report viewer and Settings: add the OS and graphics summary to a copied report.",
+  },
+  "settings.updates.automatic.title": {
+    text: "Automatic Update Checks",
+    slot: "label",
+    note: "Settings row label: whether Kinetic looks for new releases in the background on this computer.",
+  },
+  "settings.updates.automatic.notify": {
+    text: "Notify",
+    slot: "label",
+    note: "Choice of Automatic Update Checks: look once a day and show a badge when a newer release is available.",
+  },
+  "settings.updates.automatic.off": {
+    text: "Off",
+    slot: "label",
+    note: "Choice of Automatic Update Checks: never look for new releases in the background.",
   },
   "settings.preview.safeZones.showOptional.title": {
     text: "Show Optional Areas",

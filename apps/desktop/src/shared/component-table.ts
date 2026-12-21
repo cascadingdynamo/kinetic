@@ -6,7 +6,7 @@
  * data comes from component code, so anything this can't read leaves the component out, as if it
  * weren't declared, rather than guessing.
  */
-import { isUnitWord, type PropDef, type PropMeta, p } from "@kinetic/engine";
+import { BUILTIN_COMPONENTS, isUnitWord, type PropDef, type PropMeta, p } from "@kinetic/engine";
 import type { OperationContext, Problem } from "@kinetic/project";
 import {
   type ComponentInfo,
@@ -107,6 +107,13 @@ export function componentTable(info: Record<string, ComponentInfo>): ComponentTa
   if (!isObj(info)) return out;
   for (const [name, c] of Object.entries(info)) {
     if (!isObj(c) || !isObj(c.props)) continue;
+    // a built-in keeps the engine's own definition: validation knows its assets by identity and
+    // the Inspector translates only its words
+    const builtin = c.source === "builtin" ? BUILTIN_COMPONENTS.get(name) : undefined;
+    if (builtin) {
+      out.set(name, builtin);
+      continue;
+    }
     const props: Record<string, PropDef> = {};
     let ok = true;
     for (const [k, i] of Object.entries(c.props)) {

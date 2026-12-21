@@ -4,7 +4,7 @@
  * static part, run by `registerOperation`; `runAbout` (run-about.ts) runs the example and the
  * refusals on `exampleProject()`, for the generated doc and its guard test.
  */
-import { measuresTimeInSeconds, namesUnit, UNIT_WORDS } from "@kinetic/engine";
+import { measuresTimeInSeconds, namesUnit, quoted, UNIT_WORDS } from "@kinetic/engine";
 import { z } from "zod";
 import { type Operation, VERIFY_KINDS } from "./types.js";
 
@@ -18,9 +18,12 @@ export interface FieldSchema {
   maximum?: number;
   minItems?: number;
   minLength?: number;
+  /** An undo-only member (`UNDO_ONLY`, neighbours.ts). */
+  undoOnly?: boolean;
 }
 
-/** The payload's members as a JSON schema: each member's schema, and which are required. */
+/** The payload's members as a JSON schema: each member's schema, and which are required; not
+    the undo-only ones (`UNDO_ONLY`), which agents never need. */
 export function payloadFields(op: Operation<unknown>): {
   properties: Record<string, FieldSchema>;
   required: string[];
@@ -29,7 +32,10 @@ export function payloadFields(op: Operation<unknown>): {
     properties?: Record<string, FieldSchema>;
     required?: string[];
   };
-  return { properties: s.properties ?? {}, required: s.required ?? [] };
+  const properties = Object.fromEntries(
+    Object.entries(s.properties ?? {}).filter(([, f]) => f.undoOnly !== true),
+  );
+  return { properties, required: (s.required ?? []).filter((k) => k in properties) };
 }
 
 const typesOf = (f: FieldSchema): string[] => [
@@ -48,7 +54,7 @@ export { UNIT_WORDS } from "@kinetic/engine";
 export function aboutProblems(op: Operation<unknown>): string[] {
   if (op.internal === true) return [];
   const a = op.about;
-  const name = `Operation "${op.type}"`;
+  const name = `Operation ${quoted(op.type)}`;
   if (!a)
     return [
       `${name} has no about: give it a summary, its fields, an example and its refusals (OperationAbout)`,
@@ -64,7 +70,9 @@ export function aboutProblems(op: Operation<unknown>): string[] {
       `${name}: no verify: say how to check its result ({ kind: ${VERIFY_KINDS.join(" | ")}, why })`,
     );
   else if (!VERIFY_KINDS.includes(a.verify.kind))
-    out.push(`${name}: verify.kind "${a.verify.kind}" is not one of ${VERIFY_KINDS.join(", ")}`);
+    out.push(
+      `${name}: verify.kind ${quoted(a.verify.kind)} is not one of ${VERIFY_KINDS.join(", ")}`,
+    );
   else if (typeof a.verify.why !== "string" || a.verify.why.trim() === "")
     out.push(`${name}: verify.why is empty: say in a sentence how to check the result`);
   let props: Record<string, FieldSchema> = {};
@@ -77,21 +85,22 @@ export function aboutProblems(op: Operation<unknown>): string[] {
   for (const key of Object.keys(props)) {
     const d = fields[key];
     if (typeof d !== "string" || d.trim() === "")
-      out.push(`${name}: the payload member "${key}" has no description`);
+      out.push(`${name}: the payload member ${quoted(key)} has no description`);
     else if (measuresTimeInSeconds(d))
       out.push(
-        `${name}: the description of "${key}" measures time in seconds: Kinetic's time is whole frames`,
+        `${name}: the description of ${quoted(key)} measures time in seconds: Kinetic's time is whole frames`,
       );
     else if (
       typesOf(props[key] as FieldSchema).some((t) => t === "integer" || t === "number") &&
       !namesUnit(d)
     )
       out.push(
-        `${name}: the description of "${key}" doesn't name its unit (one of: ${UNIT_WORDS.join(", ")})`,
+        `${name}: the description of ${quoted(key)} doesn't name its unit (one of: ${UNIT_WORDS.join(", ")})`,
       );
   }
   for (const key of Object.keys(fields))
-    if (!(key in props)) out.push(`${name}: "${key}" is described but not in the payload schema`);
+    if (!(key in props))
+      out.push(`${name}: ${quoted(key)} is described but not in the payload schema`);
   if (!op.schema.safeParse(a.example).success)
     out.push(`${name}: the example doesn't match the payload schema`);
   if (a.refusals.length === 0)

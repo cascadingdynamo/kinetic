@@ -11,6 +11,7 @@
  * After the edits, the self-check reads the text back: it must be exactly the operation's
  * document, key order included, or nothing is written.
  */
+import { type Sentence, say } from "@kinetic/engine";
 import { applyJsonEdits, type JsonEdit, type JsonPath } from "./json-edit.js";
 import { sameDocument } from "./operations/self-check.js";
 
@@ -385,12 +386,12 @@ export function writeDocumentChange(
   text: string,
   before: Obj,
   after: Obj,
-): { text: string } | { problem: string } {
+): { text: string } | { problem: Sentence } {
   let edits: JsonEdit[];
   try {
     edits = diffDocuments(before, after);
   } catch {
-    return { problem: "The change is nested too deep to write" };
+    return { problem: say`The change is nested too deep to write` };
   }
   const r = applyJsonEdits(text, edits, { parsedAsObject: true });
   if ("problem" in r) return r;
@@ -398,14 +399,14 @@ export function writeDocumentChange(
 }
 
 /** The self-check after every write: the values and the key order must be exactly `doc`. */
-export function selfCheck(text: string, doc: Obj): { text: string } | { problem: string } {
+export function selfCheck(text: string, doc: Obj): { text: string } | { problem: Sentence } {
   let written: unknown;
   try {
-    written = JSON.parse(text.startsWith("﻿") ? text.slice(1) : text);
+    written = JSON.parse(text.startsWith("﻿") ? text.slice(1) : text) as unknown;
   } catch {
-    return { problem: "The edit didn't give valid JSON; nothing was written" };
+    return { problem: say`The edit didn't give valid JSON; nothing was written` };
   }
   if (!sameDocument(written, doc))
-    return { problem: "The edit didn't give the expected file; nothing was written" };
+    return { problem: say`The edit didn't give the expected file; nothing was written` };
   return { text };
 }

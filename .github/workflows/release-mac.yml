@@ -19,9 +19,14 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+      mac: ${{ steps.built.outputs.mac }}
+      macos: ${{ steps.tested.outputs.macos }}
     steps:
       # Exactly the release's commit; for a dry run, the branch the run was started on.
       - uses: actions/checkout@v7
+        id: source
         with:
           ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
           fetch-depth: 0
@@ -36,8 +41,33 @@ jobs:
           TAG: ${{ inputs.tag }}
           RUN: ${{ github.run_number }}
         run: bash scripts/package/build-mac.sh "$TAG" "$RUN"
+      # A delayed build can predate the evidence helper. Keep the tag as the build
+      # checkout and use only the observation code from the workflow's own revision.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: .evidence
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/is-main.mjs
+            /scripts/package/
+            /apps/desktop/electron-builder.config.cjs
+      - name: Measure the built DMG
+        id: built
+        env:
+          TAG: ${{ inputs.tag }}
+          COMMIT: ${{ steps.source.outputs.commit }}
+        run: node .evidence/scripts/package/release-evidence.mjs observe mac apps/desktop/release/out
       - name: Copy it out of the disk image, start it and export with it
         run: bash scripts/package/smoke-mac.sh apps/desktop/release/out
+      - name: Compare the smoke-tested DMG to the build
+        id: tested
+        env:
+          TAG: ${{ inputs.tag }}
+          COMMIT: ${{ steps.source.outputs.commit }}
+          BUILD: ${{ steps.built.outputs.mac }}
+        run: node .evidence/scripts/package/release-evidence.mjs observe macos apps/desktop/release/out
       - uses: actions/upload-artifact@v7
         with:
           name: kinetic-mac
@@ -48,7 +78,7 @@ jobs:
   # Apart from the build, so nothing that builds or runs the app holds a token that can write.
   upload:
     needs: build
-    if: inputs.tag != ''
+    if: inputs.tag != '' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Two runs for one release take turns here; builds never wait for each other.
@@ -57,20 +87,50 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write # add the file to the release
+      id-token: write
+      attestations: write
+    env:
+      TAG: ${{ inputs.tag }}
+      COMMIT: ${{ needs.build.outputs.commit }}
+      BUILD: ${{ needs.build.outputs.mac }}
+      MACOS: ${{ needs.build.outputs.macos }}
+      GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: kinetic-mac
           path: ${{ runner.temp }}/pkg
-      - name: Add it to the release
+      - name: Check the downloaded DMG and the published tag
+        id: claim
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ inputs.tag }}
+        run: node scripts/package/release-evidence.mjs claim mac
+      - name: Add a missing DMG
+        if: steps.claim.outputs.upload == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.claim.outputs.release }}
         run: bash scripts/package/upload-mac.sh "$TAG" "$RUNNER_TEMP/pkg"
+      - name: Match the uploaded DMG to the build and smoke test
+        id: prepared
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.claim.outputs.release }}
+        run: node scripts/package/release-evidence.mjs prepare mac
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        id: attest
+        with:
+          subject-path: ${{ steps.prepared.outputs.manifest }}
+          create-storage-record: false
+      - name: Add the Mac manifest and its bundle and check the release again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.claim.outputs.release }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: node scripts/package/release-evidence.mjs finish mac
 
   # A run that fails or is dropped tells nobody, so it gets an issue, assigned to the owner or
   # GitHub would tell nobody about that either. always(): the job must run after a failed,
@@ -99,6 +159,8 @@ jobs:
             echo "An issue for $TAG is already open."
             exit 0
           fi
-          gh issue create --title "$TITLE" --assignee "$OWNER" --body "The Mac build for $TAG did not add its file: $RUN_URL
+          gh issue create --title "$TITLE" --assignee "$OWNER" --body "The Mac workflow for $TAG did not finish. [Check the run]($RUN_URL).
 
-          Start it again: \`gh workflow run release-mac.yml -f tag=$TAG\`, or Actions > Release Mac app > Run workflow. Close this once the release has its Mac file."
+          If the DMG is missing, run \`gh workflow run release-mac.yml -f tag=$TAG\`, or use Actions > Release Mac app > Run workflow. If the DMG is present and its proof is missing, rerun the failed upload job with the original artifact.
+
+          Close this once the release has the DMG, Kinetic-mac.json and Kinetic-mac.sigstore.json."

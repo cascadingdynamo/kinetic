@@ -285,6 +285,8 @@ describe("the restart prompt and badge", () => {
     expect(files.settings.values[RUNS]).toBe(20);
     const state = (files.state.values ?? files.state) as Record<string, unknown>;
     expect(state.lastProject).toBe(EXAMPLE_PROJECT);
+    // reopened by the next start whatever When Kinetic Starts says
+    expect(state.reopenAtStart).toBe(true);
     expect(state.layout).toBeTruthy();
     expect(at?.plan).toMatchObject({ by: "self" });
     expect(steps[1]?.code).toBe(0);
@@ -303,6 +305,39 @@ describe("the restart prompt and badge", () => {
     expect(state.layout?.panels).toBeTruthy();
     expect(state.layout?.panels.inspector).toBeUndefined();
   });
+
+  it.skipIf(!realExtraWindows())(
+    "Restart Now closes the question and returns to the invalid field (#286)",
+    async () => {
+      app = await launchApp({ size: [900, 650] });
+      const s = await openSettingsOn(app, EDITOR);
+      const field = `document.querySelector('${EDITOR_FIELD}')`;
+      await clickOn(s, EDITOR_FIELD);
+      typeText(s, "kate");
+      press(s, "Tab");
+      await s.waitFor(
+        `${field}.getAttribute("aria-invalid") === "true" && document.activeElement !== ${field}`,
+        {
+          label: "the error after leaving the field",
+        },
+      );
+      await set(app, RUNS, 20);
+      // Clicking the badge switches back to main. The off-screen driver needs that focus step.
+      await app.focusMain();
+      await app.waitFor('window.__kineticWindows.current() === "main"', {
+        label: "main is current",
+      });
+      await restartFromBadge(app);
+      await app.waitFor(`!${PROMPT}`, { label: "the restart question closed" });
+      await s.waitFor(`document.activeElement === ${field} && ${field}.value === "kate"`, {
+        label: "the invalid command focused again",
+      });
+      expect(await app.restarts()).toEqual([]);
+      await set(app, RUNS, 10);
+      press(s, "Escape");
+      await app.waitFor(SETTINGS_CLOSED, { label: "Escape abandoned the invalid edit" });
+    },
+  );
 
   it.skipIf(!realExtraWindows())(
     "restart with Settings open keeps a typed value and Settings' place; Settings is not reopened (Task 7)",

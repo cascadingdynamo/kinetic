@@ -1,3 +1,4 @@
+import { say } from "@kinetic/engine";
 import { z } from "zod";
 import { findTrack, idField, noTrack } from "./clips.js";
 import { applyMembers, type MemberChange, restoreMembersCall } from "./members.js";
@@ -63,14 +64,15 @@ export const setTrackMeta: Operation<SetTrackMetaPayload> = {
   }) as z.ZodType<SetTrackMetaPayload>,
 
   validate(doc, p) {
-    if (changes(p).length === 0) return "Give the track a name, locked, hidden or muted to change";
+    if (changes(p).length === 0)
+      return say`Give the track a name, locked, hidden or muted to change`;
     const found = findTrack(doc, p.track);
     if (!found) return noTrack(doc, p.track);
     // false only takes a stray flag out, which any track may lose
     if (p.hidden === true && found.track.kind !== "visual")
-      return "Only a visual track can be hidden; this is an audio track";
+      return say`Only a visual track can be hidden; this is an audio track`;
     if (p.muted === true && found.track.kind !== "audio")
-      return "Only an audio track can be muted; this is a visual track";
+      return say`Only an audio track can be muted; this is a visual track`;
     return null;
   },
 

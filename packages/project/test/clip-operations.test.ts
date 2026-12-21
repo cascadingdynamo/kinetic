@@ -749,7 +749,7 @@ describe("splitClip keeps the motion", () => {
     expect(new Set(all).size).toBe(all.length);
   });
 
-  it("splits a built-in's value by the built-in, whatever a same-named project component says", () => {
+  it("splits a value by the project's component when it hides a built-in (#254)", () => {
     const d = minimal();
     d.tracks = [
       {
@@ -762,14 +762,14 @@ describe("splitClip keeps the motion", () => {
             component: "Rect",
             from: 0,
             duration: 100,
-            props: { fill: { keyframes: [kf("ka", 0, "#000000"), kf("kb", 99, "#ff8800")] } },
+            props: { side: { keyframes: [kf("ka", 0, 0), kf("kb", 99, 99)] } },
           },
         ],
       },
     ];
     const ProjectRect = defineComponent<unknown>({
       name: "Rect",
-      props: { fill: p.number() },
+      props: { side: p.number({ animatable: true }) },
       draw: () => {},
     });
     const split = (components: Parameters<typeof testContext>[0]) => {
@@ -779,16 +779,13 @@ describe("splitClip keeps the motion", () => {
         testContext(components),
       );
       if ("problem" in r) throw new Error(r.problem);
-      return r.doc;
+      return (trackOf(r.doc, 0).clips[0] as { props: Obj }).props.side;
     };
-    const plain = split(registry);
-    const shadowed = split(new Map([...registry, ["Rect", ProjectRect]]));
-    expect(shadowed).toEqual(plain);
-    // a colour can't take an exact key at the cut: each half keeps the far key
-    expect(keys((trackOf(shadowed, 0).clips[0] as { props: Obj }).props.fill)).toEqual([
-      kf("ka", 0, "#000000"),
-      kf("kb", 99, "#ff8800"),
-    ]);
+    // the built-in Rect has no side: each half keeps the far key
+    expect(keys(split(registry)).at(-1)).toMatchObject({ frame: 99 });
+    // the project's Rect says it is a number: an exact key at the cut
+    const own = split(new Map([...registry, ["Rect", ProjectRect]]));
+    expect(keys(own).at(-1)).toMatchObject({ frame: 40, value: 40 });
   });
 
   it("adds an exact key at the cut for a built-in's and a modifier's linear number", () => {
@@ -860,12 +857,12 @@ describe("applyBatch", () => {
       before,
       [
         { type: "moveClip", payload: { clip: "c1", from: 30 } },
-        { type: "trimClip", payload: { clip: "c1", edge: "end", frame: 60 } },
+        { type: "trimClip", payload: { clip: "c1", edge: "end", frame: 50 } },
       ],
       ctx(),
     );
     if ("problem" in r) throw new Error(r.problem);
-    expect(clipIn(r.doc, "c1")).toMatchObject({ from: 30, duration: 30 });
+    expect(clipIn(r.doc, "c1")).toMatchObject({ from: 30, duration: 20 });
     expect(r.inverse.map((c) => c.type)).toEqual(["trimClip", "moveClip"]);
     const undone = applyBatch(r.doc, r.inverse, ctx());
     if ("problem" in undone) throw new Error(undone.problem);
@@ -994,16 +991,13 @@ describe("the undo check judges an undo against the document it returns to (hard
   });
 });
 
-describe("a project component never shadows a built-in in the checks", () => {
-  it("checks a Rect clip against the built-in Rect, as main does", () => {
-    // main checks project.json with the built-ins alone: a project file named Rect must not let a
-    // change through that main would then refuse to write
+describe("a project component named like a built-in wins in the checks (#254)", () => {
+  it("checks a Rect clip against the project's Rect, the one the render draws", () => {
     const MyRect = defineComponent<unknown>({
       name: "Rect",
       props: { w: p.text() },
       draw: () => {},
     });
-    const table = new Map([...registry, ["Rect", MyRect]]);
     const call = {
       type: "addClip",
       payload: {
@@ -1011,8 +1005,10 @@ describe("a project component never shadows a built-in in the checks", () => {
         clip: { component: "Rect", from: 0, duration: 10, props: { w: "wide" } },
       },
     };
-    const r = applyOperation(doc(), call, testContext(table));
-    expect(r).toHaveProperty("problem");
+    expect(
+      applyOperation(doc(), call, testContext(new Map([...registry, ["Rect", MyRect]]))),
+    ).not.toHaveProperty("problem");
+    expect(applyOperation(doc(), call, testContext())).toHaveProperty("problem");
   });
 });
 

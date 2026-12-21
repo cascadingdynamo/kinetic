@@ -53,6 +53,7 @@ jobs:
       contents: write # create and delete draft releases
     outputs:
       version: ${{ steps.draft.outputs.version }}
+      release: ${{ steps.draft.outputs.release }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -125,6 +126,9 @@ jobs:
 
           RUST_LOG=error npx --no -- git-cliff --config cliff.toml --unreleased --tag "$TAG" --strip header > notes.md
           gh release create "v$VERSION" --draft --target "$HEAD_SHA" --title "$TAG" --notes-file notes.md
+          RELEASE_ID="$(gh release view "$TAG" --json databaseId --jq .databaseId)"
+          [[ "$RELEASE_ID" =~ ^[1-9][0-9]*$ ]]
+          echo "release=$RELEASE_ID" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
   package:
@@ -134,6 +138,8 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: write # upload to the draft
+    outputs:
+      primary: ${{ steps.measured.outputs.primary }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -154,11 +160,18 @@ jobs:
         with:
           kind: release
           version: ${{ needs.draft.outputs.version }}
+      - name: Measure the verified packages before upload
+        id: measured
+        env:
+          TAG: v${{ needs.draft.outputs.version }}
+          COMMIT: ${{ github.event.workflow_run.head_sha }}
+        run: node scripts/package/release-evidence.mjs observe primary apps/desktop/release/out
       - name: Upload to the draft
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.draft.outputs.version }}
+          RELEASE_ID: ${{ needs.draft.outputs.release }}
         run: |
           set -euo pipefail
           OUT="apps/desktop/release/out"
@@ -171,8 +184,9 @@ jobs:
             "$OUT/latest-linux.yml"
           )
           # Never upload to a published release.
-          IS_DRAFT="$(gh release view "v$VERSION" --json isDraft --jq .isDraft)"
-          [ "$IS_DRAFT" = true ]
+          DRAFT_ID="$(gh release view "v$VERSION" --json databaseId,isDraft --jq 'select(.isDraft) | .databaseId')"
+          [ -n "$RELEASE_ID" ]
+          [ "$DRAFT_ID" = "$RELEASE_ID" ]
           gh release upload "v$VERSION" "${files[@]}" --clobber
 
   # The manual dry run: the same build as `package`, kept as a workflow artifact for 3 days.
@@ -182,6 +196,8 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+    outputs:
+      primary: ${{ steps.measured.outputs.primary }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -192,6 +208,11 @@ jobs:
         with:
           kind: build
           run: ${{ github.run_number }}
+      - name: Measure the numbered build
+        id: measured
+        env:
+          COMMIT: ${{ github.sha }}
+        run: node scripts/package/release-evidence.mjs observe primary apps/desktop/release/out
       - uses: actions/upload-artifact@v7
         with:
           name: kinetic-packages
@@ -212,6 +233,10 @@ jobs:
         os: [ubuntu-22.04, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    # Different keys keep the matrix outputs independent of completion order.
+    outputs:
+      ubuntu2204: ${{ steps.measured.outputs.ubuntu2204 }}
+      ubuntu2404: ${{ steps.measured.outputs.ubuntu2404 }}
     permissions:
       contents: write # a draft release is visible only to a token with push access
     env:
@@ -230,6 +255,14 @@ jobs:
           mkdir -p "$RUNNER_TEMP/pkg"
           gh release download "v$VERSION" --dir "$RUNNER_TEMP/pkg" \
             --pattern "Kinetic-$VERSION-linux-x64.AppImage" --pattern "kinetic_${VERSION}_amd64.deb"
+      - name: Compare the Linux downloads to the build
+        id: measured
+        env:
+          TAG: v${{ needs.draft.outputs.version }}
+          COMMIT: ${{ github.event.workflow_run.head_sha }}
+          BUILD: ${{ needs.package.outputs.primary }}
+          OS: ${{ matrix.os }}
+        run: node scripts/package/release-evidence.mjs observe "$OS" "$RUNNER_TEMP/pkg"
       - uses: ./.github/actions/smoke-packages
         with:
           dir: ${{ runner.temp }}/pkg
@@ -255,6 +288,11 @@ jobs:
         with:
           name: kinetic-packages
           path: ${{ runner.temp }}/pkg
+      - name: Compare the artifact to the numbered build
+        env:
+          COMMIT: ${{ github.sha }}
+          BUILD: ${{ needs.package-dry-run.outputs.primary }}
+        run: node scripts/package/release-evidence.mjs observe primary "$RUNNER_TEMP/pkg"
       # The artifact also holds the Windows installer and latest*.yml; the action looks only at
       # the one .deb and one AppImage.
       - uses: ./.github/actions/smoke-packages
@@ -269,6 +307,8 @@ jobs:
     if: github.event_name == 'workflow_run' && needs.draft.outputs.version != 'none'
     runs-on: windows-latest
     timeout-minutes: 20
+    outputs:
+      windows: ${{ steps.measured.outputs.windows }}
     permissions:
       contents: write # a draft release is visible only to a token with push access
     env:
@@ -288,6 +328,14 @@ jobs:
           mkdir -p "$RUNNER_TEMP/pkg"
           gh release download "v$VERSION" --dir "$RUNNER_TEMP/pkg" \
             --pattern "Kinetic-$VERSION-windows-x64-setup.exe"
+      - name: Compare the Windows download to the build
+        id: measured
+        shell: bash
+        env:
+          TAG: v${{ needs.draft.outputs.version }}
+          COMMIT: ${{ github.event.workflow_run.head_sha }}
+          BUILD: ${{ needs.package.outputs.primary }}
+        run: node scripts/package/release-evidence.mjs observe windows "$RUNNER_TEMP/pkg"
       - uses: ./.github/actions/smoke-windows
         with:
           dir: ${{ runner.temp }}/pkg
@@ -309,24 +357,58 @@ jobs:
         with:
           name: kinetic-packages
           path: ${{ runner.temp }}/pkg
+      - name: Compare the artifact to the numbered build
+        shell: bash
+        env:
+          COMMIT: ${{ github.sha }}
+          BUILD: ${{ needs.package-dry-run.outputs.primary }}
+        run: node scripts/package/release-evidence.mjs observe primary "$RUNNER_TEMP/pkg"
       - uses: ./.github/actions/smoke-windows
         with:
           dir: ${{ runner.temp }}/pkg
 
   publish:
-    needs: [draft, smoke, smoke-windows]
+    needs: [draft, package, smoke, smoke-windows]
     if: github.event_name == 'workflow_run' && needs.draft.outputs.version != 'none'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write # publish the draft (GitHub creates the tag now)
+      id-token: write
+      attestations: write
+    env:
+      TAG: v${{ needs.draft.outputs.version }}
+      COMMIT: ${{ github.event.workflow_run.head_sha }}
+      RELEASE_ID: ${{ needs.draft.outputs.release }}
+      BUILD: ${{ needs.package.outputs.primary }}
+      UBUNTU2204: ${{ needs.smoke.outputs.ubuntu2204 }}
+      UBUNTU2404: ${{ needs.smoke.outputs.ubuntu2404 }}
+      WINDOWS: ${{ needs.smoke-windows.outputs.windows }}
+      GH_REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Match every smoke test to the build and the draft
+        id: prepared
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/package/release-evidence.mjs prepare primary
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        id: attest
+        with:
+          subject-path: ${{ steps.prepared.outputs.manifest }}
+          create-storage-record: false
+      - name: Upload the manifest and its bundle and check the draft again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: node scripts/package/release-evidence.mjs finish primary
       - name: Publish the draft
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.draft.outputs.version }}
-        run: gh release edit "v$VERSION" --draft=false --latest
+        run: gh api --method PATCH "repos/$GH_REPO/releases/$RELEASE_ID" -F draft=false -f make_latest=true --silent
 
   # The Mac app comes later, from its own workflow: GitHub's Macs can take hours, or never come.
   # workflow_dispatch is the one way this token can start another workflow. If it can't, the

@@ -215,7 +215,7 @@ Refused, for example, when:
 
 - it would overlap another clip on the track: `{"track":"main","clip":{"component":"Rect","from":100,"duration":30,"props":{}}}` gives `Clip "c_new1" would overlap clip "box" on track "Main". The nearest free start is frame 90.`
 - the track is locked: `{"track":"locked","clip":{"component":"Rect","from":0,"duration":30,"props":{}}}` gives `Track "Locked" is locked, so its clips can't change. Ask the user before unlocking it.`
-- the track doesn't exist: `{"track":"nope","clip":{"component":"Rect","from":0,"duration":30,"props":{}}}` gives `There is no track "nope". Tracks: background (Background), main (Main), locked (Locked), audio (Music).`
+- the track doesn't exist: `{"track":"nope","clip":{"component":"Rect","from":0,"duration":30,"props":{}}}` gives `There is no track "nope". Tracks: "background" ("Background"), "main" ("Main"), "locked" ("Locked"), "audio" ("Music").`
 
 ## removeClip
 
@@ -237,7 +237,7 @@ Example:
 
 Refused, for example, when:
 
-- there is no such clip: `{"clip":"nope"}` gives `There is no clip "nope". Clips on track Background: bg; on track Main: title, box; on track Locked: mark; on track Music: song.`
+- there is no such clip: `{"clip":"nope"}` gives `There is no clip "nope". Clips on track "Background": "bg"; on track "Main": "title", "box"; on track "Locked": "mark"; on track "Music": "song".`
 - the clip is on a locked track: `{"clip":"mark"}` gives `Track "Locked" is locked, so its clips can't change. Ask the user before unlocking it.`
 
 ## moveClip
@@ -418,7 +418,7 @@ Example:
 
 Refused, for example, when:
 
-- the value has no key with that id: `{"clip":"title","path":["props","size"],"key":"nope"}` gives `"size" has no key "nope". Its keys: k_in, k_out.`
+- the value has no key with that id: `{"clip":"title","path":["props","size"],"key":"nope"}` gives `"size" has no key "nope". Its keys: "k_in", "k_out".`
 
 ## setAnimated
 
@@ -563,7 +563,7 @@ Example:
 Refused, for example, when:
 
 - the track is locked: `{"track":"locked"}` gives `Track "Locked" is locked, so its clips can't change. Ask the user before unlocking it.`
-- there is no such track: `{"track":"nope"}` gives `There is no track "nope". Tracks: background (Background), main (Main), locked (Locked), audio (Music).`
+- there is no such track: `{"track":"nope"}` gives `There is no track "nope". Tracks: "background" ("Background"), "main" ("Main"), "locked" ("Locked"), "audio" ("Music").`
 
 ## reorderTracks
 
@@ -585,7 +585,7 @@ Example:
 
 Refused, for example, when:
 
-- a track is missing from the order: `{"order":["main"]}` gives `order must name every track once (background, main, locked, audio)`
+- a track is missing from the order: `{"order":["main"]}` gives `order must name every track once ("background", "main", "locked", "audio")`
 
 ## setTrackMeta
 
@@ -636,7 +636,7 @@ Example:
 
 Refused, for example, when:
 
-- the type is unknown: `{"clip":"box","modifier":{"type":"Glow"}}` gives `Kinetic doesn't know the modifier "Glow". Modifier types: Blur, Shadow.`
+- the type is unknown: `{"clip":"box","modifier":{"type":"Glow"}}` gives `Kinetic doesn't know the modifier "Glow". Modifier types: "Blur", "Shadow".`
 - the clip is an audio clip: `{"clip":"song","modifier":{"type":"Blur"}}` gives `Clip "song" is an audio clip: only visual clips have modifiers`
 
 ## removeModifier
@@ -660,7 +660,7 @@ Example:
 
 Refused, for example, when:
 
-- the clip has no such modifier: `{"clip":"title","modifier":"nope"}` gives `Clip "title" has no modifier "nope". Its modifiers: shadow, blur.`
+- the clip has no such modifier: `{"clip":"title","modifier":"nope"}` gives `Clip "title" has no modifier "nope". Its modifiers: "shadow", "blur".`
 
 ## moveModifier
 
@@ -708,7 +708,7 @@ Example:
 
 Refused, for example, when:
 
-- the clip has no such modifier: `{"clip":"title","modifier":"nope","enabled":false}` gives `Clip "title" has no modifier "nope". Its modifiers: shadow, blur.`
+- the clip has no such modifier: `{"clip":"title","modifier":"nope","enabled":false}` gives `Clip "title" has no modifier "nope". Its modifiers: "shadow", "blur".`
 
 ## addAsset
 
@@ -755,7 +755,7 @@ Example:
 Refused, for example, when:
 
 - a clip uses the asset: `{"asset":"music"}` gives `Asset "music" is used by clip "song". Change or remove that clip first.`
-- there is no such asset: `{"asset":"nope"}` gives `There is no asset "nope". Assets: logo, music, inter, heading.`
+- there is no such asset: `{"asset":"nope"}` gives `There is no asset "nope". Assets: "logo", "music", "inter", "heading".`
 
 ## updateSettings
 

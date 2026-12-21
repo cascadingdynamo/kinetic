@@ -8,6 +8,7 @@ import type { AnySettingDef, SectionDef, SettingKind } from "./types.js";
 /** Kinetic's own Settings sections. */
 export const CORE_SECTIONS: SectionDef[] = [
   { id: "appearance", title: "settings.section.appearance", tab: "app", order: 10 },
+  { id: "startup", title: "settings.section.startup", tab: "app", order: 12 },
   { id: "editing", title: "settings.section.editing", tab: "app", order: 20 },
   { id: "codeEditor", title: "settings.section.codeEditor", tab: "app", order: 25 },
   { id: "layout", title: "settings.section.layout", tab: "app", order: 30 },
@@ -20,6 +21,7 @@ export const CORE_SECTIONS: SectionDef[] = [
     actions: ["app.copyAiSetup"],
   },
   { id: "output", title: "settings.section.output", tab: "app", order: 40 },
+  { id: "updates", title: "settings.section.updates", tab: "app", order: 50 },
   { id: "video", title: "settings.section.video", tab: "project", order: 10 },
   { id: "snapshots", title: "settings.section.snapshots", tab: "project", order: 20 },
 ];
@@ -41,6 +43,9 @@ export const TIMELINE_SOLO_ID = "kinetic.timeline.solo";
 /** Runs Kept: how many runs of the app keep their Output log (user; read when a run starts). */
 export const RUNS_KEPT_ID = "kinetic.output.runsKept";
 
+/** Automatic Update Checks (machine; agents and imports can't change it). */
+export const AUTOMATIC_UPDATES_ID = "kinetic.updates.automatic";
+
 /** The saved layout presets (user). */
 export const LAYOUT_PRESETS_ID = "kinetic.layout.presets";
 
@@ -49,6 +54,9 @@ export const SNAPSHOTS_KEPT_ID = "kinetic.project.snapshotsKept";
 
 /** Position of the Code Editor's file tabs (user). */
 export const CODE_TAB_POSITION_ID = "kinetic.codeEditor.tabPosition";
+
+/** When Kinetic Starts: the start screen (default) or the last project (user; read at launch). */
+export const START_WITH_ID = "kinetic.startup.startWith";
 
 /** Show Time Ruler: the scrub bar above the Preview's transport (user, off by default). */
 export const SCRUB_BAR_ID = "kinetic.preview.scrubBar.show";
@@ -123,6 +131,27 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     appliesIn: "page",
     agent: "allowed",
     since: SINCE,
+  }),
+  defineSetting({
+    id: START_WITH_ID,
+    section: "startup",
+    scope: "user",
+    kind: {
+      type: "enum",
+      options: [
+        { value: "startScreen", title: "settings.startup.startWith.startScreen" },
+        { value: "lastProject", title: "settings.startup.startWith.lastProject" },
+      ],
+    },
+    // owner (2026-12-17): opening Kinetic shows the start screen; reopening the last project is
+    // the choice. A project the launch was given always opens (main/start-project.ts).
+    default: "startScreen",
+    title: "settings.startup.startWith.title",
+    keywords: ["launch", "open", "last project", "recent", "reopen"],
+    // read at each launch (main/window-app.ts): nothing waits on a restart, so no restart badge
+    applies: "live",
+    agent: "allowed",
+    since: "0.55.0",
   }),
   defineSetting({
     id: "kinetic.editing.editorCommand",
@@ -326,6 +355,24 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     since: SINCE,
   }),
   ...Object.values(AGENT_ACCESS_SETTINGS),
+  defineSetting({
+    id: AUTOMATIC_UPDATES_ID,
+    section: "updates",
+    scope: "machine",
+    kind: {
+      type: "enum",
+      options: [
+        { value: "notify", title: "settings.updates.automatic.notify" },
+        { value: "off", title: "settings.updates.automatic.off" },
+      ],
+    },
+    default: "notify",
+    title: "settings.updates.automatic.title",
+    keywords: ["release", "notifications", "background"],
+    applies: "live",
+    agent: "blocked",
+    since: "0.55.0",
+  }),
 ];
 
 /** A core setting by id, narrowed to its kind; throws if there is none of that kind. */

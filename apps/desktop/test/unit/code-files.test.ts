@@ -19,8 +19,8 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { type Refusal, refusalLint } from "@kinetic/project";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ioOf, REAL_IO, slowIo } from "../../src/main/atomic-file.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ioOf, REAL_IO, renameWithRetry, slowIo } from "../../src/main/atomic-file.js";
 import {
   applyCodeChange,
   keptName,
@@ -615,6 +615,54 @@ describe("the file seam (FileIo)", () => {
     throw Object.assign(new Error(`${code} for the test`), { code });
   };
 
+  it.each([
+    [1, "EACCES", "code.unreadable"], // components/
+    [3, "EIO", "code.ioFailed"], // the file
+    [4, "EBUSY", "code.busy"], // the check just before unlink
+  ] as const)(
+    "keeps Undo retryable when link check %i fails with %s",
+    async (atCheck, error, code) => {
+      const file = "components/A.ts";
+      const { undo } = applied(await applyCodeChange(dir, { kind: "create", file, text: "saved" }));
+      let checks = 0;
+      const io = ioOf({
+        readlink: async (path) => {
+          if (++checks === atCheck) return fail(error)();
+          return REAL_IO.readlink(path);
+        },
+      });
+      expect(refusalOf(await applyCodeChange(dir, undo, io)).code).toBe(code);
+      expect(text(file)).toBe("saved");
+      applied(await applyCodeChange(dir, undo, io));
+      expect(existsSync(at(file))).toBe(false);
+    },
+  );
+
+  it.each([true, false])(
+    "cleans up only verifiable new folders after a link read fails (recovers: %s)",
+    async (recovers) => {
+      const empty = realTempDir("kinetic-code-empty-");
+      let fault = false;
+      const io = ioOf({
+        mkdir: async (...args) => {
+          await REAL_IO.mkdir(...args);
+          fault = true;
+        },
+        readlink: async (path) => {
+          if (fault) {
+            fault = !recovers;
+            return fail("EIO")();
+          }
+          return REAL_IO.readlink(path);
+        },
+      });
+      const change = { kind: "create", file: "components/lib/A.ts", text: "x" };
+      expect(refusalOf(await applyCodeChange(empty, change, io)).code).toBe("code.ioFailed");
+      expect(readdirSync(empty)).toEqual(recovers ? [] : ["components"]);
+      if (!recovers) expect(readdirSync(join(empty, "components/lib"))).toEqual([]);
+    },
+  );
+
   it("a disk error at any step leaves the file whole and no temp file behind", async () => {
     const cases: [Partial<typeof REAL_IO>, string][] = [
       [{ writeFile: fail("ENOSPC") }, "code.diskFull"],
@@ -903,9 +951,10 @@ describe("48A review fixes", () => {
     to: "components/Next.ts",
     expect: h1,
   } as const;
-  async function replaceName(path: string, data: string) {
+  // A busy outside save must finish before the test reports a busy unlink (#512).
+  async function replaceName(path: string, data: string, io = REAL_IO) {
     put("components/replacement.ts", data);
-    await REAL_IO.rename(at("components/replacement.ts"), path);
+    await renameWithRetry(io, at("components/replacement.ts"), path);
   }
 
   it.each(["source", "destination"])(
@@ -956,12 +1005,15 @@ describe("48A review fixes", () => {
     "a busy rollback only unlinks the link it made (%j)",
     async (data) => {
       const { file, to } = renameTitle;
+      const outside = ioOf({ rename: vi.fn(REAL_IO.rename).mockRejectedValueOnce(fail("EBUSY")) });
+      let saved = false;
       let tries = 0;
       const io = ioOf({
         unlink: async (path) => {
           if (path === at(file)) throw fail("EIO");
           if (path === at(to) && ++tries === 1) {
-            await replaceName(path, data);
+            await replaceName(path, data, outside);
+            saved = true;
             throw fail("EBUSY");
           }
           await REAL_IO.unlink(path);
@@ -969,6 +1021,7 @@ describe("48A review fixes", () => {
       });
       refusalOf(await applyCodeChange(dir, renameTitle, io));
       expect(tries).toBe(1);
+      expect(saved).toBe(true); // identical bytes alone cannot prove the replacement happened
       expect(text(file)).toBe("export const a = 1;\n");
       expect(text(to)).toBe(data);
     },

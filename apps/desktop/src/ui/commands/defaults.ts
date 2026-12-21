@@ -32,6 +32,7 @@ import { restartKinetic, sayRestartFailed } from "../settings/restart.js";
 import { exportSettingsToFile, importSettingsFromFile } from "../settings/transfer.js";
 import { canRedoSetting, canUndoSetting } from "../settings/undo.js";
 import { useStore } from "../store.js";
+import { checkForUpdates } from "../updates/update-status.js";
 import { carryWindow } from "../window-scope.js";
 import { openSettings, setOverlay, toggleOverlay } from "./overlays.js";
 import { type Command, commandStatesChanged, registerCommand } from "./registry.js";
@@ -362,6 +363,18 @@ export function registerDefaultCommands(): () => void {
       shortcut: "Ctrl+,",
       opens: true,
       run: () => openSettings(),
+    },
+    {
+      // the Kinetic menu, beside Settings, where a Mac app keeps it; main checks (#27)
+      id: "app.checkUpdates",
+      get title() {
+        return t("command.app.checkUpdates");
+      },
+      get does() {
+        return t("command.app.checkUpdates.does");
+      },
+      category: "Settings",
+      run: checkForUpdates,
     },
     {
       // Saves everything, then starts Kinetic again with the same project and layout, so the

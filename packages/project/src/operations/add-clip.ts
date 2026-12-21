@@ -1,3 +1,4 @@
+import { quoted, say } from "@kinetic/engine";
 import { z } from "zod";
 import {
   clipFramesProblem,
@@ -15,9 +16,10 @@ import {
   withClips,
 } from "./clips.js";
 import { freshId } from "./context.js";
+import { type Neighbours, neighbourFields, neighbourProblem, placeIn } from "./neighbours.js";
 import type { Operation, ProjectDoc } from "./types.js";
 
-export interface AddClipPayload {
+export interface AddClipPayload extends Neighbours {
   track: string;
   /** The clip as it is written. Without an id it gets a new one, and so does each key or modifier without one. */
   clip: Obj;
@@ -27,7 +29,8 @@ export interface AddClipPayload {
 
 function placeOf(doc: ProjectDoc, p: AddClipPayload): number {
   const found = findTrack(doc, p.track);
-  return p.index ?? startOrderIndex(found?.track.clips ?? [], Number(p.clip.from));
+  const clips = found?.track.clips ?? [];
+  return placeIn(clips, p) ?? startOrderIndex(clips, Number(p.clip.from));
 }
 
 /** Adds a clip to a track. The inverse removes it. */
@@ -67,24 +70,37 @@ export const addClip: Operation<AddClipPayload> = {
     track: idField,
     clip: z.record(z.string(), z.unknown()),
     index: z.number().int().min(0).optional(),
+    ...neighbourFields,
   }) as z.ZodType<AddClipPayload>,
 
   validate(doc, p) {
     const found = findTrack(doc, p.track);
     if (!found) return noTrack(doc, p.track);
     if (p.clip.id !== undefined && (typeof p.clip.id !== "string" || p.clip.id === ""))
-      return "A clip id must be a non-empty string";
+      return say`A clip id must be a non-empty string`;
     const frames = clipFramesProblem(p.clip);
     if (frames) return frames;
     if (p.clip.component !== undefined && p.clip.props === undefined)
       return {
         code: "addClip.refused",
-        message: "The clip has no props: give them, or {} to leave each at its default.",
+        message: say`The clip has no props: give them, or {} to leave each at its default.`,
         field: "clip.props",
         accepted: { type: "addClip", payload: addClip.about?.example },
       };
     const n = found.track.clips.length;
-    if (p.index !== undefined && p.index > n) return indexProblem(p.index, found.track, n);
+    const where = say` on track ${quoted(found.track.id)}`;
+    const bad = neighbourProblem(
+      "addClip",
+      found.track.clips,
+      p,
+      p.clip.id,
+      takenIds(doc),
+      "clip",
+      where,
+    );
+    if (bad) return bad;
+    const at = placeIn(found.track.clips, p);
+    if (at !== undefined && at > n) return indexProblem(at, found.track, n);
     return null;
   },
 

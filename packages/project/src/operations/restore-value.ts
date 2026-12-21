@@ -1,3 +1,4 @@
+import { say } from "@kinetic/engine";
 import { z } from "zod";
 import { isWritableJson } from "../plain-json.js";
 import { idField } from "./clips.js";
@@ -55,8 +56,8 @@ export const restoreValue: Operation<RestoreValuePayload> = {
       if (index) return index;
     }
     if (p.container === false && p.path[0] !== "transform")
-      return "container: false is only for a transform value";
-    if (p.value !== undefined && !isWritableJson(p.value)) return "The value is not plain JSON";
+      return say`container: false is only for a transform value`;
+    if (p.value !== undefined && !isWritableJson(p.value)) return say`The value is not plain JSON`;
     return null;
   },
 

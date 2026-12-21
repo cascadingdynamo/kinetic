@@ -95,6 +95,12 @@ describe("an old project is upgraded on its first change", () => {
     });
     expect(await a.ui(`!!${READ_ONLY_BADGE}`)).toBe(false);
     expect(await a.ui("!!document.querySelector('[data-status=\"read-only\"]')")).toBe(true);
+    expect(
+      await a.ui("document.querySelector('[data-status=size]').getAttribute('aria-label')"),
+    ).toBe("Frame Size: 1080 × 1920 px, 9:16 Vertical");
+    expect(await a.ui("document.querySelector('[data-status=frame]').textContent")).toContain(
+      "Frame 0",
+    );
     expect(readdirSync(proj).filter((n) => n.includes("backup"))).toEqual([]);
     const seen = (await a.ui(KEYFRAME_IDS)) as string[];
     expect(seen.length).toBeGreaterThan(0);
@@ -148,10 +154,17 @@ describe("an old project is upgraded on its first change", () => {
 });
 
 describe("a project from a newer Kinetic", () => {
-  it("a file newer than the app opens read-only with a notice", async () => {
-    const { file, original, a } = await openCopy((v1) =>
-      v1.replace('"schemaVersion": 1', '"schemaVersion": 99'),
-    );
+  it.each(["familiar", "unfamiliar"])("opens %s shapes read-only with a notice", async (shape) => {
+    const { file, original, a } = await openCopy((v1) => {
+      if (shape === "familiar") return v1.replace('"schemaVersion": 1', '"schemaVersion": 99');
+      return JSON.stringify({
+        schemaVersion: 99,
+        settings: { fps: { numerator: 30, denominator: 1 } },
+        tracks: [null, { clips: [null, { name: { text: "Title" } }] }, { clips: {} }],
+        assets: { images: [] },
+        prefs: { [FLAG]: true },
+      });
+    });
     const words = "This project is from a newer version of Kinetic. Update Kinetic to change it.";
     await a.waitFor("!!document.querySelector('[data-preview-readonly]')", {
       label: "the read-only notice shows",
@@ -166,9 +179,19 @@ describe("a project from a newer Kinetic", () => {
     expect(await a.ui("document.querySelector('[data-status=\"read-only\"]').textContent")).toBe(
       READ_ONLY_WORDS,
     );
+    // The editor has no video settings. Its fallback canvas size and clock are not project facts.
+    expect(
+      await a.ui("document.querySelectorAll('[data-status=size], [data-status=frame]').length"),
+    ).toBe(0);
     // nothing of it is drawn, and the notice is the one place that says why: no second notice
     // in Live Checks (in other words), no "Couldn't draw" box over the picture
     await a.whenSettled();
+    expect(await a.ui("window.__kineticPreview.store.getState().project.load.project")).toEqual({
+      schemaVersion: 99,
+    });
+    expect(await a.ui(`window.__kineticTest.settings.getValue(${JSON.stringify(FLAG)})`)).toBe(
+      false,
+    );
     expect(
       await a.ui("document.querySelector('[data-preview-canvas]').dataset.shown ?? null"),
     ).toBe(null);

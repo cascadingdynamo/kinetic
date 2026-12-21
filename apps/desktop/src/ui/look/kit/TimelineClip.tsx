@@ -103,6 +103,7 @@ export const TimelineClip = memo(function TimelineClip({
     <div
       className={cls}
       data-clip={id}
+      data-focus-scope={`clip:${id}`}
       onPointerEnter={onHover ? () => onHover(id) : undefined}
       onPointerLeave={onHover ? () => onHover(null) : undefined}
       style={

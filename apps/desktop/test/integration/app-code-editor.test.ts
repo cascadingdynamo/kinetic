@@ -399,7 +399,12 @@ describe.skipIf(!realExtraWindows())("the Code Editor window (Task 48B)", () => 
         `[...document.querySelectorAll("[data-code-editor] [role=tab]")].every((t) => t.getAttribute("aria-keyshortcuts") === "${CTRL_ARIA}+W")`,
       ),
     ).toBe(true);
-    // Go to File says its key as the system names it (Cmd+P on macOS, as its key cap shows)
+    // The button announces its shortcut once. The visible key stays out of the name.
+    const goToKey = 'document.querySelector("[data-code-editor] .k-ce-goto-key")';
+    expect(await s.ui(`${goToKey}.innerText`)).toBe(
+      process.platform === "darwin" ? "⌘+P" : "Ctrl+P",
+    );
+    expect(await s.ui(`${goToKey}.getAttribute("aria-hidden")`)).toBe("true");
     expect(
       await s.ui(
         `document.querySelector("[data-code-editor] .k-ce-goto").getAttribute("aria-keyshortcuts")`,

@@ -8,9 +8,8 @@
  * the system asks for (logout, shutdown, Ctrl+C) is never held: the ending tries once more to save
  * them (`saveUnsavedForEnding`) and logs what it couldn't.
  *
- * Other things whose saves a disk refused join the same count and the same one question
- * (`registerUnsavedSource`): the Code Editor's typing (plan Task 48). Each names its files so the
- * question can (`files`), and lets go of them when the user chose to go on without (`discard`).
+ * Code Editor files and Safe Zones drafts join the same count and question
+ * through `registerUnsavedSource`.
  */
 import { t, userText } from "../../shared/strings/index.js";
 import { changesAnswered, discardUnsaved, subscribeHistory, unsavedCount } from "../history.js";
@@ -21,9 +20,9 @@ import { useStore } from "../store.js";
 import { MAIN_WINDOW } from "../window-scope.js";
 import { requestCloseWindow } from "../windows/index.js";
 
-/** Something besides the project's changes that a refused save holds (the Code Editor's typing). */
+/** Work outside project.json that would be lost on quit. */
 export interface UnsavedSource {
-  /** The files whose changes a refused save holds (empty: none). */
+  /** One name per unsaved file or draft. A new draft can use its editor's name. */
   files(): readonly string[];
   /** Finish pending saves before deciding whether the quit needs a question. */
   flush?(): Promise<void>;
@@ -67,21 +66,47 @@ const sourceFiles = (): string[] => [...sources].flatMap((src) => [...src.files(
 /** Everything unsaved: the project's changes and each source's files. */
 export const unsavedTotal = (): number => unsavedCount() + sourceFiles().length;
 
+// Text the field cannot save yet holds a user's exit without adding to the unsaved file count.
+const blockingInputs = new Map<() => void, string>();
+
+/** Hold while the input cannot be saved. A quit may ask its window to close too. */
+export function holdEndingInput(key: string, show: () => void): () => void {
+  blockingInputs.set(show, key);
+  sourcesChanged();
+  return () => {
+    blockingInputs.delete(show);
+    sourcesChanged();
+  };
+}
+
+/** The first field to show. A restart confirmation must let go of focus before showing it. */
+export function blockingInput(key?: string): (() => void) | undefined {
+  for (const [show, owner] of blockingInputs) if (key === undefined || key === owner) return show;
+  return undefined;
+}
+
+function showBlockingInput(key?: string): boolean {
+  const show = blockingInput(key);
+  show?.();
+  return show !== undefined;
+}
+
 /** A kit question is open (close-guard.ts `onHeldChange`). */
 let question = false;
-/** What main was last told ("question/count"); undefined: nothing yet. */
+/** What main was last told; undefined: nothing yet. */
 let reported: string | undefined;
 // Subscriber callbacks can send the release first. Reuse their acknowledgement
 // so the retried close never reaches main while the previous hold is still set.
 let acknowledged = Promise.resolve();
 
-/** Tells main whether to hold the window's close (a question open, or changes unsaved) and how
+/** Tells main whether to hold the close (a question, invalid input or changes unsaved) and how
     many changes are unsaved (a Windows session end, which nothing holds, logs them). */
 function report(): Promise<void> {
   const count = unsavedTotal();
-  const on = question || count > 0;
-  if (`${question}/${count}` === reported) return acknowledged;
-  reported = `${question}/${count}`;
+  const on = question || count > 0 || blockingInputs.size > 0;
+  const next = `${on}/${question}/${count}`;
+  if (next === reported) return acknowledged;
+  reported = next;
   acknowledged =
     window.kinetic?.window.setCloseHeld(on, count, question).catch(() => {}) ?? Promise.resolve();
   return acknowledged;
@@ -111,13 +136,12 @@ export function holdCloseWhileUnsaved(): () => void {
   };
 }
 
-/** The question's line: the project's changes, the files a source holds, or both. */
+/** The question names one unsaved file or draft and counts several. */
 function body(count: number, files: readonly string[]) {
-  const first = files[0] ?? "";
-  const file = userText(first.slice(first.lastIndexOf("/") + 1));
   if (files.length === 0) return t("project.unsaved.body", { count });
-  if (count === 0) return t("project.unsaved.codeBody", { files: files.length, file });
-  return t("project.unsaved.bothBody", { count, files: files.length, file });
+  const name = userText(files[0]?.split(/[\\/]/).at(-1) ?? "");
+  if (count === 0) return t("project.unsaved.sourceBody", { items: files.length, name });
+  return t("project.unsaved.bothBody", { count, items: files.length, name });
 }
 
 /** How long a close waits for changes still on their way: longer than a write waits for another
@@ -165,10 +189,12 @@ let quitting = false;
 /** Main held the close of window `key`: an open question comes forward; else, with changes
     unsaved, the main window's close (the quit) asks first and closes the window again once they
     are dropped. Another window's close is never the quit (ADR 0016): main holds it only because
-    the one page's hold covers every window, so it goes on as its X does (`requestCloseWindow`). */
+    the one page's hold covers every window. It goes on as its X does (`requestCloseWindow`)
+    unless that window has invalid input too. */
 export async function closeBlocked(key: string = MAIN_WINDOW, forQuestion = false): Promise<void> {
   // A question may already have closed by delivery. Never replay its X as a quit.
   if (closeHeld() || forQuestion) return;
+  if (showBlockingInput(key === MAIN_WINDOW ? undefined : key)) return;
   // whatever main held it for (changes unsaved, maybe saved since it was told), it is no quit
   if (key !== MAIN_WINDOW) {
     await requestCloseWindow(key);
@@ -180,10 +206,10 @@ export async function closeBlocked(key: string = MAIN_WINDOW, forQuestion = fals
   let requested = false;
   try {
     for (const src of [...sources]) await src.flush?.();
-    if (closeHeld() || !(await confirmLoseUnsaved("quit"))) return;
+    if (closeHeld() || showBlockingInput() || !(await confirmLoseUnsaved("quit"))) return;
     // main must know before the close comes back: the window's close then quits the app
     await report();
-    if (!question && unsavedTotal() === 0) {
+    if (!question && unsavedTotal() === 0 && !showBlockingInput()) {
       mainWindow().close();
       requested = true;
     }

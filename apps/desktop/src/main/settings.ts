@@ -4,12 +4,23 @@
  * is migrated first, once (`settings-migrate.ts`). Loading never stops the app.
  */
 
-import { jsonBytes, MAX_JSON_DEPTH, MAX_PAYLOAD_DEPTH, tooDeepProblem } from "@kinetic/engine";
+import { join } from "node:path";
+import {
+  dotted,
+  jsonBytes,
+  MAX_JSON_DEPTH,
+  MAX_PAYLOAD_DEPTH,
+  quoted,
+  type Sentence,
+  say,
+  tooDeepProblem,
+  zodSays,
+} from "@kinetic/engine";
 import { isPlainJson, isWritableJson, prefCallOf } from "@kinetic/project";
 import { accessUnset, chooseAgain, isAccessSetting } from "../shared/agent-access.js";
 import { type Notice, sameNotice } from "../shared/notices.js";
 import { MAX_RECENT } from "../shared/recent-projects.js";
-import { CORE_SETTINGS, LANGUAGE_ID } from "../shared/settings/core.js";
+import { AUTOMATIC_UPDATES_ID, CORE_SETTINGS, LANGUAGE_ID } from "../shared/settings/core.js";
 import {
   isSettingId,
   MAX_STRING_VALUE_BYTES,
@@ -18,10 +29,11 @@ import {
   schemaOf,
 } from "../shared/settings/define.js";
 import type { AnySettingDef, Scope, ValueOf } from "../shared/settings/types.js";
-import type { AppState, Rect } from "../shared/state-schema.js";
+import type { AppState, Rect, UpdateTiming } from "../shared/state-schema.js";
 import { isLocaleCode } from "../shared/strings/languages.js";
 import { ioOf } from "./atomic-file.js";
 import { type FileIo, KeyedFile, reasonOf } from "./keyed-file.js";
+import { PENDING_SUFFIX } from "./pending-file.js";
 import {
   type MigrationLog,
   planMigration,
@@ -43,6 +55,9 @@ export interface LoadedStores {
   badIds: string[];
   /** Kinetic's settings as this build declares them (`coreSettings`: its languages included). */
   core: readonly AnySettingDef[];
+  /** The saved times of the update checks. Undefined: machine.json or state.json wasn't read
+      cleanly, so the choice or the times may be old and nothing checks by itself this session. */
+  updateTiming: UpdateTiming | undefined;
 }
 
 const AGENTS_CHOOSE: Notice = { key: "settings.notice.agentsChoose" };
@@ -69,7 +84,7 @@ export const SettingsStores = {
     log: MigrationLog = () => {},
     core: readonly AnySettingDef[] = CORE_SETTINGS,
   ): Promise<LoadedStores> {
-    const { stores, notices } = await loadFiles(dir, io, log);
+    const { stores, notices, clean } = await loadFiles(dir, io, log);
     const badIds = core
       .filter((def) => {
         const values = fileOf(stores, def)?.values();
@@ -85,20 +100,41 @@ export const SettingsStores = {
     const count = badIds.length - access;
     if (count > 0) notices.push({ key: "settings.notice.badValues", count });
     if (access > 0) notices.push(AGENTS_CHOOSE);
-    return { ...stores, notices, badIds, core };
+    const updateTiming =
+      clean && !badIds.includes(AUTOMATIC_UPDATES_ID)
+        ? (stores.state.get().updateChecks ?? { nextAt: 0, retryAt: 0 })
+        : undefined;
+    return { ...stores, notices, badIds, core, updateTiming };
   },
 };
 
-/** The three files, after the migration; their notices, each once. */
+/** True when `file` has no pending file beside it (one that can't be looked at counts as there). */
+const noPending = (file: string, io: FileIo) =>
+  io.lstat(file + PENDING_SUFFIX).then(
+    () => false,
+    (e: NodeJS.ErrnoException) => e.code === "ENOENT",
+  );
+
+/** The three files, after the migration; their notices, each once. `clean`: machine.json and
+    state.json were used as found, with no migration, repair, lock or pending file. */
 async function loadFiles(
   dir: string,
   io: Partial<FileIo>,
   log: MigrationLog,
-): Promise<{ stores: Pick<LoadedStores, "user" | "machine" | "state">; notices: Notice[] }> {
+): Promise<{
+  stores: Pick<LoadedStores, "user" | "machine" | "state">;
+  notices: Notice[];
+  clean: boolean;
+}> {
+  // looked at first: the loads below use a pending file up
+  const unpended = await Promise.all(
+    ["machine.json", "state.json"].map((name) => noPending(join(dir, name), ioOf(io))),
+  );
+  let migration: Awaited<ReturnType<typeof runMigrationIfNeeded>>;
   // files the migration set aside, told as the loader tells its own
   const setAside: Notice[] = [];
   try {
-    await runMigrationIfNeeded(dir, io, log, setAside);
+    migration = await runMigrationIfNeeded(dir, io, log, setAside);
   } catch (e) {
     // the same merge as on disk, in memory: the files stay as they were for the next start
     // a look only: nothing is set aside or written, and an unreadable file counts as missing
@@ -115,6 +151,7 @@ async function loadFiles(
         state: StateStore.inMemory(dir, plan.state),
       },
       notices: [...setAside, { key: "settings.notice.notUpdated", reason: reasonOf(e) }],
+      clean: false,
     };
   }
   // each keeps a backup to fall back on (`readJsonFile`)
@@ -127,7 +164,11 @@ async function loadFiles(
   const notices: Notice[] = [];
   for (const n of [...setAside, ...user.notices, ...machine.notices, ...state.notices])
     if (!notices.some((m) => sameNotice(m, n))) notices.push(n);
-  return { stores: { user: user.file, machine: machine.file, state: state.store }, notices };
+  const clean =
+    migration === "none" &&
+    unpended.every(Boolean) &&
+    [machine, state].every(({ read }) => read === "ok" || read === "missing");
+  return { stores: { user: user.file, machine: machine.file, state: state.store }, notices, clean };
 }
 
 /** The scopes main keeps files for (project scopes come with the project, Task 9). */
@@ -173,6 +214,13 @@ export const PROJECT_PAYLOAD: JsonRule = { maxDepth: MAX_PAYLOAD_DEPTH, zero: tr
  * value that can't be written, or would make its file unreadable, never reaches the file (nor
  * uses up the once-a-session save-failed notice).
  */
+/** A write the checks refuse, with why in Kinetic's words. */
+export class SettingError extends Error {
+  constructor(readonly said: Sentence) {
+    super(said);
+  }
+}
+
 export function checkPlainJson(
   value: unknown,
   cap: number,
@@ -182,13 +230,14 @@ export function checkPlainJson(
   // first, so a value nested too deep gets that reason (#263), not "must be plain JSON"
   // stops at half the cap in members (each writes 2 bytes or more): a sparse list or shared
   // references from IPC can stand for billions of them; jsonBytes then refuses it (#78)
-  const deep = tooDeepProblem(value, `${what}: the value`, rule.maxDepth, cap / 2);
-  if (deep !== null) throw new Error(deep);
+  const deep = tooDeepProblem(value, say`${dotted(what)}: the value`, rule.maxDepth, cap / 2);
+  if (deep !== null) throw new SettingError(deep);
   if (!(rule.zero ? isWritableJson : isPlainJson)(value))
-    throw new Error(`${what}: the value must be plain JSON`);
+    throw new SettingError(say`${dotted(what)}: the value must be plain JSON`);
   // measured, never written out: a value with shared references (IPC keeps them) can stand for
   // billions of bytes once written (#78)
-  if (jsonBytes(value, cap) > cap) throw new Error(`${what}: the value is over ${cap / 1024} KiB`);
+  if (jsonBytes(value, cap) > cap)
+    throw new SettingError(say`${dotted(what)}: the value is over ${cap / 1024} KiB`);
 }
 
 /**
@@ -221,19 +270,23 @@ export function checkScopedWrite(
   write: { value: unknown } | undefined,
   core: readonly AnySettingDef[] = CORE_SETTINGS,
 ): asserts id is string {
-  if (typeof id !== "string") throw new Error("a setting id must be a string");
-  if (id.length > MAX_ID_LENGTH) throw new Error("the setting id is too long");
+  if (typeof id !== "string") throw new SettingError(say`a setting id must be a string`);
+  if (id.length > MAX_ID_LENGTH) throw new SettingError(say`the setting id is too long`);
   const def = core.find((d) => d.id === id);
   if (write) checkPlainJson(write.value, def ? MAX_CORE_VALUE_BYTES : MAX_VALUE_BYTES, id);
   if (def) {
-    if (def.scope !== scope) throw new Error(`${id} is a ${def.scope} setting`);
+    if (def.scope !== scope) throw new SettingError(say`${dotted(id)} is a ${def.scope} setting`);
     if (!write) return;
     const r = schemaOf(def).safeParse(write.value);
-    if (!r.success) throw new Error(r.error.issues[0]?.message ?? `${id}: bad value`);
+    if (!r.success) {
+      const [issue] = r.error.issues;
+      throw new SettingError(issue ? zodSays(issue) : say`${dotted(id)}: bad value`);
+    }
     return;
   }
-  if (ownerOf(id) === "kinetic") throw new Error(`no Kinetic setting ${id}`);
-  if (!isSettingId(id)) throw new Error(`setting id "${id}" is not <owner>.<section>.<name>`);
+  if (ownerOf(id) === "kinetic") throw new SettingError(say`no Kinetic setting ${dotted(id)}`);
+  if (!isSettingId(id))
+    throw new SettingError(say`setting id ${quoted(id)} is not <owner>.<section>.<name>`);
 }
 
 /** A write the page asked for: the page shows its own error when it fails (the Settings dialog's
@@ -503,13 +556,15 @@ export function clampBounds(
  * project setting's value must pass its own schema, and an id its shape, as `settings:set` checks.
  * Any other call: null. The app's writes (ipc.ts) and `kinetic apply` both check with it.
  */
-export function projectPrefProblem(call: { type: string; payload: unknown }): string | null {
+export function projectPrefProblem(call: { type: string; payload: unknown }): Sentence | null {
   const p = prefCallOf(call);
   if (p === null) return null;
   try {
     checkScopedWrite("project", p.id, "value" in p ? { value: p.value } : undefined);
     return null;
   } catch (err) {
-    return err instanceof Error ? err.message : String(err);
+    return err instanceof SettingError
+      ? err.said
+      : say`${quoted(err instanceof Error ? err.message : String(err))}`;
   }
 }

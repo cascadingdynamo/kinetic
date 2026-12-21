@@ -13,6 +13,7 @@ import * as versionModule from "../package/version.mjs";
 const yaml = createRequire(import.meta.url)("js-yaml") as { load(text: string): unknown };
 
 interface Step {
+  "continue-on-error"?: boolean;
   id?: string;
   name?: string;
   run?: string;
@@ -23,6 +24,7 @@ interface Step {
   shell?: string;
 }
 interface Job {
+  env?: Record<string, string>;
   "runs-on": string;
   needs?: string | string[];
   if?: string;
@@ -41,6 +43,8 @@ const root = join(import.meta.dirname, "../..");
 const load = (name: string) =>
   yaml.load(readFileSync(join(root, ".github/workflows", name), "utf8")) as Workflow;
 const release = load("release.yml");
+const signingJobs = (w: Workflow) =>
+  Object.values(w.jobs).filter((j) => j.permissions?.["id-token"] === "write");
 /** The composite action both package jobs build with. */
 const buildAction = yaml.load(
   readFileSync(join(root, ".github/actions/build-packages/action.yml"), "utf8"),
@@ -201,7 +205,7 @@ describe("release workflow", () => {
     expect(needs(jobs.smoke)).toEqual(expect.arrayContaining(["draft", "package"]));
     expect(needs(jobs.smokeWindows)).toEqual(expect.arrayContaining(["draft", "package"]));
     expect(needs(jobs.publish)).toEqual(
-      expect.arrayContaining(["draft", "smoke", "smoke-windows"]),
+      expect.arrayContaining(["draft", "package", "smoke", "smoke-windows"]),
     );
     expect(needs(jobs.smokeDryRun)).toEqual(["package-dry-run"]);
     expect(needs(jobs.smokeWindowsDryRun)).toEqual(["package-dry-run"]);
@@ -604,15 +608,95 @@ describe("release workflow", () => {
     }
   });
 
-  it("publishes the draft only after the smoke jobs", () => {
-    const run = jobs.publish.steps.map((s) => s.run ?? "").join("\n");
-    expect(run).toMatch(/gh release edit "v\$VERSION" --draft=false --latest/);
+  it("measures the build and each download before running it, even in dry runs", () => {
+    for (const [build, linux, windows] of [
+      [jobs.package, jobs.smoke, jobs.smokeWindows],
+      [jobs.dryRun, jobs.smokeDryRun, jobs.smokeWindowsDryRun],
+    ] as const) {
+      const dry = build === jobs.dryRun;
+      const source = dry ? "package-dry-run" : "package";
+      const commit = expr(dry ? "github.sha" : "github.event.workflow_run.head_sha");
+      const steps = build.steps;
+      const observed = steps.findIndex((s) => s.id === "measured");
+      expect(observed).toBeGreaterThan(steps.findIndex((s) => s.uses === BUILD_ACTION));
+      expect(steps[observed]?.run).toContain("observe primary apps/desktop/release/out");
+      expect(steps[observed]?.env?.COMMIT).toBe(commit);
+      expect(build.outputs?.primary).toBe(expr("steps.measured.outputs.primary"));
+      for (const job of [linux, windows]) {
+        const at = job.steps.findIndex((s) => s.run?.includes("release-evidence.mjs observe"));
+        const measure = job.steps[at];
+        const action = job === linux ? SMOKE_ACTION : WIN_SMOKE_ACTION;
+        expect(at).toBeGreaterThan(
+          job.steps.findIndex((s) => /download/.test(s.uses ?? s.run ?? "")),
+        );
+        expect(at).toBeLessThan(job.steps.findIndex((s) => s.uses === action));
+        expect(measure?.env?.COMMIT).toBe(commit);
+        expect(measure?.env?.BUILD).toBe(expr(["needs", source, "outputs.primary"].join(".")));
+        expect(measure?.run).toContain('"$RUNNER_TEMP/pkg"');
+        if (!dry) {
+          expect(measure?.id).toBe("measured");
+          expect(measure?.env?.TAG).toBe(`v${expr("needs.draft.outputs.version")}`);
+          if (job === linux) expect(measure?.env?.OS).toBe(expr("matrix.os"));
+        }
+      }
+    }
+    expect(jobs.smoke.outputs).toEqual({
+      ubuntu2204: expr("steps.measured.outputs.ubuntu2204"),
+      ubuntu2404: expr("steps.measured.outputs.ubuntu2404"),
+    });
+    expect(jobs.smokeWindows.outputs?.windows).toBe(expr("steps.measured.outputs.windows"));
+  });
+
+  it("attests only matching evidence and publishes the same draft by ID", () => {
+    expect(jobs.draft.outputs?.release).toBe(expr("steps.draft.outputs.release"));
+    const steps = jobs.publish.steps;
+    expect(steps.find((s) => s.uses?.startsWith("actions/checkout@"))?.with?.ref).toBe(
+      expr("github.event.workflow_run.head_sha"),
+    );
+    const prepare = steps.findIndex((s) => s.run?.includes("release-evidence.mjs prepare primary"));
+    const attest = steps.findIndex((s) => s.uses?.startsWith("actions/attest@"));
+    const finish = steps.findIndex((s) => s.run?.includes("release-evidence.mjs finish primary"));
+    const publish = steps.findIndex((s) =>
+      s.run?.includes('gh api --method PATCH "repos/$GH_REPO/releases/$RELEASE_ID"'),
+    );
+    expect(prepare).toBeGreaterThan(-1);
+    expect(attest).toBeGreaterThan(prepare);
+    expect(finish).toBeGreaterThan(attest);
+    expect(publish).toBeGreaterThan(finish);
+    expect(steps[publish]?.run).toContain("-F draft=false -f make_latest=true");
+    expect(jobs.publish.env).toMatchObject({
+      TAG: `v${expr("needs.draft.outputs.version")}`,
+      COMMIT: expr("github.event.workflow_run.head_sha"),
+      RELEASE_ID: expr("needs.draft.outputs.release"),
+      BUILD: expr("needs.package.outputs.primary"),
+      UBUNTU2204: expr("needs.smoke.outputs.ubuntu2204"),
+      UBUNTU2404: expr("needs.smoke.outputs.ubuntu2404"),
+      WINDOWS: expr("needs.smoke-windows.outputs.windows"),
+    });
+    expect(steps[attest]?.with).toEqual({
+      "subject-path": expr("steps.prepared.outputs.manifest"),
+      "create-storage-record": false,
+    });
+    expect(steps[finish]?.env?.BUNDLE).toBe(expr("steps.attest.outputs.bundle-path"));
+    for (const step of [steps[prepare], steps[attest], steps[finish], steps[publish]]) {
+      expect(step?.if).toBeUndefined();
+      expect(step?.["continue-on-error"]).toBeUndefined();
+    }
+    expect(allSteps.filter((s) => s.uses?.startsWith("actions/attest@"))).toEqual([steps[attest]]);
   });
 
   it("gives write access only to jobs that touch releases", () => {
     expect(release.permissions).toEqual({});
     for (const [name, j] of Object.entries(release.jobs)) {
       const write = Object.entries(j.permissions ?? {}).filter(([, v]) => v === "write");
+      if (name === "publish") {
+        expect(j.permissions).toEqual({
+          contents: "write",
+          "id-token": "write",
+          attestations: "write",
+        });
+        continue;
+      }
       // start-mac writes to no release: it only starts release-mac.yml (release-mac.test.ts).
       const scopeOf = name === "start-mac" ? "actions" : "contents";
       for (const [scope] of write) expect(scope, name).toBe(scopeOf);
@@ -684,9 +768,30 @@ describe("release workflow", () => {
     // ci.yml only uploads; a download must match the upload's major (one artifact format).
     const upload = majors.get("actions/upload-artifact") ?? "";
     majors.set("actions/download-artifact", upload.replace("upload-artifact", "download-artifact"));
-    for (const s of allSteps.filter((s) => s.uses && !s.uses.startsWith("./"))) {
+    // the jobs that sign pin commits instead (below)
+    const signing = signingJobs(release).flatMap((j) => j.steps);
+    const others = allSteps.filter((s) => !signing.includes(s));
+    for (const s of others.filter((s) => s.uses && !s.uses.startsWith("./"))) {
       const name = s.uses?.split("@")[0] ?? "";
       expect(majors.get(name), s.uses).toBe(s.uses);
+    }
+  });
+});
+
+describe("the jobs that can sign a release", () => {
+  it.each(["release.yml", "release-mac.yml"])("%s pins their actions to commits", (name) => {
+    const ci = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
+    const text = readFileSync(join(root, ".github/workflows", name), "utf8");
+    const used = signingJobs(load(name)).flatMap((j) => j.steps.flatMap((s) => s.uses ?? []));
+    expect(used).not.toEqual([]);
+    for (const uses of used) {
+      expect(uses).toMatch(/^actions\/[a-z-]+@[0-9a-f]{40}$/);
+      // the version in the comment is what Dependabot and a reader go by
+      const major = text.split(`${uses} # v`)[1]?.match(/^(\d+)\.\d+\.\d+\n/)?.[1];
+      expect(major, uses).toBeDefined();
+      if (uses.startsWith("actions/checkout@")) expect(ci).toContain(`actions/checkout@v${major}`);
+      if (uses.startsWith("actions/download-artifact@"))
+        expect(ci).toContain(`actions/upload-artifact@v${major}`);
     }
   });
 });

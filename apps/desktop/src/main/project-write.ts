@@ -2,7 +2,9 @@
  * Writes an operation to the open project's project.json (plan Task 10; hard rules 2 and 3).
  *
  * The file is read fresh at every call, never taken from what the app loaded. A file with errors
- * (invalid JSON, a failing schema, bytes that aren't UTF-8) is refused and never written.
+ * (invalid JSON, bytes that aren't UTF-8, a schemaVersion the reader refuses: `versionProblem`) is
+ * refused and never written; one that only fails the schema may be changed if the change adds no
+ * error (`addedError`, #259).
  * `applyOperationToText` changes only what the operation changed; every other byte stays.
  *
  * The write is atomic: a temp file beside the real one, flushed, then a rename over it (retried
@@ -41,8 +43,9 @@
 
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
+import { BUILTIN_MODIFIERS, pathText, quoted, type Sentence, say } from "@kinetic/engine";
 import {
+  type ApplyBatchOptions,
   applyBatchToText,
   CURRENT_SCHEMA_VERSION,
   createOperationContext,
@@ -56,12 +59,15 @@ import {
   prefCallOf,
   problemKey,
   type Refusal,
+  registryOf,
+  sameDocument,
   type Touched,
   touchedValues,
   touchesOverlap,
   undoFootprint,
   validateProject,
   valueUndoCall,
+  versionProblem,
 } from "@kinetic/project";
 import type { ProjectWriteProblem } from "../shared/project-write.js";
 import { type ReplaceStep, replaceIfUnchanged } from "./atomic-file.js";
@@ -97,10 +103,10 @@ export interface ExactBytes {
  */
 export type ProjectWriteRefusal = {
   problem: ProjectWriteProblem;
-  reason: string;
+  reason: Sentence;
   code?: string;
   /** In a batch of more than one call: which call was refused (from 0) and its own reason. */
-  at?: { index: number; reason: string };
+  at?: { index: number; reason: Sentence };
   /** When the change itself was refused (not the file or the disk): the refused call's own
       refusal (code, message, field, what would be accepted), for agents. */
   refusal?: Refusal;
@@ -207,7 +213,7 @@ export function outsideExact(c: OutsideChange): ExactBytes {
   return { before: rememberBytes(c.before), after: rememberBytes(c.after) };
 }
 
-const refuse = (problem: ProjectWriteProblem, reason: string): ProjectWriteRefusal => ({
+const refuse = (problem: ProjectWriteProblem, reason: Sentence): ProjectWriteRefusal => ({
   problem,
   reason,
 });
@@ -224,14 +230,19 @@ function trackNameIn(text: string, id: string): string {
 }
 
 /** What the rename step's refusal starts with (a busy file on Windows reports EPERM there). */
-const RENAMING = "Couldn't replace project.json";
+const RENAMING = say`Couldn't replace project.json`;
+
+/** A request must keep both its checked read and the start of each attempted write. */
+export function requestWriteFailed(error: unknown): ProjectWriteRefusal {
+  return diskRefusal(error, say`Couldn't save the request history in .kinetic`);
+}
 
 /** The refusal for a failed step of the atomic replace (`replaceIfUnchanged`). */
 function replaceFailed(step: ReplaceStep, e: unknown): ProjectWriteRefusal {
-  if (step === "checkFolder") return diskRefusal(e, "Couldn't write in the project folder");
-  if (step === "read") return diskRefusal(e, "Couldn't read project.json", true);
+  if (step === "checkFolder") return diskRefusal(e, say`Couldn't write in the project folder`);
+  if (step === "read") return diskRefusal(e, say`Couldn't read project.json`, true);
   if (step === "rename") return diskRefusal(e, RENAMING);
-  return diskRefusal(e, "Couldn't write project.json");
+  return diskRefusal(e, say`Couldn't write project.json`);
 }
 
 /** The problem for a disk error's code (plan Task 20): each a plain toast, the change kept. */
@@ -250,9 +261,9 @@ function diskProblemKey(code: string, reading: boolean): ProjectWriteProblem["ke
  * the code (the page keeps the change); without one, `failed` (not a disk error: nothing kept).
  * `doing` starts the reason ("Couldn't write project.json").
  */
-function diskRefusal(e: unknown, doing: string, reading = false): ProjectWriteRefusal {
+function diskRefusal(e: unknown, doing: Sentence, reading = false): ProjectWriteRefusal {
   const raw = (e as NodeJS.ErrnoException | undefined)?.code;
-  const reason = `${doing}: ${reasonOf(e)}`;
+  const reason = say`${doing}: ${reasonOf(e)}`;
   // no system code: not a disk error, nothing kept (a read that failed so: project.json can't be
   // read, as the toast says)
   if (typeof raw !== "string" || raw === "")
@@ -277,12 +288,16 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /**
- * project.json's validation errors as main counts them. Main checks project.json alone: it doesn't
- * build the project's own components, so a clip naming one of them ("unknown-component") is left
- * to the render worker, which knows them.
+ * project.json's validation errors as main counts them, with the components the operation knows
+ * (`registryOf`: a project component named like a built-in wins; without a table, the built-ins).
+ * Main doesn't build the project's own components, so a clip naming one it doesn't know
+ * ("unknown-component") is left to the render worker, which knows them.
  */
-function errorsOf(json: unknown): Problem[] {
-  return validateProject(json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS).problems.filter(
+function errorsOf(
+  json: unknown,
+  ctx: Pick<OperationContext, "components"> = { components: null },
+): Problem[] {
+  return validateProject(json, registryOf(ctx), BUILTIN_MODIFIERS).problems.filter(
     (p) => p.severity === "error" && p.code !== "unknown-component",
   );
 }
@@ -294,29 +309,38 @@ function errorsOf(json: unknown): Problem[] {
  * after the file moved on may also add back the errors of the document it undoes to (`alsoHad`,
  * main's kept bytes of the entry's document from before; review r3 R-I2).
  */
-function addedError(before: unknown, after: unknown, alsoHad?: unknown): Problem | undefined {
+function addedError(
+  before: unknown,
+  after: unknown,
+  ctx: OperationContext,
+  alsoHad?: unknown,
+): Problem | undefined {
   const had = new Set(
     [before, ...(alsoHad === undefined ? [] : [alsoHad])].flatMap((d) =>
-      errorsOf(d).map((p) => problemKey(d, p)),
+      errorsOf(d, ctx).map((p) => problemKey(d, p)),
     ),
   );
-  return errorsOf(after).find((p) => !had.has(problemKey(after, p)));
+  return errorsOf(after, ctx).find((p) => !had.has(problemKey(after, p)));
 }
 
 /**
- * Why `text` must not be changed at all, or null: it is not a project.json Kinetic can read. A file
- * with validation errors may be changed: the change is refused only when it adds one
- * (`addedError`).
+ * Why `text` must not be changed at all, or null: it is not a project.json Kinetic can read (it
+ * doesn't parse, or the reader refuses its version: `versionProblem`, the reader's own rule; a
+ * newer one is `readOnlyRefusal`'s, asked first). A file with validation errors may be changed:
+ * the change is refused only when it adds one (`addedError`).
  */
 function checkProject(text: string, calls: readonly OperationCall[]): ProjectWriteRefusal | null {
   const parsed = parseProjectText(text, "project.json");
   if ("problem" in parsed)
-    return refuse({ key: "project.write.hasErrors" }, `project.json: ${parsed.problem.message}`);
+    return refuse({ key: "project.write.hasErrors" }, say`project.json: ${parsed.problem.message}`);
+  const unread = versionProblem(parsed.json);
+  if (unread)
+    return refuse({ key: "project.write.hasErrors" }, say`project.json: ${unread.message}`);
   const prefs = isObject(parsed.json) ? parsed.json.prefs : undefined;
   if (calls.some((c) => prefCallOf(c) !== null) && prefs !== undefined && !isObject(prefs))
     return refuse(
       { key: "project.write.prefsNotObject" },
-      '"prefs" in project.json is not an object',
+      say`"prefs" in project.json is not an object`,
     );
   return null;
 }
@@ -362,7 +386,7 @@ function readOnlyRefusal(text: string): ProjectWriteRefusal | null {
   if ("problem" in parsed || !readOnlyOf(parsed.json)) return null;
   return refuse(
     { key: "project.readOnly.newer" },
-    "project.json is from a newer version of Kinetic, so this version doesn't change it",
+    say`project.json is from a newer version of Kinetic, so this version doesn't change it`,
   );
 }
 
@@ -388,6 +412,27 @@ function prefIdOf(calls: readonly OperationCall[]): string {
   return "";
 }
 
+/** A direct inverse of the whole batch can put back a pref as part of a larger value or
+    just one of its fields. Check the original, complete pref at its first effective write. */
+function netPrefInverses(
+  calls: readonly OperationCall[],
+  after: ProjectDoc,
+  origins: ReadonlyMap<OperationCall, number>,
+): OperationCall[] {
+  const prefs = isObject(after.prefs) ? after.prefs : {};
+  const seen = new Set<string>();
+  const checks: OperationCall[] = [];
+  for (const [inv, index] of origins) {
+    const pref = prefCallOf(inv);
+    const call = calls[index];
+    if (!pref || !call || seen.has(pref.id)) continue;
+    if (sameDocument(pref.value, prefCallOf(call)?.value)) continue;
+    seen.add(pref.id);
+    if (!sameDocument(pref.value, prefs[pref.id])) checks.push(inv);
+  }
+  return checks;
+}
+
 /** Bytes of project.json main wrote or replaced lately, by hash: what an exact undo writes back.
     Bounded by count and by total size (oldest dropped first), and forgotten when the project
     closes; an undo whose bytes are gone runs the operation instead. */
@@ -405,7 +450,7 @@ let keptBytes = 0;
 export function planSnapshotDocument(before: Buffer, after: Buffer, recovery: boolean) {
   const doc = documentOf(after);
   if (!doc)
-    return refuse({ key: "project.write.hasErrors" }, "The snapshot has no valid project.json");
+    return refuse({ key: "project.write.hasErrors" }, say`The snapshot has no valid project.json`);
   const valid = documentOf(before);
   if (!valid) {
     const newer = readOnlyRefusal(before.toString("utf8"));
@@ -413,7 +458,7 @@ export function planSnapshotDocument(before: Buffer, after: Buffer, recovery: bo
     if (!recovery)
       return refuse(
         { key: "project.write.hasErrors" },
-        "The open project cannot be restored by Undo",
+        say`The open project cannot be restored by Undo`,
       );
   }
   const result = changeOf(
@@ -515,17 +560,30 @@ export async function whileNoWrite<T>(
  * refused as `undoImpossible` (hard rule 3): main's own checks, such as a core setting's schema,
  * run on every call, so an undo that would fail them must stop the change first.
  */
-/** Called just before a change is written, with the bytes of project.json it was made on, the
-    bytes about to be written (`next`) and whether the write upgrades a file in an older format.
-    Rejecting changes nothing. */
+export type InverseCheck = (inverse: OperationCall) => Sentence | null;
+
+type AfterAttempt = (written: boolean) => Promise<void>;
+
+/** Called just before each attempt, with the bytes of project.json it was made on, the bytes
+    about to be written and whether the write upgrades an older file. */
 export type BeforeWrite = (w: { bytes: Buffer; next: Buffer; upgrade: boolean }) => Promise<void>;
 
+interface WriteHooks extends Pick<ApplyBatchOptions, "step"> {
+  /** A tracked request must prepare successfully before the write. Settle each attempt
+      under the same lock, before any retry. A failed settlement cannot undo a saved edit. */
+  trackWrite?: (next: Buffer) => Promise<AfterAttempt>;
+  /** After the upgrade backup and tracking, for best-effort snapshots and agent notes. */
+  beforeWrite?: BeforeWrite;
+}
+
 /**
- * A check of the bytes a write read, under its lock, before the change is worked out (`kinetic
- * apply --base`, #248): `doc` is them as the change runs on them (an older format upgraded). A
- * refusal writes nothing; `calls` replace the batch; null runs it as given.
+ * A check of the bytes a write read, before the change is worked out (`kinetic apply --base`,
+ * #248). A preflight outside the lock is read-only. A write checks again under the lock.
+ * An explicit dry run takes its own lock to keep a request check. A refusal writes nothing
+ * to the project, `calls` replace the batch, and null runs it as given.
  */
 export type WriteGuard = (w: {
+  phase: "preflight" | "locked" | "dryRun";
   bytes: Buffer;
   doc: ProjectDoc;
 }) => Promise<{ refusal: Refusal } | { calls: OperationCall[]; warnings: string[] } | null>;
@@ -545,8 +603,6 @@ export function writeDocumentOf(bytes: Buffer): ProjectDoc | null {
   return "problem" in parsed || !isObject(parsed.json) ? null : parsed.json;
 }
 
-export type InverseCheck = (inverse: OperationCall) => string | null;
-
 /**
  * Runs `call` on `<dir>/project.json` and writes the result. Never throws: every failure is a
  * problem (a strings key for the toast) plus a plain reason for the log. Calls on the same file
@@ -563,7 +619,9 @@ export async function applyProjectOperation(
 ): Promise<ProjectWriteResult> {
   const r = await applyProjectBatch(dir, [call], ioPart, checkInverse, exact, ctx);
   if ("problem" in r) return r;
-  const inverse = r.inverse[0] as OperationCall;
+  // A no-op batch has no calls to undo. The single-call API still promises a runnable
+  // inverse, one that cannot reapply the old value over a subsequent edit.
+  const inverse = r.inverse[0] ?? { type: "restoreValues", payload: { values: [] } };
   return r.exact ? { inverse, exact: r.exact } : { inverse };
 }
 
@@ -609,7 +667,7 @@ export function planWrite(
   } catch {
     return refuse(
       { key: "project.write.unreadable" },
-      "Couldn't read project.json: it is not UTF-8 text",
+      say`Couldn't read project.json: it is not UTF-8 text`,
     );
   }
   const planned = changeOf(text, calls, ctx, checkInverse);
@@ -654,6 +712,7 @@ function changeOf(
   /** Without `returnsTo` (the file moved on since): the document the undo returns to, kept by
       main; the undo may add back exactly the errors it had, nothing new (review r3 R-I2). */
   judgedBy?: ProjectDoc,
+  step: ApplyBatchOptions["step"] = "change",
 ):
   | {
       base: { text: string; upgrade: boolean };
@@ -664,12 +723,12 @@ function changeOf(
   if (refusal) return refusal;
   const base = baseText(text);
   if (!("text" in base)) return base;
-  const r = applyBatchToText(
-    base.text,
-    calls,
-    ctx,
-    returnsTo ? { returnsTo } : judgedBy ? { judgedBy } : {},
-  );
+  const inverseOrigins = new Map<OperationCall, number>();
+  const r = applyBatchToText(base.text, calls, ctx, {
+    ...(returnsTo ? { returnsTo } : judgedBy ? { judgedBy } : {}),
+    inverseOrigins,
+    step,
+  });
   if ("problem" in r) {
     const at = r.at ? { at: r.at } : {};
     const locked = lockedTrackOfRefusal(r.refusal);
@@ -692,37 +751,47 @@ function changeOf(
   const added =
     exactBack || "problem" in was || "problem" in now
       ? undefined
-      : addedError(was.json, now.json, returnsTo === undefined ? judgedBy : undefined);
+      : addedError(was.json, now.json, ctx, returnsTo === undefined ? judgedBy : undefined);
   if (added) {
-    const reason = `This change adds an error to project.json: ${added.message} (at ${added.path.join(".") || "the top"})`;
+    const reason = say`This change adds an error to project.json: ${added.message} (at ${added.path.length > 0 ? pathText(added.path) : "the top"})`;
     return {
       ...refuse({ key: "project.write.refused" }, reason),
       refusal: { code: "project.write.addsError", message: reason },
     };
   }
-  let undo: string | null = null;
-  // the undo calls come in reverse order: the call of undo j is calls.length - 1 - j
-  let undoOf = 0;
+  if (!checkInverse) return { base, r };
+  let undo: Sentence | null = null;
+  // No-ops and changes cancelled inside the batch may have no inverse.
+  let undoOf: number | undefined;
   try {
-    for (const [j, inv] of r.inverse.entries()) {
-      undo = checkInverse?.(inv) ?? null;
-      undoOf = Math.max(0, calls.length - 1 - j);
-      if (undo !== null) break;
+    const checks = r.inverse.some((inv) => !inverseOrigins.has(inv))
+      ? [...r.inverse, ...netPrefInverses(calls, r.after, inverseOrigins)]
+      : r.inverse;
+    for (const inv of checks) {
+      undo = checkInverse(inv);
+      if (undo !== null) {
+        undoOf = inverseOrigins.get(inv);
+        break;
+      }
     }
   } catch (e) {
     // a broken check is not the user's problem with this change, and this never throws
     return refuse(
       { key: "project.write.refused" },
-      `The undo check failed: ${e instanceof Error ? e.message : String(e)}`,
+      say`The undo check failed: ${quoted(e instanceof Error ? e.message : String(e))}`,
     );
   }
   if (undo !== null) {
-    const reason = `This change couldn't be undone: ${undo}`;
-    const type = calls[undoOf]?.type ?? "change";
+    const reason = say`This change couldn't be undone: ${undo}`;
+    const origin = undoOf === undefined ? undefined : calls[undoOf];
+    const type = origin?.type ?? "change";
     // named as the operations name their own (`<type>.undoImpossible`), with its call
     return {
-      ...refuse({ key: "project.write.undoImpossible", id: prefIdOf(calls) }, reason),
-      ...(calls.length > 1 ? { at: { index: undoOf, reason } } : {}),
+      ...refuse(
+        { key: "project.write.undoImpossible", id: origin ? prefIdOf([origin]) : "" },
+        reason,
+      ),
+      ...(calls.length > 1 && undoOf !== undefined ? { at: { index: undoOf, reason } } : {}),
       refusal: { code: `${type}.undoImpossible`, message: reason },
     };
   }
@@ -742,7 +811,7 @@ export async function applyProjectBatch(
   exact?: ExactBytes,
   ctx: OperationContext = createOperationContext(),
   watch?: WriteWatch,
-  o: {
+  o: WriteHooks & {
     /** An undo or redo: refused (`changedOutside`) when another program's save found by this
         write touched what it would write, so the page records that save and asks again. */
     flip?: boolean;
@@ -751,10 +820,6 @@ export async function applyProjectBatch(
         (`changedOutside`), also when this write's own read found nothing new (the session's
         reload read the save first). */
     unheard?: readonly Touched[];
-    /** Runs once the change is known to be written, just before the write (after the upgrade's
-        backup), with the bytes read: the snapshot (`snapshots.ts`). A failure in it never stops
-        the change. */
-    beforeWrite?: BeforeWrite;
     /** The write lock's seam (`write-lock.ts`), for tests. */
     lock?: WriteLockSeam;
     /** Checks the bytes read before each try of the change (`WriteGuard`). */
@@ -783,7 +848,7 @@ export async function applyProjectBatch(
         runCtx,
         dry ? undefined : watch,
         o.flip === true,
-        o.beforeWrite,
+        o,
         o.unheard ?? [],
         dry,
         o.guard,
@@ -803,11 +868,12 @@ export async function applyProjectBatch(
         ...o.lock,
       });
     } catch (e) {
-      if (e instanceof WriteLockFailed) return diskRefusal(e.cause, "Couldn't lock project.json");
+      if (e instanceof WriteLockFailed)
+        return diskRefusal(e.cause, say`Couldn't lock project.json`);
       if (e instanceof WriteLocked)
         return refuse(
           { key: e.legacy ? "project.write.legacyLock" : "project.write.locked" },
-          e.message,
+          e.sentence,
         );
       throw e;
     }
@@ -827,7 +893,7 @@ async function applyNow(
   ctx: OperationContext,
   watch: WriteWatch | undefined,
   flip: boolean,
-  beforeWrite: BeforeWrite | undefined,
+  hooks: WriteHooks,
   unheard: readonly Touched[],
   /** Stop where the write would start, answering `WOULD_WRITE` (nothing written, no backup). */
   dry = false,
@@ -848,15 +914,16 @@ async function applyNow(
       if (e instanceof TypeError)
         return refuse(
           { key: "project.write.unreadable" },
-          "Couldn't read project.json: it is not UTF-8 text",
+          say`Couldn't read project.json: it is not UTF-8 text`,
         );
-      return diskRefusal(e, "Couldn't read project.json", true);
+      return diskRefusal(e, say`Couldn't read project.json`, true);
     }
-    // checked on these very bytes, under the lock: nothing lands between the check and the write.
-    // Bytes with no document are refused by the change itself (`changeOf`)
+    // Only the locked check can lead to a write. Bytes with no document are refused
+    // by the change itself (`changeOf`).
     let batch = calls;
     const doc = guard ? writeDocumentOf(bytes) : null;
-    const g = doc === null ? null : await guard?.({ bytes, doc });
+    const g =
+      doc === null ? null : await guard?.({ bytes, doc, phase: dry ? "preflight" : "locked" });
     if (g && "refusal" in g)
       return { ...refuse({ key: "project.write.refused" }, g.refusal.message), refusal: g.refusal };
     if (g) batch = g.calls;
@@ -872,6 +939,7 @@ async function applyNow(
       checkInverse,
       keptDocument(verbatim),
       verbatim === undefined ? keptDocument(kept) : undefined,
+      hooks.step,
     );
     if ("problem" in planned) return planned;
     const { base, r } = planned;
@@ -880,7 +948,7 @@ async function applyNow(
     if (flip && theirs.length > 0 && touchesOverlap(undoFootprint(r.touched, batch), theirs))
       return refuse(
         { key: "project.write.changedOutside" },
-        "another program saved project.json with a change to the same values; nothing was written",
+        say`another program saved project.json with a change to the same values; nothing was written`,
       );
     // a change that changes nothing writes nothing (not even an older file's upgrade: that is
     // written with the first change), and makes no history entry
@@ -890,23 +958,32 @@ async function applyNow(
     if (dry) return WOULD_WRITE;
     // the backup is made after every check, just before the write (one copy per bytes); then
     // the snapshot, which never stops the change
+    let after: AfterAttempt | undefined;
     const first = async (): Promise<ProjectWriteRefusal | null> => {
       if (base.upgrade) {
         try {
           await backupBeforeUpgrade(named, io, bytes);
         } catch (e) {
-          const doing = `Couldn't back up project.json before upgrading it to format ${CURRENT_SCHEMA_VERSION}`;
+          const doing = say`Couldn't back up project.json before upgrading it to format ${CURRENT_SCHEMA_VERSION}`;
           // a disk error (a full disk, a read-only folder) is the disk's own problem, so the page
           // keeps the change for Retry Save; anything else refuses it as before
           const code = (e as NodeJS.ErrnoException | undefined)?.code;
           if (typeof code === "string" && code !== "") return diskRefusal(e, doing);
-          return refuse({ key: "project.write.backupFailed" }, `${doing}: ${reasonOf(e)}`);
+          return refuse({ key: "project.write.backupFailed" }, say`${doing}: ${reasonOf(e)}`);
         }
       }
-      await beforeWrite?.({ bytes, next, upgrade: base.upgrade }).catch(() => {});
+      if (hooks.trackWrite) {
+        try {
+          after = await hooks.trackWrite(next);
+        } catch (e) {
+          return requestWriteFailed(e);
+        }
+      }
+      await hooks.beforeWrite?.({ bytes, next, upgrade: base.upgrade }).catch(() => {});
       return null;
     };
     const written = await replaceIfUnchanged(file, bytes, next, io, replaceFailed, first);
+    await after?.(written === "written").catch(() => {});
     if (written === "written")
       return {
         inverse: r.inverse,
@@ -923,6 +1000,6 @@ async function applyNow(
   }
   return refuse(
     { key: "project.write.changedOutside" },
-    `project.json changed on disk during each of ${ATTEMPTS} tries; nothing was written`,
+    say`project.json changed on disk during each of ${ATTEMPTS} tries; nothing was written`,
   );
 }

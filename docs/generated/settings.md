@@ -14,6 +14,12 @@ Applies: `live` takes effect at once, `restart` from the next launch. Row reset:
 | Palette Rows | `kinetic.appearance.paletteRows` | user | number, 6–14, step 1 | 8 | live |  | allowed |
 | Language | `kinetic.appearance.language` | user | one of the locale files present (English) | English (US) (`en`) | restart | none | allowed |
 
+## Startup (App tab)
+
+| Setting | Id | Scope | Type | Default | Applies | Row reset | Agent |
+|---|---|---|---|---|---|---|---|
+| When Kinetic Starts | `kinetic.startup.startWith` | user | one of: Start Screen (`startScreen`), Last Project (`lastProject`) | Start Screen (`startScreen`) | live |  | allowed |
+
 ## Editing (App tab)
 
 | Setting | Id | Scope | Type | Default | Applies | Row reset | Agent |
@@ -59,6 +65,12 @@ Applies: `live` takes effect at once, `restart` from the next launch. Row reset:
 | Run Size Limit | `kinetic.output.runSizeMb` | user | number, 1 MB–50 MB, step 1 MB | 2 MB | restart |  | allowed |
 | Include Output | `kinetic.output.reportIncludeOutput` | user | on or off | on | live |  | ask |
 | Include System Info | `kinetic.output.reportIncludeSystem` | user | on or off | on | live |  | ask |
+
+## Updates (App tab)
+
+| Setting | Id | Scope | Type | Default | Applies | Row reset | Agent |
+|---|---|---|---|---|---|---|---|
+| Automatic Update Checks | `kinetic.updates.automatic` | machine | one of: Notify (`notify`), Off (`off`) | Notify (`notify`) | live |  | blocked |
 
 ## Video (Project tab)
 

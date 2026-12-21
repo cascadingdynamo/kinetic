@@ -4,6 +4,7 @@
  * Project, or opening another project) asks first. "Quit Without Saving" drops them and quits;
  * Cancel keeps everything. With nothing unsaved nothing is asked.
  */
+import { say } from "@kinetic/engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const closeRequests: string[] = [];
@@ -195,8 +196,99 @@ describe("unsaved changes at the end", () => {
   });
 });
 
-describe("the Code Editor's typing a save refused joins the one question (review 48B C2)", () => {
-  /** A source like the Code Editor's: files a refused save holds. */
+describe("invalid input at the end (#286)", () => {
+  it("holds a user's quit before any ending step, then allows a retry after correction", async () => {
+    const { holdQuitForWrites } = await import("../../src/main/end-run.js");
+    const { closeHeld, holdWindowClose, setCloseHeld } = await import(
+      "../../src/main/close-hold.js"
+    );
+    const focus = vi.fn();
+    let blocked: Promise<void> | undefined;
+    const wc = {
+      on: vi.fn(),
+      isDestroyed: () => false,
+      send: (_channel: string, key: string, question: boolean) => {
+        blocked = ending.closeBlocked(key, question);
+      },
+    };
+    vi.mocked(window.kinetic.window.setCloseHeld).mockImplementation(async (on, n, question) =>
+      setCloseHeld(wc as never, on, n, question),
+    );
+    type Listener = (event: { preventDefault(): void }) => void;
+    let close: Listener | undefined;
+    const win = {
+      webContents: wc,
+      isDestroyed: () => false,
+      isMinimized: () => false,
+      show: vi.fn(),
+      focus: vi.fn(),
+      on: (event: string, listener: Listener) => {
+        if (event === "close") close = listener;
+      },
+    };
+    holdWindowClose(win as never);
+    let before: Listener | undefined;
+    const exited = vi.fn();
+    const app = {
+      on: (_event: "before-quit", listener: Listener) => {
+        before = listener;
+      },
+      quit() {
+        const event = { preventDefault: vi.fn() };
+        before?.(event);
+        if (!event.preventDefault.mock.calls.length) close?.(event);
+        if (!event.preventDefault.mock.calls.length) exited();
+      },
+    };
+    const finish = vi.fn(async () => {});
+    holdQuitForWrites(app, finish, { closeHeld: () => closeHeld(win as never) });
+    const off = ending.holdCloseWhileUnsaved();
+    const corrected = ending.holdEndingInput("settings", focus);
+    app.quit();
+    await blocked;
+    expect(focus).toHaveBeenCalledOnce();
+    expect(finish).not.toHaveBeenCalled();
+    expect(exited).not.toHaveBeenCalled();
+    corrected();
+    app.quit();
+    await vi.waitFor(() => expect(exited).toHaveBeenCalledOnce());
+    expect(finish).toHaveBeenCalledOnce();
+    off();
+  });
+
+  it("keeps Settings open if the quit also asks it to close, leaving unrelated windows alone", async () => {
+    closeRequests.length = 0;
+    const focus = vi.fn();
+    const corrected = ending.holdEndingInput("settings", focus);
+    await ending.closeBlocked("settings");
+    await ending.closeBlocked("preview");
+    expect(closeRequests).toEqual(["preview"]);
+    expect(focus).toHaveBeenCalledOnce();
+    corrected();
+  });
+
+  it("shows the field before offering to discard project edits and never counts it as one", async () => {
+    const off = ending.holdCloseWhileUnsaved();
+    const focus = vi.fn();
+    const corrected = ending.holdEndingInput("settings", focus);
+    expect(window.kinetic.window.setCloseHeld).toHaveBeenLastCalledWith(true, 0, false);
+    expect(ending.unsavedTotal()).toBe(0);
+    await keepOne();
+    await ending.closeBlocked();
+    expect(focus).toHaveBeenCalledOnce();
+    expect(asked).toEqual([]);
+    expect(closed).toBe(0);
+    corrected();
+    expect(held.at(-1)).toBe(true);
+    await ending.closeBlocked();
+    expect(asked[0]?.title).toBe("Quit without saving changes?");
+    expect(h.unsavedCount()).toBe(1);
+    expect(closed).toBe(0);
+    off();
+  });
+});
+
+describe("unsaved work in editors joins the one question (review 48B C2)", () => {
   function source(files: string[]) {
     const fns = new Set<() => void>();
     let held = [...files];
@@ -238,15 +330,19 @@ describe("the Code Editor's typing a save refused joins the one question (review
     off();
   });
 
-  it("the quit asks once, naming the file; Quit Without Saving lets it go and quits", async () => {
+  it.each([
+    ["components/Title.ts", "Title.ts"],
+    ["library\\kit.json", "kit.json"],
+    ["Safe Zones", "Safe Zones"],
+  ])("quit names %s without the path and waits for Quit Without Saving", async (file, name) => {
     const off = ending.holdCloseWhileUnsaved();
-    const s = source(["components/Title.ts"]);
+    const s = source([file]);
     const offSrc = ending.registerUnsavedSource(s.src);
     await ending.closeBlocked();
     expect(asked).toHaveLength(1);
     expect(asked[0]).toMatchObject({
       title: "Quit without saving changes?",
-      body: "Your typing in Title.ts isn't in the file.",
+      body: `You have unsaved changes in ${name}.`,
     });
     expect(closed).toBe(0);
     answer = true;
@@ -257,15 +353,28 @@ describe("the Code Editor's typing a save refused joins the one question (review
     off();
   });
 
-  it("with project changes too, one question names both", async () => {
+  it("counts a new Safe Zones set alongside a code file and keeps both on Cancel", async () => {
+    const offCode = ending.registerUnsavedSource(source(["components/Title.ts"]).src);
+    const offZones = ending.registerUnsavedSource(source(["Safe Zones"]).src);
+    expect(await ending.confirmLoseUnsaved("quit")).toBe(false);
+    expect(asked).toMatchObject([{ body: "You have unsaved changes in 2 places." }]);
+    expect(ending.unsavedTotal()).toBe(2);
+    offCode();
+    offZones();
+  });
+
+  it.each([
+    [["Safe Zones"], "Safe Zones"],
+    [["components/Title.ts", "components/Logo.ts"], "2 other places"],
+  ] as const)("with project changes too, one question names both (%s)", async (files, names) => {
     await keepOne();
-    const s = source(["components/Title.ts", "components/Logo.ts"]);
+    const s = source([...files]);
     const offSrc = ending.registerUnsavedSource(s.src);
     expect(await ending.confirmLoseUnsaved("close")).toBe(false);
     expect(asked).toHaveLength(1);
     expect(asked[0]).toMatchObject({
       title: "Close without saving changes?",
-      body: "1 change isn't in project.json, and your typing in 2 code files isn't in them.",
+      body: `1 change isn't in project.json. You have unsaved changes in ${names}.`,
     });
     offSrc();
   });
@@ -288,7 +397,7 @@ describe("Code Editor transitions with real tab state (#345)", () => {
         start.resolve();
         await release.promise;
         return refuse
-          ? { refusal: { code: "code.diskFull", message: "full" } }
+          ? { refusal: { code: "code.diskFull", message: say`full` } }
           : {
               undo: { ...change, text: "old" },
               touched: [{ file: change.file }],
@@ -498,6 +607,27 @@ describe("Code Editor transitions with real tab state (#345)", () => {
       d.cleanup();
     }
   });
+  it("stops when Settings input becomes invalid while a Code Editor save is in flight", async () => {
+    const d = await setup(false);
+    const closing = ending.closeBlocked();
+    try {
+      await d.start.promise;
+      const focus = vi.fn();
+      const corrected = ending.holdEndingInput("settings", focus);
+      d.release.resolve();
+      await closing;
+      expect(focus).toHaveBeenCalledOnce();
+      expect(closed).toBe(0);
+      expect(held.at(-1)).toBe(true);
+      corrected();
+      expect(held.at(-1)).toBe(false);
+    } finally {
+      d.release.resolve();
+      await closing;
+      d.cleanup();
+    }
+  });
+
   it("saves all pending typing before a clean quit without asking", async () => {
     const d = await setup(false);
     try {

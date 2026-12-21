@@ -181,36 +181,37 @@ describe("settings:set", () => {
   });
 
   it("settings:set and settings:reset resolve only once the file is on disk", async () => {
-    let release: () => void = () => {};
-    let held = 0;
     const { rename } = await import("node:fs/promises");
+    const id = "kinetic.appearance.uiScale";
+    let hold: () => Promise<void>;
     await start([], {
       rename: async (from, to) => {
-        if (to.endsWith("settings.json")) {
-          held++;
-          await new Promise<void>((r) => {
-            release = r;
-          });
-        }
+        if (to.endsWith("settings.json")) await hold();
         await rename(from, to);
       },
     });
-    let done = false;
-    const set = call("settings:set", ui, "user", "kinetic.appearance.uiScale", 1.5).then(() => {
-      done = true;
-    });
-    await vi.waitFor(() => expect(held).toBe(1));
-    expect(done).toBe(false);
-    release();
-    await set;
-    expect(readJson("settings.json").values["kinetic.appearance.uiScale"]).toBe(1.5);
-    const reset = call("settings:reset", ui, "user", "kinetic.appearance.uiScale").then(() => {
-      done = false;
-    });
-    await vi.waitFor(() => expect(held).toBe(2));
-    expect(done).toBe(true);
-    release();
-    await reset;
+    async function checkWrite(channel: string, ...args: unknown[]) {
+      const reached = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      hold = () => {
+        reached.resolve();
+        return release.promise;
+      };
+      const write = call(channel, ui, "user", id, ...args);
+      try {
+        const first = await Promise.race([
+          reached.promise.then(() => "rename"),
+          write.then(() => "resolved"),
+        ]);
+        expect(first).toBe("rename");
+      } finally {
+        release.resolve();
+        await write;
+      }
+    }
+    await checkWrite("settings:set", 1.5);
+    expect(readJson("settings.json").values[id]).toBe(1.5);
+    await checkWrite("settings:reset");
     expect(readJson("settings.json").values).toEqual({});
   });
 
@@ -324,6 +325,8 @@ describe("state:get and state:update", () => {
     await start([]);
     await expect(call("state:update", ui, { uiScale: 1.5 })).rejects.toThrow("unknown field");
     await expect(call("state:update", ui, { version: 9 })).rejects.toThrow("unknown field");
+    const updateChecks = { nextAt: 1, retryAt: 1 };
+    await expect(call("state:update", ui, { updateChecks })).rejects.toThrow("unknown field");
     await expect(call("state:update", ui, { recent: "x" })).rejects.toThrow();
     await expect(call("state:update", ui, null)).rejects.toThrow("expects an object");
   });

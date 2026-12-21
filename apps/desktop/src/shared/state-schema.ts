@@ -16,6 +16,13 @@ export const WindowStateSchema = z.object({
   displayId: z.number().optional(),
 });
 
+/** When the next automatic update check is due, and until when GitHub asked to wait (epoch ms). */
+const UpdateTimingSchema = z.object({
+  nextAt: z.number().int().min(0),
+  retryAt: z.number().int().min(0),
+});
+export type UpdateTiming = z.infer<typeof UpdateTimingSchema>;
+
 /** Loose: a field a newer build adds is kept on every write, and so is a newer `version`. */
 export const StateSchema = z.looseObject({
   version: z.number().int().min(1).default(1),
@@ -26,6 +33,9 @@ export const StateSchema = z.looseObject({
     .transform((a) => a.slice(0, MAX_RECENT))
     .default([]),
   lastProject: z.string().optional(),
+  /** Set by "Restart now": the next start reopens `lastProject` whatever "When Kinetic Starts"
+      says, then clears it (main/start-project.ts). */
+  reopenAtStart: z.boolean().optional(),
   /** The folder the last new project was made in (New Project's Location starts here). */
   lastNewProjectParent: z.string().optional(),
   /** Docking layout; validated by the layout module, not here. */
@@ -34,6 +44,8 @@ export const StateSchema = z.looseObject({
   /** The places of the extra windows that main remembers (`remember: "state"`, ADR 0016), by
       window key. Written by main only. */
   windows: z.record(z.string(), SavedPlaceSchema).optional(),
+  /** The times of the update checks (`main/update-checks.ts`). Written by main only. */
+  updateChecks: UpdateTimingSchema.optional(),
   // `safeZonesShowOptional` was here until Task 18: it is the user setting
   // `kinetic.preview.safeZones.showOptional` now (moved by settings-migrate.ts); an older value
   // left behind is kept as a field this build doesn't know, and never read.

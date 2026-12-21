@@ -8,17 +8,20 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { defineComponent, p } from "@kinetic/engine";
+import { defineComponent, p, say } from "@kinetic/engine";
 import {
   applyBatchToText,
   createOperationContext,
   lockedTrackOfRefusal,
   type OperationCall,
+  type Problem,
   seededContext,
 } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { outsideChangeOf } from "../../src/main/project-write.js";
+import { PreviewRecovery, RenderRecovery } from "../../src/main/render-recovery.js";
 import type { ProjectBatchMeta, ProjectPayload } from "../../src/shared/bridge.js";
+import type { RenderState } from "../../src/shared/render-recovery.js";
 
 type History = typeof import("../../src/ui/history.js");
 type Store = typeof import("../../src/ui/store.js");
@@ -53,6 +56,7 @@ async function main(batch: OperationCall[], meta: ProjectBatchMeta) {
     file,
     batch,
     seededContext(createOperationContext(table), meta.ids ?? []),
+    { step: meta.step ?? "change" },
   );
   if ("problem" in r) {
     // as main answers a lock's refusal (`changeOf`): the track and its name
@@ -266,6 +270,19 @@ function open() {
 
 describe("the optimistic store", () => {
   beforeEach(open);
+
+  it("keeps a move beyond a fitted timeline out of the gesture, file and History", async () => {
+    file = JSON.stringify({ ...DOC, settings: { ...DOC.settings, durationFrames: "fit" } });
+    h.gatePayload(payload({ reason: "open", writes: 0 }), deliver);
+    const calls = [move("c2", Number.MAX_SAFE_INTEGER)];
+    const gesture = h.beginGesture();
+    h.previewGesture(gesture, calls);
+    expect(clip(shown(), "c2").from).toBe(20);
+    h.cancelGesture(gesture);
+    expect(await h.applyBatch(calls, { by: "you" })).toBe(false);
+    expect(writes).toBe(0);
+    expect(h.canUndo()).toBe(false);
+  });
 
   it("a change shows at once, before main has answered", async () => {
     let answer: () => void = () => {};
@@ -910,6 +927,23 @@ describe("two tracks", () => {
     expect(store.useStore.getState().toasts).toEqual([]);
   });
 
+  it("a combined Undo with no net change keeps both Redos and a later independent edit", async () => {
+    await h.applyBatch([setW("c1", 5), setW("c2", 2)], { by: "you" });
+    await h.applyOp(setW("c1", 1), "agent:test");
+    await h.applyOp(setW("c2", 9), "agent:test");
+    const asked = vi.fn(async () => true);
+    h.setConflictChooser(asked);
+    await h.undo("you");
+    expect(asked).toHaveBeenCalledOnce();
+    expect(writes).toBe(3);
+    await h.redo("you");
+    expect(clip(disk(), "c1").props.w).toBe(5);
+    await h.redo("others");
+    expect(clip(disk(), "c1").props.w).toBe(1);
+    expect(clip(disk(), "c2").props.w).toBe(9);
+    expect(writes).toBe(5);
+  });
+
   it("redo is refused with a toast when the other track changed the same value since the undo", async () => {
     await h.applyBatch([setW("c1", 5)], { by: "you" });
     await h.undo("you");
@@ -930,6 +964,23 @@ describe("two tracks", () => {
     expect(clip(disk(), "c1").props.w).toBe(1);
     expect(clip(disk(), "c2").props.w).toBe(2);
     expect(clip(disk(), "c1").from).toBe(40);
+  });
+
+  it("undoTo keeps individual Redos when only one of three changes survives", async () => {
+    await h.applyOp(setW("c1", 5), "you");
+    const first = h.historyEntries()[0];
+    await h.applyOp(setW("c1", 1), "you");
+    await h.applyOp(setW("c2", 6), "you");
+    await h.undoTo(first?.id ?? 0);
+    expect(disk()).toEqual(DOC);
+    for (const widths of [
+      [5, 2],
+      [1, 2],
+      [1, 6],
+    ]) {
+      await h.redo();
+      expect(["c1", "c2"].map((id) => clip(disk(), id).props.w)).toEqual(widths);
+    }
   });
 
   it("undoToReach is what undoTo undoes: its track back to the entry, and the other track's later changes to the same values", async () => {
@@ -962,6 +1013,134 @@ describe("two tracks", () => {
 
 describe("the payload filter (any project data)", () => {
   beforeEach(open);
+
+  it("notifies file observers without reporting a superseded read before the write answer", async () => {
+    file = JSON.stringify({ ...DOC, schemaVersion: 3, assets: [] });
+    const memory = new RenderRecovery("/unused");
+    memory.read = () => undefined;
+    const preview = new PreviewRecovery(memory, () => {});
+    h.gatePayload(preview.attach(payload({ reason: "open" })), deliver);
+    const state = store.useStore.getState;
+    const id = state().project?.load.previewId;
+    expect(id).toBeDefined();
+    const older = payload({ changed: ["project.json", "components/Title.ts"] });
+    let receive!: (p: ProjectPayload) => void;
+    const listen = () => () => {};
+    Object.assign(window.kinetic.project, {
+      onError: listen,
+      onOutside: listen,
+      onPayload: (cb: typeof receive) => {
+        receive = cb;
+        return () => {};
+      },
+      applyBatch: async (batch: OperationCall[], meta: ProjectBatchMeta) => {
+        const result = await main(batch, meta);
+        // The old read finishes bundling while main releases the newer write's lock.
+        receive(preview.attach(older, writes));
+        return result;
+      },
+    });
+    Object.assign(window.kinetic, { window: { setTitle: async () => {} } });
+    const { connectProject, onProjectReload } = await import("../../src/ui/project.js");
+    const observed = vi.fn();
+    const off = onProjectReload(observed);
+    const disconnect = connectProject();
+    const errors = () => state().toasts.filter((t) => t.tone === "bad");
+    try {
+      const workers = state().workerProblems;
+      expect(await h.applyBatch([move("c1", 50)], { by: "you" })).toBe(true);
+      expect(observed).toHaveBeenCalledTimes(1);
+      expect(errors()).toEqual([]);
+      expect(state().workerProblems).toBe(workers);
+      expect(state().project?.load.previewId).toBe(id);
+      expect(clip(shown(), "c1").from).toBe(50);
+
+      receive(preview.attach(payload(), writes));
+      expect(observed).toHaveBeenCalledTimes(2);
+      expect(state().project?.load.previewId).not.toBe(id);
+      expect(clip(shown(), "c1").from).toBe(50);
+      expect(errors()).toEqual([]);
+
+      // A genuine failure must still be reported even if no other write or reload follows.
+      const problem: Problem = {
+        severity: "error",
+        code: "schema",
+        path: [],
+        message: say`invalid`,
+      };
+      receive(preview.attach(payload({ load: null, problems: [problem] }), writes));
+      expect(state().problems).toEqual([problem]);
+      expect(errors()).toHaveLength(1);
+    } finally {
+      disconnect();
+      off();
+    }
+  });
+
+  it.each([false, true])(
+    "delivers the held preview with its crash state before the first draw (later rejected read %s)",
+    async (rejected) => {
+      let notify: (id: number, state: RenderState) => void = () => {};
+      const written = Promise.withResolvers<void>();
+      const answer = Promise.withResolvers<void>();
+      const listen = () => () => {};
+      Object.assign(window.kinetic.project, {
+        onError: listen,
+        onOutside: listen,
+        onPayload: listen,
+        onRenderState: (cb: typeof notify) => {
+          notify = cb;
+          return () => {};
+        },
+        applyBatch: async (batch: OperationCall[], meta: ProjectBatchMeta) => {
+          const result = await main(batch, meta);
+          written.resolve();
+          await answer.promise;
+          return result;
+        },
+      });
+      Object.assign(window.kinetic, { window: { setTitle: async () => {} } });
+      const { connectProject } = await import("../../src/ui/project.js");
+      const off = connectProject();
+      const reload = (previewId: number) =>
+        h.gatePayload(
+          payload({ load: { project: disk(), previewId, componentCode: "", assets: [] } }),
+          deliver,
+        );
+      const first: (RenderState | undefined)[] = [];
+      const unsubscribe = store.useStore.subscribe(({ project }) => {
+        if (project?.load.previewId === 2) first.push(project.load.recovery);
+      });
+      try {
+        reload(1);
+        const done = h.applyBatch([move("c1", 50)], { by: "you" });
+        await written.promise;
+        reload(2);
+        const recovery: RenderState = { revision: "loss", unknown: 2, crashes: [] };
+        notify(2, recovery);
+        if (rejected)
+          h.gatePayload(
+            payload({
+              load: null,
+              problems: [{ severity: "error", code: "schema", path: [], message: say`invalid` }],
+            }),
+            deliver,
+          );
+        expect(store.useStore.getState().project?.load).toMatchObject({ previewId: 1 });
+        answer.resolve();
+        await done;
+        expect(first[0]).toEqual(recovery);
+        expect(store.useStore.getState().project?.load.previewId).toBe(2);
+        if (rejected)
+          expect(store.useStore.getState().problems).toMatchObject([{ code: "schema" }]);
+        expect(clip(shown(), "c1").from).toBe(50);
+      } finally {
+        answer.resolve();
+        off();
+        unsubscribe();
+      }
+    },
+  );
 
   it("drops a payload read before the newest answered write", async () => {
     const stale = payload();
@@ -2080,6 +2259,19 @@ describe("an agent's request is one group: Undo Agent Change takes it back whole
     await h.undo("others");
     expect(prefs()).toEqual({ "test.prefs.seed": 0 });
     expect(undoWrites()).toBe(2);
+  });
+
+  it("Redo Agent Change keeps a cancellable pair of request steps individually undoable", async () => {
+    await seed();
+    agentSave({ "test.prefs.seed": 1 }, "agent:test", "r1");
+    agentSave({ "test.prefs.seed": 0 }, "agent:test", "r1");
+    const last = h.historyEntries().at(-1);
+    await h.applyOp(set("test.prefs.mine", 7), "you");
+    await h.undo("others");
+    await h.redo("others");
+    expect(redoWrites()).toBe(1);
+    await h.undoTo(last?.id ?? 0);
+    expect(prefs()).toEqual({ "test.prefs.seed": 1, "test.prefs.mine": 7 });
   });
 
   it("your change to one step's value after the undo refuses the whole redo", async () => {

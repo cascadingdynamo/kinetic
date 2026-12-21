@@ -4,7 +4,7 @@
  * every operation shares: a locked track refuses every change to its clips with the lock as the
  * reason, and only public operations are offered to agents and extensions.
  */
-import { BUILTIN_MODIFIERS } from "@kinetic/engine";
+import { BUILTIN_MODIFIERS, say } from "@kinetic/engine";
 import { describe, expect, it } from "vitest";
 import {
   addAsset,
@@ -13,6 +13,7 @@ import {
   getOperation,
   lockedTrackOfRefusal,
   muteCheck,
+  type OperationCall,
   operationTypes,
   type ProjectDoc,
   publicOperationTypes,
@@ -24,7 +25,7 @@ import {
   updateSettings,
   validateProject,
 } from "../src/index.js";
-import { clip, editingDoc as doc, registry } from "./fixtures.js";
+import { clip, editingDoc as doc, minimal, registry } from "./fixtures.js";
 import { describeOperation, testContext } from "./operation-kit.js";
 
 type Obj = Record<string, unknown>;
@@ -36,6 +37,33 @@ const withoutChecks = (): ProjectDoc => {
   delete d.checks;
   return d;
 };
+
+it("tracks each inverse's input position even when a History call does nothing", () => {
+  const move = (from: number) => ({ type: "moveClip", payload: { clip: "c1", from } });
+  const inverseOrigins = new Map<OperationCall, number>();
+  const r = applyBatch(minimal(), [move(1), move(1), move(0)], testContext(), {
+    step: "undo",
+    inverseOrigins,
+  });
+  if ("problem" in r) throw new Error(r.problem);
+  expect(r.inverse.map((call) => inverseOrigins.get(call))).toEqual([2, 1, 0]);
+});
+
+it.each(["touched", "document"] as const)(
+  "refuses a move or a switch to fit beyond the frame range (%s checks)",
+  (checkScope) => {
+    const ctx = { ...testContext(), checkScope };
+    const start = minimal();
+    const move = { type: "moveClip", payload: { clip: "c1", from: Number.MAX_SAFE_INTEGER } };
+    const fit = { type: "updateSettings", payload: { durationFrames: "fit" } };
+    const moved = applyOperation(start, move, ctx);
+    const fitted = applyOperation(start, fit, ctx);
+    if ("problem" in moved || "problem" in fitted) throw new Error("valid edit refused");
+    const refused = { problem: expect.stringMatching(/frame range/) };
+    expect(applyOperation(fitted.doc, move, ctx)).toMatchObject(refused);
+    expect(applyOperation(moved.doc, fit, ctx)).toMatchObject(refused);
+  },
+);
 
 describeOperation(addAsset, {
   applies: [
@@ -126,7 +154,16 @@ describe("asset paths", () => {
     if ("problem" in r) throw new Error(r.problem);
     expect(r.inverse).toEqual({
       type: "restoreAsset",
-      payload: { assets: [{ asset: { id: "abs", type: "image", path: "/tmp/x.png" }, index: 3 }] },
+      payload: {
+        assets: [
+          {
+            asset: { id: "abs", type: "image", path: "/tmp/x.png" },
+            index: 3,
+            after: "font",
+            before: null,
+          },
+        ],
+      },
     });
     const undone = applyOperation(r.doc, r.inverse, testContext());
     if ("problem" in undone) throw new Error(undone.problem);
@@ -602,11 +639,11 @@ describe("a locked track", () => {
     );
     if (!("refusal" in batch)) throw new Error("not refused");
     expect(lockedTrackOfRefusal(batch.refusal)).toBe("t2");
-    expect(lockedTrackOfRefusal({ code: "clip.notFound", message: "x" })).toBeUndefined();
+    expect(lockedTrackOfRefusal({ code: "clip.notFound", message: say`x` })).toBeUndefined();
     // a hand-made refusal without the track names none
-    expect(lockedTrackOfRefusal({ code: "track.locked", message: "x" })).toBeUndefined();
+    expect(lockedTrackOfRefusal({ code: "track.locked", message: say`x` })).toBeUndefined();
     expect(
-      lockedTrackOfRefusal({ code: "clip.notFound", message: "x", track: "t2" }),
+      lockedTrackOfRefusal({ code: "clip.notFound", message: say`x`, track: "t2" }),
     ).toBeUndefined();
   });
 
