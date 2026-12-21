@@ -295,6 +295,8 @@ describe("the Code viewer, while an answer is on its way", () => {
       ["code.notFile", "folder"],
       // components/ is a link to a folder that isn't there
       ["code.unavailable", "noFolder"],
+      // a name ending in .asar on the way
+      ["code.asarName", "asar"],
       // no cause the panel can name: the title alone, no guess
       ["code.noProject", "unknown"],
       ["code.badPath", "unknown"],

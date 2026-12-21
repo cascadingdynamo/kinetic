@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { asarItem, asarRefusal, isAsarName } from "../../src/shared/asar-name.js";
 import { codeFileRefusal } from "../../src/shared/code-files.js";
+import { fileItems } from "../../src/ui/code-editor/FilesMenu.js";
 import { nameRefusedError } from "../../src/ui/code-editor/words.js";
 
 // as Electron 45 answers in Node mode, and the endings Windows drops from a name
@@ -32,6 +33,25 @@ it("says which item to rename, and shows a long path by its end", () => {
   const long = asarRefusal(`${"a/".repeat(500)}x.asar`);
   expect(long.length).toBeLessThan(200);
   expect(long).toContain('/x.asar"');
+});
+
+it("shows such a name in Go to File as a row that says why, never as the only way on", () => {
+  const rows = (files: string[]) =>
+    fileItems(
+      files,
+      () => {},
+      () => {},
+    );
+  expect(rows(["components/A.ts", "components/x.asar"])).toMatchObject([
+    { label: "A.ts" },
+    { label: "x.asar", disabled: true, hint: expect.stringContaining("Rename it") },
+  ]);
+  expect(rows(["components/A.ts"])[0]).not.toHaveProperty("disabled");
+  expect(rows(["components/x.asar"])).toMatchObject([
+    { label: "New Code File…" },
+    { disabled: true },
+  ]);
+  expect(rows([])).toHaveLength(1);
 });
 
 it("refuses a code file's name, and says so under the name field", () => {

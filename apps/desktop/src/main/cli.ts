@@ -574,10 +574,10 @@ class Cli {
       throw new UsageError(say`--${named(option)}: ${quoted(issue?.message ?? "")}`);
     }
     const outFile = userPath(o.out as string);
-    if (!(await stat(dirname(outFile)).catch(() => null))?.isDirectory())
-      throw new CommandError(say`cannot write ${fileNamed(outFile)}: its folder doesn't exist`);
     const loaded = await loadProjectFolder(userPath(pos.dir as string));
     await spareProject(loaded, outFile);
+    if (!(await stat(dirname(outFile)).catch(() => null))?.isDirectory())
+      throw new CommandError(say`cannot write ${fileNamed(outFile)}: its folder doesn't exist`);
     const seen = await lookAt(loaded, given.data, {
       renderer: () => this.renderHost(),
       signal: new AbortController().signal,

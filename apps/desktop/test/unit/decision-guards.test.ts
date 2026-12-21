@@ -88,10 +88,13 @@ const CHECKED = "asks way-out.ts (wayOut, traceLinks, refuseAsarFile) before it 
 const GIVEN = "opens only paths that project-folder.ts or output-guard.ts checked";
 const FIXED = "only fixed names in the project folder or .kinetic, never one the project gives";
 const SEAM = "file steps that callers give a checked path";
+const NEW_FOLDER = "makes a new project from Kinetic's own resources, in a folder the user picked";
 const OWN = "Kinetic's own files, the user's profile or a file the user picked, not a project's";
 
 /** Files of main that reach the disk, and why none opens a project path that goes through a name
-    ending in .asar, which Electron's `node:fs` reads as an archive (shared/asar-name.ts). */
+    ending in .asar, which Electron's `node:fs` reads as an archive (shared/asar-name.ts).
+    shortcut: it knows files, not reads: a new unchecked read in a file listed here passes, so
+    review looks at those. Upgrade: a type that only `traceLinks` gives, taken by every read. */
 const DISK_USERS: Record<string, string> = {
   "agent-access.ts": OWN,
   "agent-drafts.ts": FIXED,
@@ -125,6 +128,7 @@ const DISK_USERS: Record<string, string> = {
   "mp4-check.ts": GIVEN,
   "output-guard.ts": CHECKED,
   "output-log.ts": OWN,
+  "pending-file.ts": OWN,
   "project-cache.ts": FIXED,
   "project-folder.ts": CHECKED,
   "project-local.ts": FIXED,
@@ -138,10 +142,18 @@ const DISK_USERS: Record<string, string> = {
   "settings-transfer.ts": OWN,
   "settings.ts": OWN,
   "snapshot-restore.ts": "changes code through code-files.ts",
+  "snapshot-session.ts":
+    "reads copies through snapshots.ts, project.json through project-folder.ts",
   "snapshots.ts": "skips such a name in its walk of components/",
+  "staged-file.ts": SEAM,
   "start.ts": OWN,
   "state.ts": OWN,
   "techniques.ts": "skips such a name in its walk of techniques/",
+  "templates/create-project.ts": NEW_FOLDER,
+  "templates/creates-in-flight.ts": NEW_FOLDER,
+  "templates/make-generated.ts": NEW_FOLDER,
+  "templates/make-resource.ts": NEW_FOLDER,
+  "templates/stale-builds.ts": NEW_FOLDER,
   "ui-window.ts": OWN,
   "waveform-files.ts": GIVEN,
   "way-out.ts": "the check itself",
@@ -149,7 +161,7 @@ const DISK_USERS: Record<string, string> = {
   "write-lock.ts": FIXED,
 };
 const usesDisk = (code: string) =>
-  /["'](?:node:)?(?:original-)?fs(?:\/promises)?["']|\bREAL_IO\b|\bioOf\(/.test(code);
+  /["'](?:node:)?(?:original-)?fs(?:\/promises)?["']|\bREAL_IO\b|\bioOf\(|\bFileIo\b/.test(code);
 
 describe("project paths through a name ending in .asar are refused", () => {
   it("only the listed files of main reach the disk, and those marked so ask the check", () => {
@@ -179,6 +191,7 @@ describe("project paths through a name ending in .asar are refused", () => {
       'const { readFileSync } = require("original-fs");',
       "const bytes = await REAL_IO.readFile(path);",
       "const io = ioOf(part);",
+      "export const read = (io: FileIo, path: string) => io.readFile(path);",
     ])
       expect(usesDisk(code)).toBe(true);
     expect(usesDisk('import { join } from "node:path";')).toBe(false);

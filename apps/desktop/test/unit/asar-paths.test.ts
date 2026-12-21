@@ -21,6 +21,7 @@ import { loadProjectFolder } from "../../src/main/project-folder.js";
 import { ProjectSession } from "../../src/main/project-session.js";
 import { ProjectSnapshots } from "../../src/main/snapshots.js";
 import { techniqueFile, techniquesOf } from "../../src/main/techniques.js";
+import type { ProjectPayload } from "../../src/shared/bridge.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 import { fakeWatch } from "./helpers/fake-watch.js";
 
@@ -116,6 +117,26 @@ describe("a path through a name ending in .asar is refused", () => {
     untouched("x.asar");
   });
 
+  it.skipIf(!FILE_LINKS)(
+    "a project.json changed to such a link while the project is open",
+    async () => {
+      project();
+      const { watch, emit } = fakeWatch();
+      const got: ProjectPayload[] = [];
+      const session = await ProjectSession.open(dir, (p) => got.push(p), { watch });
+      try {
+        write("x.asar/project.json", '{"schemaVersion":1}');
+        rmSync(join(dir, "project.json"));
+        symlinkSync("x.asar/project.json", join(dir, "project.json"));
+        emit(dir, "project.json");
+        await vi.waitFor(() => expect(got.length).toBe(2), 5000);
+        expect(got[1]?.problems[0]?.message).toContain(rename("x.asar"));
+      } finally {
+        session.close();
+      }
+    },
+  );
+
   it("code files: list, read, write, create, rename and delete", async () => {
     write("components/x.asar/a.ts", "// a");
     write("components/T.ts", "// t");
@@ -127,8 +148,12 @@ describe("a path through a name ending in .asar is refused", () => {
         message: expect.stringContaining(rename("components/x.asar")),
       },
     };
-    expect(await listCodeFiles(dir)).toEqual(["components/T.ts"]);
+    // named, so the menu can say what to rename; nothing in it is
+    expect(await listCodeFiles(dir)).toEqual(["components/T.ts", "components/x.asar"]);
     expect(await readCodeFile(dir, file)).toMatchObject(expected);
+    const missing = await readCodeFile(dir, "components/Gone.ts");
+    expect(missing).toMatchObject({ refusal: { code: "code.missing" } });
+    expect(JSON.stringify(missing)).not.toContain("asar");
     const expect_ = hashOf(Buffer.from("// a"));
     for (const change of [
       { kind: "write", file, text: "new", expect: expect_ },

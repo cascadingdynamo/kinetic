@@ -34,6 +34,7 @@ import { createHash } from "node:crypto";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { listed, named, type Sentence, say } from "@kinetic/engine";
 import { notFound, type Refusal } from "@kinetic/project";
+import { isAsarName } from "../shared/asar-name.js";
 import {
   asarNameRefusal,
   CODE_FOLDER,
@@ -206,7 +207,7 @@ const pathIn = (root: string, file: string) => join(root, ...file.split("/"));
 
 /** The files under `components/` as names (`listCodeFiles`), for a missing file's refusal. */
 async function missingRefusal(dir: string, file: string, io: FileIo, field = "file") {
-  const names = await listCodeFiles(dir, io).catch(() => []);
+  const names = (await listCodeFiles(dir, io).catch(() => [])).filter((n) => !isAsarName(n));
   return refused(
     notFound("code.missing", say`code file`, file, names, {
       field,
@@ -302,6 +303,10 @@ export async function listCodeFiles(dir: string, io: FileIo = REAL_IO): Promise<
       if (out.length >= MAX_LISTED) return;
       const p = join(path, n);
       const rel = `${name}/${n}`;
+      if (isAsarName(n)) {
+        out.push(rel); // by its name only: nothing looks at it
+        continue;
+      }
       if (codeFileRefusal(rel) || isTempName(n)) continue;
       try {
         const info = await io.lstat(p);

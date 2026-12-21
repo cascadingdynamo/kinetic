@@ -50,6 +50,9 @@ function inElectron<T>(body: string): T {
 }
 
 beforeAll(async () => {
+  // Node mode has no `electron` module, and the temp folder no packages
+  const noElectron = join(base, "no-electron.js");
+  write(noElectron, "export const app = undefined;");
   const modules = ["project-folder", "load-payload", "code-files", "output-guard"];
   await build({
     stdin: {
@@ -59,7 +62,8 @@ beforeAll(async () => {
     bundle: true,
     platform: "node",
     format: "cjs",
-    external: ["electron", "esbuild"],
+    alias: { electron: noElectron },
+    external: ["esbuild"], // loaded only by a real component build, which no case here makes
     logLevel: "error",
     outfile: script,
   });
@@ -103,13 +107,13 @@ it("uses no asset through such a name, nor through an ordinary link outside", ()
   ]);
 });
 
-it("lists and reads no code through such a name", () => {
+it("lists the name but nothing in it, and reads no code through it", () => {
   expect(
     inElectron(`return [
       await m.listCodeFiles(root),
       (await m.readCodeFile(root, "components/x.asar/a.ts")).refusal?.code,
     ];`),
-  ).toEqual([[], "code.asarName"]);
+  ).toEqual([["components/x.asar"], "code.asarName"]);
 });
 
 it("allows no output through such a name", () => {

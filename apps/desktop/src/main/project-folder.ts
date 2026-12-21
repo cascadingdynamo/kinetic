@@ -54,11 +54,11 @@ export function assetEntries(json: unknown): { index: number; id: string; path: 
 export type BundleComponents = typeof bundleComponents;
 
 /** What a read of the folder may be given: its file steps, the bundler, and project.json's bytes
-    when the caller has read them already (null: they couldn't be read). */
+    when the caller has read them already (null, or why: they couldn't be read). */
 export interface LoadOptions {
   io?: Partial<FileIo>;
   bundle?: BundleComponents;
-  bytes?: Buffer | null;
+  bytes?: Buffer | ProjectError | null;
   /** Compare assets across reads without opening the media. */
   trackAssets?: boolean;
 }
@@ -121,6 +121,7 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
   let bytes: Buffer | null;
   let problem = say`${en["project.write.unreadable.what"].text}`;
   try {
+    if (o.bytes instanceof ProjectError) throw o.bytes;
     bytes =
       o.bytes !== undefined ? o.bytes : await projectFileReader(dir, io).readFile(projectFile);
   } catch (error) {
