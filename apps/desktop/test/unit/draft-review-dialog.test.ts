@@ -419,6 +419,20 @@ it("lets the creator try again when the drafts didn't load", async () => {
   expect(on()).toEqual([true, true]);
 });
 
+it("says which item to rename when the project goes through a name ending in .asar", async () => {
+  await two();
+  const refusal = { code: "project.asar", message: "", item: "x.asar" };
+  window.kinetic.project.reviewDraft = async () => ({ refusal });
+  await reopen();
+  const text = {
+    what: t("project.asar.what"),
+    fix: t("project.asar.fix", { item: "x.asar" as never }),
+  };
+  expect(marked("data-draft-error")?.props).toMatchObject({ text });
+  expect(urgent()?.children).toBe(t("app.error.toast", text));
+  expect(off("data-draft-accept")).toBe(true);
+});
+
 it("names the pane and says so when no draft is chosen after an accept", async () => {
   await two();
   await stage(dir, "b", null, height(5));

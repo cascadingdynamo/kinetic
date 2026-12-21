@@ -24,7 +24,7 @@ import {
 } from "./agent-drafts.js";
 import { validRequest } from "./agent-requests.js";
 import { type FileIo, ioOf } from "./atomic-file.js";
-import { reviewDraft } from "./draft-view.js";
+import { refuseAsarProject, reviewDraft } from "./draft-view.js";
 import type { WriteGuard } from "./project-write.js";
 import { hashOf } from "./revision-of.js";
 import { singleFile } from "./staged-file.js";
@@ -199,6 +199,7 @@ async function landed(dir: string, key: DraftKey, revision: string, io?: Partial
   const saved = await readDraft(dir, key, io);
   if (saved?.revision !== revision || !saved.interrupted) return "discarded";
   const file = join(dir, "project.json");
+  await refuseAsarProject(dir, io);
   const { entry } = await singleFile(ioOf(io), file);
   const project = await ioOf(io).readFile(file, entry.size);
   const { before, after } = saved.interrupted;

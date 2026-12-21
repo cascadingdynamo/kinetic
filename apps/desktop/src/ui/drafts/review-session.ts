@@ -33,6 +33,8 @@ export interface ReviewState {
   refused: string;
   /** Why the last list or review failed (a code): stays until the next one succeeds. */
   failed: string;
+  /** With `failed` "project.asar": the file or folder to rename. */
+  item: string;
   /** Accept or Discard is running. */
   busy: boolean;
 }
@@ -55,6 +57,7 @@ export function draftSession(api: Pick<KineticBridge["project"], "drafts" | "rev
     asking: true,
     refused: "",
     failed: "",
+    item: "",
     busy: false,
   };
   // the newest event: an answer to an earlier one is dropped
@@ -89,16 +92,16 @@ export function draftSession(api: Pick<KineticBridge["project"], "drafts" | "rev
     for (;;) {
       const r = await api
         .reviewDraft(draft.agent, draft.id, draft.revision, wanted)
-        .catch(() => ({ refusal: { code: "drafts.unloaded" } }));
+        .catch(() => ({ refusal: { code: "drafts.unloaded", item: "" } }));
       if (mine !== turn) return;
       const look = looks.get(picked);
       if ("refusal" in r) {
-        const { code } = r.refusal;
+        const { code, item = "" } = r.refusal;
         if ((code === "draft.changed" || code === "draft.missing") && relists > 0)
           return list(relists - 1);
         // the choice that wasn't reviewed is off the screen again
         if (look) looks.set(picked, { ...look, wanted: look.choices });
-        return set({ asking: false, failed: code });
+        return set({ asking: false, failed: code, item });
       }
       const made = madeOf(r);
       if (look && look.made !== made && !onlyTurned(look, r, wanted)) {

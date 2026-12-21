@@ -104,6 +104,8 @@ export type DraftChange =
       such, or when the time to look for it ran out. */
   | { status: "blocked"; reason: string; needs?: number }
   | { status: "conflict"; field: DraftField };
+/** `item`, with the code "project.asar": the file or folder to rename. */
+export type DraftRefusal = ShownRefusal & { item?: string };
 /** A draft replayed on the project as it is now, with the creator's choices. */
 export interface DraftReview {
   revision: string;
@@ -591,7 +593,7 @@ export interface KineticBridge {
       id: string,
       revision: string,
       choices: DraftChoice[],
-    ): Promise<DraftReview | { refusal: ShownRefusal }>;
+    ): Promise<DraftReview | { refusal: DraftRefusal }>;
     /** Discards the draft the creator saw at `revision`; the request ends for its agent. */
     discardDraft(
       agent: string,

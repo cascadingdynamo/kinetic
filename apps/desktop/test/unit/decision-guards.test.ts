@@ -109,7 +109,7 @@ const DISK_USERS: Record<string, string> = {
   "code-files.ts": CHECKED,
   "crash-marker.ts": OWN,
   "draft-review.ts": FIXED,
-  "draft-view.ts": FIXED,
+  "draft-view.ts": CHECKED,
   "editor.ts": CHECKED,
   "export-partial.ts": GIVEN,
   "gone-screen.ts": OWN,

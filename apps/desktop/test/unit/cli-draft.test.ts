@@ -1,6 +1,14 @@
 /** `kinetic apply` and `inspect` in a request's draft (#401): the same view as the MCP server's
     reads and edits. The drafts themselves: draft-view.test.ts. */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exampleProject } from "@kinetic/project";
@@ -106,6 +114,24 @@ describe("apply in a draft", () => {
     expect(stale.out.refused).toMatchObject({ code: "read.draftChanged" });
   });
 });
+
+it.skipIf(process.platform === "win32")(
+  "says what to rename when project.json is a link through a name ending in .asar",
+  async () => {
+    await apply("--draft", "--request", "r1");
+    mkdirSync(join(project, "x.asar"));
+    renameSync(join(project, "project.json"), join(project, "x.asar/project.json"));
+    symlinkSync("x.asar/project.json", join(project, "project.json"));
+    for (const r of [
+      await apply("--request", "r1"),
+      await apply("--draft", "--request", "r2"),
+      await run("inspect", project, "--request", "r1"),
+    ]) {
+      expect(r.code).toBe(1);
+      expect(r.out.error).toContain('Rename "x.asar" without “.asar”.');
+    }
+  },
+);
 
 describe("inspect --request", () => {
   it("shows the request's draft with its version, and the project without", async () => {

@@ -71,6 +71,7 @@ import {
   reviewAskOf,
   reviewForCreator,
 } from "./draft-review.js";
+import { refuseAsarProject } from "./draft-view.js";
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { IssuedCalls } from "./issued-calls.js";
@@ -126,6 +127,7 @@ import { createProject, takenNames } from "./templates/create-project.js";
 import { CreatesInFlight } from "./templates/creates-in-flight.js";
 import { readNewProjectRequest } from "./templates/request.js";
 import { updateReleaseUrl } from "./update-candidate.js";
+import { AsarPathError } from "./way-out.js";
 import type { WindowHost } from "./window-host.js";
 
 export interface BridgeServices {
@@ -1318,6 +1320,13 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       const refusal = issued.refusal(calls);
       if (refusal) throw new Error(`project:applyBatch: ${refusal}`);
       const dir = s.dir;
+      // the write itself would follow project.json's link
+      const asar = draft && (await forDraft(() => refuseAsarProject(dir, services.io)));
+      if (asar) {
+        const { refusal } = asar;
+        const problem = { key: "project.write.refused" as const };
+        return { problem, reason: refusal.message, refusal };
+      }
       // hard rule 3: the undo of this change must pass the same check as this change
       const r = await applyProjectBatch(
         dir,
@@ -1414,6 +1423,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       return await run(session.dir);
     } catch (e) {
       if (e instanceof DraftError) return { refusal: draftRefusal(e.code) };
+      if (e instanceof AsarPathError)
+        return { refusal: { code: "project.asar", message: e.why, item: e.item } };
       throw e;
     }
   };

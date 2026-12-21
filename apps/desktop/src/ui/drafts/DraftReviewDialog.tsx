@@ -12,7 +12,7 @@ import { type ConfirmOptions, confirm } from "../look/kit/confirm.js";
 import { Dialog } from "../look/kit/Dialog.js";
 import { DialogFoot } from "../look/kit/DialogFoot.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
-import { Notice } from "../look/kit/Notice.js";
+import { Notice, type NoticeError } from "../look/kit/Notice.js";
 import { SectionList, sectionTabId } from "../look/kit/SectionList.js";
 import { SegmentedControl } from "../look/kit/SegmentedControl.js";
 import { Tooltip } from "../look/kit/Tooltip.js";
@@ -45,7 +45,15 @@ function DraftReview({ open }: { open: boolean }) {
 
 const shown = (v: unknown) => userText(typeof v === "string" ? v : (JSON.stringify(v) ?? ""));
 
-function explain(code: string) {
+function explain(code: string, item: string): NoticeError {
+  if (code === "project.asar")
+    return {
+      what: t("project.asar.what"),
+      fix: item ? t("project.asar.fix", { item: userText(item) }) : undefined,
+    };
+  return { what: whatFailed(code) };
+}
+function whatFailed(code: string) {
   if (code === "draft.reviewChanged" || code === "draft.changed") return t("drafts.error.changed");
   if (code === "project.switched") return t("drafts.switched");
   if (code === "draft.missing") return t("drafts.error.gone");
@@ -54,6 +62,9 @@ function explain(code: string) {
   if (code === "project.unsaved") return t("drafts.error.unsaved");
   return t("drafts.error.other");
 }
+
+const spoken = ({ what, fix }: NoticeError) =>
+  fix === undefined ? what : t("app.error.toast", { what, fix });
 
 /** The session of the review open now. */
 let onScreen: ReturnType<typeof draftSession> | undefined;
@@ -77,6 +88,7 @@ function DraftReviewDialog() {
   const { drafts, look, failed, busy } = state;
   const review = look?.review;
   const error = state.refused || failed;
+  const why = error ? explain(error, state.item) : undefined;
   const panel = useId();
   const pane = useRef<HTMLDivElement>(null);
   /** `look.changed` as a press on Mark as Reviewed began; 0: none has. */
@@ -220,12 +232,12 @@ function DraftReviewDialog() {
                 as="span"
                 data-draft-changed=""
               />
-            ) : error ? (
+            ) : why ? (
               <Notice
                 tone="bad"
                 live={false}
                 icon={<ErrorIcon />}
-                text={{ what: explain(error) }}
+                text={why}
                 truncate
                 cutTip
                 as="span"
@@ -431,7 +443,7 @@ function DraftReviewDialog() {
         </div>
       </div>
       <Announce urgent>
-        {look?.changed ? t("drafts.changed", { count: look.changed }) : error ? explain(error) : ""}
+        {look?.changed ? t("drafts.changed", { count: look.changed }) : why ? spoken(why) : ""}
       </Announce>
       <Announce>{drafts?.length && !chosen ? t("drafts.pick") : ""}</Announce>
     </Dialog>
