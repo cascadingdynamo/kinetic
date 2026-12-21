@@ -28,7 +28,9 @@ runs:
         [ "${#debs[@]}" -eq 1 ] && [ "${#apps[@]}" -eq 1 ] ||
           { echo "expected one .deb and one AppImage in $DIR" >&2; ls -la "$DIR" >&2; exit 1; }
         chmod +x "${apps[0]}"
-        sudo apt-get update
+        # packages.microsoft.com has failed apt-get update with 403; nothing installed here comes from it.
+        sudo find /etc/apt/sources.list.d -type f -exec grep -q 'packages.microsoft.com' {} ';' -delete
+        sudo apt-get -o Acquire::Retries=3 update
         if apt-cache show libasound2t64 >/dev/null 2>&1; then ALSA=libasound2t64; else ALSA=libasound2; fi
         extra=()
         if ! command -v fusermount3 >/dev/null && ! command -v fusermount >/dev/null; then extra+=(fuse3); fi
