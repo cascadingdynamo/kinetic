@@ -68,6 +68,9 @@ export function DraftPicture({
   const frames = Math.max(1, lengths.current ?? project?.length ?? 1, lengths.draft ?? 0);
   const at = Math.min(frame, frames - 1);
   const fps = side?.fps ?? project?.fps ?? 30;
+  // until the draft's length is known (or can't be) the ruler could still change its scale
+  const measured = useRef(false);
+  measured.current ||= lengths.draft !== undefined || !!undrawn;
   const past = side?.length !== undefined && at >= side.length;
   const drawn = !!side && shown?.key === side.key && !past;
   const waiting = !drawn && !past && !side?.failed;
@@ -170,6 +173,11 @@ export function DraftPicture({
     v === "draft" ? t("drafts.picture.draft") : t("drafts.yours");
   const off = undrawn && t("drafts.picture.off", { reason: reasonOf(undrawn) });
   const ended = t("drafts.picture.past", { version: nameOf(version) });
+  const [bad, ...more] = (drawn && shown?.errors) || [];
+  const clips = bad && {
+    what: t("drafts.picture.clips", { clip: userText(bad.clipId), count: more.length + 1 }),
+    fix: userText(more.length > 0 ? `${bad.clipId}: ${bad.message}` : bad.message),
+  };
   return (
     <section
       ref={root}
@@ -223,18 +231,25 @@ export function DraftPicture({
             )}
           </div>
         )}
-        {state.undrawn && off && (
-          <div className="k-draftpic-off" data-draft-undrawn={state.undrawn.code}>
-            <Notice
-              tone="bad"
-              live={false}
-              icon={<ErrorIcon />}
-              text={{ what: t("drafts.picture.failed"), fix: userText(reasonOf(state.undrawn)) }}
-              truncate
-              cutTip
-            />
-          </div>
-        )}
+        <div className="k-draftpic-notices">
+          {state.undrawn && off && (
+            <div className="k-draftpic-off" data-draft-undrawn={state.undrawn.code}>
+              <Notice
+                tone="bad"
+                live={false}
+                icon={<ErrorIcon />}
+                text={{ what: t("drafts.picture.failed"), fix: userText(reasonOf(state.undrawn)) }}
+                truncate
+                cutTip
+              />
+            </div>
+          )}
+          {clips && (
+            <div className="k-draftpic-off" data-draft-clips="">
+              <Notice tone="bad" live={false} icon={<ErrorIcon />} text={clips} truncate cutTip />
+            </div>
+          )}
+        </div>
       </div>
       <div className="k-draftpic-time">
         <IconButton
@@ -246,15 +261,17 @@ export function DraftPicture({
             setPlaying(!playing);
           }}
         />
-        <Scrubber
-          className="k-draftpic-ruler"
-          frames={frames}
-          value={at}
-          fps={fps}
-          format={format}
-          label={t("preview.playhead")}
-          {...scrub}
-        />
+        <div className="k-draftpic-rulerbox" data-state={measured.current ? "shown" : "waits"}>
+          <Scrubber
+            className="k-draftpic-ruler"
+            frames={frames}
+            value={at}
+            fps={fps}
+            format={format}
+            label={t("preview.playhead")}
+            {...scrub}
+          />
+        </div>
       </div>
       <Announce nth={arrived?.nth ?? 0}>
         {arrived ? t("drafts.picture.arrived", { version: nameOf(arrived.version) }) : ""}
@@ -263,6 +280,7 @@ export function DraftPicture({
       <Announce>
         {state.undrawn && off ? off : side?.failed ? t("drafts.picture.none") : past ? ended : ""}
       </Announce>
+      <Announce>{clips ? t("app.error.toast", clips) : ""}</Announce>
     </section>
   );
 }

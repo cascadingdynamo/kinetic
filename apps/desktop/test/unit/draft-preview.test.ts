@@ -187,6 +187,18 @@ it("says why a version can't be drawn", async () => {
   });
 });
 
+it("names what stops the drawing, not a missing file that doesn't", async () => {
+  const revision = await stage(dir, "a", null, title("Proposal"));
+  const doc = onDisk();
+  doc.settings.durationFrames = "fit";
+  Object.assign(doc.tracks[1].clips[1], { from: 1, duration: Number.MAX_SAFE_INTEGER });
+  writeFileSync(join(dir, "project.json"), JSON.stringify(doc));
+  const { load, problem } = await drawn("a", revision, [], "current");
+  expect(load).toBeNull();
+  expect(problem).toMatch(/./);
+  expect(problem).not.toContain("not found");
+});
+
 it("stops between its steps, and between two assets, once a newer ask took its place", async () => {
   mkdirSync(join(dir, "images"), { recursive: true });
   writeFileSync(join(dir, "images", "logo.png"), PNG);

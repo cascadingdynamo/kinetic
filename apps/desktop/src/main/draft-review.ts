@@ -150,7 +150,10 @@ export async function previewForCreator(
   if (over()) return null;
   const load = await buildEditorLoad(loaded, over);
   if (over()) return null;
-  const problem = load ? undefined : loaded.problems.find((p) => p.severity === "error")?.message;
+  // a missing or unreadable asset draws a placeholder: it is the reason only when nothing else is
+  const errors = loaded.problems.filter((p) => p.severity === "error");
+  const stops = errors.find((p) => !p.code.endsWith("-asset-file")) ?? errors[0];
+  const problem = load ? undefined : stops?.message;
   return {
     revision,
     project: hashOf(r.project),

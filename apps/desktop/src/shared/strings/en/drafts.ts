@@ -282,6 +282,11 @@ export const drafts = {
     slot: "errorWhat",
     note: "Over the picture of Current, after the draft failed to draw. The reason follows.",
   },
+  "drafts.picture.clips": {
+    text: "Couldn't draw {count, plural, one {clip {clip}} other {# clips}}.",
+    slot: "errorWhat",
+    note: "Over the picture, when a component failed or took too long. {clip}: the clip's id. The first clip's reason follows.",
+  },
   "drafts.picture.stopped": {
     text: "Drawing stopped.",
     slot: "errorWhat",

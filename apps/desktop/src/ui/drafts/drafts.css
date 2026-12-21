@@ -90,6 +90,14 @@
   flex: 1;
   min-width: 0;
 }
+.k-draftpic-rulerbox {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+.k-draftpic-rulerbox[data-state="waits"] {
+  visibility: hidden;
+}
 .k-draftpic-area {
   --k-viewport-pad: var(--k-space-2);
   position: relative;
@@ -126,12 +134,19 @@
   place-items: center;
   pointer-events: none;
 }
-.k-draftpic-off {
+.k-draftpic-notices {
   position: absolute;
   left: var(--k-space-2);
   bottom: var(--k-space-2);
   display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--k-space-1);
   max-width: calc(100% - 2 * var(--k-space-2));
+}
+.k-draftpic-off {
+  display: flex;
+  max-width: 100%;
   padding: var(--k-space-1) var(--k-space-2);
   border-radius: var(--k-radius-sm);
   background: var(--k-raised);

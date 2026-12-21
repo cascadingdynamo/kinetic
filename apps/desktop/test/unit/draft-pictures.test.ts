@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DraftPreview, DraftReview, DraftVersion } from "../../src/shared/bridge.js";
 import { draftPictures, type Wanted } from "../../src/ui/drafts/pictures.js";
+import { soloTracks } from "../../src/ui/solo.js";
 
 type Frame = {
   n: number;
@@ -15,6 +16,7 @@ interface Fake {
   id: number;
   frames: Frame[];
   disposed: boolean;
+  loaded: { project: { tracks: unknown[] } };
 }
 const workers = made.workers as Fake[];
 vi.mock("../../src/ui/preview/worker-client.js", () => ({
@@ -27,7 +29,11 @@ vi.mock("../../src/ui/preview/worker-client.js", () => ({
       this.id = o.snapshotId;
       made.workers.push(this);
     }
-    load = async () => ({ problems: [] });
+    loaded: unknown;
+    load = async (load: unknown) => {
+      this.loaded = load;
+      return { problems: [] };
+    };
     frame = (n: number) =>
       new Promise((resolve, reject) => {
         const close = vi.fn();
@@ -35,7 +41,7 @@ vi.mock("../../src/ui/preview/worker-client.js", () => ({
           n,
           close,
           answer: () => {
-            resolve({ bitmap: { width: 20, height: 10, n, close } });
+            resolve({ bitmap: { width: 20, height: 10, n, close }, clipErrors });
             return tick();
           },
           fail: (e) => {
@@ -50,6 +56,10 @@ vi.mock("../../src/ui/preview/worker-client.js", () => ({
   },
 }));
 
+let tracks: object[] = [];
+/** What the worker says of the frames it draws. */
+let clipErrors: unknown[] = [];
+vi.mock("../../src/ui/solo.js", () => ({ soloTracks: vi.fn(() => []) }));
 const tick = () => new Promise<void>((done) => setTimeout(done));
 const review = (project = "p1", components = 1) =>
   ({ revision: "r1", project, components, steps: [], calls: [] }) as unknown as DraftReview;
@@ -79,7 +89,7 @@ const bridge = {
       previewId,
       project: {
         settings: { fps: 30, durationFrames: lengths[version] || "fit" },
-        tracks: [],
+        tracks,
       },
     };
     return "refusal" in other
@@ -98,6 +108,8 @@ const on = () => pictures.get().shown;
 
 beforeEach(() => {
   ids = 0;
+  clipErrors = [];
+  tracks = [];
   held = new Set();
   lengths = { current: 100, draft: 150 };
   asked = [];
@@ -163,6 +175,13 @@ it("ends only the draft's worker on a choice, and keeps the old picture until th
   expect(on()?.key).toBe(pictures.get().draft?.key);
 });
 
+it("draws main's document as it is: a solo in the Preview hides no track here", async () => {
+  vi.mocked(soloTracks).mockReturnValue(["title"]);
+  tracks = ["title", "box"].map((id) => ({ id, kind: "visual", clips: [] }));
+  await show();
+  expect(workers.map((w) => w.loaded.project.tracks)).toEqual([tracks, tracks]);
+});
+
 it("asks for neither again when a new review is made of the same", async () => {
   await show();
   await show({ review: review() });
@@ -197,6 +216,17 @@ it("counts the pictures that came, not the frames", async () => {
   await show({ version: "current" });
   await workers[1]?.frames[0]?.answer();
   expect(pictures.get().arrived).toEqual({ version: "current", nth: 2 });
+});
+
+it("says which clips of the frame on the canvas failed", async () => {
+  clipErrors = [{ clipId: "title", message: "boom" }];
+  await show();
+  await workers[0]?.frames[0]?.answer();
+  expect(on()).toMatchObject({ frame: 40, errors: clipErrors });
+  clipErrors = [];
+  await show({ frame: 41 });
+  await workers[0]?.frames[1]?.answer();
+  expect(on()).toMatchObject({ frame: 41, errors: [] });
 });
 
 it("draws no frame past a version's end, and none of an empty video", async () => {

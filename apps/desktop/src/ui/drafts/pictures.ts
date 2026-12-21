@@ -5,6 +5,7 @@
  * ends a worker also ends its render in main. What is on the canvas stays until another picture
  * is drawn, so `shown` may be of a version that has ended.
  */
+import type { ClipError } from "@kinetic/engine";
 import type { DraftChoice, DraftReview, DraftVersion } from "../../shared/bridge.js";
 import { editorTiming } from "../../shared/editor-timing.js";
 import { isSuperseded, PreviewWorker } from "../preview/worker-client.js";
@@ -27,8 +28,15 @@ export interface PicturesState {
   draft?: Side;
   /** The last length known of each, also while it is asked for again. */
   lengths: { [v in DraftVersion]?: number };
-  /** What is on the canvas. */
-  shown?: { key: string; version: DraftVersion; frame: number; width: number; height: number };
+  /** What is on the canvas. `errors`: its clips that failed to draw, a plain box each. */
+  shown?: {
+    key: string;
+    version: DraftVersion;
+    frame: number;
+    width: number;
+    height: number;
+    errors: ClipError[];
+  };
   /** The version whose first picture came last, and how many came: what a screen reader hears. */
   arrived?: { version: DraftVersion; nth: number };
 }
@@ -179,7 +187,7 @@ export function draftPictures(
     if (!want || !s?.ready || !s.worker || want.frame >= (s.length ?? 0)) return;
     const { frame, version } = want;
     s.worker.frame(frame).then(
-      ({ bitmap }) => {
+      ({ bitmap, clipErrors: errors }) => {
         try {
           if (s.over || want?.version !== version || !canvas) return;
           const context = canvas.getContext("bitmaprenderer");
@@ -191,7 +199,7 @@ export function draftPictures(
           const first = !s.drawn;
           s.drawn = true;
           set({
-            shown: { key: s.key, version, frame, width, height },
+            shown: { key: s.key, version, frame, width, height, errors },
             ...(first ? { arrived: { version, nth: (state.arrived?.nth ?? 0) + 1 } } : {}),
           });
         } finally {

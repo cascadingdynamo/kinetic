@@ -28,7 +28,7 @@ const both: PicturesState = {
   current: side("c", 100),
   draft: side("d", 150),
   lengths: { current: 100, draft: 150 },
-  shown: { key: "d", version: "draft", frame: 40, width: 1920, height: 1080 },
+  shown: { key: "d", version: "draft", frame: 40, width: 1920, height: 1080, errors: [] },
   arrived: { version: "draft", nth: 1 },
 };
 const render = (pictures: PicturesState, state: Partial<ReviewState> = {}, frame = 40) => {
@@ -65,7 +65,7 @@ it("shows the draft at the Preview's frame and says once that it is there", () =
   const first = render(both);
   expect(first).toMatchObject({ place: "drawn", busy: false });
   expect(first.html).toContain('data-draft-picture="draft:40"');
-  expect(first.said).toEqual(["Picture of Draft updated", ""]);
+  expect(first.said).toEqual(["Picture of Draft updated", "", ""]);
   // another frame, or the other version from the switch, says nothing new
   const next = { ...both, shown: { ...(both.shown as object), frame: 41 } } as PicturesState;
   expect(render(next, {}, 41).said).toEqual(first.said);
@@ -78,7 +78,7 @@ it("keeps the old picture, marked busy, while another is on its way", () => {
   });
   const { shown, arrived, ...none } = both;
   const first = render(none);
-  expect(first).toMatchObject({ place: "none", busy: true, said: ["", ""] });
+  expect(first).toMatchObject({ place: "none", busy: true, said: ["", "", ""] });
   expect(first.html).toContain(t("drafts.picture.loading"));
 });
 
@@ -88,9 +88,41 @@ it("says that a version ends before the frame, on a ruler as long as the longer 
   expect(past).toMatchObject({
     place: "none",
     busy: false,
-    said: ["", "Current ends before this frame."],
+    said: ["", "Current ends before this frame.", ""],
   });
   expect(past.html).toContain('aria-valuemax="149"');
+});
+
+it("says which clip couldn't be drawn, and why, over the picture and to a screen reader", () => {
+  const failed = (...errors: object[]) =>
+    ({ ...both, shown: { ...(both.shown as object), errors } }) as PicturesState;
+  const title = { clipId: "title", message: "Took longer than 3 seconds" };
+  const one = render(failed(title));
+  expect(one).toMatchObject({ place: "drawn", busy: false });
+  expect(one.html).toContain("data-draft-clips");
+  expect(one.said[2]).toBe("Couldn&#x27;t draw clip title. Took longer than 3 seconds");
+  const two = render(failed(title, { clipId: "box", message: "no" }));
+  expect(two.said[2]).toBe("Couldn&#x27;t draw 2 clips. title: Took longer than 3 seconds");
+  // the old picture's clips say nothing of the one on its way
+  const next = render({ ...failed(title), draft: { key: "d2", ready: false } });
+  expect(next.html).not.toContain("data-draft-clips");
+  // Current is drawn with a clip missing, and Draft is off: both are said
+  const current = { key: "c", version: "current", frame: 40, width: 1, height: 1, errors: [title] };
+  const off = render({ ...both, shown: current } as unknown as PicturesState, {
+    version: "current",
+    undrawn: { code: "drafts.crashed", detail: "" },
+  });
+  expect(off.html).toContain("data-draft-clips");
+  expect(off.html).toContain("data-draft-undrawn");
+});
+
+it("shows the ruler once the draft's length is known, so that its playhead never moves by itself", () => {
+  const waits = 'data-state="waits"';
+  expect(render({ lengths: {} }).html).toContain(waits);
+  expect(render(both).html).not.toContain(waits);
+  const undrawn = { code: "drafts.undrawable", detail: "" };
+  expect(render({ lengths: {} }, { version: "current", undrawn }).html).not.toContain(waits);
+  expect(render({ lengths: {} }, { version: "current", failed: "x" }).html).not.toContain(waits);
 });
 
 it("turns Draft off with the reason when it can't be drawn", () => {
