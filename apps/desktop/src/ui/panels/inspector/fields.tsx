@@ -183,9 +183,10 @@ export function FindingSlot({
   );
 }
 
-/** A row's classes: with a name column of its own or not, with the keyframe column or not. */
-const rowClass = (named: boolean, bare: boolean): string =>
-  `k-insp-row${named ? " k-insp-row--named" : ""}${bare ? " k-insp-row--bare" : ""}`;
+/** A row's classes: with a name column of its own or not, with the keyframe column or not; an
+    on/off value (`toggle`) keeps one line in a narrow panel. */
+const rowClass = (named: boolean, bare: boolean, toggle = false): string =>
+  `k-insp-row${named ? " k-insp-row--named" : ""}${bare ? " k-insp-row--bare" : ""}${toggle ? " k-insp-row--switch" : ""}`;
 
 /** A row's name: fixed width, an ellipsis when cut, its words and description in the tooltip. */
 function NameCell({ id, name, tip }: { id: string; name: Text<"label">; tip?: Text<"tooltip"> }) {
@@ -349,22 +350,20 @@ export function NumberRow({
   );
 }
 
-/** A text row: the value is written when Enter is pressed or the focus leaves; a value someone
-    else changed while it was typed is held (the mark), Enter again writes it, Esc takes theirs. */
+/** A text row (never keyframed: the text takes the keyframe column's room too): the value is
+    written when Enter is pressed or the focus leaves; a value someone else changed while it was
+    typed is held (the mark), Enter again writes it, Esc takes theirs. */
 export function TextRow({
   name,
   value,
   mixed = false,
   disabled,
-  bare = false,
   findings,
   callsFor,
   edits,
 }: {
   name: Text<"label">;
   value: string;
-  /** A member of an object or a list item: no keyframe column. */
-  bare?: boolean;
   /** Several clips with different text: an empty box with the mixed mark; what is typed sets
       them all, and leaving it empty changes nothing. */
   mixed?: boolean;
@@ -390,7 +389,7 @@ export function TextRow({
     drop();
   };
   return (
-    <div ref={row} className={rowClass(true, bare)}>
+    <div ref={row} className={rowClass(true, true)}>
       <NameCell id={id} name={name} />
       <TextField
         label={name}
@@ -410,7 +409,6 @@ export function TextRow({
           return true;
         }}
       />
-      {bare ? null : <KeySlot />}
       <FindingSlot findings={findings} stale={stale} />
     </div>
   );
@@ -728,7 +726,6 @@ export function ValueRows({
         value={String(values[0] ?? "")}
         mixed={shared(values).mixed}
         disabled={locked}
-        bare={bare}
         findings={findings}
         callsFor={calls}
         edits={edits}
@@ -747,7 +744,7 @@ export function ValueRows({
     </div>
   ) : (
     // biome-ignore lint/a11y/noStaticElementInteractions: hears its own controls' focus (focusin), adds no interaction
-    <div className={rowClass(true, bare)} onFocus={focus}>
+    <div className={rowClass(true, bare, kindOf === "toggle")} onFocus={focus}>
       <NameCell id={nameId} name={name} {...(tip ? { tip } : {})} />
       {body}
       {keys}
