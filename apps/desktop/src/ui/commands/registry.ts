@@ -76,8 +76,8 @@ export interface Command {
    */
   needsProject?: true;
   /**
-   * Why it can't run right now though it means something (Play in a project 0 frames long: "Add a
-   * clip to play", #273), or undefined when it can. Menus and buttons grey it with the reason as
+   * Why it can't run right now though it means something (Play in a project 0 frames long: "No
+   * clips to play", #273), or undefined when it can. Menus and buttons grey it with the reason as
    * their tooltip, the palette dims it, and its key does nothing. Read often: keep it cheap and
    * pure.
    */
