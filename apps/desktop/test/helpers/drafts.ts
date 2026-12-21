@@ -1,6 +1,7 @@
 /** Real drafts and main's own review and accept for the draft review tests (#401), without IPC. */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { p } from "@kinetic/engine";
 import {
   createOperationContext,
   exampleProject,
@@ -19,6 +20,12 @@ import type { StoredSettings } from "../../src/shared/agent-access.js";
 import type { DraftAcceptance, DraftChoice, KineticBridge } from "../../src/shared/bridge.js";
 
 const ctx = createOperationContext();
+/** The project's component Card, whose `pics` are images or, once an agent edited its file, texts. */
+export function declareCard(pics: "images" | "texts") {
+  const item = pics === "images" ? p.asset({ kind: "image" }) : p.text({});
+  ctx.components = new Map([["Card", { props: { pics: p.list(item, { default: [] }) } }]]);
+}
+declareCard("images");
 const setProp = (clip: string, prop: string, value: unknown): OperationCall => ({
   type: "setProp",
   payload: { clip, path: ["props", prop], value },
@@ -26,19 +33,25 @@ const setProp = (clip: string, prop: string, value: unknown): OperationCall => (
 export const title = (value: string) => setProp("title", "text", value);
 export const width = (value: number) => setProp("box", "w", value);
 export const height = (value: number) => setProp("box", "h", value);
+/** The logo `n` times. While these are images, it can't go in once the creator replaced the logo. */
+export const pics = (n: number) => setProp("card", "pics", Array(n).fill("logo"));
 
-type Doc = { tracks: { clips: { id: string; props: Record<string, unknown> }[] }[] };
+type Clip = { id: string; props: Record<string, unknown> };
+type Doc = { tracks: { clips: Clip[] }[]; assets: { id: string; path: string }[] };
 const propsOf = (d: Doc, id: string) =>
   d.tracks.flatMap((t) => t.clips).find((c) => c.id === id)?.props ?? {};
-/** What the three calls above write. */
+/** What the calls above write. */
 export function valuesIn(dir: string) {
   const d = JSON.parse(readFileSync(join(dir, "project.json"), "utf8"));
-  return { text: propsOf(d, "title").text, w: propsOf(d, "box").w, h: propsOf(d, "box").h };
+  const { w, h } = propsOf(d, "box");
+  return { text: propsOf(d, "title").text, w, h, pics: propsOf(d, "card").pics };
 }
-/** The example project with the creator's own title, when there is one. */
-export function writeProject(dir: string, text?: string) {
+/** The example project with a Card, and the creator's own title and logo when there are any. */
+export function writeProject(dir: string, text?: string, logo?: string) {
   const d = JSON.parse(JSON.stringify(exampleProject()));
+  d.tracks[1].clips.push({ id: "card", component: "Card", from: 200, duration: 20, props: {} });
   if (text !== undefined) propsOf(d, "title").text = text;
+  if (logo !== undefined) d.assets.find((a: { id: string }) => a.id === "logo").path = logo;
   writeFileSync(join(dir, "project.json"), JSON.stringify(d));
 }
 

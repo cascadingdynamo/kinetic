@@ -63,9 +63,14 @@ export const drafts = {
     note: "Loads the drafts again after that failed.",
   },
   "drafts.changed": {
-    text: "The draft or the project changed. Check the changes, then mark them as reviewed.",
+    text: "{count, plural, one {The draft or the project changed.} other {The draft or the project changed # times.}} Check the changes, then mark them as reviewed.",
     slot: "notice",
-    note: "Why Accept is off: what the dialog shows isn't what the user last saw. The button Mark as Reviewed is above the changes.",
+    note: "Why Accept is off: what the dialog shows isn't what the user last saw. {count}: how often that changed since. The button Mark as Reviewed is above the changes.",
+  },
+  "drafts.switched": {
+    text: "Nothing was accepted or discarded: another project opened",
+    slot: "toast",
+    note: "The user confirmed Accept or Discard after another project had opened behind that question.",
   },
   "drafts.looked": {
     text: "Mark as Reviewed",

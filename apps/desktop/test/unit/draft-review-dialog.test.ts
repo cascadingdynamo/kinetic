@@ -3,16 +3,18 @@
  * and write. There is no DOM here: React's hooks are replaced by a small stand-in, and the dialog's
  * elements are read and pressed as it returns them.
  */
-import { rmSync } from "node:fs";
+import { cpSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { listDrafts } from "../../src/main/agent-drafts.js";
 import { discardForCreator } from "../../src/main/draft-review.js";
-import type { DraftReview, ProjectBatchMeta } from "../../src/shared/bridge.js";
+import type { DraftChoice, DraftReview, ProjectBatchMeta } from "../../src/shared/bridge.js";
 import { t } from "../../src/shared/strings/index.js";
 import { getOverlays } from "../../src/ui/commands/overlay-registry.js";
 import { registerDraftReviewOverlay } from "../../src/ui/drafts/DraftReviewDialog.js";
+import { countsOf, rowsOf } from "../../src/ui/drafts/review-model.js";
+import type { draftSession } from "../../src/ui/drafts/review-session.js";
 import { Checkbox } from "../../src/ui/look/kit/Checkbox.js";
 import { Dialog } from "../../src/ui/look/kit/Dialog.js";
 import { SectionList } from "../../src/ui/look/kit/SectionList.js";
@@ -20,8 +22,10 @@ import { SegmentedControl } from "../../src/ui/look/kit/SegmentedControl.js";
 import { Announce } from "../../src/ui/look/kit/VisuallyHidden.js";
 import {
   acceptIn,
+  declareCard,
   draftApi,
   height,
+  pics,
   stage,
   title,
   valuesIn,
@@ -36,6 +40,11 @@ const page = vi.hoisted(() => ({
   at: 0,
   effects: [] as (() => void)[],
   project: null as unknown,
+  session: null as ReturnType<typeof draftSession> | null,
+  /** Which open of a project the history is of. */
+  era: 0,
+  toasts: [] as string[],
+  confirm: async (): Promise<boolean> => true,
   apply: (async () => ({})) as (calls: never, o: never) => Promise<unknown>,
 }));
 vi.mock("react", async (original) => {
@@ -59,13 +68,20 @@ vi.mock("react", async (original) => {
 });
 vi.mock("../../src/ui/store.js", async (original) => ({
   ...(await original<object>()),
-  useStore: (pick: (s: unknown) => unknown) => pick({ project: page.project }),
+  useStore: Object.assign((pick: (s: unknown) => unknown) => pick({ project: page.project }), {
+    getState: () => ({ toast: (text: string) => page.toasts.push(text) }),
+  }),
 }));
 vi.mock("../../src/ui/history.js", async (original) => ({
   ...(await original<object>()),
   applyBatchResult: (calls: never, o: never) => page.apply(calls, o),
+  historyEra: () => page.era,
 }));
-vi.mock("../../src/ui/look/kit/confirm.js", () => ({ confirm: async () => true }));
+vi.mock("../../src/ui/look/kit/confirm.js", () => ({ confirm: () => page.confirm() }));
+vi.mock("../../src/ui/drafts/review-session.js", async (original) => {
+  const real = await original<typeof import("../../src/ui/drafts/review-session.js")>();
+  return { ...real, draftSession: (api: never) => (page.session = real.draftSession(api)) };
+});
 
 type El = ReactElement<Record<string, unknown>>;
 const tick = (ms = 0) => new Promise((done) => setTimeout(done, ms));
@@ -73,8 +89,8 @@ let dir: string;
 let dirs: string[];
 let open = false;
 let mounted: El | null = null;
-/** The last review main answered for each draft: what the page has of it. */
-let reviews: Record<string, DraftReview>;
+/** What is on screen of the draft chosen. */
+const look = () => page.session?.get().look;
 let sent: ProjectBatchMeta["draft"][];
 let failing: "" | "refused" | "throws" | "list";
 
@@ -106,6 +122,14 @@ const marked = (name: string) => screen().find((e) => name in e.props);
 const kind = (type: unknown) => screen().filter((e) => e.type === type);
 /** A press as the browser gives it: a control that is off or not there takes none. */
 function press(name: string) {
+  pointerDown(name);
+  click(name);
+}
+function pointerDown(name: string) {
+  const b = marked(name);
+  if (b && !b.props.disabled) (b.props.onPointerDown as (() => void) | undefined)?.();
+}
+function click(name: string) {
   const b = marked(name);
   if (b && !b.props.disabled) (b.props.onClick as () => void)();
 }
@@ -154,21 +178,44 @@ function use(folder: string) {
   writeProject(dir);
   showProject();
 }
+/** The app opens a copy of the project, with the same drafts, in its place. */
+function switchToCopy() {
+  const from = dir;
+  dir = realTempDir("kinetic-draft-dialog-");
+  dirs.push(dir);
+  cpSync(from, dir, { recursive: true });
+  page.era++;
+  showProject();
+  screen();
+  return from;
+}
+/** Leaves the next question open; its answer comes with the call of what this returns. */
+function holdQuestion() {
+  let answer: ((yes: boolean) => void) | undefined;
+  page.confirm = () =>
+    new Promise((done) => {
+      answer = done;
+    });
+  return () => {
+    page.confirm = async () => true;
+    answer?.(true);
+    return !!answer;
+  };
+}
 
 registerDraftReviewOverlay();
 beforeEach(() => {
   dirs = [];
-  reviews = {};
+  page.toasts = [];
+  page.confirm = async () => true;
+  declareCard("images");
   sent = [];
   failing = "";
   use(realTempDir("kinetic-draft-dialog-"));
   const project = {
     drafts: () => (failing === "list" ? Promise.reject(new Error("ipc")) : draftApi(dir).drafts()),
-    reviewDraft: async (agent: string, id: string, revision: string, choices: never[]) => {
-      const r = await draftApi(dir).reviewDraft(agent, id, revision, choices);
-      if (!("refusal" in r)) reviews[`${agent}/${id}`] = r;
-      return r;
-    },
+    reviewDraft: (agent: string, id: string, revision: string, choices: DraftChoice[]) =>
+      draftApi(dir).reviewDraft(agent, id, revision, choices),
     discardDraft: (agent: string, id: string, revision: string) =>
       draftApi(dir).discardDraft(agent, id, revision),
   };
@@ -294,6 +341,73 @@ it("writes nothing unseen on a second press after the draft grew", async () => {
   expect(valuesIn(dir)).toMatchObject({ text: "A", w: 340 });
 });
 
+const off = (name: string) => marked(name)?.props.disabled;
+const urgent = () => kind(Announce).find((e) => e.props.urgent)?.props;
+
+it("reviews again when the project changes, and says so at once", async () => {
+  await two();
+  await reopen();
+  expect([off("data-draft-accept"), urgent()?.children]).toEqual([false, ""]);
+  writeProject(dir, "Mine");
+  showProject();
+  screen();
+  await settled();
+  expect(on()).toEqual([false, true]);
+  expect(off("data-draft-accept")).toBe(true);
+  expect(urgent()?.children).toBe(t("drafts.changed", { count: 1 }));
+});
+
+it("waits for another look when a change comes during a press on Mark as Reviewed", async () => {
+  const first = await stage(dir, "a", null, title("A"));
+  await reopen();
+  const second = await stage(dir, "a", first, width(340));
+  showProject();
+  screen();
+  await settled();
+  const words = () => [urgent()?.children, marked("data-draft-changed")?.props.text];
+  const before = words();
+  pointerDown("data-draft-looked");
+  await stage(dir, "a", second, height(77));
+  showProject();
+  screen();
+  await settled();
+  click("data-draft-looked");
+  expect(off("data-draft-accept")).toBe(true);
+  // the notice is another one, so it is seen and read out again
+  expect(before).toEqual(Array(2).fill(t("drafts.changed", { count: 1 })));
+  expect(words()).toEqual(Array(2).fill(t("drafts.changed", { count: 2 })));
+  // a press of the keyboard counts from its first key down, not from a repeated one
+  const down = marked("data-draft-looked")?.props.onKeyDown as (e: object) => void;
+  down({ repeat: false });
+  click("data-draft-looked");
+  expect(off("data-draft-accept")).toBe(false);
+});
+
+it.each(["data-draft-accept", "data-draft-discard"])(
+  "does nothing in the project opened while the question of %s was open",
+  async (button) => {
+    await two();
+    await reopen();
+    rows()[0]?.turn(false);
+    await settled();
+    const before = valuesIn(dir);
+    const answer = holdQuestion();
+    press(button);
+    await tick();
+    const from = switchToCopy();
+    await settled();
+    expect(answer()).toBe(true);
+    // it is no longer on screen: nothing there says when it is done
+    await tick(50);
+    expect(sent).toEqual([]);
+    for (const each of [from, dir]) {
+      expect(valuesIn(each)).toEqual(before);
+      expect(await listDrafts(each)).toHaveLength(1);
+    }
+    expect(page.toasts).toEqual([t("drafts.switched")]);
+  },
+);
+
 it("lets the creator try again when the drafts didn't load", async () => {
   await two();
   failing = "list";
@@ -319,6 +433,8 @@ it("names the pane and says so when no draft is chosen after an accept", async (
   expect(said()).toEqual(["", t("drafts.pick")]);
 });
 
+type Extra = "tables" | "late" | "switched";
+
 /** Pseudo-random numbers from a seed, so that a failure names the run that shows it. */
 function random(seed: number) {
   let s = seed;
@@ -330,49 +446,161 @@ function random(seed: number) {
 
 /**
  * The main rule, over random sequences. The test keeps its own account of what the creator knows of
- * each draft (`known`): what their own picks, choices and looks showed them, while nothing else had
- * changed. Whatever a press writes must be that, and exactly the changes then on.
+ * each draft (`known`): their first sight of it, what they marked as reviewed, and what their own
+ * choice showed them when their choices from before still showed the same. Whatever a press writes
+ * must be that, and exactly the changes then on.
  */
-async function sequence(seed: number, count: { writes: number; looks: number; refused: number }) {
+async function sequence(
+  seed: number,
+  count: Record<"writes" | "looks" | "refused" | Extra, number>,
+) {
   const some = random(seed);
   let n = 0;
   const value = () => {
     n++;
-    return [title(`T${n}`), width(400 + n), height(400 + n)][some(3)] as ReturnType<typeof title>;
+    const calls = [title(`T${n}`), width(400 + n), height(400 + n), pics(n)];
+    return calls[some(4)] as ReturnType<typeof title>;
+  };
+  let card: "images" | "texts" = "images";
+  const editCard = () => {
+    card = card === "images" ? "texts" : "images";
+    declareCard(card);
+    count.tables++;
   };
   const known: Record<string, string | undefined> = {};
-  const dirty: Record<string, boolean> = {};
   const revisions: Record<string, string> = {};
   const ids = ["a", "b"];
   const grow = async (id: string) => {
     revisions[id] = await stage(dir, id, revisions[id] ?? null, value());
-    dirty[id] = true;
   };
-  const display = () => JSON.stringify([reviews[picked()]?.steps.map((s) => s.call), on()]);
+  const shows = (r?: DraftReview) =>
+    JSON.stringify([
+      r?.steps.map((s) => ({ ...s, change: { ...s.change, needs: null } })),
+      r?.calls,
+      r && rowsOf(r).map((row) => row.on),
+    ]);
+  const display = () => shows(look()?.review);
   const idOf = () => picked().slice("Agent/".length);
-  /** After the screen settled: it is known when nothing changed that it doesn't show. */
-  async function account(acted = false) {
+  /** After the screen settled: the first sight of a draft is known. */
+  function account() {
     const id = idOf();
-    if (!id || !reviews[picked()]) return;
-    if (known[id] === undefined || (acted && !dirty[id])) {
-      known[id] = display();
-      dirty[id] = false;
+    if (!id || !look()) return;
+    expect(on(), `seed ${seed}`).toEqual(rowsOf(look()?.review as DraftReview).map((r) => r.on));
+    known[id] ??= display();
+  }
+  /** Turns a row; what it then shows is known when nothing else had a part in it. */
+  async function turn(meanwhile?: () => void) {
+    const free = rows().filter((r) => r.free);
+    const row = free[some(free.length)];
+    const id = idOf();
+    const before = look();
+    if (!row || !before) return;
+    const saw = display();
+    row.turn(!row.on);
+    meanwhile?.();
+    await settled();
+    const now = look();
+    if (idOf() !== id || !now || now === before) return;
+    const { revision } = now.review;
+    const same = await draftApi(dir).reviewDraft("Agent", id, revision, before.choices);
+    if (known[id] === saw && !("refusal" in same) && shows(same) === saw) known[id] = display();
+  }
+  /** Mark as Reviewed: known is what was on screen as the press began. */
+  async function mark(meanwhile?: () => Promise<void>) {
+    if (!marked("data-draft-looked")) return;
+    count.looks++;
+    const id = idOf();
+    const saw = display();
+    pointerDown("data-draft-looked");
+    await meanwhile?.();
+    click("data-draft-looked");
+    if (idOf() === id) known[id] = saw;
+  }
+  /** Accept, pressed up to three times. */
+  async function accept(step: number) {
+    failing = (["", "", "", "refused", "throws"] as const)[some(5)] ?? "";
+    for (let nth = 0; nth < 3; nth++) {
+      const draft = idOf();
+      const seen = display();
+      const before = valuesIn(dir);
+      const want: Record<string, unknown> = { ...before };
+      const calls = look()?.review.steps.map((s) => s.call) ?? [];
+      on().forEach((is, i) => {
+        const p = calls[i]?.payload as { path: string[]; value: unknown };
+        if (is) want[p.path[1] as string] = p.value;
+      });
+      const asked = sent.length;
+      press("data-draft-accept");
+      // the second press at once, the third once the answer is on screen
+      if (nth === 0) press("data-draft-accept");
+      await settled();
+      failing = "";
+      if (sent.length > asked) {
+        if (picked() === "") {
+          count.writes++;
+          expect(seen, `seed ${seed}, step ${step}: unseen`).toBe(known[draft]);
+          expect(valuesIn(dir), `seed ${seed}, step ${step}`).toEqual(want);
+          delete known[draft];
+          delete revisions[draft];
+          ids[ids.indexOf(draft)] = `d${n}`;
+          await grow(`d${n}`);
+          return;
+        }
+        count.refused++;
+      }
+      expect(valuesIn(dir), `seed ${seed}, step ${step}: refused`).toEqual(before);
+      account();
     }
-    const now = (await listDrafts(dir)).find((d) => "id" in d && d.id === id);
-    const shows = reviews[picked()]?.revision === (now as { revision?: string })?.revision;
-    if (shows && known[id] === display()) dirty[id] = false;
   }
   for (const id of ids) {
-    await grow(id);
+    revisions[id] = await stage(dir, id, null, pics(1));
     await grow(id);
   }
+  writeProject(dir, undefined, "images/other.png");
+  declareCard(card);
   await reopen();
-  await account();
-  for (let step = 0; step < 16; step++) {
+  account();
+  for (let step = 0; step < 20; step++) {
     const id = ids[some(2)] as string;
-    const what = some(12);
+    const what = some(16);
     if (what === 0) await grow(id);
-    else if (what === 1 && revisions[id]) {
+    else if (what === 12) {
+      editCard();
+      await accept(step);
+    } else if (what === 13) {
+      await turn(editCard);
+      await accept(step);
+    } else if (what === 14) {
+      // another version comes while Mark as Reviewed is pressed, on screen or on its way there
+      await mark(async () => {
+        if (!revisions[idOf()]) return;
+        count.late++;
+        await grow(idOf());
+        showProject();
+        screen();
+        if (some(2)) await settled();
+      });
+      await settled();
+      await accept(step);
+    } else if (what === 15) {
+      await turn();
+      const review = look()?.review;
+      if (review && countsOf(rowsOf(review)).dropped > 0 && !off("data-draft-accept")) {
+        const before = valuesIn(dir);
+        const asked = sent.length;
+        const answer = holdQuestion();
+        press("data-draft-accept");
+        await tick();
+        const from = switchToCopy();
+        await settled();
+        if (answer()) count.switched++;
+        await settled();
+        expect(sent, `seed ${seed}, step ${step}: switched`).toHaveLength(asked);
+        for (const each of [from, dir])
+          expect(valuesIn(each), `seed ${seed}, step ${step}: switched`).toEqual(before);
+        for (const each of Object.keys(known)) delete known[each];
+      }
+    } else if (what === 1 && revisions[id]) {
       await discardForCreator(dir, { agent: "Agent", id }, revisions[id]);
       rmSync(join(dir, ".kinetic", "drafts", ""), { recursive: true });
       for (const each of ids) {
@@ -381,84 +609,40 @@ async function sequence(seed: number, count: { writes: number; looks: number; re
         await grow(each);
       }
     } else if (what === 2 || what === 3) {
-      writeProject(dir, [undefined, "Mine", "Other"][some(3)]);
-      for (const each of ids) dirty[each] = true;
+      writeProject(
+        dir,
+        [undefined, "Mine", "Other"][some(3)],
+        some(2) ? "images/other.png" : undefined,
+      );
       // the page hears of it now, or only with its next ask
       if (what === 2) showProject();
       screen();
     } else if (what <= 6) {
-      const free = rows().filter((r) => r.free);
-      const row = free[some(free.length)];
-      row?.turn(!row.on);
-      await settled();
-      await account(!!row);
+      await turn();
     } else if (what === 7) {
       pick(`Agent/${id}`);
     } else if (what === 8) {
-      if (marked("data-draft-looked")) {
-        count.looks++;
-        press("data-draft-looked");
-        known[idOf()] = display();
-      }
+      await mark();
     } else if (what === 9 && some(3) === 0) {
       await reopen();
       for (const each of ids) delete known[each];
     } else {
-      if (some(2) && marked("data-draft-looked")) {
-        count.looks++;
-        press("data-draft-looked");
-        known[idOf()] = display();
-        await account();
-      }
-      failing = (["", "", "", "refused", "throws"] as const)[some(5)] ?? "";
-      for (let nth = 0; nth < 3; nth++) {
-        const draft = idOf();
-        const seen = display();
-        const before = valuesIn(dir);
-        const want: Record<string, unknown> = { ...before };
-        const calls = reviews[picked()]?.steps.map((s) => s.call) ?? [];
-        on().forEach((is, i) => {
-          const p = calls[i]?.payload as { path: string[]; value: unknown };
-          if (is) want[p.path[1] as string] = p.value;
-        });
-        const asked = sent.length;
-        press("data-draft-accept");
-        // the second press at once, the third once the answer is on screen
-        if (nth === 0) press("data-draft-accept");
-        await settled();
-        failing = "";
-        if (sent.length > asked) {
-          if (picked() === "") {
-            count.writes++;
-            expect(seen, `seed ${seed}, step ${step}: unseen`).toBe(known[draft]);
-            expect(valuesIn(dir), `seed ${seed}, step ${step}`).toEqual(want);
-            delete known[draft];
-            delete revisions[draft];
-            ids[ids.indexOf(draft)] = `d${n}`;
-            for (const each of ids) dirty[each] = true;
-            await grow(`d${n}`);
-            break;
-          }
-          count.refused++;
-        }
-        expect(valuesIn(dir), `seed ${seed}, step ${step}: refused`).toEqual(before);
-        await account();
-      }
+      if (some(2)) await mark();
+      await accept(step);
     }
     await settled();
-    await account();
+    account();
   }
 }
 
 it("writes only what was on screen and seen, whatever happens in between", async () => {
-  const count = { writes: 0, looks: 0, refused: 0 };
-  const seeds = Number(process.env.KINETIC_DRAFT_SEEDS ?? 12);
+  const count = { writes: 0, looks: 0, refused: 0, tables: 0, late: 0, switched: 0 };
+  const seeds = Number(process.env.KINETIC_DRAFT_SEEDS ?? 20);
   for (let seed = 1; seed <= seeds; seed++) {
     await sequence(seed, count);
     rmSync(join(dir, ".kinetic"), { recursive: true, force: true });
     writeProject(dir);
-    reviews = {};
   }
-  // it did write, was refused what had changed, and had something to look at
-  expect(Math.min(count.writes, count.looks, count.refused)).toBeGreaterThan(0);
+  // each of these did happen
+  expect(Math.min(...Object.values(count))).toBeGreaterThan(0);
 }, 600_000);

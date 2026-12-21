@@ -70,8 +70,8 @@ export interface Look {
   /** The choices `review` was made for, and the creator's newest, which may still be reviewed. */
   choices: DraftChoice[];
   wanted: DraftChoice[];
-  /** It shows something else than they last saw, and they haven't said that they looked. */
-  changed: boolean;
+  /** How often it changed, not by their choice alone, since they last said that they looked. */
+  changed: number;
 }
 
 /**

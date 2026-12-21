@@ -10,8 +10,10 @@ import { countsOf, rowsOf } from "../../src/ui/drafts/review-model.js";
 import { acceptable, chosenOf, draftSession, rowOf } from "../../src/ui/drafts/review-session.js";
 import {
   acceptIn,
+  declareCard,
   draftApi,
   height,
+  pics,
   stage,
   title,
   valuesIn,
@@ -26,6 +28,7 @@ let dir: string;
 beforeEach(() => {
   dir = realTempDir("kinetic-draft-session-");
   writeProject(dir);
+  declareCard("images");
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -63,6 +66,10 @@ function opened(answer: (nth: number) => Answer | undefined | Promise<never> = (
   };
   return { session, asked, canAccept, statuses, settle, accept };
 }
+
+/** A press on Mark as Reviewed for what is on screen. */
+const looked = (session: ReturnType<typeof draftSession>) =>
+  session.looked(session.get().look?.changed ?? 0);
 
 /** The row listed first: the names of the files are hashes. */
 const firstRow = async () => rowOf((await listDrafts(dir))[0] as never);
@@ -132,10 +139,10 @@ it.each([1, 8])("recovers in one list when a draft changed during a choice, of %
   await Promise.all([session.toggle(0, false), session.projectChanged()]);
   await settle();
   expect(asked.lists - before.lists).toBe(1);
-  expect(asked.reviews.length - before.reviews).toBeLessThanOrEqual(3);
+  expect(asked.reviews.length - before.reviews).toBeLessThanOrEqual(4);
   // their choice stays, and Accept waits until they have looked at the rest
   expect(statuses()).toEqual(["skipped", "selected"]);
-  expect([session.get().look?.changed, canAccept()]).toEqual([true, false]);
+  expect([session.get().look?.changed, canAccept()]).toEqual([1, false]);
 });
 
 it("stops listing a draft that changes under every review", async () => {
@@ -163,7 +170,7 @@ it("waits for the review of a choice, and keeps the draft when Accept breaks off
 it("never sends one draft's choices for another", async () => {
   await stage(dir, "a", await stage(dir, "a", null, title("A")), width(340));
   await stage(dir, "b", null, title("B"));
-  const { session, asked } = opened((n) => (n === 4 ? no("draft.invalid") : undefined));
+  const { session, asked } = opened((n) => (n === 5 ? no("draft.invalid") : undefined));
   await session.open();
   await session.pick("Agent/a");
   await session.toggle(0, false);
@@ -208,7 +215,7 @@ it("keeps what is off when the draft grew, and says that it changed", async () =
   await session.toggle(0, true);
   await session.toggle(0, false);
   expect(await accept()).toBeNull();
-  session.looked();
+  looked(session);
   expect(await accept()).toMatchObject({ id: "a", text: hello, w: 340, asksAbout: 1 });
 });
 
@@ -244,7 +251,7 @@ it("keeps Proposed when the project goes back to the value the draft started fro
   writeProject(dir);
   await session.projectChanged();
   expect(statuses()).toEqual(["selected"]);
-  session.looked();
+  looked(session);
   expect(await accept()).toMatchObject({ text: "A", asksAbout: 0 });
 });
 
@@ -258,7 +265,7 @@ it("goes back to Current, and waits for a look, when the value compared with cha
   await session.projectChanged();
   expect(statuses()).toEqual(["conflict", "selected"]);
   expect(await accept()).toBeNull();
-  session.looked();
+  looked(session);
   expect(await accept()).toMatchObject({ id: "a", text: "Mine again", w: 340, asksAbout: 1 });
 });
 
@@ -272,6 +279,50 @@ it("waits for a look when a change comes on because the clash is gone", async ()
   await session.projectChanged();
   expect(statuses()).toEqual(["selected", "selected"]);
   expect(await accept()).toBeNull();
+});
+
+it.each([
+  ["a refused Accept", 0],
+  ["a choice", 2],
+  ["a choice that is being reviewed", 3],
+])("waits for a look when the components changed with %s", async (_, nth) => {
+  await stage(dir, "a", await stage(dir, "a", null, width(340)), pics(2));
+  writeProject(dir, undefined, "images/other.png");
+  const { session, accept, statuses } = opened((n) => {
+    if (n === nth) declareCard("texts");
+    return undefined;
+  });
+  await session.open();
+  expect(statuses()).toEqual(["selected", "blocked"]);
+  if (nth === 0) {
+    declareCard("texts");
+    await session.run(async () => "draft.reviewChanged");
+  } else await session.toggle(0, false);
+  expect([session.get().look?.changed, await accept()]).toEqual([1, null]);
+});
+
+it("asks for no look when a choice meets a change that shows nothing else", async () => {
+  await stage(dir, "a", await stage(dir, "a", null, width(340)), height(77));
+  const { session, accept } = opened();
+  await session.open();
+  writeProject(dir, "Mine");
+  await session.toggle(0, false);
+  expect(await accept()).toMatchObject({ text: "Mine", h: 77, asksAbout: 1 });
+});
+
+it("takes a look only for the change that was on screen", async () => {
+  const first = await stage(dir, "a", null, title("A"));
+  const { session, canAccept } = opened();
+  await session.open();
+  const second = await stage(dir, "a", first, width(340));
+  await session.pick("Agent/a");
+  const began = session.get().look?.changed ?? 0;
+  await stage(dir, "a", second, height(77));
+  await session.pick("Agent/a");
+  session.looked(began);
+  expect([session.get().look?.changed, canAccept()]).toEqual([2, false]);
+  looked(session);
+  expect(canAccept()).toBe(true);
 });
 
 it.each([
@@ -305,7 +356,7 @@ it("keeps the choices of each draft over a look at another, and what changed mea
   await stage(dir, "a", a, height(77));
   await session.pick("Agent/a");
   expect(await accept()).toBeNull();
-  session.looked();
+  looked(session);
   expect(await accept()).toMatchObject({ id: "a", text: hello, w: 340, h: 77, asksAbout: 1 });
 });
 

@@ -2,13 +2,13 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react"
 import { t, userText } from "../../shared/strings/index.js";
 import { registerOverlay } from "../commands/overlay-registry.js";
 import { setOverlay } from "../commands/overlays.js";
-import { applyBatchResult } from "../history.js";
+import { applyBatchResult, historyEra } from "../history.js";
 import { entryName, namesBefore } from "../history-names.js";
 import { AgentIcon, AlertIcon, ErrorIcon, HistoryIcon } from "../look/icons.js";
 import { Badge, BadgeSlot } from "../look/kit/Badge.js";
 import { Button } from "../look/kit/Button.js";
 import { Checkbox } from "../look/kit/Checkbox.js";
-import { confirm } from "../look/kit/confirm.js";
+import { type ConfirmOptions, confirm } from "../look/kit/confirm.js";
 import { Dialog } from "../look/kit/Dialog.js";
 import { DialogFoot } from "../look/kit/DialogFoot.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
@@ -54,6 +54,15 @@ function explain(code: string) {
   return t("drafts.error.other");
 }
 
+/** Asks; a yes counts only while the project it was asked in is open. */
+async function sure(question: ConfirmOptions) {
+  const asked = historyEra();
+  if (!(await confirm(question))) return false;
+  if (asked === historyEra()) return true;
+  useStore.getState().toast(t("drafts.switched"), "bad");
+  return false;
+}
+
 const close = () => setOverlay(null, { in: MAIN_WINDOW });
 
 function DraftReviewDialog() {
@@ -65,6 +74,8 @@ function DraftReviewDialog() {
   const error = state.refused || failed;
   const panel = useId();
   const pane = useRef<HTMLDivElement>(null);
+  /** `look.changed` as a press on Mark as Reviewed began; 0: none has. */
+  const began = useRef(0);
 
   useEffect(() => {
     void session.open();
@@ -109,7 +120,7 @@ function DraftReviewDialog() {
     const { review, choices } = look;
     if (
       counts.dropped > 0 &&
-      !(await confirm({
+      !(await sure({
         title: t("drafts.dropped.title", {
           kept: counts.kept,
           total: counts.kept + counts.dropped,
@@ -140,7 +151,7 @@ function DraftReviewDialog() {
     // the version on screen, never one that was only listed
     const revision = review?.revision ?? draft?.revision ?? "";
     if (
-      !(await confirm({
+      !(await sure({
         title: draft
           ? t("drafts.discard.title", { agent: userText(draft.agent) })
           : t("drafts.discardUnreadable.title"),
@@ -197,7 +208,7 @@ function DraftReviewDialog() {
                 tone="warn"
                 live={false}
                 icon={<AlertIcon />}
-                text={t("drafts.changed")}
+                text={t("drafts.changed", { count: look.changed })}
                 truncate
                 cutTip
                 as="span"
@@ -278,9 +289,22 @@ function DraftReviewDialog() {
           aria-busy={state.asking}
         >
           <div className="k-drafts-head">
-            {look?.changed && (
+            {!!look?.changed && (
               <span className="k-drafts-looked">
-                <Button size="sm" data-draft-looked onClick={fromPane(session.looked)}>
+                <Button
+                  size="sm"
+                  data-draft-looked
+                  onPointerDown={() => {
+                    began.current = look.changed;
+                  }}
+                  onKeyDown={(e) => {
+                    if (!e.repeat) began.current = look.changed;
+                  }}
+                  onClick={fromPane(() => {
+                    session.looked(began.current || look.changed);
+                    began.current = 0;
+                  })}
+                >
                   {t("drafts.looked")}
                 </Button>
               </span>
@@ -401,7 +425,7 @@ function DraftReviewDialog() {
         </div>
       </div>
       <Announce urgent>
-        {look?.changed ? t("drafts.changed") : error ? explain(error) : ""}
+        {look?.changed ? t("drafts.changed", { count: look.changed }) : error ? explain(error) : ""}
       </Announce>
       <Announce>{drafts?.length && !chosen ? t("drafts.pick") : ""}</Announce>
     </Dialog>
