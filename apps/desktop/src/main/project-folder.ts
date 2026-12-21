@@ -120,18 +120,23 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
 
   let bytes: Buffer | null;
   let problem = say`${en["project.write.unreadable.what"].text}`;
+  let asarItem: string | undefined;
   try {
     if (o.bytes instanceof ProjectError) throw o.bytes;
     bytes =
       o.bytes !== undefined ? o.bytes : await projectFileReader(dir, io).readFile(projectFile);
   } catch (error) {
-    if (error instanceof ProjectError)
-      problem = error.item === undefined ? OUTSIDE : asarRefusal(error.item);
+    if (error instanceof ProjectError) {
+      asarItem = error.item;
+      problem = asarItem === undefined ? OUTSIDE : asarRefusal(asarItem);
+    }
     bytes = null;
   }
   if (bytes === null) {
     // Even a failed read supplied by a caller must not follow the link to diagnose it.
-    const missing = (await kindOf(io, projectFile).catch(() => null)) === "missing";
+    // A refused name isn't looked up at all: below a file, Windows says "missing".
+    const missing =
+      asarItem === undefined && (await kindOf(io, projectFile).catch(() => null)) === "missing";
     loaded.problems.push({
       severity: "error",
       code: "schema",

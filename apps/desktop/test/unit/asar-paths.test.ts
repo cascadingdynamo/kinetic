@@ -286,6 +286,20 @@ describe("a path through a name ending in .asar is refused", () => {
   });
 });
 
+describe("a refused project folder on Windows", () => {
+  it("names the item, though the disk says there is nothing below a file", async () => {
+    const file = join(base, "file.asar");
+    writeFileSync(file, "not a folder");
+    // macOS and Linux say ENOTDIR here
+    const lstat = vi.fn(async () => {
+      throw Object.assign(new Error("no such file"), { code: "ENOENT" });
+    });
+    const loaded = await loadProjectFolder(file, { io: { lstat } });
+    expect(loaded.problems.map((p) => p.message)).toEqual([expect.stringContaining(".asar")]);
+    expect(lstat).not.toHaveBeenCalled();
+  });
+});
+
 describe("what a project may still hold", () => {
   it("files with .asar elsewhere in the name, links inside, and packages", async () => {
     write("media/x.asar.txt/a.png");
