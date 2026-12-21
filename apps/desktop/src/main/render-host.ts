@@ -175,8 +175,8 @@ interface ExportStream {
 interface Comparison {
   comparison: Uint8Array | null;
   compareAgain?: boolean;
-  /** The same pairs at the video's own size. None when they were too large to keep, or lost. */
-  full?: FullPairs;
+  /** The same pairs at the video's own size, or why they weren't kept. */
+  full?: FullPairs | NoFullPairs;
 }
 
 /** Each compared frame at the video's own size, as PNG, in the order of the frames asked for. */
@@ -186,28 +186,67 @@ export interface FullPairs {
   pairs: { drawn: Uint8Array; decoded: Uint8Array }[];
 }
 
-/** Collects the pairs as the page sends them, up to `MAX_FULL_BYTES`. */
-function fullPairs(frames: readonly number[], { width, height }: VideoSpec) {
+/** Why the pairs aren't there at full size. `busy`: other exports used the room. `newer`: a later
+    comparison took their place. `again`: compared frames that another export can keep. */
+export interface NoFullPairs {
+  why: "large" | "busy" | "lost" | "newer";
+  again: number[];
+}
+
+/** Collects the pairs as the page sends them. `room` counts what all running exports hold: together
+    at most `MAX_FULL_BYTES`. */
+function fullPairs(
+  frames: readonly number[],
+  { width, height }: VideoSpec,
+  room: { bytes: number },
+) {
   const sides = { drawn: new Map<number, Uint8Array>(), decoded: new Map<number, Uint8Array>() };
-  let bytes = 0;
-  const keep = (side: keyof typeof sides) => (frame: number, png: Uint8Array) => {
-    if (!frames.includes(frame) || !validPng(png, { width, height })) return;
-    bytes += png.byteLength;
-    if (bytes <= MAX_FULL_BYTES) sides[side].set(frame, new Uint8Array(png));
-    else for (const kept of Object.values(sides)) kept.clear();
+  const sizes = { drawn: new Map<number, number>(), decoded: new Map<number, number>() };
+  let held = 0;
+  let refused = false;
+  const release = () => {
+    room.bytes -= held;
+    held = 0;
+    for (const kept of Object.values(sides)) kept.clear();
+  };
+  const keep = (side: keyof typeof sides) => (frame: number, png: Uint8Array | "tooLarge") => {
+    if (!frames.includes(frame)) return;
+    if (png !== "tooLarge" && !validPng(png, { width, height })) return;
+    const bytes = png === "tooLarge" ? Number.POSITIVE_INFINITY : png.byteLength;
+    // also after a refusal: `again` needs every size
+    sizes[side].set(frame, bytes);
+    if (refused) return;
+    if (png === "tooLarge" || room.bytes + bytes > MAX_FULL_BYTES) {
+      refused = true;
+      release();
+      return;
+    }
+    held += bytes;
+    room.bytes += bytes;
+    sides[side].set(frame, new Uint8Array(png));
   };
   return {
     keep,
-    get bytes() {
-      return bytes;
-    },
+    release,
     /** All of them, or none. */
-    all(): FullPairs | undefined {
+    all(): FullPairs | NoFullPairs {
       const pairs = frames.flatMap((frame) => {
         const [drawn, decoded] = [sides.drawn.get(frame), sides.decoded.get(frame)];
         return drawn && decoded ? [{ drawn, decoded }] : [];
       });
-      return pairs.length === frames.length ? { width, height, pairs } : undefined;
+      if (pairs.length === frames.length) return { width, height, pairs };
+      const sizeOf = (frame: number, lost: number) =>
+        (sizes.drawn.get(frame) ?? lost) + (sizes.decoded.get(frame) ?? lost);
+      if (frames.reduce((sum, frame) => sum + sizeOf(frame, 0), 0) <= MAX_FULL_BYTES)
+        return { why: refused ? "busy" : "lost", again: [...frames] };
+      let left = MAX_FULL_BYTES;
+      const again = frames.filter((frame) => {
+        const bytes = sizeOf(frame, Number.POSITIVE_INFINITY);
+        if (bytes > left) return false;
+        left -= bytes;
+        return true;
+      });
+      return { why: "large", again };
     },
   };
 }
@@ -317,6 +356,8 @@ export class RenderHost {
   private readonly tables = new Map<string, ComponentTable | null>();
   private readonly tableListeners = new Set<(dir: string, table: ComponentTable | null) => void>();
   private nextJob = 1;
+  /** The bytes of pictures at full size that the running exports hold. */
+  private readonly fullRoom = { bytes: 0 };
   private closed = false;
 
   private constructor(
@@ -448,7 +489,8 @@ export class RenderHost {
       const bytes = (png?.byteLength ?? 0) + (prints?.byteLength ?? 0);
       if (jsonBytes(rest, MAX_REPLY_BYTES) + bytes > MAX_REPLY_BYTES) {
         // a picture nothing depends on: never at the export's cost
-        if (msg.type !== "full") this.tooLarge(msg);
+        if (msg.type === "full") this.pending.get(msg.jobId)?.onFull?.(msg.frame, "tooLarge");
+        else this.tooLarge(msg);
       } else this.onReply(msg);
     });
     wc.ipc.handle(
@@ -1174,7 +1216,7 @@ export class RenderHost {
     const video = { width, height, fps, total };
     const frames = compare === undefined ? undefined : exportFrames(compare, total);
     const pairs = frames ? { ...layoutOf(2 * frames.length, video, 2), frames } : undefined;
-    const full = frames && fullPairs(frames, video);
+    const full = frames && fullPairs(frames, video, this.fullRoom);
     const out = resolve(outPath);
     const partial = `${out}.partial`;
     const folder = dirname(out);
@@ -1278,8 +1320,8 @@ export class RenderHost {
         if (compared.unlikeFrames) compared = { ...compared, ...this.noFrameCheck(touched) };
       }
       const kept = compared.comparison ? full?.all() : undefined;
-      if (compared.comparison && !kept)
-        this.diag.log("warn", "export comparison: not kept at full size", { bytes: full?.bytes });
+      if (kept && "why" in kept)
+        this.diag.log("warn", "export comparison: not kept at full size", { ...kept });
       return {
         problems: found(p, started.problems),
         clipErrors: r.clipErrors,
@@ -1292,6 +1334,8 @@ export class RenderHost {
       await stream.writing?.catch(() => {});
       await claimed.discard();
       throw e;
+    } finally {
+      full?.release();
     }
   }
 

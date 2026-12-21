@@ -572,7 +572,9 @@ export class SeenProjects {
     const id = `cmp_${this.mark}${randomBytes(16).toString("hex")}`;
     this.comparisons.delete(dir);
     // at full size they are large: one set for the whole server
-    if (picture.full) for (const kept of this.comparisons.values()) delete kept.full;
+    if ("pairs" in picture.full)
+      for (const kept of this.comparisons.values())
+        if ("pairs" in kept.full) kept.full = { why: "newer", again: [...kept.frames] };
     this.comparisons.set(dir, { ...picture, id });
     if (this.comparisons.size > MAX_COMPARISONS)
       this.comparisons.delete(this.comparisons.keys().next().value as string);

@@ -39,6 +39,7 @@ import {
   stripOf,
 } from "../../frame-strip.js";
 import { type LoadedProject, loadProjectFolder } from "../../project-folder.js";
+import type { NoFullPairs } from "../../render-host.js";
 import { revisionOf } from "../../revision-of.js";
 import { MAX_ANSWER, sizeOf } from "../budgets.js";
 import { inputNote, inputsOf } from "../input-evidence.js";
@@ -1056,6 +1057,31 @@ const badCrop = (crop: Box, { width, height }: Pick<Box, "width" | "height">): R
         field: "crop",
       };
 
+/** Why a comparison has no full size, and which export would have it ("" when none would). */
+export function noFullSize({ why, again }: NoFullPairs): { why: Sentence; again: Sentence } {
+  const list = say`\`compare_frames\` [${joined(again.map(keyName), ", ")}]`;
+  const same = say`export again with ${list}`;
+  switch (why) {
+    case "large":
+      return {
+        why: say`its frames take too much memory`,
+        again: again.length ? say`export again with fewer frames, such as ${list}` : say``,
+      };
+    case "busy":
+      return {
+        why: say`other exports with a comparison ran at the same time and used the memory for it`,
+        again: say`${same} when no other export runs`,
+      };
+    case "lost":
+      return { why: say`a frame's picture was lost`, again: same };
+    case "newer":
+      return {
+        why: say`only this server's latest comparison is, and a newer one was made`,
+        again: same,
+      };
+  }
+}
+
 /** The part `crop` of an export's frame pairs, each of its pixels one pixel of the picture. */
 async function croppedPairs(
   { frames, fps, full, loaded }: ExportComparison,
@@ -1063,13 +1089,15 @@ async function croppedPairs(
   wanted: readonly number[] = frames,
   { renderer, signal }: Pick<ToolContext, "renderer" | "signal">,
 ): Promise<{ png: Uint8Array; shown: number[]; note: Sentence } | Refused> {
-  if (!full)
+  if ("why" in full) {
+    const { why, again } = noFullSize(full);
     return {
       code: "look.noFullSize",
-      message: say`This comparison isn't kept at full size, so no part of it can be shown. Only this server's latest one is, and only when its frames aren't too large together.`,
+      message: say`This comparison isn't kept at full size, so it can only be shown whole: ${why}.`,
       field: "crop",
-      fix: say`Look without \`crop\` to see its frames made smaller, or export again with fewer \`compare_frames\` and use the new comparison_id.`,
+      fix: say`Look without \`crop\` to see its frames made smaller${again && say`, or ${again} and use the new comparison_id`}.`,
     };
+  }
   const outside = badCrop(crop, full);
   if (outside) return outside;
   const none = wanted.find((f) => !frames.includes(f));
@@ -1099,7 +1127,7 @@ async function croppedPairs(
       code: "look.cropTooLarge",
       message: say`The crop must be at most ${w ?? 1} by ${h ?? 1} pixels: more of ${shown.length} ${shown.length === 1 ? "pair" : "pairs"} doesn't fit into one picture at full size.`,
       field: "crop",
-      fix: say`Crop a smaller part${shown.length > 1 ? say`, or give fewer \`frames\`${alone ? ": one alone fits" : ""}` : ""}. Look at the rest in further calls.`,
+      fix: say`Crop a part of that size or smaller${shown.length > 1 && alone ? ", or give one of its `frames` alone: that fits" : ""}. Look at the rest in further calls.`,
     };
   }
   const host = await renderer();

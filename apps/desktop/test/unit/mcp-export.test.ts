@@ -255,12 +255,61 @@ it("refuses a crop it can't show at full size and says what fits", async () => {
   expect(large.text).toContain("look.cropTooLarge");
   expect(strip).not.toHaveBeenCalled();
   // both ways out work
-  expect(large.text).toContain("one alone fits");
+  expect(large.text).toContain("alone: that fits");
   expect((await view({ crop, frames: [0] })).png.length).toBeGreaterThan(0);
-  const [, width, height] = /at most (\d+) by (\d+)/.exec(large.text) ?? [];
-  const less = { x: 0, y: 0, width: Number(width), height: Number(height) };
-  expect((await view({ crop: less })).png.length).toBeGreaterThan(0);
+  const followed = async (text: string, frames?: number[]) => {
+    const [, width, height] = /at most (\d+) by (\d+)/.exec(text) ?? [];
+    const less = { x: 0, y: 0, width: Number(width), height: Number(height) };
+    expect((await view({ crop: less, ...(frames ? { frames } : {}) })).png.length).toBeGreaterThan(
+      0,
+    );
+  };
+  await followed(large.text);
+  // the whole frame doesn't fit with one pair either: only a smaller crop is a way out
+  const whole = { x: 0, y: 0, width: 1080, height: 1920 };
+  for (const frames of [undefined, [60]]) {
+    const { text } = await view({ crop: whole, ...(frames ? { frames } : {}) });
+    expect(text).toContain("look.cropTooLarge");
+    expect(text).not.toContain("alone");
+    await followed(text, frames);
+  }
 });
+
+it.each([
+  ["large", [0, 60, 299], [0, 60]],
+  ["large", [0], []],
+  ["busy", [0], [0]],
+  ["lost", [0, 60], [0, 60]],
+] as const)(
+  "gives a way to a crop that works when the pairs aren't kept: %s, %j",
+  async (why, frames, again) => {
+    const { view, server } = await compared([...frames]);
+    const { full: _, ...rest } = damaged([...frames]);
+    exportMp4.mockResolvedValueOnce({ ...rest, full: { why, again: [...again] } });
+    const again2 = { out_file: "b.mp4", compare_frames: [...frames] };
+    const saved = (await runTool(exportTool, again2, server)).structuredContent;
+    const { comparison_id } = saved ?? {};
+    const crop = { x: 0, y: 0, width: 50, height: 50 };
+    const { text } = await view({ comparison_id, crop });
+    expect(text).toContain("look.noFullSize");
+    // the smaller pairs are always a way out
+    expect((await view({ comparison_id })).png.length).toBeGreaterThan(0);
+    for (const told of [text, String(saved?.note)]) {
+      const list = /compare_frames`? (\[[^\]]*\])/.exec(told)?.[1];
+      if (!again.length) {
+        expect(told).not.toContain("export again");
+        continue;
+      }
+      expect(told.includes("fewer")).toBe(why === "large");
+      const compare_frames = JSON.parse(list ?? "null");
+      expect(compare_frames).toEqual(again);
+      exportMp4.mockResolvedValueOnce(damaged(compare_frames));
+      const next = await runTool(exportTool, { out_file: "c.mp4", compare_frames }, server);
+      const id = next.structuredContent?.comparison_id;
+      expect((await view({ comparison_id: id, crop })).png.length).toBeGreaterThan(0);
+    }
+  },
+);
 
 it("keeps the pairs at full size for the server's latest comparison only", async () => {
   const seen = new SeenProjects();
@@ -275,17 +324,16 @@ it("keeps the pairs at full size for the server's latest comparison only", async
     clipErrors: 0,
     problems: 0,
     loaded: {} as LoadedProject,
+    full: { why: "lost" as const, again: [0] },
   };
   // one without them takes nothing away
   seen.keepComparison(join(base, "small"), next);
   expect((await view({ crop })).png.length).toBeGreaterThan(0);
   seen.keepComparison(join(base, "other"), { ...next, full: damaged([0]).full });
-  expect((await view({ crop })).text).toContain("look.noFullSize");
+  const { text } = await view({ crop });
+  expect(text).toContain("look.noFullSize");
+  expect(text).toMatch(/newer one was made.*export again with `compare_frames` \[0\]/s);
   expect((await view({})).png.length).toBeGreaterThan(0);
-
-  exportMp4.mockResolvedValue({ comparison: Uint8Array.of(1), problems: [], clipErrors: [] });
-  const saved = await call({ out_file: "b.mp4", compare_frames: [0] });
-  expect(saved.data).toMatchObject({ note: expect.stringContaining("fewer compare_frames") });
 });
 
 it.each([
@@ -441,6 +489,8 @@ it("counts the escaped file name and leaves room for the comparison and omitted 
   const message = say`Could not draw.`;
   exportMp4.mockResolvedValue({
     comparison: Uint8Array.of(1),
+    // the longest note
+    full: { why: "busy", again: Array.from({ length: 8 }, (_, i) => 1_000_000 + i) },
     problems: Array.from({ length: 100 }, () => ({
       severity: "warning",
       code: "odd-size",

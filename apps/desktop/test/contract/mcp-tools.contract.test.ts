@@ -275,6 +275,7 @@ describe.each(listTools().map((tool) => [tool.name, tool] as const))("%s", (name
       clipErrors: 0,
       problems: 0,
       loaded: {} as LoadedProject,
+      full: { why: "large" as const, again: [0] },
     };
     const pair = { drawn: png, decoded: png };
     const full = { width: 1080, height: 1920, pairs: [pair, pair] };

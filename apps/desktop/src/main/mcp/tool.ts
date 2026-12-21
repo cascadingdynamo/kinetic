@@ -13,7 +13,7 @@ import type { getSetting, listSettings, SettingChange, SettingWritten } from "..
 import type { WorkMode } from "../agent-work-mode.js";
 import type { ApplyResult, applyCalls, Unseen } from "../cli-apply.js";
 import type { LoadedProject } from "../project-folder.js";
-import type { FullPairs, RenderHost } from "../render-host.js";
+import type { FullPairs, NoFullPairs, RenderHost } from "../render-host.js";
 import type { Approval } from "./approval.js";
 import type { InputEvidence } from "./input-evidence.js";
 
@@ -99,8 +99,8 @@ export interface Powers extends Record<Exclude<AgentAccessCategory, "outsideFile
         seconds: number;
         warnings: string[];
         comparisonId?: string | null;
-        /** Whether `look` can show parts of the comparison at full size. */
-        atFullSize?: boolean;
+        /** Why `look` can't show parts of the comparison at full size. */
+        noFull?: NoFullPairs;
       } & Omit<Awaited<ReturnType<RenderHost["exportMp4"]>>, "comparison" | "full">)
   >;
   /** Stores a setting's value, or removes it (null), as the setting's own level and, for one kept
@@ -151,7 +151,7 @@ export interface ExportComparison {
   clipErrors: number;
   problems: number;
   /** For parts at full size. Only the server's latest comparison that has them keeps them. */
-  full?: FullPairs | undefined;
+  full: FullPairs | NoFullPairs;
   /** The project as exported, without its files: what a job of the render window is about. */
   loaded: LoadedProject;
 }

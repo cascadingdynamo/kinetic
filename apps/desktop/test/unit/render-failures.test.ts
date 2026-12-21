@@ -689,62 +689,148 @@ it("gives only the checked video range to a separate comparison job before the f
   expect(readFileSync(out, "utf8")).toBe("video");
 });
 
-/** A picture of a frame at its own size (16 × 16), `bytes` long. */
-function fullBytes(bytes = 24) {
+/** A PNG's first bytes for a picture of this size, `bytes` long. */
+function pngOf({ width, height }: { width: number; height: number }, bytes = 24) {
   const png = Buffer.alloc(bytes);
   png.set(stripBytes());
-  png.writeUInt32BE(16, 16);
-  png.writeUInt32BE(16, 20);
+  png.writeUInt32BE(width, 16);
+  png.writeUInt32BE(height, 20);
   return png;
 }
+const fullBytes = (bytes?: number) => pngOf({ width: 16, height: 16 }, bytes);
+const MiB = 1024 * 1024;
+
+/** A page that gives each compared frame at full size as `full` says. `sent` runs once an export's
+    pictures are all sent, before its comparison ends. */
+function fullPage(
+  full: (side: "drawn" | "decoded", frame: number) => Uint8Array | undefined,
+  sent = async (_jobId: number) => {},
+) {
+  vi.spyOn(mp4, "checkMp4").mockResolvedValue();
+  page.run = async (jobId, job) => {
+    if ((job.type !== "export" && job.type !== "compare") || !job.pairs) return;
+    const { pairs, video } = job;
+    const send = (side: "drawn" | "decoded") => {
+      for (const frame of pairs.frames) {
+        const png = full(side, frame);
+        if (png) page.says({ type: "full", jobId, frame, png });
+      }
+      // not asked for
+      page.says({ type: "full", jobId, frame: 99, png: fullBytes() });
+    };
+    if (job.type === "compare") {
+      await page.sample(jobId, 0, 5);
+      send("decoded");
+      await sent(jobId);
+      page.says({ type: "strip", jobId, png: pngOf(pairs) });
+      return;
+    }
+    page.says({ type: "loaded", jobId, components: {}, problems: [] });
+    await page.chunk(jobId, 0, Buffer.from("video"));
+    send("drawn");
+    for (let done = 1; done <= video.total; done++)
+      page.says({ type: "progress", jobId, done, total: video.total });
+    const pixels = new Uint8Array(pairs.width * pairs.height * 4);
+    page.says({ type: "done", jobId, frames: video.total, clipErrors: [], drawn: pixels });
+  };
+}
+
+/** Exports three frames with a comparison of `frames`: the video and the smaller pairs are always there. */
+async function exportFull(frames: number[], name = "out.mp4") {
+  const input = { ...structuredClone(scene), dir: page.profile };
+  const out = join(page.profile, name);
+  const result = await host.exportMp4(input, out, undefined, undefined, undefined, frames);
+  expect(readFileSync(out, "utf8")).toBe("video");
+  expect(result.comparison).toBeInstanceOf(Uint8Array);
+  return result.full;
+}
+
+it("keeps both sides of the pairs at full size", async () => {
+  const picture = (side: string, frame: number) =>
+    new Uint8Array(fullBytes((side === "drawn" ? 30 : 40) + frame));
+  fullPage(picture);
+  expect(await exportFull([0, 2])).toEqual({
+    width: 16,
+    height: 16,
+    pairs: [0, 2].map((f) => ({ drawn: picture("drawn", f), decoded: picture("decoded", f) })),
+  });
+});
 
 it.each([
-  ["both sides", fullBytes(30), fullBytes(40), true],
-  ["one side too large together with the other", fullBytes(), fullBytes(), false],
-  ["one over the size of a reply", fullBytes(), new Uint8Array(MAX_REPLY_BYTES + 1), false],
-  ["one of another size", fullBytes(), stripBytes(), false],
-  ["one that never came", fullBytes(), undefined, false],
+  ["of another size", stripBytes()],
+  ["that never came", undefined],
 ])(
-  "keeps the pairs at full size, or none, never at the export's cost: %s",
-  async (what, drawnFull, decoded, kept) => {
-    const out = join(page.profile, "out.mp4");
-    vi.spyOn(mp4, "checkMp4").mockResolvedValue();
-    comparisonPage(async ({ jobId }) => {
-      await page.sample(jobId, 0, 5);
-      if (decoded) page.says({ type: "full", jobId, frame: 0, png: decoded });
-      page.says({ type: "strip", jobId, png: stripBytes() });
-    });
-    const { run } = page;
-    page.run = (jobId, job) => {
-      if (job.type === "export") {
-        const times = what.includes("together") ? MAX_FULL_BYTES / (16 * 1024 * 1024) : 0;
-        const large = times ? fullBytes(16 * 1024 * 1024) : undefined;
-        for (let i = 0; i < times; i++) page.says({ type: "full", jobId, frame: 0, png: large });
-        page.says({ type: "full", jobId, frame: 0, png: drawnFull });
-        // not asked for
-        page.says({ type: "full", jobId, frame: 7, png: drawnFull });
-      }
-      run?.(jobId, job);
-    };
-    const result = await host.exportMp4(forExport(), out, undefined, undefined, undefined, [0]);
-    expect(result.comparison).toEqual(new Uint8Array(stripBytes()));
-    expect(readFileSync(out, "utf8")).toBe("video");
-    if (kept)
-      expect(result.full).toEqual({
-        width: 16,
-        height: 16,
-        pairs: [{ drawn: new Uint8Array(drawnFull), decoded: new Uint8Array(decoded ?? []) }],
-      });
-    else {
-      expect(result).not.toHaveProperty("full");
-      expect(diagLog).toHaveBeenCalledWith(
-        "warn",
-        "export comparison: not kept at full size",
-        expect.anything(),
-      );
-    }
+  "keeps no pairs at full size with a picture %s, and the same frames can be asked again",
+  async (_, bad) => {
+    fullPage((side, frame) => (side === "decoded" && frame === 1 ? bad : fullBytes()));
+    const full = { why: "lost", again: [0, 1] };
+    expect(await exportFull([0, 1])).toEqual(full);
+    expect(diagLog).toHaveBeenCalledWith("warn", "export comparison: not kept at full size", full);
+    fullPage(() => fullBytes());
+    expect(await exportFull(full.again)).toHaveProperty("pairs");
   },
 );
+
+it.each([
+  ["three pairs over the limit together", [30, 30, 30], [0, 1]],
+  ["one picture over the size of a reply", [1, 33, 1], [0, 2]],
+  ["only pictures over the size of a reply", [33, 33, 33], []],
+])("names the frames that fit when they are too large: %s", async (_, sizes, again) => {
+  fullPage((_, frame) => fullBytes((sizes[frame] as number) * MiB));
+  const full = await exportFull([0, 1, 2]);
+  expect(full).toEqual({ why: "large", again });
+  if (again.length) expect(await exportFull(again)).toHaveProperty("pairs");
+});
+
+it("says that one frame alone is too large, never to give fewer", async () => {
+  fullPage((side) => fullBytes(side === "decoded" ? MAX_REPLY_BYTES + 1 : 24));
+  expect(await exportFull([0])).toEqual({ why: "large", again: [] });
+});
+
+it("holds one limit for all exports that run at the same time, and frees it after each", async () => {
+  // 60 MiB each side: one export fits, two don't
+  const each = (MAX_FULL_BYTES * 60) / 128 / 3;
+  const allSent = Promise.withResolvers<void>();
+  let waiting = 0;
+  fullPage(
+    () => fullBytes(each),
+    async () => {
+      if (++waiting === 3) allSent.resolve();
+      await allSent.promise;
+    },
+  );
+  const names = ["a.mp4", "b.mp4", "c.mp4"];
+  const full = await Promise.all(names.map((name) => exportFull([0, 1, 2], name)));
+  expect(full.filter((f) => f && "pairs" in f).length).toBe(1);
+  const busy = full.find((f) => f && "why" in f);
+  expect(busy).toEqual({ why: "busy", again: [0, 1, 2] });
+  // a failed export frees its room too
+  const input = { ...structuredClone(scene), dir: page.profile };
+  vi.spyOn(mp4, "checkMp4").mockRejectedValueOnce(new Error("bad video"));
+  await expect(
+    host.exportMp4(input, join(page.profile, "d.mp4"), undefined, undefined, undefined, [0, 1, 2]),
+  ).rejects.toThrow("bad video");
+  expect(await exportFull([0, 1, 2])).toHaveProperty("pairs");
+});
+
+it("gives a comparison a second more for each pair", async () => {
+  await host.close();
+  host = await RenderHost.start({
+    diagnostics: { log: diagLog, reportCrash } as never,
+    stallTimeoutMs: 100,
+  });
+  fullPage(
+    () => fullBytes(),
+    () => new Promise((done) => setTimeout(done, 1300)),
+  );
+  // 1.3 s is too long for one pair, not for two
+  expect(await exportFull([0, 1])).toHaveProperty("pairs");
+  await expect(exportFull([0])).rejects.toThrow();
+  expect(diagLog).toHaveBeenCalledWith("warn", "export comparison unavailable", {
+    error: "The comparison took too long",
+    compareAgain: true,
+  });
+});
 
 it.each(["bad pixels", "marker", "short picture", "decoder error", "no read"])(
   "keeps a verified export and reports its unavailable comparison on %s",

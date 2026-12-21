@@ -186,7 +186,8 @@ export interface VideoSpec {
 /** The most cells in one labelled strip, counting both sides of a comparison. */
 export const MAX_CELLS = 16;
 
-/** The most bytes the chosen frames of one export may take at their own size, both sides together.
+/** The most bytes that compared frames may take at their own size, both sides together: once for all
+    exports running at the same time, and once for the one comparison an MCP server keeps.
     Measured: 8 pairs of 1080 × 1920 take 18 MB (graphics) to 92 MB (noise), of 4K 61 to 369 MB. */
 export const MAX_FULL_BYTES = 128 * 1024 * 1024;
 
