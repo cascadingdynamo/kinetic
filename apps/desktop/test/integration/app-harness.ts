@@ -643,6 +643,9 @@ export async function launchApp(o: {
   /** What every update check answers (a `CheckResult`) instead of asking GitHub (test hooks
       only). */
   updateCheck?: unknown;
+  /** The file every update download gets instead of GitHub's (test hooks only); it lands in the
+      profile's `downloads` folder. */
+  updateFile?: string;
   /** Reads of the safe zones library answer this much later (a slow disk): the first read waits
       the first value, each later one the next, the last repeating. "hold": that read waits until
       `releaseLibraryReads()`, however long the launch took. */
@@ -685,6 +688,7 @@ export async function launchApp(o: {
       ...(o.pickedProject !== undefined ? { KINETIC_TEST_OPEN_FOLDER: o.pickedProject } : {}),
       ...(o.settingsFile ? { KINETIC_TEST_SETTINGS_FILE: o.settingsFile } : {}),
       ...(o.updateCheck ? { KINETIC_TEST_UPDATE_CHECK: JSON.stringify(o.updateCheck) } : {}),
+      ...(o.updateFile ? { KINETIC_TEST_UPDATE_FILE: o.updateFile } : {}),
       ...(o.ignoreMountMs ? { KINETIC_TEST_IGNORE_MOUNT_MS: String(o.ignoreMountMs) } : {}),
       ...(o.libraryDelayMs ? { KINETIC_TEST_LIBRARY_DELAY_MS: o.libraryDelayMs.join(",") } : {}),
     },

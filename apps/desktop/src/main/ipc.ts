@@ -132,6 +132,7 @@ import { createProject, takenNames } from "./templates/create-project.js";
 import { CreatesInFlight } from "./templates/creates-in-flight.js";
 import { readNewProjectRequest } from "./templates/request.js";
 import { updateReleaseUrl } from "./update-candidate.js";
+import type { createUpdateDownload } from "./update-download.js";
 import { AsarPathError } from "./way-out.js";
 import type { WindowHost } from "./window-host.js";
 
@@ -202,9 +203,15 @@ export interface BridgeServices {
       packaged app's `resources` folder. */
   resourceRoot?: string | undefined;
   packaged?: boolean | undefined;
-  /** The update checks (main/update-checks.ts): a check, and the verified newer release found
-      last, if any. Without them a check answers "unsupported". */
-  updates?: { check(): Promise<CheckResult>; notice(): UpdateNotice | undefined } | undefined;
+  /** The update checks (main/update-checks.ts): a check, the verified newer release found last, if
+      any, and its download (main/update-download.ts). Without them a check answers "unsupported". */
+  updates?:
+    | {
+        check(): Promise<CheckResult>;
+        notice(): UpdateNotice | undefined;
+        download: Pick<ReturnType<typeof createUpdateDownload>, "start" | "cancel" | "show">;
+      }
+    | undefined;
   /** Opens a web page in the browser (default `shell.openExternal`; tests replace it). */
   openExternal?: ((url: string) => Promise<void>) | undefined;
 }
@@ -678,6 +685,19 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (result.kind === "verified")
       await (services.openExternal ?? shell.openExternal)(updateReleaseUrl(result.tag));
     return result;
+  });
+  // what the page sends with these is never read: main alone knows the file
+  handle("updates:download", (e) => {
+    requireUi(e, "updates:download");
+    return services.updates?.download.start();
+  });
+  handle("updates:cancelDownload", (e) => {
+    requireUi(e, "updates:cancelDownload");
+    services.updates?.download.cancel();
+  });
+  handle("updates:showDownload", (e) => {
+    requireUi(e, "updates:showDownload");
+    return services.updates?.download.show();
   });
 
   // ---- project ----

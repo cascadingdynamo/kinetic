@@ -42,17 +42,22 @@ const verified: CheckResult = {
   arch: "x64",
   url: "https://github.com/cascadingdynamo/kinetic/releases/download/v0.60.0/setup.exe",
 };
-const notice = { version: "0.60.0", url: verified.url };
+const notice = { version: "0.60.0", bytes: verified.bytes };
 
 let dir: string;
 let dispose: () => void;
 let answer: CheckResult;
 const check = vi.fn(async () => answer);
+const download = {
+  start: vi.fn(async () => undefined),
+  cancel: vi.fn(() => {}),
+  show: vi.fn(async () => {}),
+};
 const opened = vi.fn(async (_url: string) => {});
-const call = (channel: string, e: unknown) => {
+const call = (channel: string, e: unknown, ...sent: unknown[]) => {
   const h = handlers.get(channel);
   if (!h) throw new Error(`no handler ${channel}`);
-  return Promise.resolve().then(() => h(e));
+  return Promise.resolve().then(() => h(e, ...sent));
 };
 
 async function start(updates: boolean) {
@@ -61,7 +66,7 @@ async function start(updates: boolean) {
     settings,
     getWindow: () => ({ isDestroyed: () => false, webContents: wc }) as never,
     openExternal: opened,
-    ...(updates ? { updates: { check, notice: () => notice } } : {}),
+    ...(updates ? { updates: { check, notice: () => notice, download } } : {}),
   });
   dispose = () => h.dispose();
 }
@@ -69,7 +74,7 @@ async function start(updates: boolean) {
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "kinetic-update-ipc-"));
   answer = verified;
-  check.mockClear();
+  vi.clearAllMocks();
   opened.mockClear();
 });
 afterEach(() => {
@@ -108,6 +113,21 @@ it("answers only the app's own window", async () => {
   await expect(call("updates:open", other)).rejects.toThrow("only available");
   expect(check).not.toHaveBeenCalled();
   expect(opened).not.toHaveBeenCalled();
+});
+
+it("downloads, cancels and shows for the app's own window alone, and passes on nothing it sends", async () => {
+  await start(true);
+  const calls = [
+    ["updates:download", download.start],
+    ["updates:cancelDownload", download.cancel],
+    ["updates:showDownload", download.show],
+  ] as const;
+  for (const [channel, done] of calls) {
+    await expect(call(channel, other)).rejects.toThrow("only available");
+    expect(done).not.toHaveBeenCalled();
+    await call(channel, ui, "https://example.org/setup.exe", "/etc/passwd");
+    expect(done.mock.calls).toEqual([[]]);
+  }
 });
 
 it("without a checker, a check can't run and there is no notice", async () => {

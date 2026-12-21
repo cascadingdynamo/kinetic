@@ -1,6 +1,7 @@
 /**
- * What an update check found and the words for it (#27). Main checks (`main/update-checks.ts`); the
- * page shows the badge and the answer to a manual check. Shared: no Node, no electron.
+ * What an update check found, how its download goes, and the words for them (#27). Main checks
+ * (`main/update-checks.ts`) and downloads (`main/update-download.ts`); the page shows the badge, the
+ * row in Settings and the answer to a manual check. Shared: no Node, no electron.
  */
 import { t, type UiText } from "./strings/index.js";
 
@@ -21,16 +22,42 @@ export type CheckResult =
       url: string;
     };
 
-/** A newer verified release: the badge shows while there is one. `url` downloads its package for
-    this install. The proof covers the release; Kinetic doesn't check the file the user downloads. */
+/** Why a download failed: GitHub didn't send the whole file (no connection, a limit, a removed
+    file), bytes that aren't the release's, too little disk space, a Downloads folder Kinetic can't
+    write to, or a file that can't get the system's "downloaded from the internet" mark. */
+export type UpdateProblem = "connection" | "altered" | "space" | "folder" | "unmarked";
+
+/** A newer verified release: the badge shows while there is one. */
 export interface UpdateNotice {
   version: string;
-  url: string;
+  /** The size of its package for this install. */
+  bytes: number;
+  /** Its download, once the user chose it. `done`: the file matched the verified proof. */
+  download?:
+    | { kind: "running"; percent: number }
+    | { kind: "failed"; problem: Exclude<UpdateProblem, "space"> }
+    /** `free`: the bytes to free before it fits. */
+    | { kind: "failed"; problem: "space"; free: number }
+    | { kind: "done" };
 }
 
-/** The badge's words, for its tooltip and accessible name. */
-export function updateBadgeText({ version }: UpdateNotice): UiText<"status"> {
-  return t("updates.available", { version });
+/** The badge's words, for its tooltip and accessible name; without `percent`, to be said aloud. */
+export function updateBadgeText(
+  { version, download }: UpdateNotice,
+  percent = true,
+): UiText<"status"> {
+  switch (download?.kind) {
+    case undefined:
+      return t("updates.available", { version });
+    case "running":
+      return percent
+        ? t("updates.downloading", { version, percent: download.percent })
+        : t("updates.downloading.started", { version });
+    case "failed":
+      return t("updates.notDownloaded", { version });
+    case "done":
+      return t("updates.downloaded", { version });
+  }
 }
 
 /** The answer to a check the user asked for; undefined when it ended without one. GitHub's answer

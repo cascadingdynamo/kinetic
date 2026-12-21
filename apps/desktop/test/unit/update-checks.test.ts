@@ -19,7 +19,7 @@ const verified = {
   arch: "x64",
   url: "https://example.org/setup.exe",
 } as const;
-const notice = { version: "0.10.0", url: verified.url };
+const notice = { version: "0.10.0", bytes: verified.bytes };
 const failed = { kind: "unavailable" } as const;
 
 function editor(change: { automatic?: boolean; timing?: UpdateTiming | undefined } = {}) {
@@ -27,8 +27,17 @@ function editor(change: { automatic?: boolean; timing?: UpdateTiming | undefined
   vi.spyOn(offer, "createUpdateCheck").mockReturnValue(look);
   const save = vi.fn(async (_timing: UpdateTiming) => {});
   const publish = vi.fn();
-  const options = { automatic: true, timing: { nextAt: 0, retryAt: 0 }, save, publish, ...change };
-  return { options, look, save, publish, start: () => createUpdateChecks(installed, options) };
+  const onOff = vi.fn();
+  const timing = { nextAt: 0, retryAt: 0 };
+  const options = { automatic: true, timing, save, publish, onOff, ...change };
+  return {
+    options,
+    look,
+    save,
+    publish,
+    onOff,
+    start: () => createUpdateChecks(installed, options),
+  };
 }
 
 /** A check that answers when told, or as cancelled once aborted, as the real one does. */
@@ -210,6 +219,17 @@ it("runs a manual check after the automatic one that Off ended", async () => {
   checks.setAutomatic(false);
   expect(await checks.check()).toEqual(verified);
   expect(look).toHaveBeenCalledTimes(2);
+  checks.stop();
+});
+
+it("Off ends a download once, not at each change of another setting", () => {
+  const { onOff, start } = editor();
+  const checks = start();
+  checks.setAutomatic(true);
+  expect(onOff).not.toHaveBeenCalled();
+  checks.setAutomatic(false);
+  checks.setAutomatic(false);
+  expect(onOff).toHaveBeenCalledOnce();
   checks.stop();
 });
 
