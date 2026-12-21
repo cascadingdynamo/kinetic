@@ -292,7 +292,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   let updateNotice: UpdateNotice | undefined;
   const updateDownload = createUpdateDownload({
     check: () => updates.check(),
-    folder: o.testHooks ? join(userData, "downloads") : app.getPath("downloads"),
+    folder: () => (o.testHooks ? join(userData, "downloads") : app.getPath("downloads")),
     show: (path) => {
       // tests never open a file manager
       if (!o.testHooks) shell.showItemInFolder(path);
@@ -317,6 +317,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       timing: stores.updateTiming,
       save: (updateChecks) => settings.state.update({ updateChecks }),
       publish: (notice) => updateDownload.offer(notice),
+      onOff: () => updateDownload.cancel(),
       ...(testCheck ? { look: async () => JSON.parse(testCheck) as CheckResult } : {}),
     },
   );
@@ -779,6 +780,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     log: (message, data) => diagnostics.log("warn", message, data),
     flushDiagnostics: () => diagnostics.flushSync(),
   });
+  // last, once everything is saved; synchronous too
+  window.on("session-end", () => updateDownload.stop());
   currentWindow = window;
   // A restart's mark is for this start only, also when a folder came instead (a launch that took
   // the lock first): left behind, a later plain start would reopen the last project

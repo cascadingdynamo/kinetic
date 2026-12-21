@@ -5,7 +5,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, rmSync } from "node:fs";
-import { lstat, mkdir, open, rm } from "node:fs/promises";
+import { lstat, mkdir, open, rm, statfs } from "node:fs/promises";
 import { join, parse } from "node:path";
 import type { CheckResult, UpdateNotice, UpdateProblem } from "../shared/update-notice.js";
 import { placeAtFree, REAL_IO } from "./atomic-file.js";
@@ -20,14 +20,17 @@ const DOWNLOAD_MS = 60 * 60 * 1000;
 /** Names tried when files of the user's have the package's name: "x.dmg", "x (1).dmg", ... */
 const NAMES = 100;
 
+/** Free space a download leaves, so that projects and settings can still be saved. */
+const RESERVE = 500e6;
+
 /** The bytes aren't those of the verified proof. */
 class Altered extends Error {}
 
 export interface UpdateDownloadOptions {
   /** A new check: what is downloaded is verified at that moment. */
   check(): Promise<CheckResult>;
-  /** The user's Downloads folder. */
-  folder: string;
+  /** The user's Downloads folder, asked for when a download starts; throws when there is none. */
+  folder(): string;
   /** Shows a file, selected, in the file manager. */
   show(path: string): void;
   publish(notice: UpdateNotice | undefined): void;
@@ -41,7 +44,7 @@ interface Job {
   notice: UpdateNotice;
   cancel: AbortController;
   /** The unfinished file, while there is one. */
-  part?: string;
+  part?: string | undefined;
   /** The verified file. */
   file?: string;
 }
@@ -52,6 +55,15 @@ function problemOf(error: unknown): UpdateProblem {
   const { code } = error as NodeJS.ErrnoException;
   if (code === undefined) return "connection";
   return code === "ENOSPC" || code === "EDQUOT" ? "space" : "folder";
+}
+
+const fileError = (code: string) => Object.assign(new Error(code), { code });
+
+/** The bytes to free before this many fit beside the reserve; 0 too when the system doesn't say. */
+async function shortBy(folder: string, bytes: number): Promise<number> {
+  const disk = await statfs(folder).catch(() => undefined);
+  if (!disk?.blocks) return 0;
+  return Math.max(0, bytes + RESERVE - disk.bavail * disk.bsize);
 }
 
 async function matches(path: string, { bytes, sha256 }: Verified, signal: AbortSignal) {
@@ -77,13 +89,13 @@ export function createUpdateDownload(o: UpdateDownloadOptions) {
   }
 
   /** Downloads into a partial file and gives it its name once it is verified; or finds it there. */
-  async function save(mine: Job, found: Verified): Promise<string> {
+  async function save(mine: Job, found: Verified, folder: string): Promise<string> {
     const { signal } = mine.cancel;
     const { name, ext } = parse(found.name);
     const names = Array.from({ length: NAMES }, (_, n) =>
-      join(o.folder, n === 0 ? found.name : `${name} (${n})${ext}`),
+      join(folder, n === 0 ? found.name : `${name} (${n})${ext}`),
     );
-    await mkdir(o.folder, { recursive: true });
+    await mkdir(folder, { recursive: true });
     for (const path of names) {
       const there = await lstat(path).catch(() => undefined);
       if (!there) break;
@@ -92,8 +104,10 @@ export function createUpdateDownload(o: UpdateDownloadOptions) {
       signal.throwIfAborted();
     }
 
+    if (await shortBy(folder, found.bytes)) throw fileError("ENOSPC");
+
     const stalled = new AbortController();
-    const stall = setTimeout(() => stalled.abort(), o.stallMs ?? STALL_MS).unref();
+    let stall: NodeJS.Timeout | undefined;
     const source = updateSource(
       AbortSignal.any([signal, stalled.signal, AbortSignal.timeout(DOWNLOAD_MS)]),
       o.request,
@@ -102,7 +116,7 @@ export function createUpdateDownload(o: UpdateDownloadOptions) {
       let received = 0;
       let percent = 0;
       for await (const chunk of source.package(found)) {
-        stall.refresh();
+        stall?.refresh();
         yield chunk;
         received += chunk.byteLength;
         const now = Math.floor((100 * received) / found.bytes);
@@ -111,12 +125,18 @@ export function createUpdateDownload(o: UpdateDownloadOptions) {
       }
     }
     // shortcut: a crash leaves this file behind, named as unfinished; clean up at start if it matters
-    const part = join(o.folder, `${found.name}.${randomBytes(4).toString("hex")}.part`);
+    const part = join(folder, `${found.name}.${randomBytes(4).toString("hex")}.part`);
     try {
       signal.throwIfAborted();
-      const file = await open(part, "wx");
+      // known before it exists, so a quit while it is being made removes it too
       mine.part = part;
+      const file = await open(part, "wx").catch((error) => {
+        mine.part = undefined; // not made, or not ours
+        throw error;
+      });
       try {
+        // only now: the system may have asked the user about the folder
+        stall = setTimeout(() => stalled.abort(), o.stallMs ?? STALL_MS).unref();
         await file.writeFile(counted());
         await file.sync();
       } finally {
@@ -127,7 +147,7 @@ export function createUpdateDownload(o: UpdateDownloadOptions) {
         signal.throwIfAborted();
         if ((await placeAtFree(REAL_IO, part, path)) === "placed") return path;
       }
-      throw Object.assign(new Error("Every name is taken"), { code: "EEXIST" });
+      throw fileError("EEXIST");
     } finally {
       clearTimeout(stall);
       if (mine.part) await rm(part, { force: true }).catch(() => {});
@@ -135,8 +155,14 @@ export function createUpdateDownload(o: UpdateDownloadOptions) {
   }
 
   async function run(mine: Job, found: Verified) {
+    let folder = "";
     try {
-      mine.file = await save(mine, found);
+      try {
+        folder = o.folder();
+      } catch {
+        throw fileError("ENOENT");
+      }
+      mine.file = await save(mine, found, folder);
       if (job !== mine) return;
       tell(mine, { kind: "done" });
       o.show(mine.file);
@@ -146,7 +172,11 @@ export function createUpdateDownload(o: UpdateDownloadOptions) {
         publish();
       }
     } catch (error) {
-      tell(mine, { kind: "failed", problem: problemOf(error) });
+      const problem = problemOf(error);
+      if (problem !== "space") return tell(mine, { kind: "failed", problem });
+      // the partial file is gone by now; a disk quota doesn't say how much is missing
+      const free = (await shortBy(folder, found.bytes)) || found.bytes;
+      tell(mine, { kind: "failed", problem, free });
     }
   }
 
@@ -164,10 +194,12 @@ export function createUpdateDownload(o: UpdateDownloadOptions) {
   }
 
   return {
-    /** What the last check found. A running download goes on: its release was verified. */
+    /** What the last check found. A running download goes on: its release was verified. A failure
+        is over: the release can be had again. */
     offer(notice: UpdateNotice | undefined) {
       offer = notice;
-      if (!running() && job?.notice.version !== notice?.version) job = undefined;
+      const failed = job?.notice.download?.kind === "failed";
+      if (failed || (!running() && job?.notice.version !== notice?.version)) job = undefined;
       publish();
     },
     /** The user chose Download. Answers the check when it is why nothing is downloaded: it failed,

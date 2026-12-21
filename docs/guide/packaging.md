@@ -32,7 +32,7 @@ The Mac app is for Macs with Apple silicon (M1 or later) and macOS 13 or later. 
 
 Apple's own pages: [Open a Mac app from an unknown developer](https://support.apple.com/guide/mac-help/mh40616/mac) and [Safely open apps on your Mac](https://support.apple.com/102445).
 
-To update, quit Kinetic, download the newer file and do the same again, replacing the old app; macOS may ask again, as it can't tell that both come from the same maker. To remove Kinetic, drag it from Applications to the Trash.
+To update, quit Kinetic, download the newer file and do the same again, replacing the old app; macOS may ask again, as it can't tell that both come from the same maker. If you [downloaded it in Kinetic](settings.md#automatic-update-checks), macOS shouldn't block it: a file Kinetic saves doesn't carry the "downloaded from the internet" mark a browser adds. Kinetic has checked the file against the signed release proof, but macOS then gives no warning of its own. To remove Kinetic, drag it from Applications to the Trash.
 
 **No Mac file on the newest release?** It is added some time after the release comes out, and GitHub sometimes has no Mac free to build it. [Add the Mac file again](#the-mac-file) says what to do then.
 
@@ -42,7 +42,7 @@ To update, quit Kinetic, download the newer file and do the same again, replacin
 3. When the installer asks who to install for, keep **Only for me** (already selected). It installs into your own user folder, so Windows doesn't ask for an administrator password. ("Anyone who uses this computer" also works, but asks for one.)
 4. Choose a folder or keep the suggested one, then finish. Kinetic appears in the Start menu and on the desktop.
 
-To update, run the newer setup file; it replaces the old version. To remove Kinetic, open **Settings > Apps > Installed apps** (Windows 11) or **Settings > Apps > Apps & features** (Windows 10), find Kinetic and choose **Uninstall**.
+To update, run the newer setup file; it replaces the old version. If you [downloaded it in Kinetic](settings.md#automatic-update-checks), the blue box shouldn't appear: a file Kinetic saves doesn't carry the "downloaded from the internet" mark a browser adds. Kinetic has checked the file against the signed release proof, but Windows then gives no warning of its own. To remove Kinetic, open **Settings > Apps > Installed apps** (Windows 11) or **Settings > Apps > Apps & features** (Windows 10), find Kinetic and choose **Uninstall**.
 
 ## Ubuntu-based
 Use the `.deb` file. It's the recommended way on Ubuntu 22.04, 24.04 and the distros built on them.

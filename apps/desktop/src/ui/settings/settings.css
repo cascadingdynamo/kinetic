@@ -144,6 +144,10 @@
 .k-settings-slot {
   display: flex;
 }
+/* an icon button in a badge's slot (FactRow `end`): it takes the slot's width and is centred on it */
+.k-settings-end {
+  margin-inline: calc((var(--k-badge-icon-slot-w) - var(--k-control-h)) / 2);
+}
 .k-settings-label-cell,
 .k-settings-control,
 .k-settings-states,

@@ -75,27 +75,27 @@ export const updates = {
   "updates.problem.connection.what": {
     text: "Couldn't download the release.",
     slot: "errorWhat",
-    note: "Settings, Updates: the download failed because there was no connection or it broke off.",
+    note: "Settings, Updates: GitHub didn't send the whole file: no connection, one that broke off, too many requests, or a file that is gone.",
   },
   "updates.problem.connection.fix": {
-    text: "Check the connection.",
+    text: "Check the connection or try again later.",
     slot: "errorFix",
     note: "Follows 'Couldn't download the release.', beside a Try Again button.",
   },
   "updates.problem.altered.what": {
-    text: "The file didn't match the release, so it was deleted.",
+    text: "The downloaded file didn't match the release.",
     slot: "errorWhat",
-    note: "Settings, Updates: the downloaded file isn't exactly the one that was released. Beside a Try Again button.",
+    note: "Settings, Updates: the downloaded file isn't exactly the one that was released, and Kinetic removes it. Beside a Try Again button.",
   },
   "updates.problem.space.what": {
-    text: "The disk is full.",
+    text: "Not enough disk space for the release.",
     slot: "errorWhat",
-    note: "Settings, Updates: the download failed for lack of disk space.",
+    note: "Settings, Updates: too little disk space. Kinetic keeps some free, so that projects can still be saved.",
   },
   "updates.problem.space.fix": {
     text: "Free {mb} MB.",
     slot: "errorFix",
-    note: "Follows 'The disk is full.', beside a Try Again button. {mb} is the size of the file.",
+    note: "Follows 'Not enough disk space for the release.', beside a Try Again button. {mb} is how much more has to be free.",
   },
   "updates.problem.folder.what": {
     text: "Couldn't save in the downloads folder.",

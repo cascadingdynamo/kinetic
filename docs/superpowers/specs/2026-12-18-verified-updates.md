@@ -11,7 +11,7 @@ A badge in a reserved status slot opens update actions in Settings. Its tooltip 
 | Setting | When a newer release is available |
 |---|---|
 | Notify (default) | Check in the background. Wait for **Download** before fetching the package. |
-| Off | Cancel automatic checks, clear approval and make no background requests. An explicit check runs once; a download the user started goes on. |
+| Off | Cancel pending checks and downloads, clear approval and make no background requests. An explicit check runs once. |
 
 **Install on next restart** applies to the displayed, verified version only. The user can cancel until they choose Restart. Quitting, closing the app, system shutdown and crashes clear approval without installing. A newer offer cannot inherit approval.
 

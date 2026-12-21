@@ -22,8 +22,9 @@ export type CheckResult =
       url: string;
     };
 
-/** Why a download failed: no connection (or it broke off), bytes that aren't the release's, a full
-    disk, or a Downloads folder Kinetic can't write to. */
+/** Why a download failed: GitHub didn't send the whole file (no connection, a limit, a removed
+    file), bytes that aren't the release's, too little disk space, or a Downloads folder Kinetic
+    can't write to. */
 export type UpdateProblem = "connection" | "altered" | "space" | "folder";
 
 /** A newer verified release: the badge shows while there is one. */
@@ -34,7 +35,9 @@ export interface UpdateNotice {
   /** Its download, once the user chose it. `done`: the file matched the verified proof. */
   download?:
     | { kind: "running"; percent: number }
-    | { kind: "failed"; problem: UpdateProblem }
+    | { kind: "failed"; problem: Exclude<UpdateProblem, "space"> }
+    /** `free`: the bytes to free before it fits. */
+    | { kind: "failed"; problem: "space"; free: number }
     | { kind: "done" };
 }
 

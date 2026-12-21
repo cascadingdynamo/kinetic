@@ -22,14 +22,24 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { CheckResult, UpdateNotice } from "../../src/shared/update-notice.js";
 
-/** The error the next write of a download ends with (a full disk). */
-const disk = vi.hoisted(() => ({ error: undefined as string | undefined }));
+/** The error the next write of a download ends with, the free space (undefined: can't be read) and
+    what happens between the partial file's creation and `open`'s answer. */
+const disk = vi.hoisted(() => ({
+  error: undefined as string | undefined,
+  free: undefined as number | undefined,
+  made: () => {},
+}));
 vi.mock("node:fs/promises", async (original) => {
   const fs = await original<typeof import("node:fs/promises")>();
   return {
     ...fs,
+    statfs: async () => {
+      if (disk.free === undefined) throw new Error("no answer");
+      return { blocks: 1e9, bavail: disk.free / 1000, bsize: 1000 };
+    },
     open: async (...args: Parameters<typeof fs.open>): Promise<FileHandle> => {
       const file = await fs.open(...args);
+      disk.made();
       const { error } = disk;
       if (error)
         file.writeFile = async () => {
@@ -86,10 +96,11 @@ let answer: CheckResult;
 let notices: (UpdateNotice | undefined)[];
 const show = vi.fn((_path: string) => {});
 
-function start(change: { stallMs?: number; check?: () => Promise<CheckResult> } = {}) {
+type Change = { stallMs?: number; check?: () => Promise<CheckResult>; folder?: () => string };
+function start(change: Change = {}) {
   const made = createUpdateDownload({
     check: async () => answer,
-    folder,
+    folder: () => folder,
     show,
     publish: (n) => notices.push(n),
     request,
@@ -122,6 +133,8 @@ beforeEach(() => {
   asked = [];
   notices = [];
   disk.error = undefined;
+  disk.free = 1e12;
+  disk.made = () => {};
   show.mockClear();
 });
 afterEach(() => rmSync(folder, { recursive: true, force: true }));
@@ -196,13 +209,55 @@ it("gives up on a connection that goes quiet", async () => {
 });
 
 it.each([
-  ["ENOSPC", "space"],
-  ["EACCES", "folder"],
-])("says why the file couldn't be written (%s)", async (code, problem) => {
+  ["ENOSPC", { problem: "space", free: BYTES.length }],
+  ["EACCES", { problem: "folder" }],
+])("says why the file couldn't be written (%s)", async (code, why) => {
   disk.error = code;
   await start().start();
-  expect(await ended("failed")).toEqual({ kind: "failed", problem });
+  expect(await ended("failed")).toEqual({ kind: "failed", ...why });
   expect(readdirSync(folder)).toEqual([]);
+});
+
+it("fetches nothing when the disk would be left with too little room for saves", async () => {
+  const needed = BYTES.length + 500e6;
+  disk.free = needed - 1000;
+  const download = start();
+  await download.start();
+  expect(await ended("failed")).toEqual({ kind: "failed", problem: "space", free: 1000 });
+  expect(asked).toEqual([]);
+  expect(readdirSync(folder)).toEqual([]);
+  disk.free = needed;
+  await download.start();
+  await ended("done");
+});
+
+it("goes on when the free space can't be read", async () => {
+  disk.free = undefined;
+  await start().start();
+  await ended("done");
+});
+
+it("says so when the system names no Downloads folder", async () => {
+  const download = start({
+    folder: () => {
+      throw new Error("Failed to get 'downloads' path");
+    },
+  });
+  await download.start();
+  expect(await ended("failed")).toEqual({ kind: "failed", problem: "folder" });
+});
+
+it("counts the quiet time only once the file is open: the system may ask the user first", async () => {
+  const timers = vi.spyOn(globalThis, "setTimeout");
+  const stallTimers = () => timers.mock.calls.filter(([, ms]) => ms === 54_321).length;
+  let before: number | undefined;
+  disk.made = () => {
+    before = stallTimers();
+  };
+  await start({ stallMs: 54_321 }).start();
+  await ended("done");
+  expect([before, stallTimers()]).toEqual([0, 1]);
+  timers.mockRestore();
 });
 
 it("Cancel offers the release again and leaves nothing", async () => {
@@ -240,6 +295,18 @@ it("quitting removes the partial file before it returns", async () => {
   await new Promise((done) => setTimeout(done, 50));
   expect(readdirSync(folder)).toEqual([]);
   expect(notices).toHaveLength(told);
+});
+
+it("quitting while the partial file is being made removes it too", async () => {
+  const download = start();
+  let left: string[] | undefined;
+  disk.made = () => {
+    expect(readdirSync(folder)).toHaveLength(1);
+    download.stop();
+    left = readdirSync(folder);
+  };
+  await download.start();
+  await vi.waitFor(() => expect(left).toEqual([]));
 });
 
 it("never touches a file of the user's that has the name, and reuses its own", async () => {
@@ -303,16 +370,35 @@ it("downloads nothing when the new check fails or finds another release", async 
   expect(existsSync(join(folder, NAME))).toBe(false);
 });
 
-it("a download goes on when Off clears the offer, and says how it ended", async () => {
-  serve = half;
-  const download = start({ stallMs: 200 });
+it("a download goes on when a check finds nothing newer, and says how it ended", async () => {
+  let breakOff = () => {};
+  serve = (req, res) => {
+    half(req, res);
+    breakOff = () => res.destroy();
+  };
+  const download = start();
   await download.start();
   await halfWay();
   download.offer(undefined);
   expect(last()?.download?.kind).toBe("running");
+  breakOff();
   await ended("failed");
   download.offer(undefined);
   expect(last()).toBeUndefined();
+});
+
+it("a check that finds the release again clears a failure, never a finished download", async () => {
+  disk.error = "EACCES";
+  const download = start();
+  await download.start();
+  await ended("failed");
+  download.offer(offer);
+  expect(last()).toEqual(offer);
+  disk.error = undefined;
+  await download.start();
+  await ended("done");
+  download.offer(offer);
+  expect(last()?.download).toEqual({ kind: "done" });
 });
 
 it("offers the download again when the file is gone", async () => {

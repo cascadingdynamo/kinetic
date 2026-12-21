@@ -14,7 +14,7 @@ import { BadgeGroup } from "../look/kit/BadgeGroup.js";
 import { Announce } from "../look/kit/VisuallyHidden.js";
 import { useStore } from "../store.js";
 import { carryWindow } from "../window-scope.js";
-import { useUpdateNotice } from "./use-update-notice.js";
+import { useFailureSeen, useUpdateNotice } from "./use-update-notice.js";
 
 /** Says a check's answer where it was asked for (none for a check that ended without one). */
 async function say(asked: Promise<CheckResult>): Promise<void> {
@@ -54,9 +54,12 @@ const BADGES = {
   done: { tone: "ok", icon: <CheckIcon /> },
 } as const;
 
-/** A quiet state badge while there is a verified newer release; its empty slot otherwise. */
+/** A quiet state badge while there is a verified newer release; its empty slot otherwise. A failure
+    the user saw in the row is only an offer again here. */
 function UpdateStatus() {
-  const notice = useUpdateNotice();
+  const known = useUpdateNotice();
+  const seen = useFailureSeen(known);
+  const notice = known && seen ? { version: known.version, bytes: known.bytes } : known;
   const state = notice?.download?.kind ?? "offer";
   return (
     <span
@@ -71,8 +74,8 @@ function UpdateStatus() {
         announce={false}
         badges={[notice && <Badge key="update" name="update" {...BADGES[state]} />]}
       />
-      {/* each state once, never the percentages */}
-      <Announce>{notice ? updateBadgeText(notice, false) : ""}</Announce>
+      {/* each state once, never the percentages; the row says a failure that is seen there */}
+      <Announce>{notice && !seen ? updateBadgeText(notice, false) : ""}</Announce>
     </span>
   );
 }

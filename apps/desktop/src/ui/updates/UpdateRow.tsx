@@ -14,14 +14,15 @@ import { Announce } from "../look/kit/VisuallyHidden.js";
 import { FactRow } from "../settings/SettingRow.js";
 import { inSettings } from "../settings/window-key.js";
 import { downloadUpdate, openUpdatePage } from "./update-status.js";
-import { useUpdateNotice } from "./use-update-notice.js";
+import { useSeeFailure, useUpdateNotice } from "./use-update-notice.js";
 import "./updates.css";
 
-const megabytes = ({ bytes }: UpdateNotice) => Math.max(1, Math.round(bytes / 1e6));
+const megabytes = (bytes: number) => Math.max(1, Math.round(bytes / 1e6));
 
 function problem(notice: UpdateNotice): NoticeError | undefined {
   if (notice.download?.kind !== "failed") return;
-  switch (notice.download.problem) {
+  const { download } = notice;
+  switch (download.problem) {
     case "connection":
       return {
         what: t("updates.problem.connection.what"),
@@ -32,7 +33,7 @@ function problem(notice: UpdateNotice): NoticeError | undefined {
     case "space":
       return {
         what: t("updates.problem.space.what"),
-        fix: t("updates.problem.space.fix", { mb: megabytes(notice) }),
+        fix: t("updates.problem.space.fix", { mb: Math.ceil(download.free / 1e6) }),
       };
     case "folder":
       return { what: t("updates.problem.folder.what"), fix: t("updates.problem.folder.fix") };
@@ -40,7 +41,7 @@ function problem(notice: UpdateNotice): NoticeError | undefined {
 }
 
 function progress(notice: UpdateNotice) {
-  const mb = megabytes(notice);
+  const mb = megabytes(notice.bytes);
   switch (notice.download?.kind) {
     case "running":
       return t("updates.row.progress", { percent: notice.download.percent, mb });
@@ -68,29 +69,32 @@ function nextStep(notice: UpdateNotice) {
 
 export function UpdateRow() {
   const notice = useUpdateNotice();
+  useSeeFailure(notice);
   if (!notice) return null;
   const step = nextStep(notice);
   const failed = problem(notice);
   return (
-    <FactRow label={t("updates.row.label", { version: notice.version })}>
+    <FactRow
+      label={t("updates.row.label", { version: notice.version })}
+      end={
+        <IconButton
+          icon={<OpensIcon />}
+          label={t("updates.row.notes")}
+          onClick={() => void inSettings(openUpdatePage)}
+        />
+      }
+    >
       <div className="k-update" data-update={notice.download?.kind ?? "offer"}>
-        <div className="k-update-step">
-          <Button
-            onClick={(e) => {
-              // a double click or a held Enter does one step: Download's second is not Cancel
-              if (e.detail > 1) return;
-              endHeldKeystrokes();
-              void inSettings(step.run);
-            }}
-          >
-            {step.words}
-          </Button>
-          <IconButton
-            icon={<OpensIcon />}
-            label={t("updates.row.notes")}
-            onClick={() => void inSettings(openUpdatePage)}
-          />
-        </div>
+        <Button
+          onClick={(e) => {
+            // a double click or a held Enter does one step: Download's second is not Cancel
+            if (e.detail > 1) return;
+            endHeldKeystrokes();
+            void inSettings(step.run);
+          }}
+        >
+          {step.words}
+        </Button>
         {/* last, so words that take a second line move nothing */}
         {failed ? (
           <Notice as="span" tone="bad" icon={<ErrorIcon />} text={failed} live={false} />

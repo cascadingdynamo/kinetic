@@ -22,6 +22,8 @@ export interface UpdateCheckOptions {
   save(timing: UpdateTiming): Promise<void>;
   /** The offer: a verified newer release, or undefined for none. Must not throw. */
   publish(notice: UpdateNotice | undefined): void;
+  /** The setting was turned Off: ends a download too. */
+  onOff(): void;
   /** Tests: answers in place of the check against GitHub. */
   look?: (signal: AbortSignal) => Promise<CheckResult>;
 }
@@ -127,12 +129,14 @@ export function createUpdateChecks(installed: Installed, options: UpdateCheckOpt
   return {
     /** The user asked: runs whatever the setting says. */
     check: () => request(true),
-    /** The setting changed. Off ends an automatic check, never one the user waits for. */
+    /** The setting changed. Off ends an automatic check and any download, never a check the user
+        waits for. */
     setAutomatic(on: boolean) {
       if (stopped || automatic === on) return;
       automatic = on;
       if (!on) {
         if (running && !running.manual) running.controller.abort();
+        options.onOff();
         publish(undefined);
       }
       schedule();

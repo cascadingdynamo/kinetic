@@ -110,7 +110,8 @@ it.skipIf(!realExtraWindows())(
     // the first file isn't the release's: nothing is kept
     await s.ui(`${step}.focus(), ${step}.click(), 0`);
     await s.waitFor(`${step}?.textContent === 'Try Again'`, { label: "the failure" });
-    await a.waitFor(state("failed"), { label: "the badge says so" });
+    // seen in its row, so the badge only offers the release again
+    await a.waitFor(state("offer"), { label: "the badge leaves the failure to the row" });
     expect(existsSync(saved)).toBe(false);
     writeFileSync(served, BYTES);
     await s.ui(`${step}.click(), 0`);

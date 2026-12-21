@@ -8,7 +8,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { UpdateNotice } from "../../src/shared/update-notice.js";
 
 let notice: UpdateNotice | null = null;
-vi.mock("../../src/ui/updates/use-update-notice.js", () => ({ useUpdateNotice: () => notice }));
+let seen = false;
+vi.mock("../../src/ui/updates/use-update-notice.js", () => ({
+  useUpdateNotice: () => notice,
+  useFailureSeen: () => seen,
+  useSeeFailure: () => {},
+}));
 
 const { UpdateRow } = await import("../../src/ui/updates/UpdateRow.js");
 const { registerUpdateStatus } = await import("../../src/ui/updates/update-status.js");
@@ -23,6 +28,7 @@ const updates = {
 };
 beforeEach(() => {
   vi.clearAllMocks();
+  seen = false;
   vi.stubGlobal("window", { kinetic: { updates } });
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -30,11 +36,12 @@ afterEach(() => vi.unstubAllGlobals());
 type Click = (e: { detail: number }) => void;
 function buttons(node: ReactNode): { words: string; click: Click }[] {
   if (Array.isArray(node)) return node.flatMap(buttons);
-  if (!isValidElement<{ children?: ReactNode; label?: string; onClick?: Click }>(node)) return [];
-  const { children, label, onClick } = node.props;
+  type Props = { children?: ReactNode; end?: ReactNode; label?: string; onClick?: Click };
+  if (!isValidElement<Props>(node)) return [];
+  const { children, end, label, onClick } = node.props;
   if ((node.type === Button || node.type === IconButton) && onClick)
     return [{ words: String(label ?? children), click: onClick }];
-  return buttons(children);
+  return buttons([children, end]);
 }
 const at = (download?: UpdateNotice["download"]): UpdateNotice => ({
   version: "0.60.0",
@@ -66,21 +73,21 @@ it.each([
   [
     { kind: "failed", problem: "connection" },
     "Try Again",
-    "Couldn&#x27;t download the release. Check the connection.",
+    "Couldn&#x27;t download the release. Check the connection or try again later.",
     "Release 0.60.0 wasn&#x27;t downloaded",
     "download",
   ],
   [
     { kind: "failed", problem: "altered" },
     "Try Again",
-    "The file didn&#x27;t match the release, so it was deleted.",
+    "The downloaded file didn&#x27;t match the release.",
     "Release 0.60.0 wasn&#x27;t downloaded",
     "download",
   ],
   [
-    { kind: "failed", problem: "space" },
+    { kind: "failed", problem: "space", free: 300_100_000 },
     "Try Again",
-    "The disk is full. Free 112 MB.",
+    "Not enough disk space for the release. Free 301 MB.",
     "Release 0.60.0 wasn&#x27;t downloaded",
     "download",
   ],
@@ -111,6 +118,17 @@ it.each([
   // the second half of a double click never takes the step that came after it
   step?.click({ detail: 2 });
   expect(updates[does]).toHaveBeenCalledOnce();
+});
+
+it("once its row was seen, a failure stays in the row and leaves the badge", () => {
+  notice = at({ kind: "failed", problem: "connection" });
+  expect(renderToStaticMarkup(h(Status))).toContain("k-badge--bad");
+  seen = true;
+  const badge = renderToStaticMarkup(h(Status));
+  expect(badge).toContain('data-state="offer"');
+  expect(badge).toContain('aria-label="Verified release 0.60.0 is available"');
+  expect(badge).toContain("k-badge--ok");
+  expect(renderToStaticMarkup(h(UpdateRow))).toContain("Couldn&#x27;t download the release.");
 });
 
 it("the percentages are never announced", () => {

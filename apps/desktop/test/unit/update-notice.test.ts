@@ -21,7 +21,7 @@ it("says how the download goes; aloud, without the percentages", () => {
   const running = { ...at, download: { kind: "running", percent: 42 } } as const;
   expect(updateBadgeText(running)).toBe("Downloading release 0.60.0, 42%");
   expect(updateBadgeText(running, false)).toBe("Downloading release 0.60.0");
-  expect(updateBadgeText({ ...at, download: { kind: "failed", problem: "space" } })).toBe(
+  expect(updateBadgeText({ ...at, download: { kind: "failed", problem: "connection" } })).toBe(
     "Release 0.60.0 wasn't downloaded",
   );
   expect(updateBadgeText({ ...at, download: { kind: "done" } })).toBe(
