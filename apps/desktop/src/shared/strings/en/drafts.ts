@@ -212,6 +212,16 @@ export const drafts = {
     slot: "errorWhat",
     note: "Accept or Discard failed for another reason; Output has the details.",
   },
+  "drafts.error.linked": {
+    text: "project.json has a second name on disk (a hard link).",
+    slot: "errorWhat",
+    note: "A draft can't be reviewed: another file name leads to the same file. The next sentence says what to do. project.json is a file name: keep it as is.",
+  },
+  "drafts.error.linked.fix": {
+    text: "Make any change to the project to separate them, then review again.",
+    slot: "errorFix",
+    note: "Follows the sentence above. Any saved change gives project.json a file of its own; the other name keeps the old version.",
+  },
   "drafts.error.unsaved": {
     text: "Save your changes before accepting a draft.",
     slot: "errorWhat",

@@ -18,8 +18,8 @@ import {
   discardDraft,
   draftRefusal,
   endDraft,
-  projectFileOf,
   readDraft,
+  singleProject,
   stageDraftAcceptance,
 } from "./agent-drafts.js";
 import { validRequest } from "./agent-requests.js";
@@ -27,7 +27,6 @@ import { type FileIo, ioOf } from "./atomic-file.js";
 import { reviewDraft } from "./draft-view.js";
 import type { WriteGuard } from "./project-write.js";
 import { hashOf } from "./revision-of.js";
-import { singleFile } from "./staged-file.js";
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const choice = z.union([z.null(), z.literal("skip"), z.record(z.string(), z.unknown())]);
@@ -198,8 +197,7 @@ export function acceptanceHooks(
 async function landed(dir: string, key: DraftKey, revision: string, io?: Partial<FileIo>) {
   const saved = await readDraft(dir, key, io);
   if (saved?.revision !== revision || !saved.interrupted) return "discarded";
-  const file = await projectFileOf(dir, io);
-  const { entry } = await singleFile(ioOf(io), file);
+  const { file, entry } = await singleProject(dir, ioOf(io));
   const project = await ioOf(io).readFile(file, entry.size);
   const { before, after } = saved.interrupted;
   const now = hashOf(project);

@@ -64,6 +64,7 @@ export class DraftError extends Error {
       | "changed"
       | "denied"
       | "full"
+      | "linked"
       | "interrupted"
       | Ending,
   ) {
@@ -99,6 +100,10 @@ export function draftRefusal(code: DraftError["code"]): {
     full: [
       say`This project already has ${MAX_DRAFTS} drafts waiting for the user.`,
       say`Tell the user to review them in Kinetic: Edit > Review Agent Drafts. Or add to one of your drafts with its request_id.`,
+    ],
+    linked: [
+      say`project.json has a second name on disk (a hard link), so Kinetic can't use a draft with it.`,
+      say`Tell the user: any change they make to the project in Kinetic gives project.json a file of its own, and the other name keeps the old version. Send this call again after that.`,
     ],
     interrupted: [
       say`Accepting this draft was interrupted: only the user can review it now.`,
@@ -515,6 +520,15 @@ export async function projectFileOf(dir: string, part: Partial<FileIo> = {}) {
   return at.outside ? join(dir, "project.json") : at.path;
 }
 
+/** `singleFile` of project.json, for everything a draft does with it. A second hard link is the
+    draft's own refusal `linked`: a write would split the two names without a word. */
+export async function singleProject(dir: string, io: FileIo) {
+  const file = await projectFileOf(dir, io);
+  const entry = await io.lstat(file);
+  if (entry.isFile() && "nlink" in entry && Number(entry.nlink) > 1) throw new DraftError("linked");
+  return { file, ...(await singleFile(io, file)) };
+}
+
 /**
  * Use as trackWrite, under the writer's lock, after checking the creator's review and access.
  * Each attempt has its own generation. The hashes are evidence for comparing with disk only.
@@ -537,8 +551,7 @@ export async function stageDraftAcceptance(
   if (current.version.interrupted && review.reviewedInterruption !== true)
     throw new DraftError("interrupted");
 
-  const project = await projectFileOf(dir, io);
-  const original = await singleFile(io, project);
+  const { file: project, ...original } = await singleProject(dir, io);
   const evidence = { before: hashOf(review.project), after: hashOf(next) };
   const unchanged = async () => {
     await requireFolder(folder, io);
