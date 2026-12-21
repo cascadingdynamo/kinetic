@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { DraftReview } from "../../src/shared/bridge.js";
-import { acceptable, choose, countsOf, rowsOf } from "../../src/ui/drafts/review-model.js";
+import {
+  acceptable,
+  choose,
+  countsOf,
+  failedReview,
+  rowsOf,
+} from "../../src/ui/drafts/review-model.js";
 
 const field = { clip: "title", path: ["props", "text"], current: "Mine", proposed: "Theirs" };
 const call = { type: "setProp", payload: {} };
@@ -52,5 +58,16 @@ describe("accept", () => {
     expect(acceptable(r, [], choices)).toBe(false);
     expect(acceptable(null, choices, choices)).toBe(false);
     expect(acceptable({ ...r, calls: [] }, choices, choices)).toBe(false);
+  });
+});
+
+describe("a review that failed", () => {
+  it("lists the drafts again when the draft changed or went, else goes back to the last choices", () => {
+    expect(failedReview("draft.changed", null)).toBe("relist");
+    expect(failedReview("draft.missing", [])).toBe("relist");
+    const last = ["skip" as const];
+    expect(failedReview("draft.invalid", last)).toBe(last);
+    // the first review failed: no choices to go back to, Discard stays
+    expect(failedReview("draft.invalid", null)).toEqual([]);
   });
 });

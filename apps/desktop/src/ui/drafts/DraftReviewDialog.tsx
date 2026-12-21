@@ -21,7 +21,7 @@ import { Announce } from "../look/kit/VisuallyHidden.js";
 import { appendOutput } from "../output/log.js";
 import { useStore } from "../store.js";
 import { MAIN_WINDOW } from "../window-scope.js";
-import { acceptable, choose, countsOf, rowsOf } from "./review-model.js";
+import { acceptable, choose, countsOf, failedReview, rowsOf } from "./review-model.js";
 import "./drafts.css";
 
 declare module "../commands/overlay-registry.js" {
@@ -85,18 +85,25 @@ function DraftReviewDialog() {
   useEffect(() => {
     if (!draft) return setReview(null);
     let current = true;
-    void window.kinetic.project
-      .reviewDraft(draft.agent, draft.id, draft.revision, choices)
-      .then((r) => {
+    // a refused or failed review says why and never leaves Accept waiting (failedReview)
+    const failed = (code: string) => {
+      setError(code);
+      const next = failedReview(code, reviewedFor);
+      if (next === "relist") restart();
+      else if (next !== reviewedFor) setChoices(next);
+    };
+    void window.kinetic.project.reviewDraft(draft.agent, draft.id, draft.revision, choices).then(
+      (r) => {
         if (!current) return;
-        if ("refusal" in r) {
-          setReview(null);
-          setError(r.refusal.code);
-        } else {
+        if ("refusal" in r) failed(r.refusal.code);
+        else {
+          setError("");
           setReview(r);
           setReviewedFor(choices);
         }
-      });
+      },
+      () => current && failed("tool.failed"),
+    );
     return () => {
       current = false;
     };

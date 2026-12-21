@@ -270,3 +270,14 @@ it("says the change may be in the project when the creator edited it after the c
   await expect(readDraft(dir, key)).rejects.toMatchObject({ code: "maybeApplied" });
   expect(draftRefusal("maybeApplied").code).toBe("draft.maybeApplied");
 });
+
+it("blocks a later settings change once an earlier one is skipped: nothing to accept", async () => {
+  // settings have no review boundary on other inputs yet (draft-replay.ts), so Accept stays off
+  const size = (payload: Record<string, number>) => ({ type: "updateSettings", payload });
+  const revision = await stage(await stage(null, size({ width: 640 })), size({ height: 360 }));
+  const review = await reviewForCreator(dir, key, revision, ["skip"], ctx);
+  expect(review.steps.map((s) => s.change.status)).toEqual(["skipped", "blocked"]);
+  expect(review.calls).toEqual([]);
+  const second = await reviewForCreator(dir, key, revision, [null, "skip"], ctx);
+  expect(second.calls).toEqual([size({ width: 640 })]);
+});

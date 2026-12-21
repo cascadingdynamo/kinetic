@@ -81,8 +81,10 @@ it("accepts only the changes left on, after asking, and discards another draft u
     await a.whenSettled();
     await run(a, "edit.reviewDrafts");
     await a.waitFor(`document.querySelectorAll('${rows}').length===2`);
-    await clickOn(a, `${rows}:first-child input`);
-    await a.waitFor(`!document.querySelector('${rows}:first-child input').checked`);
+    // the size's second change off: the first goes in alone (a later settings change can't be
+    // taken once an earlier one is off, draft-review.test.ts)
+    await clickOn(a, `${rows}:last-child input`);
+    await a.waitFor(`!document.querySelector('${rows}:last-child input').checked`);
     // Accept waits for the review of the choice just made
     await a.waitFor("!document.querySelector('[data-draft-accept]').disabled");
     await clickOn(a, "[data-draft-accept]");
@@ -90,7 +92,7 @@ it("accepts only the changes left on, after asking, and discards another draft u
     await clickOn(a, "[data-confirm-ok]");
     await a.waitFor(`${entries}.length===1`);
     await a.whenSettled();
-    expect(settings(dir)).toMatchObject({ width: before.width, height: 360 });
+    expect(settings(dir)).toMatchObject({ width: 640, height: before.height });
     expect(draftFiles(dir)).toEqual([]);
 
     await staged(dir, "r2");
