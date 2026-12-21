@@ -165,7 +165,8 @@ const OPT_OUTS: Record<string, OptOut> = {
   "commands/keys.ts: const alias = KEY_ALIASES[key.toLowerCase()];": KEY_MATCH,
   "commands/keys.ts: const m = MODIFIER_ALIASES[p.toLowerCase()];": KEY_MATCH,
   'palette/keys.ts: return (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k";': KEY_MATCH,
-  'commands/registry.ts: const q = query.toLowerCase().replace(/\\s+/g, "");': SEARCH,
+  "commands/registry.ts: const typed = query.toLowerCase().trim().split(/\\s+/);": SEARCH,
+  'commands/registry.ts: const whole = pieceScore(typed.join(" "), t);': SEARCH,
   "commands/registry.ts: const t = text.toLowerCase();": SEARCH,
   'new-project/new-project-state.ts: return s.normalize("NFD").replace(/\\p{M}/gu, "").toLowerCase().trim();':
     "case- and accent-blind matching for the template search, not words",

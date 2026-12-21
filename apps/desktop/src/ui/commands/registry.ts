@@ -990,28 +990,82 @@ export function installKeyHandler(target: Window, windowKey: string): () => void
   return () => target.removeEventListener("keydown", onKey);
 }
 
+/** A letter or digit (an apostrophe too: "Don't" is one word). */
+const IN_WORD = /[\p{L}\p{N}'’]/u;
+
+/** How many of `q`'s letters follow each other from the start of `word`. */
+function sharedStart(q: string, word: string): number {
+  let n = 0;
+  while (n < q.length && q[n] === word[n]) n++;
+  return n;
+}
+
+/** `q` as the starts of some of `words`, in order ("gtf", "fullscreen"): how many it takes, or
+    null. */
+function wordStarts(q: string, words: readonly string[]): number | null {
+  if (q === "") return 0;
+  for (const [i, word] of words.entries())
+    for (let n = sharedStart(q, word); n > 0; n--) {
+      const rest = wordStarts(q.slice(n), words.slice(i + 1));
+      if (rest !== null) return rest + 1;
+    }
+  return null;
+}
+
+/** `q` in one word with small gaps ("tmln", "keybord"): the letters skipped, or null. It starts
+    with the word's first letter, has three letters or more and skips at most two in a row. */
+function smallGaps(q: string, word: string): number | null {
+  if (q.length < 3 || q[0] !== word[0]) return null;
+  let prev = 0;
+  for (const ch of q.slice(1)) {
+    const i = word.indexOf(ch, prev + 1);
+    if (i < 0 || i - prev > 3) return null;
+    prev = i;
+  }
+  return prev + 1 - q.length;
+}
+
+/** One typed word, or the whole query, against a title (both lower case); see `fuzzyScore`. */
+function pieceScore(q: string, t: string): number | null {
+  const starts = (i: number) => !IN_WORD.test(t[i - 1] ?? "") || !IN_WORD.test(q[0] ?? "");
+  let at = t.indexOf(q);
+  if (at >= 0) {
+    // the first place at a word's start, else the first place
+    for (let i = at; i >= 0; i = t.indexOf(q, i + 1))
+      if (starts(i)) {
+        at = i;
+        break;
+      }
+    const whole = starts(at) && !IN_WORD.test(t[at + q.length] ?? "");
+    return 1000 - at + (starts(at) ? 100 : 0) + (whole ? 10 : 0) - t.length;
+  }
+  const words = t.match(/[\p{L}\p{N}'’]+/gu) ?? [];
+  const taken = wordStarts(q, words);
+  if (taken !== null) return 500 + (words[0]?.[0] === q[0] ? 50 : 0) - 10 * taken - t.length;
+  const gaps = words.map((w) => smallGaps(q, w)).filter((g) => g !== null);
+  return gaps.length > 0 ? 300 - 10 * Math.min(...gaps) - t.length : null;
+}
+
 /**
- * Fuzzy score of `query` against `text`: null when the letters do not appear in order.
- * Higher is better: a run of letters beats scattered ones, and word starts count extra.
+ * Fuzzy score of `query` against `text`: null when it doesn't match, higher is better. Best first:
+ * the query as typed (a word's start before its middle, a whole word before a part), then word
+ * starts and initials ("gtf"), then one word with small gaps ("tmln"). Several words match each
+ * on its own, in any order, below the same words as typed. Letters merely scattered through the
+ * text are no match (#684).
  */
 export function fuzzyScore(query: string, text: string): number | null {
-  const q = query.toLowerCase().replace(/\s+/g, "");
+  const typed = query.toLowerCase().trim().split(/\s+/);
   const t = text.toLowerCase();
-  if (q === "") return 0;
-  const at = t.indexOf(q);
-  if (at >= 0) return 1000 - at + (at === 0 || t[at - 1] === " " ? 100 : 0) - t.length;
-  let score = 0;
-  let from = 0;
-  let prev = -2;
-  for (const ch of q) {
-    const i = t.indexOf(ch, from);
-    if (i < 0) return null;
-    score += i === prev + 1 ? 10 : 1;
-    if (i === 0 || t[i - 1] === " ") score += 8;
-    prev = i;
-    from = i + 1;
+  if (typed[0] === "") return 0;
+  const whole = pieceScore(typed.join(" "), t);
+  if (whole !== null || typed.length === 1) return whole;
+  let sum = 0;
+  for (const word of typed) {
+    const s = pieceScore(word, t);
+    if (s === null) return null;
+    sum += s;
   }
-  return score - t.length / 100;
+  return sum / typed.length - 200;
 }
 
 /** Available commands matching `query`, best first. No query lists them in menu order. */

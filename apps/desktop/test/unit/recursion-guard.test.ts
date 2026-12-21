@@ -66,6 +66,8 @@ const ALLOWED: Record<string, string> = {
     "not user JSON: a theme's tag names are Kinetic's own (fn(...) wraps one plain name, one level)",
   "apps/desktop/src/diagnostics/sanitize.ts: clean":
     "its own caps: 8 levels (MAX_DEPTH) and SANITIZE_BUDGET",
+  "apps/desktop/src/ui/commands/registry.ts: wordStarts":
+    "one level for each word of a palette title, not JSON",
   "packages/project/src/operations/set-project-pref.ts: walk": "its own cap: MAX_PREF_DEPTH (100)",
   "apps/desktop/src/shared/component-table.ts: propDef": "its own cap: 8 levels",
   "apps/desktop/src/worker/describe-components.ts: describeProp": "its own cap: 8 levels",
