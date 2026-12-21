@@ -56,46 +56,11 @@
   top: var(--k-space-3);
 }
 
-/* ---- safe zones (SafeZones.tsx): every mark is the text colour at a low strength ---- */
+/* ---- safe zones: where the shared picture (ui/safe-zones/ZonePicture.tsx) goes ---- */
 .k-safe {
   position: absolute;
   inset: 0;
   pointer-events: none;
-}
-.k-safe-svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-.k-safe-veil {
-  fill: var(--k-safe-veil);
-}
-.k-safe-hatch-bar {
-  fill: var(--k-safe-hatch);
-}
-.k-safe-sketch {
-  fill: var(--k-safe-sketch);
-}
-.k-safe-line,
-.k-safe-line-faint,
-.k-safe-crop {
-  fill: none;
-  stroke-linejoin: round;
-}
-.k-safe-line {
-  stroke: var(--k-safe-line);
-  stroke-width: 1.5;
-}
-.k-safe-line-faint {
-  stroke: var(--k-safe-line-faint);
-  stroke-width: 1;
-}
-.k-safe-crop {
-  stroke: var(--k-safe-crop);
-  stroke-width: 1.5;
-}
-.k-safe-crop-line {
-  stroke-dasharray: 7 7;
 }
 
 /* ---- transport ---- */

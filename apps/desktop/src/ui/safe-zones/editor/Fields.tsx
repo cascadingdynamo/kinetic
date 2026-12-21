@@ -10,6 +10,7 @@ import { RowButton } from "../../look/kit/RowButton.js";
 import { SegmentedControl } from "../../look/kit/SegmentedControl.js";
 import { Select } from "../../look/kit/Select.js";
 import { TextField } from "../../look/kit/TextField.js";
+import { ZoneKey } from "../ZonePicture.js";
 import {
   type Area,
   addArea,
@@ -229,7 +230,7 @@ export function Areas({ editor, activate }: Editable & { activate: () => void })
                   }}
                 >
                   <span className="k-zone-row">
-                    <span className="k-zone-key" aria-hidden="true" data-optional={!!a.sometimes} />
+                    <ZoneKey optional={!!a.sometimes} />
                     <span className="k-zone-label">{userText(a.label)}</span>
                     <span aria-hidden="true">{current && <CheckIcon />}</span>
                   </span>
