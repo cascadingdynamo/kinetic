@@ -4,12 +4,11 @@
  * definition that says what it may hold, and writing it back with every other object shared.
  *
  * A path is `["props", name]` (a component prop), `["transform", key]` or
- * `["modifiers", id, "props", name]` (a modifier's prop). Component props are looked up in the
- * built-ins first, then in the context's component table; modifier props in the context's
- * modifier registry; transform values are numbers.
+ * `["modifiers", id, "props", name]` (a modifier's prop). Component props follow `registryOf` (a
+ * project component named like a built-in wins); modifier props the context's modifier registry;
+ * transform values are numbers.
  */
 import {
-  BUILTIN_COMPONENTS,
   copyJson,
   defaultTransform,
   easingSchema,
@@ -37,6 +36,7 @@ import {
   noClip,
   type Obj,
   type Place,
+  registryOf,
   withClips,
 } from "./clips.js";
 import type { OperationContext } from "./context.js";
@@ -194,13 +194,11 @@ function lookupDef(doc: ProjectDoc, v: DefQuery, ctx: OperationContext): DefLook
     return { def, fallback: def.default };
   }
   const component = String(v.at.clip.component);
-  // a built-in wins over a project component of the same name, as in main's checks
-  const builtin = BUILTIN_COMPONENTS.get(component);
-  if (!builtin && ctx.components === null)
+  const known = registryOf(ctx).get(component);
+  if (!known && ctx.components === null)
     return {
       unknown: say`Kinetic can't check the props of ${quoted(component)} because the project's components didn't compile. Fix the component errors, then try again.`,
     };
-  const known = builtin ?? ctx.components?.get(component);
   if (!known) return { unknown: say`Kinetic doesn't know the component ${quoted(component)}` };
   if (!Object.hasOwn(known.props, v.name))
     return {
@@ -236,7 +234,7 @@ export function indexBesideProblem(v: ValueAt, index: number): Sentence | null {
 
 /**
  * The definition of a keyframed value at `at` in `clip` (`mapKeyed`'s place), as `valueDef` finds
- * it (built-ins first), or undefined when Kinetic can't see it.
+ * it, or undefined when Kinetic can't see it.
  */
 export function defAtPlace(clip: Obj, at: Place, ctx: OperationContext): PropDef | undefined {
   const mods = Array.isArray(clip.modifiers) ? clip.modifiers : [];

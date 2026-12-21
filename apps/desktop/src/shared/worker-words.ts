@@ -85,8 +85,9 @@ function problemOf(w: WorkerProblem): Problem {
     case "replaces-builtin":
       return {
         ...error(
-          say`Project component ${quoted(w.name)} replaces the built-in component of the same name`,
+          say`Project component ${quoted(w.name)} hides the built-in component of the same name: this project's clips draw, edit and check with the project's. Rename it to use the built-in.`,
         ),
+        code: "shadows-builtin",
         severity: "warning",
       };
     case "validation-failed":

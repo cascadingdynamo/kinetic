@@ -111,9 +111,8 @@ describe("propWords", () => {
     });
   });
 
-  it("a project component named like a built-in reads as the built-in, as edits are checked", () => {
-    // the operations check a built-in's name against the built-in (main can't build components),
-    // so the Inspector shows what an edit accepts, before and after the worker describes them
+  it("a project component named like a built-in reads as the project's once described (#254)", () => {
+    // before the worker describes the project's components, the built-in's words
     expect(propWords("Rect", ["w"]).title).toBe("Width");
     setPageComponentInfo({
       Rect: project({
@@ -121,11 +120,7 @@ describe("propWords", () => {
       }),
     });
     setLocale("en-GB", { "components.Rect.w.title": "Breadth" });
-    expect(propWords("Rect", ["w"])).toEqual({
-      title: "Breadth",
-      description: "The rectangle grows from its center, as much left as right.",
-      unit: "pixels",
-    });
+    expect(propWords("Rect", ["w"])).toEqual({ title: "Breite", description: "Meine." });
   });
 
   it("a project component before the worker described it: the prop's name", () => {

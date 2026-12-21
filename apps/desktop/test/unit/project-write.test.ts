@@ -19,7 +19,7 @@ import {
 } from "node:fs";
 import { rename as realRename, writeFile as realWriteFile } from "node:fs/promises";
 import { join } from "node:path";
-import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, quoted, say } from "@kinetic/engine";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, p, quoted, say } from "@kinetic/engine";
 import {
   CURRENT_SCHEMA_VERSION,
   createOperationContext,
@@ -549,6 +549,18 @@ describe("applyProjectOperation", () => {
     expect(r).toMatchObject({ problem: { key: "project.write.refused" } });
     expect("reason" in r && r.reason).toMatch(/size/);
     expect(read()).toBe(text);
+  });
+
+  it("checks a clip of a project component named like a built-in by the project's (#254)", () => {
+    const doc = JSON.parse(SAMPLE);
+    const clip = { id: "box", component: "Rect", from: 0, duration: 10, props: {} };
+    doc.tracks = [{ ...doc.tracks[0], clips: [clip] }];
+    const text = JSON.stringify(doc);
+    const own = new Map([["Rect", { props: { w: p.text() } }]]);
+    const call = { type: "setProp", payload: { clip: "box", path: ["props", "w"], value: "wide" } };
+    expect(planWrite(Buffer.from(text), [call], createOperationContext(own))).not.toHaveProperty(
+      "problem",
+    );
   });
 
   it("writes a project whose clips use its own components (main doesn't build them)", async () => {
