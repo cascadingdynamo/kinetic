@@ -559,10 +559,11 @@ export function powersOf(
           },
           frames,
         );
-        await noteMade(made, file);
         const { json, bytes } = loaded;
         const { fps = 30 } = (json as { settings?: { fps?: number } }).settings ?? {};
         let comparisonId: string | null = null;
+        const full = r.full ?? { why: "lost" as const, again: frames ?? [] };
+        // before any wait: the host no longer counts the pairs once it gave them back
         if (r.comparison && frames && bytes) {
           const unkept = (error: string) =>
             profile.diagnostics?.log("warn", "export comparison not kept", { error });
@@ -575,6 +576,8 @@ export function powersOf(
               componentCode: inputsOf(loaded).code,
               clipErrors: r.clipErrors.length,
               problems: r.problems.length,
+              full,
+              loaded: { ...loaded, assetFiles: new Map() },
             });
             if (!comparisonId) unkept(`too large: ${r.comparison.byteLength} bytes`);
           } catch (error) {
@@ -582,6 +585,7 @@ export function powersOf(
             unkept(String(error));
           }
         }
+        await noteMade(made, file);
         return {
           seconds: projectLength(json) / fps,
           warnings: exportWarnings(json as Parameters<typeof exportWarnings>[0]),
@@ -589,7 +593,13 @@ export function powersOf(
           clipErrors: r.clipErrors,
           ...(r.video ? { video: r.video } : {}),
           ...(r.unlikeFrames !== undefined ? { unlikeFrames: r.unlikeFrames } : {}),
-          ...(frames ? { comparisonId, compareAgain: r.compareAgain ?? false } : {}),
+          ...(frames
+            ? {
+                comparisonId,
+                compareAgain: r.compareAgain ?? false,
+                ...("why" in full ? { noFull: full } : {}),
+              }
+            : {}),
         };
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "EEXIST") {

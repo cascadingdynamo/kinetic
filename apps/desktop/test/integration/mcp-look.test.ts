@@ -59,7 +59,7 @@ function part(png: PNG, box: { x: number; y: number; width: number; height: numb
   return out;
 }
 /** A project whose every frame and every part of a frame has its own colours. */
-function writeTiles(dir: string, length: number): void {
+function writeTiles(dir: string, length: number, size = { width: 320, height: 180 }): void {
   writeFileSync(
     join(dir, "components", "Tiles.ts"),
     `import { defineComponent } from "kinetic";
@@ -76,7 +76,7 @@ export default defineComponent({
 });
 `,
   );
-  const settings = { width: 320, height: 180, fps: 30, durationFrames: length };
+  const settings = { ...size, fps: 30, durationFrames: length };
   const clip = { id: "c", name: "Tiles", component: "Tiles", from: 0, duration: length, props: {} };
   const tracks = [{ id: "t", name: "Main", kind: "visual", clips: [clip] }];
   const project = {
@@ -128,6 +128,35 @@ describe("look and contact-sheet", () => {
         cell.width * cell.height * 0.95,
       );
     }
+  });
+
+  it("shows a part of the export's frames at full size, with what the encoder did to it", async () => {
+    const size = { width: 1080, height: 1920 };
+    writeTiles(place.project, 4, size);
+    const server = await place.serve();
+    await server.hello();
+    const saved = await server.call("export", { out_file: "a.mp4", compare_frames: [0, 3] });
+    const answer = saved.result?.structuredContent as { comparison_id?: string } | undefined;
+    const file = join(place.base, "3.png");
+    await cli("render-frame", place.project, "--frame", "3", "--out", file);
+    const rendered = PNG.sync.read(readFileSync(file));
+    rmSync(join(place.project, "a.mp4"));
+    writeFileSync(join(place.project, "project.json"), "{");
+
+    const crop = { x: 211, y: 57, width: 300, height: 200 };
+    const { comparison_id } = answer ?? {};
+    const { png, told } = await lookWith(server, { comparison_id, crop, frames: [3] });
+    expect(told.frames.map((f) => f.at_frame)).toEqual([3]);
+    const { scale, cells } = layoutOf(2, crop, 2);
+    expect(scale).toBe(1);
+    const [drawn, decoded] = cells.map((cell) => part(PNG.sync.read(png), cell)) as [PNG, PNG];
+    // the very pixels of the frame, and the same place in the video, no longer the same
+    expect(compareFrame(drawn, part(rendered, crop), EXACT).differing).toBe(0);
+    expect(compareFrame(decoded, drawn, EXACT).differing).toBeGreaterThan(0);
+    let off = 0;
+    for (let i = 0; i < drawn.data.length; i++)
+      off += Math.abs((drawn.data[i] ?? 0) - (decoded.data[i] ?? 0));
+    expect(off / drawn.data.length).toBeLessThan(30);
   });
 
   it("finds every frame of a faded video as drawn, through the real encoder and decoder", async () => {
