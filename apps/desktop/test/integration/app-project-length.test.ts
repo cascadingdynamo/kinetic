@@ -1,7 +1,7 @@
 /**
  * A project 0 frames long in the real window (#273): no clips and its length matching the final
  * clip. The Preview shows frame 0 (its background); Play is grayed out at the same size with
- * "Add a clip to play" as its tooltip and description; Space plays nothing. A clip added makes
+ * "No clips to play" as its tooltip and description; Space plays nothing. A clip added makes
  * it playable at once (the length follows the clips).
  */
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -76,7 +76,7 @@ describe("a project 0 frames long", () => {
         return (b.getAttribute("aria-describedby") ?? "").split(" ")
           .map((id) => document.getElementById(id)?.textContent ?? "").join(" ");
       })()`),
-    ).toContain("Add a clip to play");
+    ).toContain("No clips to play");
     press(a, "Space");
     await a.settle();
     expect(await a.ui(`${STORE}.playback.playing`)).toBe(false);
