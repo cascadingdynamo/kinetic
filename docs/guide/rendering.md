@@ -32,6 +32,23 @@ Main gets the picture size, frame rate and frame count from its own project read
 
 Component code runs in the worker. The host runs the encoder and reports progress after accepting each frame. The worker still controls the picture it draws and shares a renderer process with the host page. These checks cannot establish what the pixels should show or isolate the page from a process crash.
 
+## What component code can still influence
+Component code and Kinetic's own drawing code share the worker, so a component can change what the worker sends. The checks above limit what that can do; they don't make the worker trustworthy.
+
+**What a component can't do by sending messages:** declare an export finished, set its progress, or write Kinetic's own sentences. The host page and main decide those, and problems and clip errors show a component's text as quoted data. Log lines are the exception: they are shown as they were written. The crash report window doesn't say which came from a component; the text version of a report names the process each line came from.
+
+**What it can still do:**
+- draw any picture, including over other clips
+- report false problems, clip errors, timings or component details, or hide real ones
+- stop its own project from being drawn or exported
+- crash the hidden render window, which also fails other renders waiting there, including those of other projects
+
+So a picture or a report about a project is only as reliable as that project's code. The file check of an export confirms that the video is complete and has the right size and length, not that its pictures are what other components meant to draw.
+
+**Architectural limits:** the worker shares a process with the page around it: the host page for exports, and Kinetic's window for the Preview. These message checks are not a sandbox, and wouldn't contain a flaw in the browser engine itself. Stronger process isolation could reduce this risk. It isn't planned now.
+
+Open only projects from people you trust.
+
 ## Export rules
 - The encoder reserves room for the index at the front of the MP4 so playback can start during a download. It sends up to 4 MiB at a time to main and waits for the writes. Main checks each position and length and the final frame count. Before publication [the file check](../../apps/desktop/src/main/mp4-check.ts) reads the box headers and index. It checks the picture size, frame timing and duration in the movie, track and media headers and verifies that the sample tables cover the video data. The video itself stays on disk.
 - The file is written as `<out>.partial`. Kinetic flushes the video to disk with its recovery mark still attached. It checks the completed file, removes the mark, flushes again and checks the file identity before renaming it. On an error or abort the partial file is deleted. The CLI stops an export cleanly on SIGINT, SIGTERM and SIGHUP (a closed terminal, or a closed console window on Windows).
