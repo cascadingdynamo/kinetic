@@ -14,15 +14,14 @@ import {
 import {
   DraftError,
   type DraftKey,
-  projectFileOf,
   readDraft,
   saveDraft,
+  singleProject,
   validateDraftRecord,
 } from "./agent-drafts.js";
 import { type FileIo, ioOf } from "./atomic-file.js";
 import { writeDocumentOf } from "./project-write.js";
 import { hashOf } from "./revision-of.js";
-import { singleFile } from "./staged-file.js";
 
 type Step = Parameters<typeof replayDraft>[2][number];
 type Choice = Step["choice"];
@@ -33,8 +32,7 @@ async function load(dir: string, key: DraftKey, revision: string | null, io: Fil
   const saved = await readDraft(dir, key, io);
   if (!saved && revision !== null) throw new DraftError("missing");
   if (saved && saved.revision !== revision) throw new DraftError("changed");
-  const file = await projectFileOf(dir, io);
-  const source = await singleFile(io, file);
+  const { file, ...source } = await singleProject(dir, io);
   const project = await io.readFile(file, source.entry.size);
   await source.check(file);
   const current = writeDocumentOf(project);

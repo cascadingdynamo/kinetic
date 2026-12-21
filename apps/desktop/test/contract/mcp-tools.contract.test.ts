@@ -12,6 +12,7 @@ import { refusalLint, validateProject } from "@kinetic/project";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadEvalTask } from "../../../../evals/mcp/load-task.js";
 import { manyClips, writeManyClips } from "../../../../evals/mcp/many-clips.js";
+import { type DraftError, draftRefusal } from "../../src/main/agent-drafts.js";
 import { CLI_COMMANDS } from "../../src/main/cli-commands.js";
 import { MAX_ANSWER, MAX_OLD_VALUE, MAX_REFUSAL } from "../../src/main/mcp/budgets.js";
 import { powersOf, settingsReader } from "../../src/main/mcp/powers.js";
@@ -318,6 +319,30 @@ it("checks the words in tool descriptions and command help", () => {
     for (const text of [summary, ...notes]) expect(agentWordProblems(text), name).toEqual([]);
     for (const arg of [...positionals, ...options])
       expect(agentWordProblems(arg.description), `${name} ${arg.name}`).toEqual([]);
+  }
+});
+
+it("checks the words of every draft refusal", () => {
+  // typed, so a new code must join
+  const codes: Record<DraftError["code"], true> = {
+    invalid: true,
+    unreadable: true,
+    oversize: true,
+    missing: true,
+    changed: true,
+    denied: true,
+    full: true,
+    linked: true,
+    interrupted: true,
+    accepted: true,
+    discarded: true,
+    applied: true,
+    maybeApplied: true,
+  };
+  for (const code of Object.keys(codes) as DraftError["code"][]) {
+    const { message, fix } = draftRefusal(code);
+    expect(agentWordProblems(message), code).toEqual([]);
+    expect(agentWordProblems(fix), `${code} fix`).toEqual([]);
   }
 });
 
