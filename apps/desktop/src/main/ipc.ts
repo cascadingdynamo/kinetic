@@ -59,9 +59,24 @@ import {
 } from "../shared/templates/index.js";
 import type { CheckResult, UpdateNotice } from "../shared/update-notice.js";
 import { type WindowDisplay, WindowKeySchema, WindowSpecSchema } from "../shared/windows.js";
+import {
+  DraftError,
+  discardUnreadableDraft,
+  draftRefusal,
+  listDrafts,
+  projectFileOf,
+} from "./agent-drafts.js";
 import { type FileIo, REAL_IO } from "./atomic-file.js";
 import { setCloseHeld } from "./close-hold.js";
 import { applyCodeChange, listCodeFiles, readCodeFile } from "./code-files.js";
+import {
+  acceptanceHooks,
+  discardForCreator,
+  draftAcceptanceOf,
+  draftKeyOf,
+  reviewAskOf,
+  reviewForCreator,
+} from "./draft-review.js";
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { IssuedCalls } from "./issued-calls.js";
@@ -118,6 +133,7 @@ import { CreatesInFlight } from "./templates/creates-in-flight.js";
 import { readNewProjectRequest } from "./templates/request.js";
 import { updateReleaseUrl } from "./update-candidate.js";
 import type { createUpdateDownload } from "./update-download.js";
+import { AsarPathError } from "./way-out.js";
 import type { WindowHost } from "./window-host.js";
 
 export interface BridgeServices {
@@ -833,8 +849,15 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     } catch (e) {
       const message = ipcMessage(e);
       if (!isProjectError(e)) return { ok: false, message, dir };
-      const cause = e instanceof ProjectError ? e.openCause : undefined;
-      return { ok: false, message, project: true, dir, ...(cause ? { cause } : {}) };
+      const { openCause: cause, item } = e instanceof ProjectError ? e : {};
+      return {
+        ok: false,
+        message,
+        project: true,
+        dir,
+        ...(cause ? { cause } : {}),
+        ...(item ? { item } : {}),
+      };
     }
     if (!payload) return { ok: false, message: "Couldn't open this project", dir };
     const refuseCandidate = (p: ProjectPayload): OpenResult => {
@@ -1294,6 +1317,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const calls = batchOf(callsArg);
     const meta = batchMetaOf(metaArg);
     const step = meta.step ?? "change";
+    // an agent's draft the creator accepts (#401), checked again under the write lock
+    const draft = draftAcceptanceOf((metaArg as { draft?: unknown }).draft);
     // an undo step or an outside edit's document only as main handed it out (#205); checked
     // again in the write's turn, where the count is used up, so the same undo sent twice at once
     // runs once
@@ -1320,6 +1345,14 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       const refusal = issued.refusal(calls);
       if (refusal) throw new Error(`project:applyBatch: ${refusal}`);
       const dir = s.dir;
+      // the write itself would follow project.json's link
+      const asar =
+        draft && (await forDraft(async () => void (await projectFileOf(dir, services.io))));
+      if (asar) {
+        const { refusal } = asar;
+        const problem = { key: "project.write.refused" as const };
+        return { problem, reason: refusal.message, refusal };
+      }
       // hard rule 3: the undo of this change must pass the same check as this change
       const r = await applyProjectBatch(
         dir,
@@ -1334,6 +1367,17 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         s.writeWatch(),
         // an undo or redo never writes over such a save unasked (the page asks again)
         {
+          ...(draft
+            ? acceptanceHooks(
+                dir,
+                draft,
+                calls,
+                meta.ids ?? [],
+                createOperationContext(table),
+                async () => ({ values: services.settings.all().user }),
+                services.io ?? {},
+              )
+            : {}),
           step,
           flip: step !== "change" || meta.retry === true,
           // other programs' saves the page hadn't heard of when it asked: the session's reload
@@ -1395,6 +1439,50 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     });
     projectWrites = run.catch(() => {});
     return run;
+  });
+  // ---- agents' drafts (#401) ----
+  // Listed, reviewed and discarded for the creator; accepting one is project:applyBatch with
+  // `draft`, so it is one History entry. A draft Kinetic can't use answers its refusal.
+  const forDraft = async <T>(run: (dir: string) => Promise<T>) => {
+    if (!session) return { refusal: NO_PROJECT_REFUSAL };
+    try {
+      return await run(session.dir);
+    } catch (e) {
+      if (e instanceof DraftError) return { refusal: draftRefusal(e.code) };
+      if (e instanceof AsarPathError)
+        return { refusal: { code: "project.asar", message: e.why, item: e.item } };
+      throw e;
+    }
+  };
+  handle("drafts:list", async (e) => {
+    requireUi(e, "drafts:list");
+    return session ? listDrafts(session.dir, services.io ?? {}) : [];
+  });
+  handle("drafts:review", (e, agent: unknown, id: unknown, revision: unknown, choices: unknown) => {
+    requireUi(e, "drafts:review");
+    const key = draftKeyOf(agent, id);
+    const ask = reviewAskOf(revision, choices);
+    const ctx = createOperationContext(components.get());
+    return forDraft((dir) =>
+      reviewForCreator(dir, key, ask.revision, ask.choices, ctx, services.io ?? {}),
+    );
+  });
+  handle("drafts:discard", (e, agent: unknown, id: unknown, revision: unknown) => {
+    requireUi(e, "drafts:discard");
+    const key = draftKeyOf(agent, id);
+    const { revision: seen } = reviewAskOf(revision, []);
+    return forDraft(async (dir) => {
+      await discardForCreator(dir, key, seen, services.io ?? {});
+      return { ok: true as const };
+    });
+  });
+  // by its file name alone, checked in agent-drafts.ts: only a draft file of this project's folder
+  handle("drafts:discardUnreadable", (e, file: unknown) => {
+    requireUi(e, "drafts:discardUnreadable");
+    return forDraft(async (dir) => {
+      await discardUnreadableDraft(dir, file, services.io ?? {});
+      return { ok: true as const };
+    });
   });
   // ---- code files (plan Task 48A) ----
   // The open project's files under components/ only (code-files.ts), for the app's own window;

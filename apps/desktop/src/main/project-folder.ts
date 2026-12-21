@@ -4,13 +4,21 @@ import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { quoted, say } from "@kinetic/engine";
 import { type Problem, parseProjectText } from "@kinetic/project";
+import { asarRefusal } from "../shared/asar-name.js";
 import { ProjectError } from "../shared/project-error.js";
 import { en } from "../shared/strings/index.js";
 import { type FileIo, ioOf } from "./atomic-file.js";
 import { bundleComponents } from "./bundle-components.js";
 import { kindOf } from "./local-folder.js";
 import { newerProjectHeader, upgradeForReading } from "./project-upgrade.js";
-import { LinkReadError, readlinkOnce, traceLinks, wayOut } from "./way-out.js";
+import {
+  AsarPathError,
+  LinkReadError,
+  readlinkOnce,
+  refuseAsarFile,
+  traceLinks,
+  wayOut,
+} from "./way-out.js";
 
 export interface LoadedProject {
   dir: string;
@@ -46,11 +54,11 @@ export function assetEntries(json: unknown): { index: number; id: string; path: 
 export type BundleComponents = typeof bundleComponents;
 
 /** What a read of the folder may be given: its file steps, the bundler, and project.json's bytes
-    when the caller has read them already (null: they couldn't be read). */
+    when the caller has read them already (null, or why: they couldn't be read). */
 export interface LoadOptions {
   io?: Partial<FileIo>;
   bundle?: BundleComponents;
-  bytes?: Buffer | null;
+  bytes?: Buffer | ProjectError | null;
   /** Compare assets across reads without opening the media. */
   trackAssets?: boolean;
 }
@@ -61,6 +69,14 @@ const OUTSIDE = say`project.json must point to a file inside the project folder`
 export function projectFileReader(dir: string, io: FileIo): FileIo {
   const named = join(dir, "project.json");
   async function checked(file: string) {
+    try {
+      return await place(file);
+    } catch (e) {
+      throw e instanceof AsarPathError ? new ProjectError(e.why, "asar", e.item) : e;
+    }
+  }
+  async function place(file: string) {
+    refuseAsarFile(dir);
     if (file === named && !(await io.lstat(file)).isSymbolicLink()) return file;
     const root = await io.realpath(dir);
     const target = await traceLinks(root, resolve(file), {
@@ -104,16 +120,23 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
 
   let bytes: Buffer | null;
   let problem = say`${en["project.write.unreadable.what"].text}`;
+  let asarItem: string | undefined;
   try {
+    if (o.bytes instanceof ProjectError) throw o.bytes;
     bytes =
       o.bytes !== undefined ? o.bytes : await projectFileReader(dir, io).readFile(projectFile);
   } catch (error) {
-    if (error instanceof ProjectError) problem = OUTSIDE;
+    if (error instanceof ProjectError) {
+      asarItem = error.item;
+      problem = asarItem === undefined ? OUTSIDE : asarRefusal(asarItem);
+    }
     bytes = null;
   }
   if (bytes === null) {
     // Even a failed read supplied by a caller must not follow the link to diagnose it.
-    const missing = (await kindOf(io, projectFile).catch(() => null)) === "missing";
+    // A refused name isn't looked up at all: below a file, Windows says "missing".
+    const missing =
+      asarItem === undefined && (await kindOf(io, projectFile).catch(() => null)) === "missing";
     loaded.problems.push({
       severity: "error",
       code: "schema",
@@ -158,7 +181,19 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
     const rel = relative(root, abs);
     const refused = isAbsolute(a.path) || rel === "" || rel.startsWith("..") || rel.startsWith(sep);
     // before anything looks at the file itself; links that never end are a missing file
-    const out = refused ? null : await wayOut(realRoot, rel, links);
+    let out: string | null = null;
+    try {
+      if (!refused) out = await wayOut(realRoot, rel, links);
+    } catch (e) {
+      if (!(e instanceof AsarPathError)) throw e;
+      loaded.problems.push({
+        severity: "error",
+        code: "schema",
+        message: say`${e.why} (asset ${quoted(a.id)})`,
+        path: ["assets", a.index, "path"],
+      });
+      continue;
+    }
     const endless = out === resolve(realRoot, rel);
     if (refused || (out !== null && !endless)) {
       loaded.problems.push({

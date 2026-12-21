@@ -35,7 +35,7 @@ Tracks with a toggle on are listed after the problems as `note:` lines (a hidden
 ## inspect
 
 ```
-kinetic inspect <dir> [--clip <id> [--frames <n,n,...>] [--from <n>] [--to <n>] [--every <n>]] [--json]
+kinetic inspect <dir> [--clip <id> [--frames <n,n,...>] [--from <n>] [--to <n>] [--every <n>]] [--request <id> [--as <name>]] [--json]
 ```
 
 Summarize a project: settings, tracks, clips and every component's props.
@@ -48,6 +48,8 @@ The first line, `Revision: <revision>` (JSON: `revision`), names this read of pr
 
 JSON fields with `--clip`: `clip` (as the MCP server's `find` tool lists it: `from_frame`, `to_frame`, `not_on_screen` and more), `frames` (each with `at_frame`, `props`, `transform`, `modifiers`, which leaves out those that are off, and `not_valid`, the values that can't be used, so that the default is drawn) and `note`. There is no `revision`.
 
+`--request <id>` (with `--as` when apply had it): once that request has a draft (`apply --draft`), inspect shows the draft instead of the project, and `revision` is the draft's version: the `--base` of the request's next apply. A request without a draft shows the project.
+
 | Argument | Required | Meaning |
 |---|---|---|
 | `<dir>` | yes | The project folder (holds project.json). |
@@ -56,6 +58,8 @@ JSON fields with `--clip`: `clip` (as the MCP server's `find` tool lists it: `fr
 | `--from <n>` | no | With --clip: the first frame of a range. |
 | `--to <n>` | no | With --clip: the range's last frame, included. |
 | `--every <n>` | no | With --clip: every n-th frame of the range. |
+| `--request <id>` | no | Show this request's draft, once it has one, instead of the project. |
+| `--as <name>` | no | The agent of that request, as apply had it (default: kinetic apply). |
 | `--json` | no | Print machine-readable JSON on stdout instead of text. |
 
 | Exit code | Meaning |
@@ -188,7 +192,7 @@ An agent gives `--as <name>`, as with apply; a person exporting leaves it out. W
 ## apply
 
 ```
-kinetic apply <dir> <batch.json> [--base <revision>] [--request <id>] [--dry-run] [--as <name>] [--json]
+kinetic apply <dir> <batch.json> [--base <revision>] [--request <id> [--draft]] [--dry-run] [--as <name>] [--json]
 ```
 
 Change a project: run a batch of operations on project.json, all or nothing.
@@ -209,12 +213,15 @@ Ctrl+C (SIGINT), SIGTERM or SIGHUP never cuts a write: before it starts, and whi
 
 Every apply is an agent's, so it follows "Agent Edits" in Settings > Agents, a dry run too: Ask First refuses it (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can't be read (`agentAccess.unreadable`). The batch is not read then and nothing is written.
 
+`--draft` (with `--request`) puts the batch in the request's draft instead of the project: the user reviews it in Kinetic, and the project stays as it is. So does every apply while the user chose Prepare Draft for Agent Work in Settings > Agents (without `--request` it is refused `workMode.noRequest`), and every later apply of a request that has a draft. Its `--base`, when given, is the draft's version (`inspect --request`, or the last apply's `draft`); another is refused `read.draftChanged`. JSON fields then: `written` (false), `staged` (false when the batch changed nothing, and in a dry run), `draft` (the draft's version; null after a dry run) and `note`.
+
 | Argument | Required | Meaning |
 |---|---|---|
 | `<dir>` | yes | The project folder (holds project.json). |
 | `<batch>` | yes | The batch file: a JSON list of operation calls. |
 | `--base <revision>` | no | The revision of your newest read: refuse the write where a value it writes changed since. |
 | `--request <id>` | no | The request this write is one step of: later steps are checked against its base. |
+| `--draft` | no | With --request: put the change in the request's draft, not the project. |
 | `--dry-run` | no | Work the change out and print its result or refusal; write nothing. |
 | `--as <name>` | no | The agent making the change, shown in the app's History (default: kinetic apply). |
 | `--json` | no | Print machine-readable JSON on stdout instead of text. |

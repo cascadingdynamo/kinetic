@@ -67,6 +67,61 @@ export interface ProjectBatchMeta {
       undo or redo is refused (`changedOutside`) when another program saved the same values
       after it, so the page records that save first and asks. */
   heard?: number;
+  /** An agent's draft the creator accepts (#401): main checks it again under the write lock. */
+  draft?: DraftAcceptance;
+}
+
+/** The creator's answer for one change of a draft under review (#401): null keeps the default (a
+    clean change goes in, a conflict keeps the current value), "skip" leaves it out, and a
+    conflict's `field` as review showed it takes the proposed value. */
+export type DraftChoice = null | "skip" | DraftField;
+export interface DraftField {
+  clip?: string;
+  path: (string | number)[];
+  current: unknown;
+  proposed: unknown;
+}
+/** Which draft the creator accepts, with what they reviewed: main writes it only while the draft
+    and project.json are still as reviewed (`ProjectBatchMeta.draft`). */
+export interface DraftAcceptance {
+  agent: string;
+  id: string;
+  /** The draft's version and project.json's hash the review was made on. */
+  revision: string;
+  project: string;
+  choices: DraftChoice[];
+  /** The review showed that an earlier acceptance was interrupted. */
+  interrupted?: true;
+}
+/** A pending draft of the open project, or one Kinetic can't read. */
+export type DraftSummary =
+  | { agent: string; id: string; revision: string }
+  | { problem: string /** its file name in the drafts folder, to discard it by */; file: string };
+export type DraftChange =
+  | { status: "selected"; field?: DraftField }
+  | { status: "unchanged" | "skipped" }
+  /** `needs`: the change left out before it that alone keeps it out. Absent when there is none
+      such, or when the time to look for it ran out. */
+  | { status: "blocked"; reason: string; needs?: number }
+  | { status: "conflict"; field: DraftField };
+/** `item`, with the code "project.asar": the file or folder to rename. */
+export type DraftRefusal = ShownRefusal & { item?: string };
+/** A draft replayed on the project as it is now, with the creator's choices. */
+export interface DraftReview {
+  revision: string;
+  project: string;
+  /** Which of the component tables of this run it was made with: another number, another table. */
+  components: number;
+  interrupted: boolean;
+  /** The interrupted acceptance did write project.json; only its History entry is missing. */
+  applied: boolean;
+  /** Interrupted, and project.json changed since: its changes may be in it, or not. */
+  maybeApplied: boolean;
+  /** Each call the agent proposed, in order, and what review makes of it. */
+  steps: { call: OperationCall; change: DraftChange }[];
+  /** What accepting writes, as one batch, and the ids it makes. */
+  calls: OperationCall[];
+  ids: string[];
 }
 
 /** Main's answer to a batch: the undo calls (reverse order), the values it touched, and, when it
@@ -117,9 +172,15 @@ export interface SnapshotInfo {
     data in them. It never goes to an agent, which gets `Refusal`, in Kinetic's sentences. */
 export type ShownRefusal = Omit<Refusal, "message"> & { message: string };
 
+/** What a saved copy holds that Kinetic can't use (a name ending in .asar), and the copy's folder in
+    the project: its files can still be taken from there. */
+export interface SnapshotAsar {
+  item: string;
+  folder: string;
+}
 export type SnapshotPreview =
   | { token: string; load: LoadPayload | null }
-  | { refusal: ShownRefusal };
+  | { refusal: ShownRefusal & { asar?: SnapshotAsar } };
 export type SnapshotAnswer =
   | { refusal: ShownRefusal }
   | {
@@ -190,7 +251,8 @@ export type OpenResult = { ok: true } | OpenFailure;
 /**
  * A failed open: `message` in English for Output; `project` marks the user's own problem (see
  * shared/project-error.ts); `dir` the folder; `cause`, for the user's own problem, why, which the
- * start screen says in the window's language (main sends no words for it, owner decision 3).
+ * start screen says in the window's language (main sends no words for it, owner decision 3);
+ * `item`, with the cause "asar", the file or folder to rename.
  */
 export type OpenFailure = {
   ok: false;
@@ -198,6 +260,7 @@ export type OpenFailure = {
   project?: true;
   dir?: string;
   cause?: OpenCause;
+  item?: string;
 };
 
 /** How the last window session ended (given once per launch; see `diagnostics.lastSession`). */
@@ -529,6 +592,23 @@ export interface KineticBridge {
     /** How many snapshots the open project has (0 with none open). */
     snapshotCount(): Promise<number>;
     listSnapshots(): Promise<SnapshotInfo[]>;
+    /** The open project's pending agent drafts (#401); none with no project open. */
+    drafts(): Promise<DraftSummary[]>;
+    /** A draft replayed on the project as it is now, with the creator's choices. */
+    reviewDraft(
+      agent: string,
+      id: string,
+      revision: string,
+      choices: DraftChoice[],
+    ): Promise<DraftReview | { refusal: DraftRefusal }>;
+    /** Discards the draft the creator saw at `revision`; the request ends for its agent. */
+    discardDraft(
+      agent: string,
+      id: string,
+      revision: string,
+    ): Promise<{ ok: true } | { refusal: ShownRefusal }>;
+    /** Discards a draft Kinetic can't read, by its `file` from `drafts()`. */
+    discardUnreadableDraft(file: string): Promise<{ ok: true } | { refusal: ShownRefusal }>;
     previewSnapshot(name: string): Promise<SnapshotPreview>;
     /** Bracket the one-frame worker, independently of the token for Restore. */
     beginSnapshot(previewId: number, frame: number): Promise<boolean>;

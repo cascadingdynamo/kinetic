@@ -17,8 +17,11 @@ import { realTempDir } from "../helpers/real-temp-dir.js";
 const busy = vi.fn(() => false);
 
 let project: string;
+/** The draft of the request a check names. */
+let draft: Buffer | null = null;
 beforeEach(() => {
   project = realTempDir("kinetic-check-");
+  draft = null;
   cpSync(fileURLToPath(new URL("../fixtures/ok", import.meta.url)), project, { recursive: true });
 });
 afterEach(() => {
@@ -83,6 +86,9 @@ const call = (input: object = {}, signal = new AbortController().signal) =>
     check.input.parse(input) as never,
     {
       project: async () => project,
+      view: async () => ({
+        draft: draft && { key: { agent: "test", id: "r1" }, revision: "v1", bytes: draft },
+      }),
       renderer: async () => host,
       busy,
       signal,
@@ -834,6 +840,25 @@ describe("in the time a call has", () => {
     expect(await told()).toMatchObject({ ok: false, complete: false });
     expect(host.checkFrames).not.toHaveBeenCalled();
   });
+});
+
+it("counts what it says of a draft before it fills the answer", async () => {
+  draft = readFileSync(join(project, "project.json"));
+  const answers: Answer[] = [];
+  // every length of a problem, so that one fills the answer to its last few characters
+  for (let more = 0; more < 200; more++) {
+    const problems = Array.from({ length: 100 }, (_, i) => ({
+      severity: "error",
+      code: "invalid-prop",
+      message: say`m`.repeat(i === 0 ? more + 1 : 200),
+      path: [],
+    })) as unknown as Problem[];
+    host.inspect.mockResolvedValueOnce({ problems, components: {} });
+    answers.push(await told({ request_id: "r1" }), await told({ request_id: "r1", more: true }));
+  }
+  const longest = Math.max(...answers.map((a) => JSON.stringify(a).length));
+  expect(longest).toBeLessThanOrEqual(MAX_ANSWER.concise);
+  for (const { note } of answers) expect(note).toContain("your request's draft");
 });
 
 it("fits the budget with many long problems, and says how many it left out", async () => {

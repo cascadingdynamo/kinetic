@@ -126,6 +126,10 @@ describe("the editor's failures (E18)", () => {
     expect(
       editorFailureText(over(new CodedError("missing", { file: "components/A.tsx" }, "gone"))),
     ).toBe("Couldn't open components/A.tsx. Check that the file exists.");
+    const asar = { file: "x.asar/A.tsx", item: "x.asar" };
+    expect(editorFailureText(over(new CodedError("asar", asar, "no")))).toBe(
+      "Couldn't open x.asar/A.tsx. Rename x.asar without “.asar”.",
+    );
     expect(editorFailureText(over(new CodedError("noEditor", {}, "none")))).toBe(
       "No code editor found. Set Editor Command in Settings.",
     );

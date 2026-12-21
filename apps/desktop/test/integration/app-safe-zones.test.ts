@@ -25,6 +25,7 @@ import { removeTestDir } from "./electron-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
 import { closeMenu, openMenu as openBarMenu } from "./menu-bar.js";
 import { openSettingsOn, SETTINGS_CLOSED } from "./settings-window.js";
+import { browseWait } from "./snapshot-timing.js";
 
 const apps: AppHarness[] = [];
 const dirs: string[] = [];
@@ -718,6 +719,125 @@ describe("editing Safe Zones", () => {
       label: "focus restored",
     });
     expect(await a.ui("window.kinetic.library.safeZones()")).toEqual([]);
+    expect(await a.errors()).toEqual([]);
+  }, 90000);
+
+  it("keeps an area drawn over selected text or interrupted, and drops one only on Escape", async () => {
+    const a = await open([1280, 800], profile().dir);
+    await edit(a, "new");
+    await a.waitFor(ANIMATIONS_DONE);
+    const screen = "document.querySelector('dialog[open] [data-zone-screen]')";
+    const at = (x: number, y: number) =>
+      a.ui(
+        `(() => { const r = ${screen}.getBoundingClientRect(); return [Math.round(r.left + r.width * ${x}), Math.round(r.top + r.height * ${y})]; })()`,
+      ) as Promise<[number, number]>;
+    const rows = (n: number, label: string) => a.waitFor(`${ROWS} === ${n}`, { label });
+
+    // text selected first: a press on it must draw, not start a native drag
+    await a.ui("getSelection().selectAllChildren(document.querySelector('dialog[open]')); 0");
+    await a.drag(await at(0.1, 0.1), await at(0.4, 0.2));
+    await rows(1, "drawn over selected text");
+
+    // Left is already chosen, since X Offset is measured from it. Pressing it still moves the area.
+    const left = "document.querySelector('dialog[open] [role=radio][data-value=left]')";
+    const gap = `Math.round(document.querySelector('dialog[open] [data-zone-area]').getBoundingClientRect().left - ${screen}.getBoundingClientRect().left)`;
+    expect(await a.ui(`${left}.getAttribute("aria-checked")`)).toBe("true");
+    for (const key of ["Space", "Enter"]) {
+      await a.ui(`${left}.focus(); 0`);
+      press(a, key);
+      await a.waitFor(`${gap} === 0`, { label: `${key} moves the area to the left side` });
+      press(a, "Z", ["control"]);
+      await a.waitFor(`${gap} > 0`, { label: "one undo puts it back" });
+    }
+
+    expect(
+      await a.ui(
+        `${screen}.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true }))`,
+      ),
+    ).toBe(false);
+
+    // the button came up where the page never heard it
+    const from = await at(0.1, 0.4);
+    const to = await at(0.4, 0.5);
+    a.press(from);
+    a.moveHeld(to, { steps: 5 });
+    await a.settle();
+    // a few pixels on: the browser may drop a move that goes nowhere
+    a.input({ type: "mouseMove", x: to[0] + 4, y: to[1] + 4 });
+    await a.settle();
+    a.release(to);
+    await a.settle();
+    await rows(2, "kept after a lost release");
+    press(a, "Z", ["control"]);
+    await rows(1, "one undo removes it");
+
+    a.press(from);
+    a.moveHeld(to, { steps: 5 });
+    await a.settle();
+    await a.ui("window.dispatchEvent(new Event('blur')); 0");
+    a.release(to);
+    await a.settle();
+    await rows(2, "kept when the window loses focus");
+
+    await a.drag(await at(0.1, 0.7), await at(0.4, 0.8), { esc: true });
+    expect(await a.ui(`!!${EDITOR} && !${ALERT} && ${ROWS}`)).toBe(2);
+    expect(await a.errors()).toEqual([]);
+  }, 90000);
+});
+
+describe("text in dialogs", () => {
+  /** The words in the open dialogs that a drag could select, fields aside. */
+  const SELECTABLE = `[...document.querySelectorAll('dialog[open] *')].filter((e) =>
+    !e.closest('input, textarea, select') &&
+    [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim()) &&
+    getComputedStyle(e).userSelect !== 'none').map((e) => e.textContent)`;
+  /** The fields whose text can't be selected. */
+  const LOCKED = `[...document.querySelectorAll('dialog[open] .k-input')].filter((e) =>
+    getComputedStyle(e).userSelect !== 'text').length`;
+  const expectText = async (a: AppHarness, dialog: string) => {
+    expect(await a.ui(SELECTABLE), dialog).toEqual([]);
+    expect(await a.ui(LOCKED), dialog).toBe(0);
+  };
+
+  it("can't be selected in any in-window dialog, and fields can", async () => {
+    const a = await open([1280, 800], profile().dir);
+    for (const id of ["app.palette", "app.shortcuts", "file.new", "file.snapshots"]) {
+      await a.ui(`window.__kineticTest.api.runCommand('${id}').then(() => 0)`);
+      await a.waitFor("!!document.querySelector('dialog[open]')", { label: `${id} open` });
+      // Only this one fills in after it opens. Its rows are the last text to come: the preview
+      // main then reads is a picture, and reading it takes longer than whenSettled's bound on a
+      // slow disk.
+      if (id === "file.snapshots")
+        await a.waitFor(
+          "!!document.querySelector('[data-snapshots] .k-seclist-item')",
+          browseWait("the open's copy taken and listed", 2),
+        );
+      await a.settle();
+      await expectText(a, id);
+      press(a, "Escape");
+      await a.waitFor("!document.querySelector('dialog[open]')", { label: `${id} closed` });
+    }
+    await openPicker(a);
+    await expectText(a, "safe zone picker");
+    press(a, "Escape");
+    await a.waitFor(`!${PICK}`);
+    await edit(a, "new");
+    await clickEditor(a, "Add Area");
+    await a.waitFor(ANIMATIONS_DONE);
+    await expectText(a, "safe zone editor");
+    const across = (el: string) =>
+      a.ui(
+        `(() => { const r = ${el}.getBoundingClientRect(), y = Math.round(r.top + r.height / 2); return [[Math.round(r.left + 4), y], [Math.round(r.right - 4), y]]; })()`,
+      ) as Promise<[[number, number], [number, number]]>;
+    // a real drag, over the title and then in a field
+    await a.ui("getSelection().removeAllRanges(); 0");
+    await a.drag(...(await across("document.querySelector('dialog[open] .k-dialog-title')")));
+    expect(await a.ui("getSelection().toString()")).toBe("");
+    await a.drag(...(await across(NAME)));
+    expect(await a.ui(`${NAME}.selectionEnd - ${NAME}.selectionStart`)).toBeGreaterThan(0);
+    press(a, "Escape");
+    await a.waitFor(`!!${ALERT}`, { label: "the discard question" });
+    await expectText(a, "question");
     expect(await a.errors()).toEqual([]);
   }, 90000);
 });

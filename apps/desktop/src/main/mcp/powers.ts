@@ -20,7 +20,9 @@ import {
 import {
   createOperationContext,
   isRefusal,
+  type ProjectDoc,
   type Refusal,
+  sameDocument,
   touchedValues,
   validateProject,
 } from "@kinetic/project";
@@ -28,6 +30,8 @@ import type { Diagnostics } from "../../diagnostics/index.js";
 import { agentOf } from "../../shared/change-by.js";
 import { clipName } from "../../shared/clip-name.js";
 import { exportFrames, MAX_CELLS } from "../../worker/protocol.js";
+import { storedUserSettings } from "../agent-access.js";
+import { DraftError, draftRefusal, readDraft } from "../agent-drafts.js";
 import {
   type AgentSettingsOptions,
   checkSetting,
@@ -37,7 +41,9 @@ import {
   type SettingWritten,
   setSetting,
 } from "../agent-settings.js";
+import { SETTING_NOT_IN_DRAFT, type WorkMode, workModeOf } from "../agent-work-mode.js";
 import { type ApplyResult, applyCalls, type Planned, readCalls } from "../cli-apply.js";
+import { readDraftView, readViewOf } from "../draft-view.js";
 import { type LoadedProject, loadProjectFolder } from "../project-folder.js";
 import type { ChangeDocs } from "../project-write.js";
 import type { RenderHost } from "../render-host.js";
@@ -59,10 +65,10 @@ import {
 } from "./export-file.js";
 import { inputsOf } from "./input-evidence.js";
 import { isObj, type Obj } from "./items.js";
-import { outsideRefusal, resolveProject } from "./projects.js";
+import { asarRefused, outsideRefusal, resolveProject } from "./projects.js";
 import { quote, quotePath } from "./quote.js";
 import type { SeenProjects } from "./seen.js";
-import type { Action, Asked, Powers, SettingsReader } from "./tool.js";
+import type { Action, Asked, Drafted, Powers, ReadView, SettingsReader } from "./tool.js";
 
 export type PowerHost = Pick<RenderHost, "exportMp4">;
 
@@ -103,7 +109,35 @@ const OUTDATED: Refusal & { fix: Sentence } = {
 /** Ends the question about an edit that changes nothing: its answer is ready. */
 const NOTHING: Refusal = { code: "approval.nothing", message: say`The edit changes nothing.` };
 
+/** An edit that would be a draft, without a request to keep it under (#401). */
+const NO_REQUEST_ID: Refusal & { fix: Sentence } = {
+  code: "arguments.missing",
+  message: say`A draft needs a request_id.`,
+  fix: say`Give request_id.`,
+};
+
 const listOf = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter(isObj) : []);
+
+/** The clips a draft's edit changes and makes, by the names the Timeline gives them. */
+function clipChanges(
+  before: ProjectDoc,
+  after: ProjectDoc,
+): Omit<Drafted["draft"], "revision" | "staged"> {
+  const clips = (doc: ProjectDoc) =>
+    new Map(
+      listOf(doc.tracks)
+        .flatMap((t) => listOf(t.clips))
+        .map((c) => [String(c.id), c]),
+    );
+  const [was, now] = [clips(before), clips(after)];
+  const named = ([id, clip]: [string, Obj]) => ({ id, name: clipName(clip) });
+  const differs = ([id, clip]: [string, Obj]) =>
+    JSON.stringify(clip) !== JSON.stringify(now.get(id));
+  return {
+    changed: [...was].filter(differs).map(named),
+    created: [...now].filter(([id]) => !was.has(id)).map(named),
+  };
+}
 
 /** How many names the question gives for each thing done to clips. */
 const MAX_NAMED = 3;
@@ -188,16 +222,79 @@ export function powersOf(
       agent called it. */
   const requestOf = (id: string) =>
     createHash("sha256").update(`${server} ${id}`).digest("hex").slice(0, 32);
+  /** A request's draft (#401) outlasts the server: a restart must find it, or the request's next
+      edit would go into the project. So no mark of this server: two servers of one agent that
+      give the same id share its draft, which only the creator accepts. Agents stay apart. */
+  const draftIdOf = (id: string) =>
+    createHash("sha256").update(`draft ${id}`).digest("hex").slice(0, 32);
   const refused = (r: Refusal): Extract<ApplyResult, { ok: false }> => ({
     ok: false,
     refusal: { index: null, type: null, at: "", ...r },
   });
-  return (
+  /** The requests of this server that edited a project directly, which keep that mode (#401). */
+  const direct = new Set<string>();
+  const directKey = (project: string, agent: string, id: string) =>
+    JSON.stringify([project, agent, id]);
+  /** The draft of the request `id` (`draftIdOf`), null when it has none. An unreadable
+      draft is never taken for none. */
+  const draftOf = async (project: string, agent: string, id: string | undefined) => {
+    if (id === undefined) return null;
+    try {
+      return await readDraft(project, { agent, id });
+    } catch (e) {
+      if (e instanceof DraftError) return draftRefusal(e.code);
+      throw e;
+    }
+  };
+  /** How the request `id` runs, with its draft's version; a refusal when that can't be told. */
+  const modeOf = async (
+    project: string,
+    agent: string,
+    id: string | undefined,
+    asked: WorkMode | undefined,
+  ): Promise<{ mode: WorkMode; revision: string | null } | (Refusal & { fix?: Sentence })> => {
+    const saved = await draftOf(project, agent, id);
+    if (saved && "code" in saved) return saved;
+    const bound =
+      saved !== null
+        ? "draft"
+        : id !== undefined && direct.has(directKey(project, agent, id))
+          ? "direct"
+          : undefined;
+    const stored = await storedUserSettings(profile.userDataDir);
+    const decided = workModeOf({
+      ...(asked ? { asked } : {}),
+      stored,
+      ...(bound ? { bound } : {}),
+    });
+    if ("code" in decided) return decided;
+    return { mode: decided.mode, revision: saved?.revision ?? null };
+  };
+  /** What a read for `request` looks at: the request's draft once it has one, else the project,
+      where a draft would start (#401). The mode itself is the edit's to decide (`modeOf`). */
+  const view = async (
+    agent: `agent:${string}`,
+    dir: string,
+    request: string | undefined,
+  ): Promise<ReadView | (Refusal & { fix?: Sentence })> => {
+    if (request === undefined) return { draft: null };
+    const project = await resolveProject(projects, dir);
+    if (typeof project !== "string") return project;
+    const key = { agent: agentOf(agent) as string, id: draftIdOf(request) };
+    try {
+      const draft = await readViewOf(project, key);
+      return { draft: draft && { key, ...draft } };
+    } catch (e) {
+      if (e instanceof DraftError) return draftRefusal(e.code);
+      throw e;
+    }
+  };
+  const forAgent = (
     agent: `agent:${string}`,
     { categories, allowed, signal, setting: own }: Asked,
     turn?: Turn,
   ): Powers => ({
-    async editing(dir, given, operations, { readId, label, dryRun, request }) {
+    async editing(dir, given, operations, { readId, label, dryRun, request, mode }) {
       const read = readCalls(given);
       if ("refusal" in read) return { ok: false, refusal: read.refusal };
       const { calls } = read;
@@ -209,11 +306,94 @@ export function powersOf(
         ...(label?.trim() ? { label: label.trim() } : {}),
         ...(request === undefined ? {} : { request: requestOf(request) }),
       };
+      const drafted = request === undefined ? undefined : draftIdOf(request);
+      const decided = await modeOf(project, own.agent, drafted, mode);
+      if (isRefusal(decided)) return refused(decided);
+      if (decided.mode === "draft" && drafted === undefined) return refused(NO_REQUEST_ID);
+      if (decided.mode === "draft") {
+        const key = { agent: own.agent, id: drafted as string };
+        const reads = seen.of(project);
+        const noRead = await reads.draftReadRefusal(
+          readId,
+          key,
+          decided.revision,
+          calls,
+          operations,
+        );
+        if (noRead) return refused(noRead);
+        const viewOf = (ctx: typeof operations) =>
+          readDraftView(project, key, decided.revision, ctx);
+        // the last refusal the settings gave while the draft was saved
+        let no: Refusal | null = null;
+        let nothing: Drafted | undefined;
+        try {
+          const view = await viewOf(operations);
+          const action: Action = dryRun
+            ? {}
+            : {
+                ask: async () => {
+                  // ids of its own: the stage's are left for the stage
+                  const ctx = { ...operations, newId: createOperationContext().newId };
+                  const preview = await (await viewOf(ctx)).stage(calls, {
+                    allowed: async () => true,
+                    dryRun: true,
+                  });
+                  if ("problem" in preview) return preview.refusal;
+                  const changes = { before: view.doc, after: preview.doc };
+                  if (sameDocument(changes.before, changes.after)) {
+                    nothing = {
+                      ok: true,
+                      draft: {
+                        revision: decided.revision,
+                        staged: false,
+                        changed: [],
+                        created: [],
+                      },
+                    };
+                    return NOTHING;
+                  }
+                  return {
+                    wants: `prepare a draft to ${changesOf(changes)} in ${quote(basename(project))}`,
+                    exact: {
+                      project,
+                      mode: "draft",
+                      draft: decided.revision,
+                      revision: view.projectRevision,
+                      calls,
+                      ...own,
+                    },
+                  };
+                },
+              };
+          const first = await allowed(action);
+          if (first) return nothing ?? refused(first);
+          const r = await view.stage(calls, {
+            ...(dryRun === undefined ? {} : { dryRun }),
+            // it may have waited for another write since
+            allowed: async () => {
+              const still = await resolveProject(projects, project);
+              no = typeof still === "string" ? await allowed(action) : still;
+              return no === null;
+            },
+          });
+          if ("problem" in r) return refused(r.refusal);
+          const revision = dryRun ? null : r.revision;
+          // its own edit is seen: the read goes on in the draft
+          if (readId !== undefined && revision !== null) reads.draftSeen(readId, key, revision);
+          return {
+            ok: true,
+            draft: { revision, staged: r.staged, ...clipChanges(view.doc, r.doc) },
+          };
+        } catch (e) {
+          if (!(e instanceof DraftError)) throw e;
+          return refused((e.code === "denied" && no) || draftRefusal(e.code));
+        }
+      }
       // the version a question was about: the write must find the same one
       let about: string | undefined;
       // the question is worked out with the write's own check, so none is put about an edit that
       // the write would refuse
-      return seen.of(project).edit(readId, calls, operations, async (check) => {
+      const r = await seen.of(project).edit(readId, calls, operations, async (check) => {
         let nothing: ApplyResult | undefined;
         const action: Action = dryRun
           ? {}
@@ -254,6 +434,8 @@ export function powersOf(
           },
         });
       });
+      if (r.ok && r.written && drafted) direct.add(directKey(project, own.agent, drafted));
+      return r;
     },
     async exporting(dir, outFile, { overwrite = false, onProgress, compareFrames }) {
       type Target = { loaded: LoadedProject; file: string; as: "new" | "replace" };
@@ -324,7 +506,10 @@ export function powersOf(
         }
         const bad = badName(outFile, platform);
         if (bad) return bad;
-        const out = await wayOut(project, outFile, { path: paths, readlink });
+        const out = await wayOut(project, outFile, { path: paths, readlink }).catch(
+          asarRefused("out_file"),
+        );
+        if (isRefusal(out)) return out;
         if (out !== null) {
           if (!outside) return outsideRefusal(outFile, "out_file");
           // nobody looks there before the yes: on Windows a look alone can send the user's login to
@@ -342,7 +527,7 @@ export function powersOf(
           overwrite,
           made,
           json,
-        });
+        }).catch(asarRefused("out_file"));
         if (isRefusal(target)) return target;
         if (
           asked &&
@@ -488,6 +673,11 @@ export function powersOf(
         const r = await run(options);
         return r.ok ? r : told(r.refusal);
       }
+      // a draft holds operations on the project only (#401)
+      const scoped = request === undefined ? undefined : draftIdOf(request);
+      const decided = await modeOf(project, agentOf(agent) as string, scoped, undefined);
+      if (isRefusal(decided)) return decided;
+      if (decided.mode === "draft") return SETTING_NOT_IN_DRAFT;
       // what would be refused whatever the agent has seen, before it is sent to look
       const first = await checkSetting(id, change, options);
       if (!first.ok) return first.refusal;
@@ -509,4 +699,5 @@ export function powersOf(
       return { ...written, note: written.note ? `${written.note} ${note}` : note };
     },
   });
+  return Object.assign(forAgent, { view });
 }

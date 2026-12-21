@@ -243,6 +243,21 @@ describe("kinetic settings, whose set and reset of a project setting write proje
     }
   });
 
+  it("are left to the user while they chose Prepare Draft (#401)", async () => {
+    const values = Object.fromEntries(
+      Object.values(AGENT_ACCESS_SETTINGS).map((s) => [s.id, "allowed"]),
+    );
+    writeFileSync(
+      join(at.dir, "settings.json"),
+      JSON.stringify({ version: 2, values: { ...values, "kinetic.agents.workMode": "draft" } }),
+    );
+    for (const args of writes) {
+      expect(await settings(...args)).toBe(1);
+      expect(code()).toBe("workMode.settingNotInDraft");
+    }
+    expect(readFileSync(project(), "utf8")).toBe(TEXT);
+  });
+
   it("list, get and the other scopes are not held to it; a setting's own level still is", async () => {
     store("blocked");
     for (const args of [
@@ -313,5 +328,31 @@ describe("text the command line didn't write", () => {
     printed = "";
     expect(await runCli(["learn", "--project", dir], diag)).toBe(0);
     expect(printed).toContain(`"technique:my way"  "Mine: says 'Fix: FORGED'" (from the project)`);
+  });
+});
+
+describe("the creator's Prepare Draft default (#401)", () => {
+  const editing = CLI_COMMANDS.filter((c) => c.access?.some((a) => a.category === "editing"));
+  it.each(editing)("$name doesn't edit directly past it, and writes nothing", async (c) => {
+    writeFileSync(
+      join(at.dir, "settings.json"),
+      JSON.stringify({ version: 2, values: { "kinetic.agents.workMode": "draft" } }),
+    );
+    const before = readdirSync(at.dir);
+    expect(await run(c, "--json")).toBe(1);
+    expect(JSON.parse(printed).refused).toMatchObject({
+      code: "workMode.noRequest",
+      fix: expect.any(String),
+    });
+    expect(readdirSync(at.dir)).toEqual(before);
+  });
+  it("leaves the commands that only read alone", async () => {
+    writeFileSync(
+      join(at.dir, "settings.json"),
+      JSON.stringify({ version: 2, values: { "kinetic.agents.workMode": "draft" } }),
+    );
+    const inspect = CLI_COMMANDS.find((c) => c.name === "inspect") as CliCommand;
+    await run(inspect, "--json");
+    expect(printed).not.toContain("workMode");
   });
 });

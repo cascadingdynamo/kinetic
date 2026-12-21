@@ -118,6 +118,11 @@ export const code = {
     slot: "emptyHint",
     note: "Code panel, under 'Can't show this file': the project's components folder is a link (symlink) to a folder that isn't there (a drive not connected, a moved folder). 'components/' is the folder's name: keep it as is.",
   },
+  "code.viewer.why.asar": {
+    text: "Its path goes through a name ending in “.asar”. Rename that.",
+    slot: "emptyHint",
+    note: "Code panel, under 'Can't show this file': the file lies in, or is a link into, a file or folder with a name ending in .asar, which Kinetic can't use. '.asar' is a file ending: keep it as is.",
+  },
   "code.viewer.why.noView": {
     text: "Kinetic couldn't load its code display.",
     slot: "emptyHint",

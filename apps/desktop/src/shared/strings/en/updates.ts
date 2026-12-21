@@ -127,4 +127,24 @@ export const updates = {
     slot: "toast",
     note: "Answer to Check for Updates in a copy that isn't a released package, such as a development build.",
   },
+  "settings.section.updates": {
+    text: "Updates",
+    slot: "title",
+    note: "Settings window, App tab: section about checks for new releases of Kinetic.",
+  },
+  "settings.updates.automatic.title": {
+    text: "Automatic Update Checks",
+    slot: "label",
+    note: "Settings row label: whether Kinetic looks for new releases in the background on this computer.",
+  },
+  "settings.updates.automatic.notify": {
+    text: "Notify",
+    slot: "label",
+    note: "Choice of Automatic Update Checks: look once a day and show a badge when a newer release is available.",
+  },
+  "settings.updates.automatic.off": {
+    text: "Off",
+    slot: "label",
+    note: "Choice of Automatic Update Checks: never look for new releases in the background.",
+  },
 } as const satisfies Record<string, StringEntry>;

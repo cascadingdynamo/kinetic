@@ -44,6 +44,17 @@ export const errorsAndWrites = {
     slot: "toast",
     note: "An error in one line: a toast, a line in Live Checks, an error shown in a panel or the start screen, or what a screen reader says of it. {what} is one sentence saying what failed, {fix} one sentence saying what to do; both come from this file already translated, except that {fix} may be an error's own message from the user's code. Keep the order unless your language needs another.",
   },
+  // A project file or folder whose name ends in .asar (shared/asar-name.ts)
+  "project.asar.what": {
+    text: "Kinetic can't use files or folders ending in “.asar”.",
+    slot: "errorWhat",
+    note: "First sentence of an error in Live Checks, Output, a terminal and under the name field of New Code File: a project uses a file or folder with such a name, or something in it. '.asar' is a file ending: keep it as is. The next sentence says which one to rename.",
+  },
+  "project.asar.fix": {
+    text: "Rename {item} without “.asar”.",
+    slot: "errorFix",
+    note: "Follows the sentence above, 'Couldn't open {folder}.' on the start screen or 'Couldn't open {file}.' in a toast. {item} is the file or folder, as its path in the project (media/photos.asar). '.asar' is a file ending: keep it as is.",
+  },
   // Saving a change to the open project's project.json (shared/project-write.ts)
   "project.write.save.what": {
     text: "Couldn't save project.json.",

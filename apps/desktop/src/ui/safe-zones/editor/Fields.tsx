@@ -122,12 +122,7 @@ function Axis({ editor, axis, area }: Editable & { axis: "h" | "v"; area: Area }
     const size = field === "length" ? value : current.far - current.near;
     return editArea(d, { [axis]: { ...current, near, far: near + size } });
   }
-  function edge(value: NonNullable<typeof a>["edge"], title: UiText<"label">) {
-    const disabled = a?.edge !== value && areaOf(anchor(base, value))?.[axis]?.edge !== value;
-    return disabled
-      ? { value, title, disabled, disabledReason: t("zoneEditor.anchorInset") }
-      : { value, title };
-  }
+  const place = (edge: Parameters<typeof anchor>[1]) => editor.change((d) => anchor(d, edge));
   return (
     <div className="k-zone-axis">
       <SegmentedControl
@@ -136,17 +131,19 @@ function Axis({ editor, axis, area }: Editable & { axis: "h" | "v"; area: Area }
         options={
           horizontal
             ? [
-                edge("left", t("zoneEditor.left")),
+                { value: "left", title: t("zoneEditor.left") },
                 { value: "width", title: t("zoneEditor.full") },
-                edge("right", t("zoneEditor.right")),
+                { value: "right", title: t("zoneEditor.right") },
               ]
             : [
-                edge("top", t("zoneEditor.top")),
+                { value: "top", title: t("zoneEditor.top") },
                 { value: "height", title: t("zoneEditor.full") },
-                edge("bottom", t("zoneEditor.bottom")),
+                { value: "bottom", title: t("zoneEditor.bottom") },
               ]
         }
-        onChange={(edge) => editor.change((d) => anchor(d, edge))}
+        onChange={place}
+        // An area can be measured from a side without being there.
+        onRepeat={place}
       />
       <Points
         editor={editor}

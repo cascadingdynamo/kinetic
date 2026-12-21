@@ -38,6 +38,8 @@ describe("the palette's search", () => {
     ["a whole word before a part of one", "snap", "Snap in Timeline"],
     ["part of a word", "insp", "Show Inspector"],
     ["part of a word", "shortcut", "Keyboard Shortcuts"],
+    ["part of a word", "draft", "Review Agent Drafts…"],
+    ["several words, in another order", "drafts review", "Review Agent Drafts…"],
     ["the middle of a word", "frame", "Go to Frame…"],
     ["initials", "gtf", "Go to Frame…"],
     ["initials", "scp", "Split Clips at Playhead"],

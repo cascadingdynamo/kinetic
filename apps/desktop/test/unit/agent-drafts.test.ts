@@ -10,12 +10,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { exampleProject } from "@kinetic/project";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type Draft,
   discardDraft,
+  discardUnreadableDraft,
   listDrafts,
   MAX_DRAFT_BYTES,
   MAX_DRAFTS,
@@ -177,7 +178,7 @@ describe("pending agent drafts", () => {
       expect(readFileSync(path, "utf8")).toBe(broken);
     }
     await saveDraft(dir, { ...key, id: "Other" }, draft(), null);
-    expect(await listDrafts(dir)).toContainEqual({ problem: "unreadable" });
+    expect(await listDrafts(dir)).toContainEqual({ problem: "unreadable", file: basename(path) });
     expect(await listDrafts(dir)).toContainEqual(expect.objectContaining({ id: "Other" }));
   });
 
@@ -217,7 +218,7 @@ describe("pending agent drafts", () => {
     writeFileSync(path, " ".repeat(MAX_DRAFT_BYTES + 1));
     await expect(readDraft(dir, key)).rejects.toMatchObject({ code: "oversize" });
     await expect(saveDraft(dir, key, draft(), null)).rejects.toMatchObject({ code: "oversize" });
-    expect(await listDrafts(dir)).toEqual([{ problem: "oversize" }]);
+    expect(await listDrafts(dir)).toEqual([{ problem: "oversize", file: basename(path) }]);
   });
 
   it("leaves a complete earlier draft after a failed write and after an outside edit", async () => {
@@ -619,4 +620,44 @@ describe("pending agent drafts", () => {
       }
     },
   );
+});
+
+describe("an unreadable draft", () => {
+  it("is listed by its file, and the creator discards it by that name alone", async () => {
+    const dir = project();
+    await saveDraft(dir, key, draft(), null);
+    const path = onlyFile(dir);
+    const name = basename(path);
+    writeFileSync(path, "{");
+    const other = await saveDraft(dir, { ...key, id: "Other" }, draft(), null);
+    expect(await listDrafts(dir)).toContainEqual({ problem: "unreadable", file: name });
+    const readable = (await listDrafts(dir)).find((d) => "revision" in d && d.revision === other);
+    expect(readable).toBeDefined();
+    for (const bad of ["../project.json", join(folder(dir), name), name.slice(1), 7, undefined])
+      await expect(discardUnreadableDraft(dir, bad)).rejects.toMatchObject({ code: "invalid" });
+    const readableName = readdirSync(folder(dir)).find((f) => f.endsWith(".json") && f !== name);
+    await expect(discardUnreadableDraft(dir, readableName)).rejects.toMatchObject({
+      code: "changed",
+    });
+    await discardUnreadableDraft(dir, name);
+    expect(existsSync(path)).toBe(false);
+    expect(await listDrafts(dir)).toEqual([expect.objectContaining({ id: "Other" })]);
+    await expect(readDraft(dir, key)).rejects.toMatchObject({ code: "discarded" });
+    await expect(discardUnreadableDraft(dir, name)).rejects.toMatchObject({ code: "missing" });
+  });
+
+  it("stops blocking agents once the creator discards it", async () => {
+    const dir = project();
+    for (let i = 0; i < MAX_DRAFTS; i++)
+      await saveDraft(dir, { ...key, id: `r${i}` }, draft(), null);
+    const broken = readdirSync(folder(dir)).sort()[0] as string;
+    writeFileSync(join(folder(dir), broken), "{");
+    await expect(saveDraft(dir, { ...key, id: "new" }, draft(), null)).rejects.toMatchObject({
+      code: "full",
+    });
+    await discardUnreadableDraft(dir, broken);
+    await expect(saveDraft(dir, { ...key, id: "new" }, draft(), null)).resolves.toMatch(
+      /^[a-f0-9]{64}$/,
+    );
+  });
 });

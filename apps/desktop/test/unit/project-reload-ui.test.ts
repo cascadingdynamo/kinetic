@@ -160,6 +160,10 @@ describe("openFailureText", () => {
       what,
       fix: "Fix the errors listed in Output.",
     });
+    expect(openFailureText("/u/Promo", "asar", "media/x.asar")).toEqual({
+      what,
+      fix: "Rename media/x.asar without “.asar”.",
+    });
     expect(openFailureText("/u/Promo", undefined)).toEqual({ what });
   });
 });

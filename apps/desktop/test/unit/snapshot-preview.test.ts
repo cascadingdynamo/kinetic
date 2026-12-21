@@ -160,6 +160,17 @@ it("distinguishes a valid snapshot without a drawable frame from a failed read",
   expect(testWorker.load).not.toHaveBeenCalled();
 });
 
+it("passes on what a copy holds that Kinetic can't use", async () => {
+  const asar = { item: "components/lib.asar", folder: ".kinetic/snapshots/one" };
+  bridge().previewSnapshot.mockResolvedValueOnce({
+    refusal: { code: "snapshot.asar", message: "no", asar },
+  });
+  expect(await previewFrame("one", 0, canvas, new AbortController().signal)).toEqual({
+    error: "snapshot.asar",
+    asar,
+  });
+});
+
 it("distinguishes snapshots in the same second and leaves distinct times unchanged", () => {
   const first = Date.UTC(2026, 0, 1, 10, 1);
   const later = first + 60000;

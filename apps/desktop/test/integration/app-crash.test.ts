@@ -227,6 +227,12 @@ describe("closed unexpectedly", () => {
       `!!document.querySelector('[data-report-viewer]')?.textContent?.includes("Test window error")`,
       { label: "the viewer shows the report" },
     );
+    // the report is there to be copied, so its text stays selectable in the dialog
+    expect(
+      await second.ui(
+        "getComputedStyle(document.querySelector('[data-report-viewer] .k-crash-text')).userSelect",
+      ),
+    ).toBe("text");
     const headings = await second.ui(
       "[...document.querySelectorAll('[data-report-viewer] h3')].map((h) => h.textContent)",
     );

@@ -55,13 +55,14 @@ export function session(initial: Draft) {
     publish();
   }
 
-  // Invalidate callbacks before giving up capture. Only a pointer release can keep a drag.
-  function cancelDrag() {
+  /** Invalidate callbacks before giving up capture. A new area is kept: only Escape cancels one.
+      Moves, resizes and scrubs go back to where they started. */
+  function interruptDrag() {
     if (!drag) return;
     const { abort } = drag;
     drag = undefined;
     abort?.();
-    if (edits.live) update("cancel");
+    if (edits.live) update(edits.live.selected === edits.now.selected ? "cancel" : "commit");
   }
 
   type Host = EditorHost & { discard: () => Promise<boolean> };
@@ -70,7 +71,7 @@ export function session(initial: Draft) {
   async function performRequest(action: Request, host: Host) {
     if (busy || closed) return false;
     const { dirty } = current;
-    cancelDrag();
+    interruptDrag();
     const { checked } = current;
     if (action !== "close" && (!checked.ok || typing !== null)) return false;
     busy = true;
@@ -108,13 +109,11 @@ export function session(initial: Draft) {
     },
     change(next: Change, mode?: "preview") {
       if (busy || closed) return;
-      // Derive a competing edit only after dropping the preview. A newly drawn area has no target yet.
-      const drawing = drag && draft().selected !== edits.now.selected;
-      cancelDrag();
-      if (drawing && typeof next === "function") return;
+      // Derive a competing edit only after the preview is dropped, or kept as a new area.
+      interruptDrag();
       update(typeof next === "function" ? next(draft()) : next, mode);
     },
-    cancelDrag,
+    interruptDrag,
     get dragging() {
       return !!drag;
     },
@@ -132,7 +131,7 @@ export function session(initial: Draft) {
     typing(active: string | null) {
       // The discard question takes focus. A kit number field can revert invalid text on that blur.
       if ((busy && active !== null) || closed || typing === active) return;
-      if (active !== null) cancelDrag();
+      if (active !== null) interruptDrag();
       typing = active;
       publish();
     },
@@ -142,7 +141,7 @@ export function session(initial: Draft) {
       return pending;
     },
     async flush() {
-      cancelDrag();
+      interruptDrag();
       await pending;
     },
   };
