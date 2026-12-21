@@ -15,6 +15,7 @@ import {
   type FactProfile,
   meets,
 } from "../../src/shared/machine-facts.js";
+import { setOverlay } from "../../src/ui/commands/overlays.js";
 import {
   type Command,
   getCommands,
@@ -29,6 +30,7 @@ import {
   shortcutIn,
   unavailableReason,
 } from "../../src/ui/commands/registry.js";
+import { registerDraftReviewOverlay } from "../../src/ui/drafts/DraftReviewDialog.js";
 import { useStore } from "../../src/ui/store.js";
 import { currentWindowKey, MAIN_WINDOW, setWindowScope } from "../../src/ui/window-scope.js";
 import { registerBuiltIns } from "../helpers/built-in-commands.js";
@@ -293,6 +295,126 @@ describe("every built-in command says when it can run (#174)", () => {
     expect(unavailableReason(save)).toBe("Open a project first");
     useStore.setState({ project: { load: { project: {} } } as never });
     expect(isAvailable(save)).toBe(true);
+  });
+});
+
+/** The commands whose keys work while a draft is reviewed (#401): they only play, move the playhead
+    or change the view. What the picture in the review does with them: draft-picture-live.test.ts. */
+const WHILE_REVIEWING = {
+  anywhere: ["app.fullscreen"],
+  elsewhere: [
+    "codeEditor.goToFile",
+    "keyframe.next",
+    "keyframe.previous",
+    "playback.end",
+    "playback.loop",
+    "playback.shuttleBack",
+    "playback.shuttleForward",
+    "playback.shuttleStop",
+    "playback.start",
+    "playback.stepBack",
+    "playback.stepBackSecond",
+    "playback.stepForward",
+    "playback.stepForwardSecond",
+    "playback.stopAndReturn",
+    "playback.toggle",
+    "timeline.nextEditPoint",
+    "timeline.panLeft",
+    "timeline.panRight",
+    "timeline.previousEditPoint",
+    "timeline.zoomFit",
+    "timeline.zoomIn",
+    "timeline.zoomOut",
+    "view.panDown",
+    "view.panDownPage",
+    "view.panLeft",
+    "view.panLeftPage",
+    "view.panRight",
+    "view.panRightPage",
+    "view.panUp",
+    "view.panUpPage",
+    "view.zoom100",
+    "view.zoomFit",
+    "view.zoomIn",
+    "view.zoomOut",
+  ],
+};
+
+describe("while a draft is reviewed (#401)", () => {
+  it("only the commands listed here are marked as safe", async () => {
+    const all = await registerAll("windows");
+    const marked = (how: string) =>
+      all.flatMap((c) => (c.whileReviewing === how ? [c.id] : [])).sort();
+    expect({ anywhere: marked("anywhere"), elsewhere: marked("elsewhere") }).toEqual(
+      WHILE_REVIEWING,
+    );
+  });
+
+  it("no other command runs from its key, in any window", async () => {
+    const ran = new Set<string>();
+    const bound = (await registerAll("windows")).filter((c) => c.shortcut !== undefined);
+    // each could run now, but for the review; the Escape of a window isn't the review's
+    for (const c of bound)
+      Object.assign(
+        c,
+        { when: undefined, unavailable: undefined, needsPanel: undefined },
+        {
+          asks: undefined,
+          panelShortcut: undefined,
+          run: () => void ran.add(c.id),
+        },
+      );
+    useStore.setState({ project: { load: { project: {} } } as never });
+    offs.push(
+      registerDraftReviewOverlay(),
+      setWindowScope({
+        current: () => MAIN_WINDOW,
+        kindOf: (k) => k,
+        documentOf: () => undefined,
+        drawsUi: () => true,
+        focus: () => {},
+      }),
+    );
+    const pressAll = (windowKey: string) => {
+      const page = new EventTarget();
+      const off = installKeyHandler(page as never, windowKey);
+      ran.clear();
+      for (const c of bound) {
+        const parts = (c.shortcut as string).split("+");
+        const key = parts.pop() || "+";
+        const e = Object.assign(new Event("keydown", { cancelable: true }), {
+          key: key === "Space" ? " " : key,
+          ctrlKey: parts.includes("Ctrl"),
+          altKey: parts.includes("Alt"),
+          shiftKey: parts.includes("Shift"),
+        });
+        page.dispatchEvent(e);
+      }
+      off();
+      return [...ran].filter((id) => id !== "view.exitPreviewFullscreen").sort();
+    };
+    const windows = [MAIN_WINDOW, "popout", "code-editor", "settings"];
+    // so that the review is what stops them below
+    const free = new Set(windows.flatMap(pressAll));
+    expect(bound.map((c) => c.id).filter((id) => !free.has(id))).toEqual([
+      "view.exitPreviewFullscreen",
+      // the Timeline's nudges have the same keys
+      "preview.nudgeLeft",
+      "preview.nudgeRight",
+      "preview.nudgeUp",
+      "preview.nudgeDown",
+    ]);
+    setOverlay("draftReview", { in: MAIN_WINDOW });
+    offs.push(() => setOverlay(null, { in: MAIN_WINDOW }));
+    expect(pressAll(MAIN_WINDOW)).toEqual(WHILE_REVIEWING.anywhere);
+    const safe = [...WHILE_REVIEWING.anywhere, ...WHILE_REVIEWING.elsewhere];
+    for (const w of windows.slice(1))
+      expect(
+        pressAll(w).filter((id) => !safe.includes(id)),
+        w,
+      ).toEqual([]);
+    setOverlay(null, { in: MAIN_WINDOW });
+    expect(new Set(windows.flatMap(pressAll))).toEqual(free);
   });
 });
 

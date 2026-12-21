@@ -47,6 +47,7 @@ export function registerCodeEditorCommands(): () => void {
         return t("command.codeEditor.goToFile.does");
       },
       category: "File",
+      whileReviewing: "elsewhere",
       shortcut: "Ctrl+P",
       needsProject: true,
       windows: IN_EDITOR,

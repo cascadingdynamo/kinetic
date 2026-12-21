@@ -16,6 +16,7 @@ import {
   press,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
+import { realExtraWindows } from "./extra-windows.js";
 
 /** What the slow-disk mode adds, as project writes (`slowWritesMs`): an accept takes 145 file steps
     (its review again, the marks beside the draft, the write) and a discard 64, where a plain write
@@ -262,3 +263,97 @@ it("closes on Escape with the picture's ruler focused, and undoes nothing on Ctr
     removeTestDir(dirname(dir));
   }
 });
+
+it("plays, steps and jumps in the picture by the app's keys, with the Preview and the files as they were", {
+  timeout: TEST_MS,
+}, async () => {
+  const dir = copyExample();
+  let app: AppHarness | undefined;
+  try {
+    await staged(dir);
+    app = await launchApp({ size: [1280, 800], folder: dir });
+    const a = app;
+    await a.whenSettled();
+    await a.ui("(window.__kineticPreview.store.getState().setFrame(12), 0)");
+    await a.whenSettled();
+    const before = projectFiles(dir);
+    await run(a, "edit.reviewDrafts");
+    const drawn = (at: string) =>
+      a.waitFor(
+        `document.querySelector('[data-draft-picture]')?.dataset.draftPicture===${JSON.stringify(at)}`,
+        {
+          timeoutMs: FRAMES_WAIT_MS,
+        },
+      );
+    await drawn("draft:12");
+    // the dialog itself: no control that has keys of its own
+    await a.ui("(document.querySelector('dialog[open]').focus(), 0)");
+    press(a, "ArrowRight");
+    await drawn("draft:13");
+    press(a, "Home");
+    await drawn("draft:0");
+    press(a, "Space");
+    await a.waitFor(
+      "Number(document.querySelector('[data-draft-picture]').dataset.draftPicture.split(':')[1])>2",
+      { timeoutMs: FRAMES_WAIT_MS },
+    );
+    press(a, "Enter");
+    await drawn("draft:0");
+    // off: the palette would take the review's place
+    press(a, "K", ["control"]);
+    press(a, "ArrowRight");
+    await drawn("draft:1");
+    expect(await a.ui("!!document.querySelector('[data-palette] input')")).toBe(false);
+    const playback = "window.__kineticPreview.store.getState().playback";
+    expect(await a.ui(`[${playback}.frame, ${playback}.playing]`)).toEqual([12, false]);
+    expect(projectFiles(dir)).toEqual(before);
+    press(a, "Escape");
+    await a.waitFor("!document.querySelector('[data-drafts]')");
+    press(a, "ArrowRight");
+    await a.waitFor(`${playback}.frame===13`);
+  } finally {
+    await app?.quit();
+    removeTestDir(dirname(dir));
+  }
+});
+
+it.skipIf(!realExtraWindows())(
+  "steps the Preview from another window while the review is open, and undoes nothing there",
+  { timeout: TEST_MS },
+  async () => {
+    const dir = copyExample();
+    let app: AppHarness | undefined;
+    try {
+      await staged(dir);
+      app = await launchApp({ size: [1280, 800], folder: dir });
+      const a = app;
+      await a.whenSettled();
+      await a.ui(
+        '(window.__kineticTest.history.applyOp({type:"updateSettings",payload:{fps:24}}, "you"), 0)',
+      );
+      await a.waitFor(`${entries}.length===1`, undone);
+      await a.whenSettled();
+      await run(a, "edit.reviewDrafts");
+      await a.waitFor("!!document.querySelector('[data-draft-picture^=draft]')", {
+        timeoutMs: FRAMES_WAIT_MS,
+      });
+      expect(await a.ui('window.__kineticWindows.openBlank("test.one", {})')).toBe(true);
+      const w = a.win("test.one");
+      // raw-key: a lone Shift sent to the extra window focuses it, as the user's click would
+      await w.input({ type: "keyDown", keyCode: "Shift" });
+      await w.input({ type: "keyUp", keyCode: "Shift" });
+      await a.waitFor('window.__kineticWindows.current() === "test.one"');
+      const frame = "window.__kineticPreview.store.getState().playback.frame";
+      const at = Number(await a.ui(frame));
+      press(w, "Z", ["control"]);
+      // a later key that does act shows that the shortcut was handled before it
+      press(w, "ArrowRight");
+      await a.waitFor(`${frame}===${at + 1}`);
+      expect(await a.ui(`${entries}[0].done`)).toBe(true);
+      expect(await a.ui("!!document.querySelector('[data-drafts]')")).toBe(true);
+    } finally {
+      await app?.quit();
+      removeTestDir(dirname(dir));
+    }
+  },
+);

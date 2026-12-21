@@ -52,6 +52,7 @@ function def(
       return doesOf();
     },
     category: "View",
+    whileReviewing: "elsewhere",
     shortcut,
     ...o,
     needsProject: true,
@@ -194,6 +195,7 @@ function editPointCommand(id: string, shortcut: string, dir: 1 | -1): Command {
         : t("command.timeline.previousEditPoint.does");
     },
     category: "Playback",
+    whileReviewing: "elsewhere",
     shortcut,
     repeat: true,
     needsProject: true,

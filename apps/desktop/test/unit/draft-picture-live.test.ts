@@ -2,12 +2,23 @@
     never gives back, and when it asks for a picture again. There is no DOM here: React's hooks are
     replaced by a small stand-in, and the elements are read as the component returns them. */
 import type { ReactElement } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DraftReview, ProjectPayload } from "../../src/shared/bridge.js";
+import { setOverlay } from "../../src/ui/commands/overlays.js";
+import {
+  type Command,
+  getCommands,
+  installKeyHandler,
+  registerCommand,
+} from "../../src/ui/commands/registry.js";
 import { DraftPicture } from "../../src/ui/drafts/DraftPicture.js";
+import { registerDraftReviewOverlay } from "../../src/ui/drafts/DraftReviewDialog.js";
 import type { PicturesState, Wanted } from "../../src/ui/drafts/pictures.js";
 import { Scrubber } from "../../src/ui/look/kit/Scrubber.js";
+import { registerPlaybackCommands } from "../../src/ui/panels/preview/commands.js";
+import { registerTimelineCommands } from "../../src/ui/panels/timeline/commands.js";
 import { useStore } from "../../src/ui/store.js";
+import { MAIN_WINDOW } from "../../src/ui/window-scope.js";
 
 type Hook = { value?: unknown; deps?: unknown[] | undefined };
 type View = { scale: unknown; onScale(s: number): void; onCenter(c: unknown): void };
@@ -19,6 +30,7 @@ const page = vi.hoisted(() => ({
   asked: [] as unknown[],
   view: undefined as unknown,
   ticks: [] as (() => void)[],
+  moves: { fit: vi.fn(), zoomBy: vi.fn(), stepBy: vi.fn() },
 }));
 vi.mock("react", async (original) => {
   const hook = (first: () => object) => {
@@ -29,14 +41,17 @@ vi.mock("react", async (original) => {
     const h = hook(() => ({}));
     if (h.deps && deps?.every((d, i) => Object.is(d, h.deps?.[i]))) return;
     h.deps = deps;
-    page.effects.push(run);
+    page.effects.push(() => {
+      (h.value as (() => void) | undefined)?.();
+      h.value = run();
+    });
   };
   return {
     ...(await original<typeof import("react")>()),
     useState(first: unknown) {
       const h = hook(() => ({ value: typeof first === "function" ? first() : first }));
       const set = (v: unknown) => {
-        h.value = v;
+        h.value = typeof v === "function" ? v(h.value) : v;
       };
       return [h.value, set];
     },
@@ -64,7 +79,7 @@ vi.mock("../../src/ui/look/kit/Viewport.js", () => ({
   Viewport: "div",
   useViewport: (v: unknown) => {
     page.view = v;
-    return { scale: 1, fit() {} };
+    return { scale: 1, ...page.moves };
   },
 }));
 vi.mock("../../src/ui/look/kit/host-window.js", () => ({
@@ -180,4 +195,138 @@ it.each([
   render();
   expect(asked()).toHaveLength(2);
   expect(asked()[1]?.files).not.toBe(asked()[0]?.files);
+});
+
+describe("the app's keys in the review", () => {
+  const offs: (() => void)[] = [];
+  const keys = new EventTarget();
+  const inDialog = {
+    tagName: "DIV",
+    getAttribute: () => null,
+    closest: (selector: string) => (selector === "dialog" ? {} : null),
+  };
+  /** Presses a shortcut with the focus in the dialog; the ruler's frame after it. */
+  const press = (shortcut: string) => {
+    render();
+    const parts = shortcut.split("+");
+    const key = parts.pop() ?? "";
+    const e = Object.assign(new Event("keydown", { cancelable: true }), {
+      key: key === "Space" ? " " : key,
+      ctrlKey: parts.includes("Ctrl"),
+      altKey: parts.includes("Alt"),
+      shiftKey: parts.includes("Shift"),
+    });
+    Object.defineProperty(e, "target", { value: inDialog });
+    page.ticks.length = 0;
+    keys.dispatchEvent(e);
+    return ruler().value;
+  };
+  let now = 0;
+  /** The ruler's frame `ms` after the last key; undefined: it plays nothing. */
+  const after = (ms: number) => {
+    const tick = page.ticks.at(-1);
+    now += ms;
+    tick?.();
+    return tick && ruler().value;
+  };
+  beforeEach(() => {
+    now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    offs.push(
+      registerDraftReviewOverlay(),
+      registerPlaybackCommands(),
+      registerTimelineCommands(),
+      installKeyHandler(keys as never, MAIN_WINDOW),
+    );
+    setOverlay("draftReview", { in: MAIN_WINDOW });
+    for (const move of Object.values(page.moves)) move.mockClear();
+  });
+  afterEach(() => {
+    setOverlay(null, { in: MAIN_WINDOW });
+    for (const off of offs.splice(0).reverse()) off();
+  });
+
+  it("steps, plays and zooms the picture, and leaves the project and the Preview alone", () => {
+    render();
+    const { project, playback, view: before } = useStore.getState();
+    expect(press("ArrowLeft")).toBe(39);
+    expect(press("ArrowRight")).toBe(40);
+    expect(press("Shift+ArrowRight")).toBe(70);
+    expect(press("Shift+ArrowLeft")).toBe(40);
+    expect(press("End")).toBe(149);
+    expect(press("ArrowRight")).toBe(149);
+    expect(press("Home")).toBe(0);
+    press("ArrowRight");
+    press("Space");
+    expect(after(500)).toBe(16);
+    // it plays on from where a jump put it, and a step pauses it
+    press("End");
+    press("Home");
+    expect(after(500)).toBe(15);
+    expect(press("ArrowRight")).toBe(16);
+    expect(after(500)).toBeUndefined();
+
+    press("L");
+    press("L");
+    expect(after(500)).toBe(46);
+    press("J");
+    expect(after(500)).toBe(31);
+    press("K");
+    expect(after(500)).toBeUndefined();
+    // back to where Play started
+    expect(press("Enter")).toBe(16);
+
+    press("=");
+    press("-");
+    press("Ctrl+ArrowRight");
+    press("Ctrl+Shift+ArrowUp");
+    expect(page.moves.zoomBy).toHaveBeenCalledTimes(2);
+    expect(page.moves.stepBy.mock.calls).toEqual([
+      [0.25, 0],
+      [0, -1],
+    ]);
+    const { project: p, playback: pb, view: v } = useStore.getState();
+    expect([p, pb, v]).toEqual([project, playback, before]);
+  });
+
+  it("follows the user's own bindings, also for Fit and 100%", () => {
+    const bound: Record<string, string> = {
+      "playback.stepBack": "F7",
+      "view.zoomFit": "F8",
+      "view.zoom100": "F9",
+    };
+    const commands = getCommands().filter((c) => c.id in bound);
+    // the playback commands, whose keys these are
+    offs[1]?.();
+    for (const c of commands)
+      offs.push(registerCommand({ ...c, shortcut: bound[c.id] as string } as Command));
+    expect(press("F7")).toBe(39);
+    expect(press("ArrowLeft")).toBe(39);
+    press("F8");
+    expect(page.moves.fit).toHaveBeenCalledOnce();
+    press("F9");
+    render();
+    expect(view().scale).toBe(1);
+  });
+
+  it("does nothing for what the picture hasn't got: loop, edit points, the Timeline's view", () => {
+    render();
+    const before = useStore.getState();
+    for (const key of ["Shift+L", "ArrowUp", "ArrowDown", "Alt+=", "I", "O", "G", "F", "S"])
+      expect(press(key), key).toBe(40);
+    expect(useStore.getState()).toBe(before);
+  });
+
+  it("holds while Accept writes, and lets go once the review closed", () => {
+    render();
+    (state as { busy: boolean }).busy = true;
+    expect(press("ArrowRight")).toBe(40);
+    (state as { busy: boolean }).busy = false;
+    expect(press("ArrowRight")).toBe(41);
+    setOverlay(null, { in: MAIN_WINDOW });
+    const e = Object.assign(new Event("keydown", { cancelable: true }), { key: "ArrowRight" });
+    keys.dispatchEvent(e);
+    expect(useStore.getState().playback.frame).toBe(41);
+    expect(ruler().value).toBe(41);
+  });
 });

@@ -7,6 +7,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { DraftVersion } from "../../shared/bridge.js";
 import { t, userText } from "../../shared/strings/index.js";
+import { setOverlayActs } from "../commands/overlays.js";
 import {
   ErrorIcon,
   ExpandIcon,
@@ -27,9 +28,11 @@ import { Announce } from "../look/kit/VisuallyHidden.js";
 import { usePlayheadScrub } from "../panels/playhead-scrub.js";
 import { nextFrame } from "../panels/preview/clock.js";
 import { MAX_ZOOM, MIN_ZOOM } from "../panels/preview/format.js";
+import { VIEWPORT_MOVES } from "../panels/preview/viewport-handle.js";
 import { useTimeFormat } from "../settings/time-format.js";
-import { playStartFrame, useStore } from "../store.js";
+import { clampFrame, playStartFrame, type Speed, shuttleSpeed, useStore } from "../store.js";
 import { videoSizeOf } from "../video-size.js";
+import { MAIN_WINDOW } from "../window-scope.js";
 import { draftPictures } from "./pictures.js";
 import { type draftSession, type ReviewState, type Undrawn, undrawnOf } from "./review-session.js";
 
@@ -64,7 +67,13 @@ export function DraftPicture({
   const undrawn = undrawnOf(state);
 
   const [frame, setFrame] = useState(start.playback.frame);
-  const [playing, setPlaying] = useState(false);
+  /** 0: paused. */
+  const [speed, setSpeed] = useState<Speed | 0>(0);
+  const playing = speed !== 0;
+  /** One more for each jump: playback goes on from there. */
+  const [jumps, setJumps] = useState(0);
+  /** Where Play started, for Stop and Return. */
+  const playStart = useRef<number | null>(null);
   const frames = Math.max(1, lengths.current ?? project?.length ?? 1, lengths.draft ?? 0);
   const at = Math.min(frame, frames - 1);
   const fps = side?.fps ?? project?.fps ?? 30;
@@ -114,6 +123,7 @@ export function DraftPicture({
   const runs = playing && !!side?.ready && !writing;
   const now = useRef(at);
   now.current = at;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a jump starts the clock again
   useEffect(() => {
     if (!runs) return;
     const from = { startFrame: now.current, startMs: performance.now() };
@@ -122,23 +132,39 @@ export function DraftPicture({
         ...from,
         nowMs: performance.now(),
         fps,
-        speed: 1,
+        speed,
         duration: frames,
         loop: false,
       });
       setFrame(next.frame);
-      if (next.ended) setPlaying(false);
+      if (next.ended) setSpeed(0);
       else raf = host.requestAnimationFrame(tick);
     });
     return () => host.cancelAnimationFrame(raf);
-  }, [host, runs, fps, frames]);
+  }, [host, runs, speed, jumps, fps, frames]);
   const format = useTimeFormat();
   const scrub = usePlayheadScrub(fps, format, {
     playing: () => playing,
-    play: () => setPlaying(true),
-    pause: () => setPlaying(false),
+    play: () => setSpeed(1),
+    pause: () => setSpeed(0),
     setFrame,
   });
+  const play = (next: Speed) => {
+    if (!playing) {
+      playStart.current = playStartFrame(at, next > 0 ? 1 : -1, false, null, frames - 1);
+      setFrame(playStart.current);
+    }
+    setSpeed(next);
+  };
+  const toggle = () => (playing ? setSpeed(0) : play(1));
+  const step = (by: number) => {
+    setSpeed(0);
+    setFrame((f) => clampFrame(Math.min(f, frames - 1) + by, frames));
+  };
+  const jump = (to: number) => {
+    setFrame(to);
+    setJumps((n) => n + 1);
+  };
 
   const [zoom, setZoom] = useState(start.view.zoom);
   const [center, setCenter] = useState(start.view.center);
@@ -154,6 +180,34 @@ export function DraftPicture({
     center,
     onCenter: setCenter,
     leftDrag: true,
+  });
+
+  // the app's keys act on this picture, not on the Preview behind it; none while Accept writes
+  useLayoutEffect(() => {
+    if (writing) return;
+    const second = Math.max(1, Math.round(fps));
+    return setOverlayActs(MAIN_WINDOW, {
+      "playback.toggle": toggle,
+      "playback.stepBack": () => step(-1),
+      "playback.stepForward": () => step(1),
+      "playback.stepBackSecond": () => step(-second),
+      "playback.stepForwardSecond": () => step(second),
+      "playback.start": () => jump(0),
+      "playback.end": () => jump(frames - 1),
+      "playback.shuttleBack": () => play(shuttleSpeed(speed, -1)),
+      "playback.shuttleStop": () => setSpeed(0),
+      "playback.shuttleForward": () => play(shuttleSpeed(speed, 1)),
+      "playback.stopAndReturn": () => {
+        setSpeed(0);
+        setFrame(playStart.current ?? at);
+        playStart.current = null;
+      },
+      "view.zoomFit": view.fit,
+      "view.zoom100": () => setZoom(1),
+      ...Object.fromEntries(
+        Object.entries(VIEWPORT_MOVES).map(([id, move]) => [id, () => move(view)]),
+      ),
+    });
   });
 
   const stageW = Math.round(width * view.scale);
@@ -256,10 +310,7 @@ export function DraftPicture({
           icon={playing ? <PauseIcon /> : <PlayIcon />}
           label={playing ? t("preview.pause") : t("preview.play")}
           data-draft-play
-          onClick={() => {
-            if (!playing) setFrame(playStartFrame(at, 1, false, null, frames - 1));
-            setPlaying(!playing);
-          }}
+          onClick={toggle}
         />
         <div className="k-draftpic-rulerbox" data-state={measured.current ? "shown" : "waits"}>
           <Scrubber

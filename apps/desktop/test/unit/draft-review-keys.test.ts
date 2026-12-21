@@ -1,13 +1,18 @@
-/** No shortcut runs while the draft review is open (#401): one that changed the project would act
-    behind the picture under review. Escape, typing and the plain keys of its controls stay. */
+/** Which shortcuts run while the draft review is open (#401): only those of commands marked as safe
+    (`whileReviewing`), as one that changed the project would act behind the picture under review.
+    Escape, typing and the plain keys of its controls stay. */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { getOverlay, setOverlay } from "../../src/ui/commands/overlays.js";
+import { getOverlay, setOverlay, setOverlayActs } from "../../src/ui/commands/overlays.js";
 import { registerProjectCommands } from "../../src/ui/commands/project.js";
-import { installKeyHandler, registerCommand } from "../../src/ui/commands/registry.js";
+import {
+  installKeyHandler,
+  registerCommand,
+  registerExtensionCommand,
+} from "../../src/ui/commands/registry.js";
 import { registerDraftReviewOverlay } from "../../src/ui/drafts/DraftReviewDialog.js";
 import { registerNewProjectOverlay } from "../../src/ui/new-project/NewProjectDialog.js";
 import { useStore } from "../../src/ui/store.js";
-import { MAIN_WINDOW, setWindowScope } from "../../src/ui/window-scope.js";
+import { MAIN_WINDOW, setWindowScope, windowClosed } from "../../src/ui/window-scope.js";
 
 const ran = vi.fn();
 const offs: (() => void)[] = [];
@@ -71,7 +76,7 @@ it.each([
   expect(ran.mock.calls).toEqual([[id]]);
 });
 
-it("runs nothing but Escape from a pop-out either, and everything again once it closed", () => {
+it("runs no unmarked command but Escape from a pop-out either, and everything again once it closed", () => {
   const popOut = new EventTarget();
   const change = { title: "t", category: "Edit", shortcut: "Ctrl+J", needsProject: true };
   // as an extension's: it can't say that it needs the project
@@ -120,4 +125,77 @@ it("leaves Escape to the dialog, Undo to a field and plain keys to the controls"
   // with the focus nowhere, Space would play the project behind the dialog
   press(" ", {}, body);
   expect(ran).not.toHaveBeenCalled();
+});
+
+/** A command as marked, one of an extension, and a second window. */
+function marked() {
+  const popOut = new EventTarget();
+  const def = (id: string, shortcut: string, more: object = {}) =>
+    ({ id, title: id, category: "View", shortcut, run: () => ran(id), ...more }) as never;
+  offs.push(
+    setWindowScope({
+      current: () => MAIN_WINDOW,
+      kindOf: (key) => key,
+      documentOf: () => undefined,
+      drawsUi: () => true,
+      focus() {},
+    }),
+    registerCommand(def("t.anywhere", "F11", { whileReviewing: "anywhere" })),
+    registerCommand(def("t.elsewhere", "ArrowRight", { whileReviewing: "elsewhere" })),
+    // on screen nowhere: the review's own picture doesn't need the panel
+    registerCommand(def("t.zoom", "=", { whileReviewing: "elsewhere", needsPanel: "preview" })),
+    registerCommand(def("t.new", "F2")),
+    registerExtensionCommand(def("x.play", "F3")),
+    installKeyHandler(popOut as never, "popout"),
+  );
+  return popOut;
+}
+const KEYS = ["F11", "ArrowRight", "=", "F2", "F3"];
+
+it("runs a marked command: anywhere, or in the other windows only", () => {
+  const popOut = marked();
+  for (const key of KEYS) press(key, {}, inDialog("DIV"));
+  expect(ran.mock.calls).toEqual([["t.anywhere"]]);
+  for (const key of KEYS) press(key, {}, body, popOut);
+  expect(ran.mock.calls.slice(1)).toEqual([["t.anywhere"], ["t.elsewhere"]]);
+});
+
+it("does what the review gives for a marked command, in its own window only", () => {
+  const popOut = marked();
+  const act = vi.fn();
+  const acts = Object.fromEntries(
+    ["t.elsewhere", "t.zoom", "t.new", "x.play"].map((id) => [id, () => act(id)]),
+  );
+  const off = setOverlayActs(MAIN_WINDOW, acts);
+  for (const key of KEYS) press(key, {}, inDialog("DIV"));
+  // giving something to do doesn't mark a command
+  expect(act.mock.calls).toEqual([["t.elsewhere"], ["t.zoom"]]);
+  press("ArrowRight", {}, body, popOut);
+  expect(act).toHaveBeenCalledTimes(2);
+  expect(ran.mock.calls).toEqual([["t.anywhere"], ["t.elsewhere"]]);
+  // a field keeps its keys
+  expect(press("ArrowRight", {}, inDialog("INPUT"))).toBe(false);
+  off();
+  press("ArrowRight", {}, inDialog("DIV"));
+  expect(act).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ["closed", () => setOverlay(null, { in: "popout" })],
+  ["lost its window", () => windowClosed("popout")],
+  // registered fifth, after the commands
+  ["was taken away while open", () => offs[4]?.()],
+])("runs every shortcut again once the review %s", (_, end) => {
+  setOverlay(null, { in: MAIN_WINDOW });
+  marked();
+  // its own window is another one here, so that it can close
+  setOverlay("draftReview", { in: "popout" });
+  const act = vi.fn();
+  setOverlayActs("popout", { "t.elsewhere": act });
+  press("F2", {}, body);
+  expect(ran).not.toHaveBeenCalled();
+  end();
+  for (const key of ["F2", "F3", "ArrowRight"]) press(key, {}, body);
+  expect(ran.mock.calls).toEqual([["t.new"], ["x.play"], ["t.elsewhere"]]);
+  expect(act).not.toHaveBeenCalled();
 });

@@ -7,7 +7,6 @@ import { type Command, registerCommand, runBy } from "../../commands/registry.js
 import { valueMergeKey } from "../../editing/edit-value.js";
 import { applyBatch, gestureInProgress } from "../../history.js";
 import type { Text } from "../../look/kit/text.js";
-import { NOTCH_ZOOM } from "../../look/kit/viewport-math.js";
 import { soloTracks } from "../../solo.js";
 import { canPlay, setPlayRangeSource, useStore } from "../../store.js";
 import { requestValue } from "../../values/index.js";
@@ -23,7 +22,7 @@ import {
   setPreviewFull,
 } from "./playback.js";
 import { registerSafeZoneCommands } from "./safe-zones.js";
-import { type PreviewViewport, previewViewport } from "./viewport-handle.js";
+import { previewViewport, VIEWPORT_MOVES } from "./viewport-handle.js";
 
 const s = () => useStore.getState();
 const last = () => Math.max(0, (s().project?.length ?? 1) - 1);
@@ -78,6 +77,7 @@ export function registerPlaybackCommands(): () => void {
         return t("command.playback.toggle.does");
       },
       category: "Playback",
+      whileReviewing: "elsewhere",
       shortcut: "Space",
       // a project 0 frames long (no clips, its length matching the final clip) has nothing to
       // play; Pause is never held back (the store pauses when the length drops to 0 anyway)
@@ -98,6 +98,7 @@ export function registerPlaybackCommands(): () => void {
         return t("command.playback.stepBack.does");
       },
       category: "Playback",
+      whileReviewing: "elsewhere",
       shortcut: "ArrowLeft",
       repeat: true,
       run: () => step(-1),
@@ -111,6 +112,7 @@ export function registerPlaybackCommands(): () => void {
         return t("command.playback.stepForward.does");
       },
       category: "Playback",
+      whileReviewing: "elsewhere",
       shortcut: "ArrowRight",
       repeat: true,
       run: () => step(1),
@@ -124,6 +126,7 @@ export function registerPlaybackCommands(): () => void {
         return t("command.playback.stepBackSecond.does");
       },
       category: "Playback",
+      whileReviewing: "elsewhere",
       shortcut: "Shift+ArrowLeft",
       repeat: true,
       run: () => step(-second()),
@@ -137,6 +140,7 @@ export function registerPlaybackCommands(): () => void {
         return t("command.playback.stepForwardSecond.does");
       },
       category: "Playback",
+      whileReviewing: "elsewhere",
       shortcut: "Shift+ArrowRight",
       repeat: true,
       run: () => step(second()),
@@ -150,6 +154,7 @@ export function registerPlaybackCommands(): () => void {
         return t("command.playback.start.does");
       },
       category: "Playback",
+      whileReviewing: "elsewhere",
       shortcut: "Home",
       run: () => s().setFrame(0),
     },
@@ -162,6 +167,7 @@ export function registerPlaybackCommands(): () => void {
         return t("command.playback.end.does");
       },
       category: "Playback",
+      whileReviewing: "elsewhere",
       shortcut: "End",
       run: () => s().setFrame(last()),
     },
@@ -174,6 +180,7 @@ export function registerPlaybackCommands(): () => void {
         return t("command.playback.shuttleBack.does");
       },
       category: "Playback",
+      whileReviewing: "elsewhere",
       shortcut: "J",
       run: () => s().shuttle(-1),
     },
@@ -186,6 +193,7 @@ export function registerPlaybackCommands(): () => void {
         return t("command.playback.shuttleStop.does");
       },
       category: "Playback",
+      whileReviewing: "elsewhere",
       shortcut: "K",
       run: () => s().shuttle(0),
     },
@@ -198,6 +206,7 @@ export function registerPlaybackCommands(): () => void {
         return t("command.playback.shuttleForward.does");
       },
       category: "Playback",
+      whileReviewing: "elsewhere",
       shortcut: "L",
       run: () => s().shuttle(1),
     },
@@ -236,6 +245,7 @@ export function registerPlaybackCommands(): () => void {
         return t("command.playback.stopAndReturn.does");
       },
       category: "Playback",
+      whileReviewing: "elsewhere",
       shortcut: "Enter",
       run: () => s().stopAndReturn(),
     },
@@ -245,6 +255,7 @@ export function registerPlaybackCommands(): () => void {
         return t("command.playback.loop");
       },
       category: "Playback",
+      whileReviewing: "elsewhere",
       shortcut: "Shift+L",
       checked: () => s().playback.loop,
       run: () => s().setLoop(!s().playback.loop),
@@ -284,6 +295,7 @@ export function registerPlaybackCommands(): () => void {
         return t("command.view.zoomFit.does");
       },
       category: "View",
+      whileReviewing: "elsewhere",
       run: () => s().setZoom("fit"),
     },
     {
@@ -295,6 +307,7 @@ export function registerPlaybackCommands(): () => void {
         return t("command.view.zoom100.does");
       },
       category: "View",
+      whileReviewing: "elsewhere",
       run: () => s().setZoom(1),
     },
     ...viewportCommands(),
@@ -322,11 +335,10 @@ export function registerPlaybackCommands(): () => void {
  */
 function viewportCommands(): Command[] {
   const def = (
-    id: string,
+    id: keyof typeof VIEWPORT_MOVES,
     title: () => string,
     does: () => Text<"description">,
     shortcut: string,
-    run: (v: PreviewViewport) => void,
     inMenu = true,
     altShortcuts: readonly string[] = [],
   ): Command => ({
@@ -338,6 +350,7 @@ function viewportCommands(): Command[] {
       return does();
     },
     category: "View",
+    whileReviewing: "elsewhere",
     shortcut,
     ...(altShortcuts.length ? { altShortcuts } : {}),
     repeat: true,
@@ -348,18 +361,15 @@ function viewportCommands(): Command[] {
     needsPanel: "preview",
     run: () => {
       const v = previewViewport();
-      if (v) run(v);
+      if (v) VIEWPORT_MOVES[id](v);
     },
   });
-  const pan = (fx: number, fy: number) => (v: PreviewViewport) => v.stepBy(fx, fy);
-  const q = 0.25;
   return [
     def(
       "view.zoomIn",
       () => t("command.view.zoomIn"),
       () => t("command.view.zoomIn.does"),
       "=",
-      (v) => v.zoomBy(NOTCH_ZOOM),
       true,
       ["+"], // + on the main row (Shift+=) and the number pad's +: both type "+"
     ),
@@ -368,42 +378,36 @@ function viewportCommands(): Command[] {
       () => t("command.view.zoomOut"),
       () => t("command.view.zoomOut.does"),
       "-",
-      (v) => v.zoomBy(1 / NOTCH_ZOOM),
     ),
     def(
       "view.panLeft",
       () => t("command.view.panLeft"),
       () => t("command.view.panLeft.does"),
       "Ctrl+ArrowLeft",
-      pan(-q, 0),
     ),
     def(
       "view.panRight",
       () => t("command.view.panRight"),
       () => t("command.view.panRight.does"),
       "Ctrl+ArrowRight",
-      pan(q, 0),
     ),
     def(
       "view.panUp",
       () => t("command.view.panUp"),
       () => t("command.view.panUp.does"),
       "Ctrl+ArrowUp",
-      pan(0, -q),
     ),
     def(
       "view.panDown",
       () => t("command.view.panDown"),
       () => t("command.view.panDown.does"),
       "Ctrl+ArrowDown",
-      pan(0, q),
     ),
     def(
       "view.panLeftPage",
       () => t("command.view.panLeftPage"),
       () => t("command.view.panLeftPage.does"),
       "Ctrl+Shift+ArrowLeft",
-      pan(-1, 0),
       false,
     ),
     def(
@@ -411,7 +415,6 @@ function viewportCommands(): Command[] {
       () => t("command.view.panRightPage"),
       () => t("command.view.panRightPage.does"),
       "Ctrl+Shift+ArrowRight",
-      pan(1, 0),
       false,
     ),
     def(
@@ -419,7 +422,6 @@ function viewportCommands(): Command[] {
       () => t("command.view.panUpPage"),
       () => t("command.view.panUpPage.does"),
       "Ctrl+Shift+ArrowUp",
-      pan(0, -1),
       false,
     ),
     def(
@@ -427,7 +429,6 @@ function viewportCommands(): Command[] {
       () => t("command.view.panDownPage"),
       () => t("command.view.panDownPage.does"),
       "Ctrl+Shift+ArrowDown",
-      pan(0, 1),
       false,
     ),
   ];
