@@ -233,6 +233,7 @@ function framesOf(
   projects: readonly Project[],
   plays?: { first: number; last: number },
   motion?: Motion,
+  draft = false,
 ): { frames: number[]; next?: number } | Refused {
   // a frame that only one of them has can't be compared
   const project = projects.reduce((a, b) => (projectLength(b) < projectLength(a) ? b : a));
@@ -304,7 +305,7 @@ function framesOf(
     if (motion && changes.length === 0)
       return {
         code: "look.noMotion",
-        message: say`Nothing in the picture changes from frame ${Math.max(first - 1, 0)} to ${motion.last}${given.only_clips || given.hide_clips ? " with these clips" : ""}: use another range.`,
+        message: say`Nothing in the picture${draft ? " of your request's draft" : ""} changes from frame ${Math.max(first - 1, 0)} to ${motion.last}${given.only_clips || given.hide_clips ? " with these clips" : ""}: use another range.`,
         field: "at",
         fix: say`Look at another range, or leave out \`at\` to see frames spread over this one.`,
       };
@@ -769,6 +770,8 @@ export async function lookAt(
   given: Input,
   { renderer, signal }: Pick<ToolContext, "renderer" | "signal">,
   earlier?: { loaded: LoadedProject; note: Sentence },
+  /** `loaded` is a request's draft (#401). */
+  draft = false,
 ): Promise<Seen | Refused> {
   const now = sideOf(loaded, given);
   if (Array.isArray(now)) return cantDraw(now);
@@ -816,7 +819,7 @@ export async function lookAt(
     if (before)
       return {
         code: "look.motionBefore",
-        message: say`\`at\` "motion" compares the frames of the project as it is now with each other: use it without \`before\`.`,
+        message: say`\`at\` "motion" compares the frames of ${draft ? "your request's draft" : "the project as it is now"} with each other: use it without \`before\`.`,
         field: "before",
         fix: say`Leave out \`before\`, or use \`at\` "changes" with it.`,
       };
@@ -841,6 +844,7 @@ export async function lookAt(
           sides.map((s) => s.project),
           plays,
           motion,
+          draft,
         );
   if (isRefusal(planned)) return planned;
   const crowded = planned.next !== undefined;
@@ -1004,6 +1008,7 @@ export async function lookAt(
         say`Where a clip in \`clip_errors\` failed, its placeholder was compared: how the clip itself moves isn't known.`,
       planned.next !== undefined &&
         say`${crowded ? "There are more frames than fit: go" : "Go"} on with \`from_frame\` ${planned.next}.`,
+      draft && IN_DRAFT,
     ]),
     ...(motion ? { moving: [] } : {}),
     ...(planned.next === undefined ? {} : { next_from_frame: planned.next }),
@@ -1148,9 +1153,9 @@ export const look = defineTool({
     const earlier =
       given.before === undefined ? undefined : await earlierOf(dir, given.before, now, context);
     if (isRefusal(earlier)) return earlier;
-    const seen = await lookAt(now, given, context, earlier);
+    const seen = await lookAt(now, given, context, earlier, draft !== null);
     if (isRefusal(seen)) return seen;
     context.show(seen.png);
-    return draft ? { ...seen.told, note: sentences([seen.told.note, IN_DRAFT]) } : seen.told;
+    return seen.told;
   },
 });

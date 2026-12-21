@@ -39,6 +39,7 @@ const renderer = vi.fn(async () => host);
 beforeEach(() => {
   project = realTempDir("kinetic-look-");
   seen = new SeenProjects();
+  draft = null;
   cpSync(fileURLToPath(new URL("../fixtures/ok", import.meta.url)), project, { recursive: true });
   host.renderFrame.mockReset().mockImplementation(frameOf);
   host.strip.mockClear();
@@ -68,6 +69,8 @@ function write(length: number, clips: Clip[], settings: object = {}) {
 }
 
 let seen: SeenProjects;
+/** The draft of the request a look names. */
+let draft: Buffer | null = null;
 /** The id of a find that shows the whole project as it is now. */
 async function readId(of = seen): Promise<string> {
   const bytes = readFileSync(join(project, "project.json"));
@@ -85,6 +88,9 @@ const call = (input: object = {}, signal = new AbortController().signal) =>
       if (!("before" in input)) throw new Error("look opened the record of what was seen");
       return seen.of(dir);
     },
+    view: async () => ({
+      draft: draft && { key: { agent: "test", id: "r1" }, revision: "v1", bytes: draft },
+    }),
     settings: settingsReader({ userDataDir: "/none", settings: [] }),
     agent: "agent:test",
     signal,
@@ -1374,6 +1380,51 @@ describe('"motion": what changes in the picture', () => {
     expect(await refused({ at: "motion", frames: [1] })).toContain("Refused (look.oneWay)");
     expect(host.checkFrames).not.toHaveBeenCalled();
     expect(host.renderFrame).not.toHaveBeenCalled();
+  });
+
+  it("compares the draft of a request, and says so, also when it refuses", async () => {
+    write(30, [{ id: "a" }]);
+    draft = readFileSync(join(project, "project.json"));
+    write(60, [{ id: "a" }]);
+    const inDraft = { at: "motion", request_id: "r1" };
+    moving({ 20: top });
+    const [seen, plain] = [await told(inDraft), await told({ at: "motion" })];
+    expect(host.checkFrames.mock.calls.map((c) => (c[1] as Range).last)).toEqual([29, 59]);
+    expect(seen.note).toContain("your request's draft");
+    expect(plain.note).not.toContain("draft");
+    host.strip.mockClear();
+    moving({});
+    const before = await readId();
+    for (const input of [{}, { before }]) {
+      expect(await refused({ ...inDraft, ...input })).toContain("your request's draft");
+      expect(await refused({ at: "motion", ...input })).not.toContain("draft");
+    }
+  });
+
+  it("counts what it says of a draft before it fills the answer", async () => {
+    const ids = Array.from({ length: 20 }, (_, i) => `clip-${i}`);
+    write(
+      400,
+      ids.map((id) => ({ id })),
+    );
+    draft = readFileSync(join(project, "project.json"));
+    // every length of a fault, so that one fills the answer to its last few characters
+    for (let more = 0; more < 60; more++) {
+      host.checkFrames.mockImplementation(
+        async (_p: LoadedProject, { first, last }: Range, onChecked: OnChecked) => {
+          const long = joined(Array<Sentence>(more + 1).fill(say`It broke.`), " ");
+          for (let f = first; f <= last; f++)
+            onChecked(
+              f,
+              ids.map((clipId) => ({ ...fails(f), clipId, message: long })),
+              undefined,
+              f === first ? undefined : f % 2 === 1 ? top : null,
+            );
+        },
+      );
+      const answer = await call({ at: "motion", request_id: "r1" });
+      expect(textOf(answer).length).toBeLessThanOrEqual(MAX_ANSWER.concise);
+    }
   });
 
   it("can't compare a project that can't be drawn", async () => {
