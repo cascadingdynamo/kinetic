@@ -47,6 +47,8 @@ vi.mock("../../src/main/project-session.js", () => {
 const { registerBridgeHandlers } = await import("../../src/main/ipc.js");
 const { SettingsService, SettingsStores } = await import("../../src/main/settings.js");
 
+/** Main hands over an asset's bytes as they are; only the worker reads the picture in them. */
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 1]);
 const ctx = createOperationContext();
 const split: OperationCall = { type: "splitClip", payload: { clip: "title", at: 45 } };
 let dir: string;
@@ -115,6 +117,36 @@ it.each([
     expect(draft.load?.project).toEqual(onDisk());
   },
 );
+
+it("draws an asset the draft adds, with its bytes, and leaves it out of Current", async () => {
+  mkdirSync(join(dir, "images"), { recursive: true });
+  writeFileSync(join(dir, "images", "new.png"), PNG);
+  const revision = await stage(
+    dir,
+    "a",
+    null,
+    { type: "addAsset", payload: { asset: { id: "new", type: "image", path: "images/new.png" } } },
+    {
+      type: "addClip",
+      payload: {
+        track: "main",
+        clip: { id: "shot", component: "Image", from: 240, duration: 30, props: { asset: "new" } },
+      },
+    },
+  );
+  const before = files();
+  const bytesOf = async (choices: DraftChoice[], version: DraftVersion) => {
+    const { load, problem } = await drawn("a", revision, choices, version);
+    expect(problem).toBeUndefined();
+    const found = load?.assets.find((a) => a.id === "new");
+    return found && Buffer.from(found.bytes).toString("base64");
+  };
+  expect(await bytesOf([], "draft")).toBe(PNG.toString("base64"));
+  expect(await bytesOf([], "current")).toBeUndefined();
+  // left out: the clip that uses it can't go in either
+  expect(await bytesOf(["skip"], "draft")).toBeUndefined();
+  expect(files()).toEqual(before);
+});
 
 it("says why a version can't be drawn", async () => {
   const revision = await stage(dir, "a", null, title("Proposal"));

@@ -883,6 +883,10 @@ const KIT_CSS_OPT_OUTS: Record<string, OptOut> = {
 };
 
 const NAME_OPT_OUTS: Record<string, OptOut> = {
+  'drafts/DraftPicture.tsx: aria-label={t("drafts.picture")}':
+    "names the region that holds the picture, its switch and its ruler",
+  'drafts/DraftPicture.tsx: aria-label={t("drafts.picture.of", { version: nameOf(version) })}':
+    "names the drawn picture; no kit part draws a canvas",
   'code/view/index.ts: EditorView.contentAttributes.of({ "aria-label": f.label }),':
     "CodeMirror owns the editable element and accepts its file name as a content attribute",
   "code/view/markers.ts: number.title = this.title;":

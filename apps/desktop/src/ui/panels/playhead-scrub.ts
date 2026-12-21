@@ -3,7 +3,7 @@
  * ruler both do with it, from one place. A key on the focused ruler steps as the step commands do
  * (playback pauses first); a drag pauses playback for the drag and carries on from the new spot on
  * release (or from where it was, after Esc). The screen reader hears the frame, and the time in
- * the user's format after it.
+ * the user's format after it. The picture in a draft's review has a playhead of its own (`player`).
  */
 import { useRef } from "react";
 import { t, userText } from "../../shared/strings/index.js";
@@ -11,9 +11,24 @@ import { formatTime, type TimeFormat } from "../../shared/time-format.js";
 import type { ScrubberProps } from "../look/kit/Scrubber.js";
 import { useStore } from "../store.js";
 
+/** What a ruler's playhead moves: the Preview's playback, or that of a picture of its own. */
+export interface Player {
+  playing(): boolean;
+  play(): void;
+  pause(): void;
+  setFrame(frame: number): void;
+}
+const preview: Player = {
+  playing: () => useStore.getState().playback.playing,
+  play: () => useStore.getState().play(),
+  pause: () => useStore.getState().pause(),
+  setFrame: (f) => useStore.getState().setFrame(f),
+};
+
 export function usePlayheadScrub(
   fps: number,
   format: TimeFormat,
+  player = preview,
 ): Pick<ScrubberProps, "onChange" | "onGestureStart" | "onGestureEnd" | "valueText"> {
   const resume = useRef(false);
   return {
@@ -23,17 +38,15 @@ export function usePlayheadScrub(
         : t("preview.playhead.value", { frame: f, time: userText(formatTime(f, fps, format)) }),
     onChange: (f) => {
       // a drag has paused it already, and carries on at the end
-      const s = useStore.getState();
-      if (s.playback.playing) s.pause();
-      s.setFrame(f);
+      if (player.playing()) player.pause();
+      player.setFrame(f);
     },
     onGestureStart: () => {
-      const s = useStore.getState();
-      resume.current = s.playback.playing;
-      if (s.playback.playing) s.pause();
+      resume.current = player.playing();
+      if (resume.current) player.pause();
     },
     onGestureEnd: () => {
-      if (resume.current) useStore.getState().play();
+      if (resume.current) player.play();
       resume.current = false;
     },
   };

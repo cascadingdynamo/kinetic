@@ -1,0 +1,254 @@
+/** The workers behind the draft review's picture (#401): which are started, what they draw, and that
+    each one ends together with the render main holds for it. */
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { DraftPreview, DraftReview, DraftVersion } from "../../src/shared/bridge.js";
+import { draftPictures, type Wanted } from "../../src/ui/drafts/pictures.js";
+
+type Frame = {
+  n: number;
+  answer(): Promise<void>;
+  fail(e: Error): Promise<void>;
+  close: () => void;
+};
+const made = vi.hoisted(() => ({ workers: [] as unknown[] }));
+interface Fake {
+  id: number;
+  frames: Frame[];
+  disposed: boolean;
+}
+const workers = made.workers as Fake[];
+vi.mock("../../src/ui/preview/worker-client.js", () => ({
+  isSuperseded: () => false,
+  PreviewWorker: class {
+    id: number;
+    frames: Frame[] = [];
+    disposed = false;
+    constructor(o: { snapshotId: number }) {
+      this.id = o.snapshotId;
+      made.workers.push(this);
+    }
+    load = async () => ({ problems: [] });
+    frame = (n: number) =>
+      new Promise((resolve, reject) => {
+        const close = vi.fn();
+        this.frames.push({
+          n,
+          close,
+          answer: () => {
+            resolve({ bitmap: { width: 20, height: 10, n, close } });
+            return tick();
+          },
+          fail: (e) => {
+            reject(e);
+            return tick();
+          },
+        });
+      });
+    dispose() {
+      this.disposed = true;
+    }
+  },
+}));
+
+const tick = () => new Promise<void>((done) => setTimeout(done));
+const review = (project = "p1", components = 1) =>
+  ({ revision: "r1", project, components, steps: [], calls: [] }) as unknown as DraftReview;
+const painted = vi.fn();
+const canvas = {
+  getContext: () => ({ transferFromImageBitmap: painted }),
+} as unknown as HTMLCanvasElement;
+
+let ids: number;
+let held: Set<number>;
+let lengths: Record<DraftVersion, number>;
+let asked: DraftVersion[];
+/** What main answers instead of the version asked for. */
+let answer: (version: DraftVersion) => Partial<DraftPreview> | { refusal: { code: string } };
+let begins: boolean[];
+let undrawable: ReturnType<typeof vi.fn>;
+let stale: ReturnType<typeof vi.fn>;
+let pictures: ReturnType<typeof draftPictures>;
+let shownNow: Wanted;
+const bridge = {
+  previewDraft: async (_a: string, _i: string, _r: string, _c: unknown, version: DraftVersion) => {
+    asked.push(version);
+    const previewId = ++ids;
+    const other = answer(version);
+    if (!("refusal" in other) && other.load !== null) held.add(previewId);
+    const load = {
+      previewId,
+      project: {
+        settings: { fps: 30, durationFrames: lengths[version] || "fit" },
+        tracks: [],
+      },
+    };
+    return "refusal" in other
+      ? other
+      : { revision: "r1", project: shownNow.review.project, components: 1, load, ...other };
+  },
+  beginSnapshot: vi.fn(async (_id: number, _frame: number) => begins.shift() ?? true),
+  endSnapshot: (id: number) => held.delete(id),
+};
+const show = async (part: Partial<Wanted> = {}) => {
+  shownNow = { ...shownNow, ...part };
+  pictures.show(shownNow);
+  await tick();
+};
+const on = () => pictures.get().shown;
+
+beforeEach(() => {
+  ids = 0;
+  held = new Set();
+  lengths = { current: 100, draft: 150 };
+  asked = [];
+  answer = () => ({});
+  begins = [];
+  undrawable = vi.fn();
+  stale = vi.fn();
+  workers.length = 0;
+  vi.stubGlobal("window", { kinetic: { project: bridge } });
+  pictures = draftPictures({ agent: "Agent", id: "a" }, { undrawable, stale } as never);
+  pictures.attach(canvas);
+  shownNow = { review: review(), choices: [], version: "draft", frame: 40, draft: true };
+});
+afterEach(() => {
+  pictures.end();
+  // whatever a test did, nothing is left in main
+  expect(held).toEqual(new Set());
+  expect(workers.every((w) => w.disposed)).toBe(true);
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it("starts one worker for each version, the one shown first, and none for a frame", async () => {
+  await show();
+  await tick();
+  expect(asked).toEqual(["draft", "current"]);
+  expect(pictures.get().lengths).toEqual({ current: 100, draft: 150 });
+  await workers[0]?.frames[0]?.answer();
+  expect(on()).toMatchObject({ version: "draft", frame: 40, width: 20, height: 10 });
+  await show({ version: "current" });
+  expect(on()?.version).toBe("draft");
+  await workers[1]?.frames[0]?.answer();
+  expect(on()).toMatchObject({ version: "current", frame: 40 });
+  await show({ frame: 41 });
+  await show({ version: "draft" });
+  expect([asked.length, workers.length]).toEqual([2, 2]);
+  expect(workers.map((w) => w.frames.map((f) => f.n))).toEqual([
+    [40, 41],
+    [40, 41],
+  ]);
+});
+
+it("never paints a version that isn't shown any more, and closes its picture", async () => {
+  await show();
+  const late = workers[0]?.frames[0];
+  await show({ version: "current" });
+  await late?.answer();
+  expect(painted).not.toHaveBeenCalled();
+  expect(late?.close).toHaveBeenCalled();
+});
+
+it("ends only the draft's worker on a choice, and keeps the old picture until the new one", async () => {
+  await show();
+  await workers[0]?.frames[0]?.answer();
+  const before = on();
+  await show({ draft: false });
+  expect(workers.map((w) => w.disposed)).toEqual([true, false]);
+  expect(on()).toBe(before);
+  await show({ draft: true, choices: ["skip"], review: review() });
+  expect(asked).toEqual(["draft", "current", "draft"]);
+  expect(pictures.get().draft?.key).not.toBe(before?.key);
+  await workers[2]?.frames[0]?.answer();
+  expect(on()?.key).toBe(pictures.get().draft?.key);
+});
+
+it("asks for neither again when a new review is made of the same", async () => {
+  await show();
+  await show({ review: review() });
+  expect(asked).toHaveLength(2);
+});
+
+it("asks for both again for another project", async () => {
+  await show();
+  await show({ review: review("p2") });
+  await tick();
+  expect(asked).toHaveLength(4);
+  expect(workers.map((w) => w.disposed)).toEqual([true, true, false, false]);
+});
+
+it("counts the pictures that came, not the frames", async () => {
+  await show();
+  await workers[0]?.frames[0]?.answer();
+  await show({ frame: 41 });
+  await workers[0]?.frames[1]?.answer();
+  expect(pictures.get().arrived).toEqual({ version: "draft", nth: 1 });
+  await show({ version: "current" });
+  await workers[1]?.frames[0]?.answer();
+  expect(pictures.get().arrived).toEqual({ version: "current", nth: 2 });
+});
+
+it("draws no frame past a version's end, and none of an empty video", async () => {
+  lengths = { current: 0, draft: 150 };
+  await show({ version: "current", frame: 120 });
+  await tick();
+  expect(workers).toHaveLength(1);
+  expect(pictures.get().current).toMatchObject({ length: 0, ready: true });
+  await show({ version: "draft", frame: 150 });
+  expect(workers[0]?.frames).toEqual([]);
+  // it began with a frame it has
+  expect(bridge.beginSnapshot).toHaveBeenCalledWith(expect.anything(), 120);
+});
+
+it("says why the draft can't be drawn, and draws Current", async () => {
+  answer = (v) => (v === "draft" ? { load: null, problem: "Broken.ts: no" } : {});
+  await show();
+  await tick();
+  expect(undrawable).toHaveBeenCalledWith(shownNow.review, "drafts.undrawable", "Broken.ts: no");
+  await show({ version: "current", draft: false });
+  await workers[0]?.frames[0]?.answer();
+  expect(on()?.version).toBe("current");
+  expect(asked).toEqual(["draft", "current"]);
+});
+
+it("says so when drawing breaks off later", async () => {
+  await show();
+  await workers[0]?.frames[0]?.fail(new Error("stopped"));
+  expect(undrawable).toHaveBeenCalledWith(shownNow.review, "drafts.undrawable", "stopped");
+  expect(workers[0]?.disposed).toBe(true);
+});
+
+it("asks once more when a crash was recorded meanwhile, then says that drawing is paused", async () => {
+  begins = [false];
+  await show();
+  await tick();
+  expect(asked.slice(0, 2)).toEqual(["draft", "draft"]);
+  expect(undrawable).not.toHaveBeenCalled();
+  pictures.end();
+  begins = [false, false];
+  await show();
+  await tick();
+  expect(undrawable).toHaveBeenCalledWith(shownNow.review, "drafts.paused", "");
+});
+
+it.each([
+  ["another component table", { components: 2 }],
+  ["another project", { project: "p9" }],
+  ["a draft that changed", { refusal: { code: "draft.changed" } }],
+])("draws nothing of %s: a new review, and only once", async (_, other) => {
+  answer = () => other;
+  await show();
+  expect(stale).toHaveBeenCalledTimes(1);
+  expect(workers).toEqual([]);
+  expect(undrawable).not.toHaveBeenCalled();
+  await show({ review: review() });
+  expect(stale).toHaveBeenCalledTimes(1);
+  expect(undrawable).toHaveBeenCalledWith(shownNow.review, "draft.changed", "");
+});
+
+it("releases an answer that comes after the dialog closed", async () => {
+  pictures.show(shownNow);
+  pictures.end();
+  await tick();
+  expect(workers).toEqual([]);
+});

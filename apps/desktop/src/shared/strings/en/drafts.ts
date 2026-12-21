@@ -217,6 +217,76 @@ export const drafts = {
     slot: "errorWhat",
     note: "Accept waits until the project's unsaved changes are written.",
   },
+  "drafts.picture": {
+    text: "Picture",
+    slot: "aria",
+    note: "Name of the part of the draft review that draws the project with or without the draft.",
+  },
+  "drafts.picture.version": {
+    text: "Version Shown",
+    slot: "aria",
+    note: "Name of the Current or Draft switch over the picture.",
+  },
+  "drafts.picture.draft": {
+    text: "Draft",
+    slot: "label",
+    note: "In the switch over the picture, beside Current: the project with the draft's changes that are on.",
+  },
+  "drafts.picture.of": {
+    text: "Picture of {version}",
+    slot: "aria",
+    note: "Name of the picture. {version}: Current or Draft.",
+  },
+  "drafts.picture.fit": {
+    text: "Fit Picture",
+    slot: "aria",
+    note: "Button over the picture: shows all of it, after zooming or moving it.",
+  },
+  "drafts.picture.loading": {
+    text: "Loading picture",
+    slot: "emptyTitle",
+    note: "In the picture's place until its first frame is drawn.",
+  },
+  "drafts.picture.none": {
+    text: "Can't draw Current",
+    slot: "emptyTitle",
+    note: "In the picture's place when the project as it is now can't be drawn. The reason follows. Current: the switch's word.",
+  },
+  "drafts.picture.end": {
+    text: "Past the end",
+    slot: "emptyTitle",
+    note: "In the picture's place when the version shown is shorter than the other one and has no such frame.",
+  },
+  "drafts.picture.past": {
+    text: "{version} ends before this frame.",
+    slot: "emptyHint",
+    note: "Under Past the end. {version}: Current or Draft.",
+  },
+  "drafts.picture.off": {
+    text: "Can't draw the draft: {reason}",
+    slot: "tooltip",
+    note: "Why Draft can't be chosen over the picture. {reason}: a sentence, or the error in English.",
+  },
+  "drafts.picture.failed": {
+    text: "Couldn't draw the draft.",
+    slot: "errorWhat",
+    note: "Over the picture of Current, after the draft failed to draw. The reason follows.",
+  },
+  "drafts.picture.stopped": {
+    text: "Drawing stopped.",
+    slot: "errorWhat",
+    note: "Reason in Can't draw the draft, when no other one is known.",
+  },
+  "drafts.picture.paused": {
+    text: "Drawing is paused after a crash. Resume it in the Preview.",
+    slot: "errorWhat",
+    note: "Reason why the draft can't be drawn. The Preview has a Try Again button after a crash.",
+  },
+  "drafts.picture.arrived": {
+    text: "Picture of {version} updated",
+    slot: "status",
+    note: "Read by a screen reader when a version's picture is drawn for the first time or after a change. {version}: Current or Draft.",
+  },
   "drafts.history": {
     text: "Accept Agent Draft",
     slot: "label",

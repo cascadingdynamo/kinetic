@@ -28,16 +28,13 @@ import { useViewport, Viewport } from "../../look/kit/Viewport.js";
 import { Announce } from "../../look/kit/VisuallyHidden.js";
 import { useStore } from "../../store.js";
 import { retryDisabled } from "./commands.js";
-import { useVideoSize } from "./format.js";
+import { MAX_ZOOM, MIN_ZOOM, useVideoSize } from "./format.js";
 import { usePreviewHandles } from "./PreviewHandles.js";
 import { attachCanvas, usePreviewUi } from "./playback.js";
 import { SafeZonesOverlay } from "./SafeZones.js";
 import { Transport } from "./Transport.js";
 import { setPreviewViewport } from "./viewport-handle.js";
 
-/** The zoom gestures' limits, as the store writes a zoom (1 = 100%). */
-const MIN_ZOOM = 0.1;
-const MAX_ZOOM = 8;
 /** Why a project from a newer Kinetic can't be changed: the words of a refused change too. */
 const READ_ONLY = { key: "project.readOnly.newer" } as const;
 

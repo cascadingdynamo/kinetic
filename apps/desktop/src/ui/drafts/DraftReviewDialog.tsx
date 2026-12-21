@@ -20,6 +20,7 @@ import { Announce } from "../look/kit/VisuallyHidden.js";
 import { appendOutput } from "../output/log.js";
 import { useStore } from "../store.js";
 import { MAIN_WINDOW } from "../window-scope.js";
+import { DraftPicture } from "./DraftPicture.js";
 import { countsOf, rowsOf } from "./review-model.js";
 import { acceptable, chosenOf, draftSession, rowOf } from "./review-session.js";
 import "./drafts.css";
@@ -212,241 +213,256 @@ function DraftReviewDialog() {
       : { value: rowOf(d), title: t("drafts.unreadable"), badge: null },
   );
   return (
-    <Dialog
-      open
-      wide
-      title={t("drafts.title")}
-      onClose={dismiss}
-      busy={busy}
-      closeDisabled={busy}
-      footer={
-        <DialogFoot
-          said={
-            look?.changed ? (
-              <Notice
-                tone="warn"
-                live={false}
-                icon={<AlertIcon />}
-                text={t("drafts.changed", { count: look.changed })}
-                truncate
-                cutTip
-                as="span"
-                data-draft-changed=""
-              />
-            ) : why ? (
-              <Notice
-                tone="bad"
-                live={false}
-                icon={<ErrorIcon />}
-                text={why}
-                truncate
-                cutTip
-                as="span"
-                data-draft-error={error}
-              />
-            ) : (
-              review &&
-              review.calls.length === 0 &&
-              rows.some((r) => r.kind !== "unchanged") && (
-                // why Accept is off: what can't go in, and what it needs
+    <div className="k-drafts-host">
+      <Dialog
+        open
+        size="settings"
+        title={t("drafts.title")}
+        onClose={dismiss}
+        busy={busy}
+        closeDisabled={busy}
+        footer={
+          <DialogFoot
+            said={
+              look?.changed ? (
                 <Notice
                   tone="warn"
                   live={false}
                   icon={<AlertIcon />}
-                  text={nothingWhy}
+                  text={t("drafts.changed", { count: look.changed })}
                   truncate
                   cutTip
                   as="span"
-                  data-draft-nothing=""
+                  data-draft-changed=""
                 />
+              ) : why ? (
+                <Notice
+                  tone="bad"
+                  live={false}
+                  icon={<ErrorIcon />}
+                  text={why}
+                  truncate
+                  cutTip
+                  as="span"
+                  data-draft-error={error}
+                />
+              ) : (
+                review &&
+                review.calls.length === 0 &&
+                rows.some((r) => r.kind !== "unchanged") && (
+                  // why Accept is off: what can't go in, and what it needs
+                  <Notice
+                    tone="warn"
+                    live={false}
+                    icon={<AlertIcon />}
+                    text={nothingWhy}
+                    truncate
+                    cutTip
+                    as="span"
+                    data-draft-nothing=""
+                  />
+                )
               )
-            )
-          }
-        >
-          <Button onClick={dismiss} disabled={busy}>
-            {t("drafts.close")}
-          </Button>
-          <Button
-            variant="danger"
-            disabled={(!draft && !broken) || busy}
-            data-draft-discard
-            onClick={() => void discard()}
+            }
           >
-            {t("drafts.discard")}
-          </Button>
-          <Button
-            variant="primary"
-            disabled={!acceptable(state)}
-            data-draft-accept
-            onClick={() => void accept()}
-          >
-            {t("drafts.accept")}
-          </Button>
-        </DialogFoot>
-      }
-    >
-      <div data-drafts="" className="k-drafts" inert={busy}>
-        <div className="k-drafts-pick">
-          {items.length > 0 && (
-            <SectionList
-              label={t("drafts.list")}
-              items={items}
-              value={chosen ? rowOf(chosen) : ""}
-              panel={panel}
-              onChange={(v) => void session.pick(v)}
-            />
-          )}
-        </div>
-        <div
-          ref={pane}
-          tabIndex={-1}
-          className="k-drafts-changes"
-          id={panel}
-          role="tabpanel"
-          aria-label={chosen ? undefined : t("drafts.changes")}
-          aria-labelledby={chosen ? sectionTabId(panel, rowOf(chosen)) : undefined}
-          aria-busy={state.asking}
-        >
-          <div className="k-drafts-head">
-            {!!look?.changed && (
-              <span className="k-drafts-looked">
-                <Button
-                  size="sm"
-                  data-draft-looked
-                  onPointerDown={() => {
-                    began.current = look.changed;
-                  }}
-                  onKeyDown={(e) => {
-                    if (!e.repeat) began.current = look.changed;
-                  }}
-                  onClick={fromPane(() => {
-                    session.looked(began.current || look.changed);
-                    began.current = 0;
-                  })}
-                >
-                  {t("drafts.looked")}
-                </Button>
-              </span>
-            )}
-            <BadgeSlot size="icon">
-              {review?.interrupted && (
-                <Tooltip
-                  title={
-                    review.applied
-                      ? t("drafts.applied")
-                      : review.maybeApplied
-                        ? t("drafts.maybeApplied")
-                        : t("drafts.interrupted")
-                  }
-                >
-                  <span
-                    data-draft-interrupted={
-                      review.applied ? "applied" : review.maybeApplied ? "maybeApplied" : ""
-                    }
-                  >
-                    <Badge tone="warn" icon={<HistoryIcon />} name="draft-interrupted" />
-                  </span>
-                </Tooltip>
+            <Button onClick={dismiss} disabled={busy}>
+              {t("drafts.close")}
+            </Button>
+            <Button
+              variant="danger"
+              disabled={(!draft && !broken) || busy}
+              data-draft-discard
+              onClick={() => void discard()}
+            >
+              {t("drafts.discard")}
+            </Button>
+            <Button
+              variant="primary"
+              disabled={!acceptable(state)}
+              data-draft-accept
+              onClick={() => void accept()}
+            >
+              {t("drafts.accept")}
+            </Button>
+          </DialogFoot>
+        }
+      >
+        <div data-drafts="" className="k-drafts" inert={busy}>
+          <div className="k-drafts-side">
+            <div className="k-drafts-pick">
+              {items.length > 0 && (
+                <SectionList
+                  label={t("drafts.list")}
+                  items={items}
+                  value={chosen ? rowOf(chosen) : ""}
+                  panel={panel}
+                  onChange={(v) => void session.pick(v)}
+                />
               )}
-            </BadgeSlot>
-            <BadgeSlot>
-              {counts.both > 0 && (
-                <Tooltip title={t("drafts.conflicts", { count: counts.both })}>
-                  <span>
-                    <Badge
-                      tone="warn"
-                      icon={<AlertIcon />}
-                      count={counts.both}
-                      name="draft-conflicts"
-                    />
-                  </span>
-                </Tooltip>
-              )}
-            </BadgeSlot>
-          </div>
-          {review ? (
-            <ul className="k-drafts-list" aria-label={t("drafts.changes")}>
-              {rows.map((row) => {
-                const name = nameOf(row.index);
-                return (
-                  <li key={row.index} className="k-drafts-row" data-draft-row={row.kind}>
-                    {row.kind === "both" ? (
-                      <>
-                        <Tooltip title={userText(name)}>
-                          <span className="k-drafts-name">{name}</span>
-                        </Tooltip>
-                        <Tooltip
-                          title={t("drafts.values", {
-                            current: shown(row.current),
-                            proposed: shown(row.proposed),
-                          })}
-                        >
-                          <span>
-                            <SegmentedControl
-                              label={t("drafts.which", { name })}
-                              options={[
-                                { value: "yours", title: t("drafts.yours") },
-                                { value: "agents", title: t("drafts.agents") },
-                              ]}
-                              value={row.on ? "agents" : "yours"}
-                              onChange={(v) => void session.toggle(row.index, v === "agents")}
-                            />
-                          </span>
-                        </Tooltip>
-                      </>
-                    ) : (
-                      <Checkbox
-                        label={userText(name)}
-                        checked={row.on}
-                        disabled={row.kind !== "take"}
-                        {...(row.kind === "blocked"
-                          ? {
-                              title:
-                                row.needs !== undefined
-                                  ? t("drafts.needs", { name: nameOf(row.needs) })
-                                  : t("drafts.blocked", { reason: userText(row.reason ?? "") }),
-                            }
-                          : row.kind === "unchanged"
-                            ? { title: t("drafts.unchanged") }
-                            : {})}
-                        onChange={(on) => void session.toggle(row.index, on)}
-                      />
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <div data-draft-empty="">
-              <EmptyState
-                title={
-                  !drafts && failed
-                    ? t("drafts.unloaded")
-                    : broken || failed
-                      ? t("drafts.unreadable.empty")
-                      : !drafts || draft
-                        ? t("drafts.loading")
-                        : drafts.length > 0
-                          ? t("drafts.pick")
-                          : t("drafts.empty")
-                }
-                icon={broken || failed ? <ErrorIcon /> : <HistoryIcon />}
-                actions={
-                  failed && (
-                    <Button data-draft-retry onClick={fromPane(() => void session.open())}>
-                      {t("drafts.retry")}
-                    </Button>
-                  )
-                }
-              />
             </div>
+            <div
+              ref={pane}
+              tabIndex={-1}
+              className="k-drafts-changes"
+              id={panel}
+              role="tabpanel"
+              aria-label={chosen ? undefined : t("drafts.changes")}
+              aria-labelledby={chosen ? sectionTabId(panel, rowOf(chosen)) : undefined}
+              aria-busy={state.asking}
+            >
+              <div className="k-drafts-head">
+                {!!look?.changed && (
+                  <span className="k-drafts-looked">
+                    <Button
+                      size="sm"
+                      data-draft-looked
+                      onPointerDown={() => {
+                        began.current = look.changed;
+                      }}
+                      onKeyDown={(e) => {
+                        if (!e.repeat) began.current = look.changed;
+                      }}
+                      onClick={fromPane(() => {
+                        session.looked(began.current || look.changed);
+                        began.current = 0;
+                      })}
+                    >
+                      {t("drafts.looked")}
+                    </Button>
+                  </span>
+                )}
+                <BadgeSlot size="icon">
+                  {review?.interrupted && (
+                    <Tooltip
+                      title={
+                        review.applied
+                          ? t("drafts.applied")
+                          : review.maybeApplied
+                            ? t("drafts.maybeApplied")
+                            : t("drafts.interrupted")
+                      }
+                    >
+                      <span
+                        data-draft-interrupted={
+                          review.applied ? "applied" : review.maybeApplied ? "maybeApplied" : ""
+                        }
+                      >
+                        <Badge tone="warn" icon={<HistoryIcon />} name="draft-interrupted" />
+                      </span>
+                    </Tooltip>
+                  )}
+                </BadgeSlot>
+                <BadgeSlot>
+                  {counts.both > 0 && (
+                    <Tooltip title={t("drafts.conflicts", { count: counts.both })}>
+                      <span>
+                        <Badge
+                          tone="warn"
+                          icon={<AlertIcon />}
+                          count={counts.both}
+                          name="draft-conflicts"
+                        />
+                      </span>
+                    </Tooltip>
+                  )}
+                </BadgeSlot>
+              </div>
+              {review ? (
+                <ul className="k-drafts-list" aria-label={t("drafts.changes")}>
+                  {rows.map((row) => {
+                    const name = nameOf(row.index);
+                    return (
+                      <li key={row.index} className="k-drafts-row" data-draft-row={row.kind}>
+                        {row.kind === "both" ? (
+                          <>
+                            <Tooltip title={userText(name)}>
+                              <span className="k-drafts-name">{name}</span>
+                            </Tooltip>
+                            <Tooltip
+                              title={t("drafts.values", {
+                                current: shown(row.current),
+                                proposed: shown(row.proposed),
+                              })}
+                            >
+                              <span>
+                                <SegmentedControl
+                                  label={t("drafts.which", { name })}
+                                  options={[
+                                    { value: "yours", title: t("drafts.yours") },
+                                    { value: "agents", title: t("drafts.agents") },
+                                  ]}
+                                  value={row.on ? "agents" : "yours"}
+                                  onChange={(v) => void session.toggle(row.index, v === "agents")}
+                                />
+                              </span>
+                            </Tooltip>
+                          </>
+                        ) : (
+                          <Checkbox
+                            label={userText(name)}
+                            checked={row.on}
+                            disabled={row.kind !== "take"}
+                            {...(row.kind === "blocked"
+                              ? {
+                                  title:
+                                    row.needs !== undefined
+                                      ? t("drafts.needs", { name: nameOf(row.needs) })
+                                      : t("drafts.blocked", { reason: userText(row.reason ?? "") }),
+                                }
+                              : row.kind === "unchanged"
+                                ? { title: t("drafts.unchanged") }
+                                : {})}
+                            onChange={(on) => void session.toggle(row.index, on)}
+                          />
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <div data-draft-empty="">
+                  <EmptyState
+                    title={
+                      !drafts && failed
+                        ? t("drafts.unloaded")
+                        : broken || failed
+                          ? t("drafts.unreadable.empty")
+                          : !drafts || draft
+                            ? t("drafts.loading")
+                            : drafts.length > 0
+                              ? t("drafts.pick")
+                              : t("drafts.empty")
+                    }
+                    icon={broken || failed ? <ErrorIcon /> : <HistoryIcon />}
+                    actions={
+                      failed && (
+                        <Button data-draft-retry onClick={fromPane(() => void session.open())}>
+                          {t("drafts.retry")}
+                        </Button>
+                      )
+                    }
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+          {draft ? (
+            <DraftPicture
+              key={rowOf(draft)}
+              draft={draft}
+              session={session}
+              state={state}
+              explain={explain}
+            />
+          ) : (
+            <div className="k-draftpic-area" />
           )}
         </div>
-      </div>
-      <Announce urgent>
-        {look?.changed ? t("drafts.changed", { count: look.changed }) : why ? spoken(why) : ""}
-      </Announce>
-      <Announce>{drafts?.length && !chosen ? t("drafts.pick") : ""}</Announce>
-    </Dialog>
+        <Announce urgent>
+          {look?.changed ? t("drafts.changed", { count: look.changed }) : why ? spoken(why) : ""}
+        </Announce>
+        <Announce>{drafts?.length && !chosen ? t("drafts.pick") : ""}</Announce>
+      </Dialog>
+    </div>
   );
 }
