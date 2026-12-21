@@ -124,6 +124,84 @@ describe("the bundler's boundary", () => {
   });
 });
 
+describe("the bundler and pnpm's folders", () => {
+  const nm = (...p: string[]) => join(proj, "node_modules", ...p);
+  /** `name` as pnpm installs it, needing `needs`, which is at `to`. */
+  const install = (name: string, needs: string, to: string) => {
+    const home = nm(".pnpm", `${name}@1.0.0`, "node_modules");
+    write(join(home, name, "index.js"), `import x from "${needs}"; export default x;`);
+    link(to, join(home, needs));
+    link(join(home, name), nm(name));
+  };
+  /** The problems of a component that imports `spec`. */
+  const problems = async (spec: string) => {
+    const file = join(proj, "components", "X.ts");
+    write(file, `import x from "${spec}"; export default x;`);
+    try {
+      return (await bundleComponents(proj)).problems.map((p) => p.message);
+    } finally {
+      rmSync(file);
+    }
+  };
+
+  it("finds what a package itself needs, and asks the disk about nothing outside", async () => {
+    const inner = nm(".pnpm", "inner@2.0.0", "node_modules", "inner");
+    write(join(inner, "index.js"), 'export default "INNER-2";');
+    write(nm("inner", "index.js"), 'export default "INNER-1";');
+    install("outer", "inner", inner);
+    const out = await build('import x from "outer"; console.log(x);');
+    expect(out.errors).toEqual([]);
+    expect(out.code).toContain("INNER-2");
+    expect(out.code).not.toContain("INNER-1");
+    expect(out.touched?.filter((p) => !inside(p))).toEqual([]);
+  });
+
+  it.each([
+    ["in a store outside", "far-store", () => join(base, "store", "far-store")],
+    [
+      "past a link in the middle",
+      "far-mid",
+      () => {
+        link(join(base, "store"), nm(".pnpm", "mid"));
+        return nm(".pnpm", "mid", "far-mid");
+      },
+    ],
+    [
+      "by a link to a link",
+      "far-chain",
+      () => {
+        link(join(base, "store", "far-chain"), nm(".pnpm", "step"));
+        return nm(".pnpm", "step");
+      },
+    ],
+    [
+      "by the project folder's name in another case",
+      "far-case",
+      () => {
+        write(nm(".pnpm", "held", "index.js"), `export default "${SECRET}";`);
+        return join(base, "PROJ", "node_modules", ".pnpm", "held");
+      },
+    ],
+  ])("refuses a package %s unseen, and says so", async (_, needs, to) => {
+    write(join(base, "store", needs, "index.js"), `export default "${SECRET}";`);
+    const target = to();
+    install(`needs-${needs}`, needs, target);
+    link(target, nm(`top-${needs}`));
+    for (const [spec, said] of [
+      [`needs-${needs}`, needs],
+      [`top-${needs}`, `top-${needs}`],
+    ] as const) {
+      const out = await build(`import x from "${spec}"; console.log(x);`);
+      expect(out.code).toBeNull();
+      expect(out.touched?.filter((p) => !inside(p))).toEqual([]);
+      expect(out.touched?.filter((p) => p.startsWith(nm(".pnpm", "mid") + sep))).toEqual([]);
+      expect(await problems(spec)).toEqual([
+        `"${said}" is installed outside the project folder. Keep its files inside, in the project's node_modules folder`,
+      ]);
+    }
+  });
+});
+
 describe("the bundler and special files", () => {
   it.skipIf(process.platform === "win32")("treats a FIFO in a package as missing", async () => {
     const pkg = join(proj, "node_modules", "fifo-pkg");

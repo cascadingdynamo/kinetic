@@ -136,7 +136,6 @@ const DRIVE_ROOT = {
  */
 export function projectFs(root: string, o: ProjectFsOptions = {}) {
   const { platform = process.platform, fs = nodeFs } = o;
-  const { sep } = pathsOf(platform);
   const links = new Map<string, Promise<string>>();
   const readlink: Readlink = (p) => {
     let known = links.get(p);
@@ -176,15 +175,18 @@ export function projectFs(root: string, o: ProjectFsOptions = {}) {
       withinProject(root, String(p), { platform, readlink, asar }).then((ok) => {
         if (!ok) {
           o.refused?.(String(p));
-          // A folder above the project reads as an empty, unreadable one, else
-          // as if it weren't there: esbuild says "Could not resolve", the same whether it is or not.
-          const above = root.startsWith(String(p).endsWith(sep) ? String(p) : String(p) + sep);
+          // A folder above the project reads as an empty folder, else as if it weren't there:
+          // esbuild says "Could not resolve", the same whether it is or not.
+          const above = lexicallyInside(String(p), root, platform);
           // nothing in a folder above is looked at: esbuild may open and list it, and finds it empty
           if (above && name === "readdir") return cb(null, []);
           if (above && name === "open") {
             empty.add(nextEmpty);
             return cb(null, nextEmpty++);
           }
+          // It is a folder and no link, since `root` is a real path. esbuild finds where a link leads
+          // from the top down, and what a pnpm package needs only from there.
+          if (above && (name === "stat" || name === "lstat")) return cb(null, DRIVE_ROOT);
           return cb(refusal(above ? "EACCES" : "ENOENT"));
         }
         o.touched?.(p);

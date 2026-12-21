@@ -36,23 +36,38 @@ function unresolved(
 ): Sentence | null {
   const said = /^Could not resolve "((?:[^"\\]|\\.)*)"$/.exec(m.text)?.[1];
   if (said === undefined) return null;
-  const spec: string = JSON.parse(`"${said}"`);
+  let spec: string;
+  try {
+    spec = JSON.parse(`"${said}"`) as string;
+  } catch {
+    return null; // esbuild writes odd characters as Go does (\x.., \U........): its own words stay
+  }
   const rename = (at: (path: string) => boolean) => {
     const item = asar.find(([path]) => at(path))?.[1];
     if (item === undefined) return null;
     named.add(item);
     return asarRefusal(item);
   };
+  const from =
+    m.location && m.location.file !== "<stdin>" ? dirname(join(dir, m.location.file)) : dir;
   if (isBare(spec)) {
-    const name = spec.split("/", spec.startsWith("@") ? 2 : 1).join(sep);
+    const parts = spec.split("/", spec.startsWith("@") ? 2 : 1);
+    const name = parts.join(sep);
     const why = rename((p) => p.includes(`${sep}node_modules${sep}${name}${sep}`));
     if (why) return why;
+    // a link where esbuild looks for it, from the importing file's folder up, leads outside
+    let linkedOut = false;
+    for (let at = from; at === root || isInside(root, at); at = dirname(at)) {
+      const folder = join(at, "node_modules");
+      const pkg = join(folder, name);
+      linkedOut ||= refused.some((p) => p === folder || p === pkg || p.startsWith(pkg + sep));
+    }
+    if (linkedOut)
+      return say`${quoted(parts.join("/"))} is installed outside the project folder. Keep its files inside, in the project's node_modules folder`;
     return spec.startsWith("#")
       ? say`Could not resolve ${quoted(spec)} from the project folder`
       : say`Could not resolve ${quoted(spec)} from the project folder. Install it in the project's node_modules folder`;
   }
-  const from =
-    m.location && m.location.file !== "<stdin>" ? dirname(join(dir, m.location.file)) : dir;
   // esbuild also leaves out what follows a "?" or a "#"
   // and a ".js" may stand for a ".ts"
   const targets = [spec, spec.replace(/(?<=.)[?#].*$/s, "")]

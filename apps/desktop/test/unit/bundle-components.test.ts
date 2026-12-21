@@ -109,6 +109,28 @@ describe("bundleComponents", () => {
     }
   });
 
+  it.each(["a\\ud800", "../a\\ud800.ts", "a\\x07"])(
+    "gives a located problem for an import by the odd name %s",
+    async (name) => {
+      const dir = mkdtempSync(join(tmpdir(), "kinetic-bundle-"));
+      try {
+        mkdirSync(join(dir, "components"));
+        writeFileSync(
+          join(dir, "components", "A.ts"),
+          `import a from "${name}";\nexport default a;`,
+        );
+        const { code, problems } = await bundleComponents(dir);
+        expect(code).toBeNull();
+        expect(problems).toMatchObject([
+          { severity: "error", code: "component-build", file: "components/A.ts", line: 1 },
+        ]);
+        expect(problems[0]?.message).toContain("Could not resolve");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("blocks Node built-ins with a located component-build problem", async () => {
     const r = await bundleComponents(fx("node-import"));
     expect(r.code).toBeNull();

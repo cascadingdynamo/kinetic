@@ -46,6 +46,10 @@ describe("withinProject, posix", () => {
       "/home/u/proj/node_modules/far": "/etc",
       "/home/u/proj/chain": "node_modules/pkg",
       "/home/u/proj/loop": "loop",
+      "/home/u/proj/mid": "../store",
+      "/home/u/proj/node_modules/past": "../mid/pkg",
+      "/home/u/proj/node_modules/back": "../../proj/packages/pkg",
+      "/home/u/proj/node_modules/case": "/home/u/PROJ/packages/pkg",
     });
     const o = { platform: "linux" as const, readlink };
     expect(await withinProject(root, "/home/u/proj/node_modules/pkg/index.js", o)).toBe(true);
@@ -54,6 +58,9 @@ describe("withinProject, posix", () => {
     expect(await withinProject(root, "/home/u/proj/node_modules/out/x.js", o)).toBe(false);
     expect(await withinProject(root, "/home/u/proj/node_modules/far/passwd", o)).toBe(false);
     expect(await withinProject(root, "/home/u/proj/loop/x", o)).toBe(false);
+    // through a link in the middle, out and in again, and by the folder's name in another case
+    for (const name of ["past", "back", "case"])
+      expect(await withinProject(root, `/home/u/proj/node_modules/${name}/x.js`, o)).toBe(false);
     expect(asked.filter((p) => p !== root && !p.startsWith(`${root}/`))).toEqual([]);
   });
 
@@ -172,6 +179,9 @@ describe("withinProject, a project on a network share or mapped drive", () => {
     >;
     expect(await call(g.readdir as never, "\\\\host\\share")).toEqual({ err: null, value: [] });
     expect((await call(g.stat as never, "\\\\host\\share\\other")).err?.code).toBe("ENOENT");
+    expect((await call(g.lstat as never, "\\\\host\\share")).value).toMatchObject({
+      mode: 0o40755,
+    });
     expect((await call(g.open as never, `${root}\\a.ts`, constants.O_RDONLY, 0)).err).toBeNull();
     expect(calls.filter((c) => !c.includes(`${root}\\`))).toEqual([]);
   });
@@ -227,8 +237,16 @@ describe("projectFs", () => {
       string,
       (...a: unknown[]) => void
     >;
-    for (const name of ["stat", "lstat", "readlink"])
-      expect((await call(g[name] as never, "/home/u")).err?.code).toBe("EACCES");
+    // a folder above the project is one, and no link: a link's real path is found from the top
+    for (const name of ["stat", "lstat"])
+      for (const above of ["/", "/home", "/home/u"]) {
+        const { err, value } = await call(g[name] as never, above);
+        expect(err).toBeNull();
+        expect(value).toMatchObject({ mode: 0o40755, size: 0 });
+      }
+    expect((await call(g.readlink as never, "/home/u")).err?.code).toBe("EACCES");
+    for (const beside of ["/home/U", "/home/u/pro", "/home/u/PROJ", "/home/u/proj/..", "/hom"])
+      expect((await call(g.lstat as never, beside)).err?.code).toBe("ENOENT");
     for (const name of ["stat", "lstat", "readdir", "readlink"])
       expect((await call(g[name] as never, "/home/u/proj2/x")).err?.code).toBe("ENOENT");
     // a folder above the project opens and lists as an empty folder, unseen
@@ -263,6 +281,19 @@ describe("projectFs", () => {
       "fstat 42",
       "close 42",
     ]);
+  });
+
+  it("knows the folders above the project by a drive letter in either case", async () => {
+    const { calls, fs } = recordingDisk();
+    const g = projectFs("C:\\Users\\me\\proj", { platform: "win32", fs }) as unknown as Record<
+      string,
+      (...a: unknown[]) => void
+    >;
+    for (const above of ["C:\\Users", "c:\\Users\\me"])
+      expect((await call(g.lstat as never, above)).value).toMatchObject({ mode: 0o40755 });
+    for (const beside of ["C:\\users", "D:\\Users", "\\\\host\\Users"])
+      expect((await call(g.lstat as never, beside)).err?.code).toBe("ENOENT");
+    expect(calls).toEqual([]);
   });
 
   it.each([

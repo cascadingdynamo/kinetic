@@ -437,7 +437,9 @@ describe("an import", () => {
       link(outside, join(dir, "node_modules", "pkg"));
       link(outside, join(dir, "node_modules", "@own", "pkg"));
       const { there, gone } = await both(`import { a } from "${spec}"; a;`);
-      expect(there).toEqual([packageSaid(spec)]);
+      const name = spec.startsWith("@") ? "@own/pkg" : "pkg";
+      const said = `"${name}" is installed outside the project folder. Keep its files inside, in the project's node_modules folder`;
+      expect(there).toEqual([[said, "components/X.ts", 1]]);
       expect(gone).toEqual(there);
     },
   );
@@ -455,6 +457,9 @@ describe("an import", () => {
     write(join(dir, "shared", "lib.ts"), one);
     write(join(dir, "shared", "dir", "index.ts"), one);
     link(join(dir, "shared"), join(dir, "components", "linked"));
+    // an import in a linked folder is looked for where the folder really is
+    write(join(dir, "shared", "sub", "up.ts"), 'export { a } from "../lib";');
+    link(join(dir, "shared", "sub"), join(dir, "components", "sub"));
     link(dir, join(base, "alias"));
     write(join(dir, "node_modules", ".store", "pkg", "index.js"), 'export { a } from "./in.js";');
     write(join(dir, "node_modules", ".store", "pkg", "in.js"), one);
@@ -464,6 +469,7 @@ describe("an import", () => {
       "../shared/lib",
       "../shared/lib.js",
       "./linked/lib",
+      "./sub/up",
       "../shared/dir",
       "pkg",
       full,
