@@ -249,3 +249,24 @@ it("still says discarded when an interrupted acceptance never reached the projec
   expect(readFileSync(project)).toEqual(bytes);
   await expect(readDraft(dir, key)).rejects.toMatchObject({ code: "discarded" });
 });
+
+it("says the change may be in the project when the creator edited it after the crash", async () => {
+  const revision = await stage(null, width);
+  const io: Partial<FileIo> = {
+    ...REAL_IO,
+    rename: async (from, to) => {
+      await REAL_IO.rename(from, to);
+      if (to.endsWith("project.json")) throw new Error("not confirmed");
+    },
+  };
+  expect(await accept(revision, [], { io })).toHaveProperty("problem");
+  writeFileSync(project, readFileSync(project, "utf8").replace('"Hello"', '"Creator"'));
+  const saved = await readDraft(dir, key);
+  if (!saved?.interrupted) throw new Error("not interrupted");
+  const review = await reviewForCreator(dir, key, saved.revision, [], ctx);
+  expect(review).toMatchObject({ interrupted: true, applied: false, maybeApplied: true });
+  await discardForCreator(dir, key, saved.revision);
+  expect([textOf(), widthOf()]).toEqual(["Creator", 340]);
+  await expect(readDraft(dir, key)).rejects.toMatchObject({ code: "maybeApplied" });
+  expect(draftRefusal("maybeApplied").code).toBe("draft.maybeApplied");
+});

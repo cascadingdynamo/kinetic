@@ -107,6 +107,8 @@ export interface DraftReview {
   interrupted: boolean;
   /** The interrupted acceptance did write project.json; only its History entry is missing. */
   applied: boolean;
+  /** Interrupted, and project.json changed since: its changes may be in it, or not. */
+  maybeApplied: boolean;
   /** Each call the agent proposed, in order, and what review makes of it. */
   steps: { call: OperationCall; change: DraftChange }[];
   /** What accepting writes, as one batch, and the ids it makes. */

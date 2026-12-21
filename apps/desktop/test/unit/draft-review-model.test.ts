@@ -9,6 +9,7 @@ const review = (...changes: DraftReview["steps"][number]["change"][]): DraftRevi
   project: "p",
   interrupted: false,
   applied: false,
+  maybeApplied: false,
   steps: changes.map((change) => ({ call, change })),
   calls: [],
   ids: [],

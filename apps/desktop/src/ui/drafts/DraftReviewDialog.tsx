@@ -271,8 +271,20 @@ function DraftReviewDialog() {
           <div className="k-drafts-head">
             <BadgeSlot size="icon">
               {review?.interrupted && (
-                <Tooltip title={review.applied ? t("drafts.applied") : t("drafts.interrupted")}>
-                  <span data-draft-interrupted={review.applied ? "applied" : ""}>
+                <Tooltip
+                  title={
+                    review.applied
+                      ? t("drafts.applied")
+                      : review.maybeApplied
+                        ? t("drafts.maybeApplied")
+                        : t("drafts.interrupted")
+                  }
+                >
+                  <span
+                    data-draft-interrupted={
+                      review.applied ? "applied" : review.maybeApplied ? "maybeApplied" : ""
+                    }
+                  >
                     <Badge tone="warn" icon={<HistoryIcon />} name="draft-interrupted" />
                   </span>
                 </Tooltip>

@@ -127,6 +127,11 @@ export const drafts = {
     slot: "tooltip",
     note: "Tooltip of the badge on a draft whose acceptance was written before a crash, without its History step.",
   },
+  "drafts.maybeApplied": {
+    text: "An accept stopped in a crash and the project changed since: check it",
+    slot: "tooltip",
+    note: "Tooltip of the badge on a draft whose accept stopped in a crash; the project changed afterwards, so its changes may already be in it.",
+  },
   "drafts.unreadable.empty": {
     text: "Can't read this draft",
     slot: "emptyTitle",

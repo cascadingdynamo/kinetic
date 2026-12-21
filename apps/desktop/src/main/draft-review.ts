@@ -90,6 +90,8 @@ export async function reviewForCreator(
     project: hashOf(r.project),
     interrupted: r.interrupted !== undefined,
     applied: r.interrupted?.after === hashOf(r.project),
+    maybeApplied:
+      !!r.interrupted && ![r.interrupted.before, r.interrupted.after].includes(hashOf(r.project)),
     steps: r.steps.map((call, i) => ({
       call,
       change: (r.changes[i] ?? { status: "unchanged" }) as DraftReview["steps"][number]["change"],
@@ -172,15 +174,18 @@ export function acceptanceHooks(
   return { guard, trackWrite };
 }
 
-/** An interrupted acceptance whose project write landed ends as "applied": the changes are in the
-    project and only their History entry is gone, so the agent isn't told "discarded". */
+/** How discarding an interrupted acceptance ends its request: "applied" when project.json is as
+    that write left it (only the History entry is gone), "discarded" when it is as before, and
+    "maybeApplied" when it changed since, so the agent is never told something untrue. */
 async function landed(dir: string, key: DraftKey, revision: string, io?: Partial<FileIo>) {
   const saved = await readDraft(dir, key, io);
   if (saved?.revision !== revision || !saved.interrupted) return "discarded";
   const file = join(dir, "project.json");
   const { entry } = await singleFile(ioOf(io), file);
   const project = await ioOf(io).readFile(file, entry.size);
-  return hashOf(project) === saved.interrupted.after ? "applied" : "discarded";
+  const { before, after } = saved.interrupted;
+  const now = hashOf(project);
+  return now === after ? "applied" : now === before ? "discarded" : "maybeApplied";
 }
 
 /** Discards the draft of `key` the creator saw at `revision`: the project stays as it is. */

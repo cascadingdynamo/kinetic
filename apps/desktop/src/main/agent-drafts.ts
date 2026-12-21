@@ -115,6 +115,10 @@ export function draftRefusal(code: DraftError["code"]): {
       say`The user accepted this request's draft and the project has it, but Kinetic stopped before adding it to History, so Undo can't take it back: the request has ended.`,
       say`Tell the user. Call find without request_id to see the project. Use a new request_id for more changes.`,
     ],
+    maybeApplied: [
+      say`The user ended this request's draft after an accept that Kinetic stopped in the middle of, and the project changed since: the draft's changes may already be in the project, without an Undo step. The request has ended.`,
+      say`Call find without request_id and check the project. Tell the user. Use a new request_id for more changes.`,
+    ],
   } satisfies Record<DraftError["code"], [Sentence, Sentence]>;
   const [message, fix] = said[code];
   return { code: `draft.${code}`, message, fix };
@@ -276,8 +280,8 @@ export async function readDraft(dir: string, key: DraftKey, io: Partial<FileIo> 
 }
 
 /** How the creator ended a request's draft (#401). */
-export type Ending = "accepted" | "discarded" | "applied";
-const ENDINGS: readonly Ending[] = ["accepted", "discarded", "applied"];
+export type Ending = "accepted" | "discarded" | "applied" | "maybeApplied";
+const ENDINGS: readonly Ending[] = ["accepted", "discarded", "applied", "maybeApplied"];
 /** Ended requests remembered per project. shortcut: an older one is forgotten, and its id could
     start a new draft or a direct edit; upgrade to a ledger if agents reuse ids that long. */
 export const MAX_ENDED = 64;
@@ -318,7 +322,7 @@ async function endByName(folder: string, name: string, ending: Ending | null, io
     if (e?.code !== "EEXIST") throw e;
   });
   const ended = (await io.readdir(folder)).filter((s) =>
-    /^[a-f0-9]{64}\.(accepted|discarded|applied)$/.test(s),
+    /^[a-f0-9]{64}\.(accepted|discarded|applied|maybeApplied)$/.test(s),
   );
   if (ended.length <= MAX_ENDED) return;
   const aged = await Promise.all(
