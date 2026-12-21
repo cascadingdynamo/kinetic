@@ -73,31 +73,41 @@
   width: calc(var(--zone-w) * 100%);
   height: calc(var(--zone-h) * 100%);
 }
-.k-zone-device {
+/* Where this screen shows no video: the bars beside it, and the strips it crops. */
+.k-zone-device,
+.k-zone-video {
   background: var(--k-panel-2);
 }
-/* The Preview's own ground, so the shared picture looks the same on both. */
 .k-zone-video {
-  background: var(--k-bg);
   outline: var(--k-line-w) solid var(--k-line);
   overflow: clip;
+}
+/* The Preview's own ground, so the shared picture looks the same on both. */
+.k-zone-shown {
+  background: var(--k-bg);
+}
+.k-zone-picture {
+  position: absolute;
+  inset: 0;
 }
 .k-zone-screen {
   outline: var(--k-line-w) solid var(--k-dim);
 }
-/* The picture already shows most areas. An outline marks the chosen one, the one under the
-   pointer, and any the picture leaves out (dashed when it covers only sometimes). */
+/* The picture joins areas that touch or overlap, and leaves out what lies over the bars. A faint
+   outline tells every area apart (dashed when it covers only sometimes). */
 .k-zone-area {
   cursor: move;
-  outline: var(--k-line-w) solid transparent;
+  outline: var(--k-line-w) solid var(--k-safe-line-faint);
   outline-offset: calc(-1 * var(--k-line-w));
+  /* Room for the outline of an area thinner than its lines. */
+  min-width: calc(3 * var(--k-line-w));
+  min-height: calc(3 * var(--k-line-w));
 }
-.k-zone-area[data-drawn="false"],
-.k-zone-area[data-selected="false"]:hover {
-  outline-color: var(--k-dim);
-}
-.k-zone-area[data-drawn="false"][data-optional="true"] {
+.k-zone-area[data-optional="true"][data-selected="false"] {
   outline-style: dashed;
+}
+.k-zone-screen[data-draw="false"] .k-zone-area[data-selected="false"]:hover {
+  outline-color: var(--k-dim);
 }
 .k-zone-area[data-selected="true"] {
   z-index: var(--k-z-raise);
@@ -107,9 +117,6 @@
 .k-zone-screen[data-visible="true"],
 .k-zone-screen[data-draw="true"] .k-zone-area {
   cursor: crosshair;
-}
-.k-zone-screen[data-draw="true"] .k-zone-area[data-drawn="true"][data-selected="false"] {
-  outline-color: transparent;
 }
 .k-zone-handle {
   position: absolute;

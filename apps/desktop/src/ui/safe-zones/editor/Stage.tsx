@@ -94,7 +94,7 @@ export function Stage({
   const [center, setCenter] = useState<{ x: number; y: number } | null>(null);
   const d = editor.draft();
   const view = preview(d, video, avoid);
-  const { screen: device, areas, drawing, undrawn, composition: c } = view;
+  const { screen: device, areas, drawing, crop, composition: c } = view;
   const port = useViewport({
     axis: "xy",
     content: c?.content ?? device,
@@ -245,7 +245,18 @@ export function Stage({
             >
               <div className="k-zone-box k-zone-device" style={place(c.screen, c.content)} />
               <div className="k-zone-box k-zone-video" style={place(c.video, c.content)}>
-                {showing && drawing && <ZonePicture drawing={drawing} />}
+                <div
+                  className="k-zone-box k-zone-shown"
+                  style={place(
+                    { ...crop, w: video.w - 2 * crop.x, h: video.h - 2 * crop.y },
+                    video,
+                  )}
+                />
+                {showing && drawing && (
+                  <div className="k-zone-picture">
+                    <ZonePicture drawing={drawing} />
+                  </div>
+                )}
               </div>
               <div
                 className="k-zone-box k-zone-screen"
@@ -267,7 +278,6 @@ export function Stage({
                         data-zone-area={r.id}
                         data-selected={selected}
                         data-optional={!!region.sometimes}
-                        data-drawn={!undrawn.includes(r)}
                       >
                         <Tooltip title={userText(region.label)} disabled={draw} describe={false}>
                           {selected &&

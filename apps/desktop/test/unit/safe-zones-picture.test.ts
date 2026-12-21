@@ -1,17 +1,21 @@
 /** The Preview's overlay and the editor draw a set with one picture; the editor adds its own marks. */
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { BUILTIN_SETS, DEVICES, writeZoneSetFile, type ZoneSet } from "@kinetic/project";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { hostWindowContext } from "../../src/ui/look/kit/host-window.js";
 import { SafeZonesOverlay } from "../../src/ui/panels/preview/SafeZones.js";
-import { addArea, type Draft, editArea, openDraft } from "../../src/ui/safe-zones/editor/draft.js";
+import { addArea, editArea, moveArea, openDraft } from "../../src/ui/safe-zones/editor/draft.js";
 import { Areas } from "../../src/ui/safe-zones/editor/Fields.js";
 import { preview } from "../../src/ui/safe-zones/editor/preview.js";
 import { Stage } from "../../src/ui/safe-zones/editor/Stage.js";
 import { type EditorSession, session } from "../../src/ui/safe-zones/editor/session.js";
 import { loadZoneLibrary, resetZoneLibrary } from "../../src/ui/safe-zones/library.js";
 import { useStore } from "../../src/ui/store.js";
+import { stripComments, UI_DIR } from "./look-scan.js";
 
 // Static markup reads a store's server snapshot, which the app's stores don't have.
 vi.mock("react", async (original) => {
@@ -70,6 +74,34 @@ afterEach(() => {
 });
 
 describe("the picture of a set", () => {
+  // Hashes of the picture with and without crop marks, made before the editor shared it. A change
+  // here changes what the Preview shows: update them only when that is the intent.
+  it.each([
+    ["tiktok", "9c72f1c5e38d4081"],
+    ["shorts", "8c75f46417ff7afe"],
+    ["reels", "b8a10279f451a9cf"],
+    ["user.tiktok", "e0684f67075f7d05"],
+    ["user.tiktok-ios", "cc9976c36cd9e0ab"],
+    ["user.shorts", "8c75f46417ff7afe"],
+    ["user.reels", "9f724df2eb3e08d7"],
+    ["user.reels-msg", "2960d53873b796cb"],
+  ])("looks in the Preview as it did: %s", async (id, before) => {
+    await loadZoneLibrary(async () =>
+      BUILTIN_SETS.map(({ app: _app, viewer: _viewer, ...set }) => {
+        const written = writeZoneSetFile({ ...set, id: `user.${set.id}` }, DEVICES);
+        if (!written.ok) throw new Error(written.reason);
+        return { file: `${set.id}.json`, json: written.file };
+      }),
+    );
+    const hash = createHash("sha256");
+    for (const crop of [true, false]) {
+      useStore.getState().setSafeZones({ set: id, viewer: null, crop });
+      const shown = h(SafeZonesOverlay, { width: video.w, height: video.h });
+      hash.update(picture(renderToStaticMarkup(shown)));
+    }
+    expect(hash.digest("hex").slice(0, 16)).toBe(before);
+  });
+
   it.each(BUILTIN_SETS.map((s) => [s.id, s] as const))(
     "is the same in the Preview and in the editor: %s",
     async (_id, builtIn) => {
@@ -95,7 +127,6 @@ describe("the editor's marks over the picture", () => {
     expect(areaTag(markup, both.selected)).toContain('data-selected="true"');
     expect(areaTag(markup, always.selected)).toContain('data-selected="false"');
     expect(markup.match(/data-zone-handle/g)).toHaveLength(8);
-    expect(markup.match(/data-drawn="true"/g)).toHaveLength(2);
   });
 
   it("draws the area being drawn into the picture at once", () => {
@@ -110,15 +141,70 @@ describe("the editor's marks over the picture", () => {
     expect(picture(stage(editor))).toBe(picture(during));
   });
 
-  it("marks what the picture leaves out: hidden optional areas, and areas over the bars", () => {
-    const drawn = (d: Draft, size: typeof video, avoid = true) =>
-      preview(d, size, avoid).undrawn.map((r) => r.id);
-    const optional = editArea(both, { sometimes: true });
-    expect(drawn(optional, video)).toEqual([]);
-    expect(drawn(optional, video, false)).toEqual([both.selected]);
-    // a 16:9 video fits this tall screen from y 656 to 1264
-    expect(drawn(both, wide)).toEqual([always.selected]);
-    expect(areaTag(stage(session(both), wide), always.selected)).toContain('data-drawn="false"');
+  it.each(["move", "se"] as const)("follows the area through a drag: %s", (handle) => {
+    const editor = session(both);
+    const seen = [picture(stage(editor))];
+    const drag = editor.beginDrag();
+    for (const by of [20, 40]) {
+      drag?.(moveArea(both, handle, by, by));
+      seen.push(picture(stage(editor)));
+    }
+    expect(new Set(seen).size).toBe(3);
+    drag?.("commit");
+    const moved = openDraft(editor.draft().set, video);
+    expect(picture(stage(session(moved)))).toBe(seen[2]);
+  });
+
+  it("keeps a mark for every area: nested, tiny, covering everything, hidden or over the bars", () => {
+    let d = addArea(openDraft(null, video), { x: 0, y: 0 }, { x: 1080, y: 1920 });
+    d = addArea(d, { x: 100, y: 100 }, { x: 900, y: 900 });
+    d = addArea(d, { x: 300, y: 300 }, { x: 301, y: 301 });
+    d = editArea(addArea(d, { x: 400, y: 400 }, { x: 500, y: 500 }), { sometimes: true });
+    for (const size of [video, wide])
+      for (const avoid of [true, false])
+        expect(preview(d, size, avoid).areas.map((r) => r.id)).toEqual(
+          d.set.regions.map((r) => r.id),
+        );
+    const markup = stage(session(d), wide);
+    for (const r of d.set.regions)
+      expect(areaTag(markup, r.id)).toContain(`data-optional="${!!r.sometimes}"`);
+  });
+
+  it("outlines every area faintly, dashed for Sometimes; hover and selection are stronger", () => {
+    const css = stripComments(
+      readFileSync(join(UI_DIR, "safe-zones/editor/editor.css"), "utf8"),
+      "css",
+    );
+    const outlines = [...css.matchAll(/([^{}]*\.k-zone-area[^{}]*)\{([^}]*)\}/g)].flatMap((m) =>
+      [...(m[2] as string).matchAll(/(outline(?:-color|-style|-width)?): ([^;]+);/g)].map((o) => [
+        (m[1] as string).trim(),
+        o[1],
+        o[2],
+      ]),
+    );
+    // room for both lines of the outline, however small the area
+    expect(css).toMatch(/\.k-zone-area \{[^}]*min-width: calc\(3 \* var\(--k-line-w\)\);/);
+    expect(css).toMatch(/\.k-zone-area \{[^}]*min-height: calc\(3 \* var\(--k-line-w\)\);/);
+    const other = '.k-zone-area[data-selected="false"]';
+    expect(outlines).toEqual([
+      [".k-zone-area", "outline", "var(--k-line-w) solid var(--k-safe-line-faint)"],
+      ['.k-zone-area[data-optional="true"][data-selected="false"]', "outline-style", "dashed"],
+      [`.k-zone-screen[data-draw="false"] ${other}:hover`, "outline-color", "var(--k-dim)"],
+      ['.k-zone-area[data-selected="true"]', "outline-width", "var(--k-line-w-strong)"],
+      ['.k-zone-area[data-selected="true"]', "outline-color", "var(--k-accent)"],
+    ]);
+  });
+
+  it("gives the strips a screen crops another ground than clear video", () => {
+    const cover = { ...both, set: { ...both.set, fit: "cover" as const } };
+    const shown = stage(session(cover), wide).match(/k-zone-shown" style="([^"]*)"/)?.[1];
+    // a 1080 wide screen shows 607.5 of the video's 1920 px
+    expect(shown).toBe("--zone-x:0.341796875;--zone-y:0;--zone-w:0.31640625;--zone-h:1");
+  });
+
+  it("draws no status bar marks in a set without areas", () => {
+    expect(picture(stage(session(openDraft(null, video))))).not.toMatch(/<circle/);
+    expect(picture(stage(session(always)))).toMatch(/<circle/);
   });
 
   it("shows neither while areas are hidden", () => {
