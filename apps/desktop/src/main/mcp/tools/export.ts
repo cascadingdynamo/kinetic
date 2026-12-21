@@ -9,6 +9,7 @@ import { MAX_CELLS } from "../../frame-strip.js";
 import { exportFileFits, MAX_ANSWER, sizeOf } from "../budgets.js";
 import { cutSentence, quote } from "../quote.js";
 import { defineTool } from "../tool.js";
+import { noFullSize } from "./look.js";
 
 const input = z.strictObject({
   project: z
@@ -55,6 +56,7 @@ const output = z.strictObject({
   note: z.string().optional(),
   warnings: z.array(z.string()),
   problems: z.array(z.string()),
+  suggestions: z.strictObject({ count: z.int(), how: z.string() }).optional(),
   clip_errors: z.array(
     z.strictObject({ clip: z.string(), at_frame: z.int(), message: z.string() }),
   ),
@@ -98,11 +100,11 @@ export const exportTool = defineTool({
     "Makes an MP4 video of the whole project, as it is saved now. It can take minutes.",
     `- ${NO_SOUND_YET}. \`warnings\` says how many audio clips were left out: tell the user.`,
     "- First see with look that it is right, and call check over all its frames: a video with a mistake costs a second export.",
-    "- With `compare_frames`, use the returned `comparison_id` in look to see those frames as drawn and as decoded from this MP4. A null id means the video was saved but the comparison is unavailable.",
+    "- With `compare_frames`, use the returned `comparison_id` in look to see those frames as drawn and as decoded from this MP4, and with its `crop` a part at full size, where compression damage shows. A null id means the video was saved but the comparison is unavailable.",
     "- Kinetic never replaces a file of the user's, nor one the project uses. If the name is taken, the refusal may suggest another.",
     "- The user decides in Kinetic's settings whether agents export through it, and apart from that whether such a video may lie outside the project's folder.",
     "- `video` is read back from the saved file. `frames_unlike_drawn`: frames whose decoded picture isn't the one drawn for them (missing, doubled or broken), checked at low resolution; null if unchecked.",
-    "- The answer: `file` is the video, `seconds` its length. `clip_errors` are clips that couldn't be drawn: the video is there, with a red box in their place, so fix them and export again, or tell the user. `problems` is what else Kinetic found. `left_out` counts what was too long to list.",
+    "- The answer: `file` is the video, `seconds` its length. `clip_errors` are clips that couldn't be drawn: the video is there, with a red box in their place, so fix them and export again, or tell the user. `problems` has the other errors and warnings. `suggestions` only counts the advice, which check gives. `left_out` counts what was too long to list.",
   ].join("\n"),
   input,
   output,
@@ -121,6 +123,8 @@ export const exportTool = defineTool({
     });
     if (isRefusal(r)) return r;
     const { video: v, unlikeFrames: unlike } = r;
+    const noFull = r.noFull && noFullSize(r.noFull);
+    const advice = r.problems.filter((p) => p.severity === "suggestion" && !p.muted).length;
     return short({
       file: out_file,
       seconds: Math.round(r.seconds * 100) / 100,
@@ -145,17 +149,22 @@ export const exportTool = defineTool({
         ? {
             comparison_id: r.comparisonId ?? null,
             note: r.comparisonId
-              ? "Call look with comparison_id to see the frame pairs. This server keeps only the latest comparison per project and can drop older pictures for space."
+              ? `Call look with comparison_id to see the frame pairs, made smaller to fit. ${noFull ? `They aren't kept at full size, so crop is refused: ${noFull.why}.${noFull.again && ` For crop, ${noFull.again}.`}` : "Add crop to see a part at full size, with any compression damage."} This server keeps only the latest comparison per project and can drop older pictures for space.`
               : r.compareAgain
                 ? "The video was saved, but its frame comparison is unavailable. Another export with compare_frames may give one."
                 : "The video was saved, but its frame comparison is unavailable. Another export is unlikely to give one.",
           }
         : {}),
       warnings: r.warnings,
-      problems: r.problems.map((p) => {
-        const muted = p.muted ? say`, muted by the user: ${quote(p.muted.reason, 100)}` : "";
-        return say`${p.severity}${muted}: ${cutSentence(p.message, 300)}`;
-      }),
+      problems: r.problems
+        .filter((p) => p.severity !== "suggestion")
+        .map((p) => {
+          const muted = p.muted ? say`, muted by the user: ${quote(p.muted.reason, 100)}` : "";
+          return say`${p.severity}${muted}: ${cutSentence(p.message, 300)}`;
+        }),
+      ...(advice > 0
+        ? { suggestions: { count: advice, how: 'To read them, call check with {"all":true}.' } }
+        : {}),
       clip_errors: r.clipErrors.map((e) => ({
         clip: e.clipId,
         at_frame: e.frame,

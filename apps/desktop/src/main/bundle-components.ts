@@ -10,7 +10,7 @@ import { parseJsonText } from "./atomic-file.js";
 import { readPlainFile } from "./bounded-file.js";
 import { pointEsbuildAtBundledBinary } from "./esbuild-binary.js";
 import { isInside } from "./library.js";
-import { AsarPathError, readlinkOnce, wayOut } from "./way-out.js";
+import { AsarPathError, isAbsent, LinkReadError, readlinkOnce, wayOut } from "./way-out.js";
 
 const BLOCKED = new Set<string>([...builtinModules, "electron"]);
 
@@ -46,8 +46,13 @@ const refused = (why: Sentence) => ({ errors: [ownError(why)] });
 const ENDING = /^(\.[\w-]+)*\.([cm]?[jt]s|[jt]sx|css|json)$/;
 /** What esbuild reads in every folder it comes by. */
 const SETTINGS = /^((package|tsconfig|jsconfig)\.json|node_modules|\.pnp\.(c?js|data\.json))$/;
-/** One spelling for names a disk may hold to be one: without case, accents in one form. */
-const folded = (name: string) => name.normalize("NFC").toLowerCase();
+/** One spelling for names a disk or esbuild may hold to be one: each letter lowered by itself to one
+    letter, as esbuild does ("Σ" at the end of a word, "İ"), and only then accents in one form: some
+    letters have a joined form only when small. */
+const folded = (name: string) =>
+  Array.from(name, (c) => Array.from(c.toLowerCase())[0])
+    .join("")
+    .normalize("NFC");
 const CONFIG_MIB = 1;
 
 /** Read keys only. A TS config can have comments, escaped keys and trailing commas. */
@@ -187,16 +192,22 @@ function outsideCheck(projectDir: string, dependencyRoot: string, also: string) 
       return answer;
     };
   };
-  const real = once((path) => realpath(path).catch(() => null));
-  const entries = once((folder) => readdir(folder, { withFileTypes: true }).catch(() => []));
+  /** For a `catch`: `none` when nothing is at `path`. What the disk can't tell is refused. */
+  const ifAbsent =
+    <T>(path: string, none: T) =>
+    (e: unknown): T => {
+      if (isAbsent(e)) return none;
+      throw new LinkReadError(relative(projectDir, path).split(sep).join("/"), e);
+    };
+  const real = once((path) => realpath(path).catch(ifAbsent(path, null)));
+  const entries = once((folder) =>
+    readdir(folder, { withFileTypes: true }).catch(ifAbsent(folder, [])),
+  );
   const linksIn = once(async (folder) =>
     (await entries(folder)).filter((e) => e.isSymbolicLink()).map((e) => e.name),
   );
-  const leaves = async (root: string, path: string) => {
-    const out = await wayOut(root, path, root === projectDir ? { readlink, also } : { readlink });
-    // links that never end lead nowhere, for esbuild too
-    return out !== null && !(out === path && isInside(root, path));
-  };
+  const leaves = async (root: string, path: string) =>
+    (await wayOut(root, path, root === projectDir ? { readlink, also } : { readlink })) !== null;
   const targets = once(async (path) => {
     const root = isInside(dependencyRoot, path) ? dependencyRoot : projectDir;
     const file = relative(root, path).split(sep).join("/");
@@ -313,25 +324,48 @@ function outsideCheck(projectDir: string, dependencyRoot: string, also: string) 
     pattern: async (root: string, from: string, pattern: string) => {
       const folders = [resolve(from, pattern.replace(/[^/\\]*\*.*$/s, "."))];
       const seen = new Set<string>();
+      const refusal = say`${quoted(pattern)} is outside the project folder, or a link in there leads outside`;
+      const [start = root] = folders;
+      if (start !== root && (await leaves(root, start))) return refusal;
+      // esbuild looks a name up without case, so it may take another one than the disk does
+      for (let at = start; at !== root && isInside(root, at); at = dirname(at)) {
+        const name = basename(at);
+        const same = (await entries(dirname(at)))
+          .map((e) => e.name)
+          .filter((n) => folded(n) === folded(name));
+        const other = same.find((n) => n !== name) ?? name;
+        const twin = join(dirname(at), other);
+        // one name in another spelling is fine when the disk takes both for the same place
+        if (
+          same.length > 1 ||
+          (await leaves(root, twin)) ||
+          (await real(twin)) !== (await real(at))
+        )
+          return say`${quoted(pattern)} is unclear: ${quoted(name)} and ${quoted(other)} differ only in case. Rename one`;
+      }
       for (const at of folders) {
-        if (at !== root && (await leaves(root, at)))
-          return say`${quoted(pattern)} is outside the project folder, or a link in there leads outside`;
+        if (at !== root && (await leaves(root, at))) return refusal;
         const folder = await real(at);
         if (folder === null || seen.has(folder)) continue;
         seen.add(folder);
         const why = await settings(folder, pattern);
         if (why) return why;
-        for (const e of await entries(at))
-          if (e.isDirectory() || e.isSymbolicLink()) folders.push(join(at, e.name));
+        for (const e of await entries(at)) {
+          if (!e.isDirectory() && !e.isSymbolicLink()) continue;
+          // maybe not its real name (`traceLinks`), and esbuild goes in by the real one
+          if (e.name.includes("\u{fffd}")) return refusal;
+          folders.push(join(at, e.name));
+        }
       }
       return null;
     },
   };
 }
 
-/** The refusal of a check that met a name Electron takes for an archive (`wayOut`). */
+/** The refusal of a check that met a name Electron takes for an archive, or something it can't tell
+    to be a link or not (`wayOut`). */
 function asarWhy(e: unknown): Sentence {
-  if (e instanceof AsarPathError) return e.why;
+  if (e instanceof AsarPathError || e instanceof LinkReadError) return e.why;
   throw e;
 }
 
@@ -433,11 +467,13 @@ function componentsPlugin(
           pluginData: "inner",
         });
         if (r.errors.length > 0) return { errors: r.errors, warnings: r.warnings };
-        const real = await realpath(r.path).catch(() => r.path);
+        const real = await realpath(r.path).catch((e) => (isAbsent(e) ? r.path : null));
         // Bare imports resolve only from the project's own node_modules, never the app's.
-        const own = bare
-          ? isInside(dependencies, real)
-          : isInside(projectDir, real) || (byPackage && isInside(dependencies, real));
+        const own =
+          real !== null &&
+          (bare
+            ? isInside(dependencies, real)
+            : isInside(projectDir, real) || (byPackage && isInside(dependencies, real)));
         return own ? { path: r.path } : refused(refusal);
       });
       b.onLoad({ filter: /.*/, namespace: "file" }, async (args) => {
@@ -556,7 +592,7 @@ export async function bundleComponents(
   } catch (e) {
     return refusedBundle(asarWhy(e));
   }
-  if (out !== null && out !== components)
+  if (out !== null)
     return refusedBundle(
       say`The components folder is a link that leads outside the project folder`,
     );

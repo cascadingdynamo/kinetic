@@ -33,17 +33,19 @@ import {
   clipsAt,
   coveredBy,
   followed,
+  layoutOf,
   MAX_CELLS,
   READABLE,
   stripOf,
 } from "../../frame-strip.js";
 import { type LoadedProject, loadProjectFolder } from "../../project-folder.js";
+import type { NoFullPairs } from "../../render-host.js";
 import { revisionOf } from "../../revision-of.js";
 import { MAX_ANSWER, sizeOf } from "../budgets.js";
 import { inputNote, inputsOf } from "../input-evidence.js";
 import { clock } from "../items.js";
 import { quote } from "../quote.js";
-import { defineTool, type ToolContext } from "../tool.js";
+import { defineTool, type ExportComparison, type ToolContext } from "../tool.js";
 import {
   clipOf,
   type Faults,
@@ -787,12 +789,8 @@ export async function lookAt(
   const { project } = now;
   const { width, height, fps } = project.settings;
   const crop: Box = given.crop ?? { x: 0, y: 0, width, height };
-  if (crop.x + crop.width > width || crop.y + crop.height > height)
-    return {
-      code: "look.badCrop",
-      message: say`The crop must lie inside the frame, which is ${width} by ${height} pixels.`,
-      field: "crop",
-    };
+  const outside = badCrop(crop, project.settings);
+  if (outside) return outside;
   const wrong = badChoice(given, sides) ?? (before ? notAlike(before.whole, now.whole) : null);
   if (wrong) return wrong;
   const covered =
@@ -1050,6 +1048,96 @@ export async function lookAt(
   return { png, told, problems: drawn.at(-1)?.problems ?? [], clipErrors };
 }
 
+const badCrop = (crop: Box, { width, height }: Pick<Box, "width" | "height">): Refused | null =>
+  crop.x + crop.width <= width && crop.y + crop.height <= height
+    ? null
+    : {
+        code: "look.badCrop",
+        message: say`The crop must lie inside the frame, which is ${width} by ${height} pixels.`,
+        field: "crop",
+      };
+
+/** Why a comparison has no full size, and which export would have it ("" when none would). */
+export function noFullSize({ why, again }: NoFullPairs): { why: Sentence; again: Sentence } {
+  const list = say`\`compare_frames\` [${joined(again.map(keyName), ", ")}]`;
+  const same = say`export again with ${list}`;
+  switch (why) {
+    case "large":
+      return {
+        why: say`its frames take too much memory`,
+        again: again.length ? say`export again with fewer frames, such as ${list}` : say``,
+      };
+    case "busy":
+      return {
+        why: say`other exports with a comparison ran at the same time and used the memory for it`,
+        again: say`${same} when no other export runs`,
+      };
+    case "lost":
+      return { why: say`a frame's picture was lost`, again: same };
+    case "newer":
+      return {
+        why: say`only this server's latest comparison is, and a newer one was made`,
+        again: same,
+      };
+  }
+}
+
+/** The part `crop` of an export's frame pairs, each of its pixels one pixel of the picture. */
+async function croppedPairs(
+  { frames, fps, full, loaded }: ExportComparison,
+  crop: Box,
+  wanted: readonly number[] = frames,
+  { renderer, signal }: Pick<ToolContext, "renderer" | "signal">,
+): Promise<{ png: Uint8Array; shown: number[]; note: Sentence } | Refused> {
+  if ("why" in full) {
+    const { why, again } = noFullSize(full);
+    return {
+      code: "look.noFullSize",
+      message: say`This comparison isn't kept at full size, so it can only be shown whole: ${why}.`,
+      field: "crop",
+      fix: say`Look without \`crop\` to see its frames made smaller${again && say`, or ${again} and use the new comparison_id`}.`,
+    };
+  }
+  const outside = badCrop(crop, full);
+  if (outside) return outside;
+  const none = wanted.find((f) => !frames.includes(f));
+  if (none !== undefined)
+    return {
+      code: "look.badFrame",
+      message: say`This comparison has no frame ${none}: give only frames it has, ${joined(frames.map(keyName), ", ")}.`,
+      field: "frames",
+      fix: say`Give frames of this comparison, or export again with the ones you need in \`compare_frames\`.`,
+    };
+  const shown = frames.filter((f) => wanted.includes(f));
+  const { scale, ...picture } = stripOf(
+    shown.flatMap((f) => {
+      const { drawn, decoded } = full.pairs[frames.indexOf(f)] as (typeof full.pairs)[number];
+      return [
+        { png: drawn, label: `Drawn ${f}  ${clock(f, fps)}` },
+        { png: decoded, label: `MP4 ${f}  ${clock(f, fps)}` },
+      ];
+    }),
+    crop,
+    { together: 2 },
+  );
+  if (scale < 1) {
+    const [w, h] = [crop.width, crop.height].map((n) => Math.max(1, Math.floor(n * scale)));
+    const alone = layoutOf(2, crop, 2).scale === 1;
+    return {
+      code: "look.cropTooLarge",
+      message: say`The crop must be at most ${w ?? 1} by ${h ?? 1} pixels: more of ${shown.length} ${shown.length === 1 ? "pair" : "pairs"} doesn't fit into one picture at full size.`,
+      field: "crop",
+      fix: say`Crop a part of that size or smaller${shown.length > 1 && alone ? ", or give one of its `frames` alone: that fits" : ""}. Look at the rest in further calls.`,
+    };
+  }
+  const host = await renderer();
+  return {
+    png: await host.strip(loaded, picture, signal),
+    shown,
+    note: say`Each pair shows the frame drawn for export on the left and the frame decoded from that MP4 on the right, as they were then. Shown is the part from x ${crop.x}, y ${crop.y}, ${crop.width} by ${crop.height} pixels of the ${full.width} by ${full.height} frame, at full size: each pixel is one of the video's, not scaled or compressed again. Kinetic doesn't judge the difference. The project and file may have changed since.`,
+  };
+}
+
 /** The project in `dir` as the read id `before` saw it, with the component code of `now`: built once,
     so that both sides draw with the very same. */
 async function earlierOf(
@@ -1077,7 +1165,7 @@ export const look = defineTool({
     `Shows frames of a Kinetic project as one picture: up to ${MAX_CELLS} cells, each under its frame number and its time in the video, drawn as the export draws them. Look after each change that shows, and before you say that something looks right.`,
     "",
     "- Without arguments: frames spread evenly over the whole video.",
-    "- After export with `compare_frames`, give only its `comparison_id` and, if needed, `project`. See the saved picture from that export. Clip positions and per-frame errors are unavailable. `export` gives the project revision and counts for the whole video.",
+    "- After export with `compare_frames`, give only its `comparison_id` and, if needed, `project`. For compression damage add `crop` (and `frames`): that part of drawn and MP4 at full size. See the saved picture from that export. Clip positions and per-frame errors are unavailable. `export` gives the project revision and counts for the whole video.",
     "- Frames spread over a long video show poses, not movement: to judge movement, look at neighbouring frames.",
     '- Motion: a short range, each frame: {"from_frame":40,"to_frame":52,"every_frames":1}.',
     '- Cuts and keys: {"at":"changes"}, with a range for part of the video. It shows the frame before each, its own and the one after.',
@@ -1103,7 +1191,9 @@ export const look = defineTool({
     comparison_id: z
       .string()
       .optional()
-      .describe("The id from export. Only project can go with it."),
+      .describe(
+        "The id from export. Only project can go with it, and crop, then also frames of the comparison.",
+      ),
   }),
   output: output.extend({
     clips: side.clips.nullable(),
@@ -1120,10 +1210,11 @@ export const look = defineTool({
     const dir = await context.project(given.project);
     if (typeof dir !== "string") return dir;
     if (given.comparison_id !== undefined) {
-      if (Object.keys(given).some((key) => key !== "project" && key !== "comparison_id"))
+      const allowed = ["project", "comparison_id", "crop", ...(given.crop ? ["frames"] : [])];
+      if (Object.keys(given).some((key) => !allowed.includes(key)))
         return {
           code: "look.comparisonAlone",
-          message: say`An export comparison already has its frames. Give only its comparison_id and, if needed, project.`,
+          message: say`An export comparison already has its frames. Give only its comparison_id and, if needed, project, or a crop with those of its frames to show.`,
           field: "comparison_id",
           fix: say`Leave out the other arguments, or leave out comparison_id to see the current project.`,
         };
@@ -1136,10 +1227,14 @@ export const look = defineTool({
           fix: say`Check the project and comparison_id. A comparison can expire or be lost when the server restarts.`,
         };
       const { png, frames, fps, projectRevision, componentCode, clipErrors, problems } = saved;
-      context.show(png);
+      const part = given.crop && (await croppedPairs(saved, given.crop, given.frames, context));
+      if (isRefusal(part)) return part;
+      context.show(part?.png ?? png);
       return {
-        frames: frames.map((frame) => frameTime(frame, fps)),
-        note: say`Each pair shows the frame drawn for export on the left and the frame decoded from that MP4 on the right. Only these frames are shown. Scaling can hide detail. The project and file may have changed since. See the export answer for errors across the whole video.`,
+        frames: (part?.shown ?? frames).map((frame) => frameTime(frame, fps)),
+        note:
+          part?.note ??
+          say`Each pair shows the frame drawn for export on the left and the frame decoded from that MP4 on the right. Only these frames are shown. They are made smaller where needed, which hides compression damage: add \`crop\` to see a part at full size. The project and file may have changed since. See the export answer for errors across the whole video.`,
         component_code: codeShown(componentCode),
         clips: null,
         clip_errors: null,

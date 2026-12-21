@@ -1,4 +1,5 @@
 import { mapRegions, shownSet, type VideoSize, type ZoneRect } from "@kinetic/project";
+import { zoneDrawing } from "../drawing.js";
 import { type Draft, screenAreas, screenOf } from "./draft.js";
 
 type Box = Omit<ZoneRect, "id">;
@@ -43,18 +44,24 @@ export function coverage({ w, h }: VideoSize, boxes: readonly Box[]) {
 /** Editing stays in screen points. Only coverage, including the cropped strips, is in video pixels. */
 export function preview(d: Draft, video: VideoSize, avoidOptional: boolean) {
   const screen = screenOf(d);
-  const mapped = mapRegions(shownSet(d.set, avoidOptional), screen, video);
+  const set = shownSet(d.set, avoidOptional);
+  const mapped = mapRegions(set, screen, video);
   const { rects, crop } = mapped;
   const { x, y } = crop;
   const { w, h } = video;
   const boxes: Box[] = [...rects];
   if (x > 0) boxes.push({ x0: 0, x1: x, y0: 0, y1: h }, { x0: w - x, x1: w, y0: 0, y1: h });
   if (y > 0) boxes.push({ x0: 0, x1: w, y0: 0, y1: y }, { x0: 0, x1: w, y0: h - y, y1: h });
+  const c = composition(screen, video, mapped);
+  const drawing = c && zoneDrawing([{ set, screens: [screen] }], true, video);
+  // A new set's only sketches are the status bar's marks, which aren't areas.
+  if (drawing && !d.set.regions.length) drawing.sketches = [];
   return {
     screen,
     areas: screenAreas(d.set, screen),
-    composition: composition(screen, video, mapped),
-    boxes,
+    composition: c,
+    // What the Preview would show of this set, on this one screen.
+    drawing,
     crop,
     empty: coverage(video, boxes),
   };

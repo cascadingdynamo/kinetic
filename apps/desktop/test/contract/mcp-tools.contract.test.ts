@@ -20,6 +20,7 @@ import { listTools } from "../../src/main/mcp/registry.js";
 import { type CallContext, runTool } from "../../src/main/mcp/run-tool.js";
 import { SeenProjects } from "../../src/main/mcp/seen.js";
 import type { Tool } from "../../src/main/mcp/tool.js";
+import type { LoadedProject } from "../../src/main/project-folder.js";
 import { CORE_SETTINGS } from "../../src/shared/settings/core.js";
 import { describeComponents } from "../../src/worker/describe-components.js";
 import { agentWordProblems } from "../agent-words.js";
@@ -40,6 +41,15 @@ const REFUSALS: Record<string, Record<string, object>> = {
   look: {
     "look.comparisonGone": { comparison_id: "cmp_nope" },
     "look.comparisonAlone": { comparison_id: "cmp_nope", frames: [0] },
+    "look.noFullSize": {
+      project: "short",
+      comparison_id: "<smaller>",
+      crop: { x: 0, y: 0, width: 5, height: 5 },
+    },
+    "look.cropTooLarge": {
+      comparison_id: "<compared>",
+      crop: { x: 0, y: 0, width: 1080, height: 1920 },
+    },
     "look.oneWay": { frames: [1], every_frames: 2 },
     "look.badFrame": { frames: [900_000] },
     "look.badRange": { from_frame: 9, to_frame: 3 },
@@ -256,13 +266,31 @@ describe.each(listTools().map((tool) => [tool.name, tool] as const))("%s", (name
     writeManyClips(resized);
     const ids = { before: await readIn(base), resized: await readIn(resized) };
     cpSync(join(base, "wide", "project.json"), join(resized, "project.json"));
+    const png = Uint8Array.of(1);
+    const saved = {
+      png,
+      frames: [0, 9],
+      fps: 30,
+      projectRevision: "r",
+      componentCode: null,
+      clipErrors: 0,
+      problems: 0,
+      loaded: {} as LoadedProject,
+      full: { why: "large" as const, again: [0] },
+    };
+    const pair = { drawn: png, decoded: png };
+    const full = { width: 1080, height: 1920, pairs: [pair, pair] };
+    const smaller = String(seen.keepComparison(join(base, "short"), saved));
+    const compared = String(seen.keepComparison(base, { ...saved, full }));
     for (const [code, call] of Object.entries(REFUSALS[name] ?? {})) {
       const input = JSON.parse(
         JSON.stringify(call)
           .replace("<cursor>", cursor ?? "")
           .replace("<other>", String(other))
           .replace("<before>", ids.before)
-          .replace("<resized>", ids.resized),
+          .replace("<resized>", ids.resized)
+          .replace("<smaller>", smaller)
+          .replace("<compared>", compared),
       );
       const dir = input.project ? join(base, input.project) : base;
       lint(tool, textOf(await runTool(tool, input, context(dir))), code);

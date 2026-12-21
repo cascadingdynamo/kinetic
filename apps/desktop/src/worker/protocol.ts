@@ -186,6 +186,11 @@ export interface VideoSpec {
 /** The most cells in one labelled strip, counting both sides of a comparison. */
 export const MAX_CELLS = 16;
 
+/** The most bytes that compared frames may take at their own size, both sides together: once for all
+    exports running at the same time, and once for the one comparison an MCP server keeps.
+    Measured: 8 pairs of 1080 × 1920 take 18 MB (graphics) to 92 MB (noise), of 4K 61 to 369 MB. */
+export const MAX_FULL_BYTES = 128 * 1024 * 1024;
+
 /** Keep a private copy so the frame numbers still match the labels after encoding. */
 export function exportFrames(frames: readonly number[], total: number): number[] {
   if (!Array.isArray(frames) || frames.length > MAX_CELLS / 2)
@@ -339,6 +344,9 @@ export type HostReply =
     }
   /** `png` is null only for a compare job without pairs; `prints` only from a compare job. */
   | { type: "strip"; jobId: number; png: Uint8Array | null; prints?: Uint8Array }
+  /** One frame of `pairs` at its own size: as drawn from an export job, as decoded from a compare
+      job. Optional: a pair without it can only be seen smaller. */
+  | { type: "full"; jobId: number; frame: number; png: Uint8Array }
   | { type: "progress"; jobId: number; done: number; total: number }
   /** `ended`: the last one of the job. */
   | {

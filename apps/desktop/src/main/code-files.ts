@@ -179,7 +179,7 @@ async function rootsOf(dir: string, io: FileIo): Promise<Roots | Refused> {
   }
   // Read each link before anything follows it. The real path still decides membership in components/.
   const outside = (path: string) =>
-    wayOut(root, path, { also: resolve(dir), readlink: io.readlink, rejectUnreadable: true });
+    wayOut(root, path, { also: resolve(dir), readlink: io.readlink });
   try {
     if ((await outside(CODE_FOLDER)) !== null) return outsideRefusal(CODE_FOLDER);
     const components = await io.realpath(join(root, CODE_FOLDER));

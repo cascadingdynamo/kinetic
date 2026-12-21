@@ -39,6 +39,7 @@ The hub for every doc. A doc that is not linked from here (or from [README.md](.
   - [Frames that flicker](research/2026-12-21-flicker-frames.md) tries a prototype on planted faults and on movement that only looks like one, and proposes a design.
   - [Creative identity](research/2026-12-20-creative-identity.md) collects research on why agent-made work can look generic and on checking motion, with possible later experiments.
   - [Save timing](research/2026-12-21-save-timing.md) measures how long a save takes, on a normal disk and with added delays, and whether speeding it up is worth it.
+  - ["Try to break it" review](research/2026-12-21-break-it-review.md) lists what the app-wide review tried, found and didn't cover, with the verdict on the risk tiers.
 - `generated/`: files written by `npm run docs:gen`. Never edit by hand.
 - `archive/`: docs for shipped releases, see [archive/README.md](archive/README.md).
 - `superpowers/`: working specs and plans for the current milestone.

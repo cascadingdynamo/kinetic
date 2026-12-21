@@ -47,6 +47,7 @@ const entry = z.strictObject({
   access: z.enum(["allowed", "ask", "blocked"]),
   value: z.unknown().optional(),
   no_value: z.enum(["blocked", "needs_project", "unreadable", "long"]).optional(),
+  note: z.string().optional(),
   description: z.string().optional(),
   section: z.string().optional(),
   scope: z.string().optional(),
@@ -63,6 +64,9 @@ const listOutput = z.strictObject({
 });
 
 type Entry = Awaited<ReturnType<SettingsReader["list"]>>["settings"][number];
+/** An agent took `blocked` on Agent Edits for its value: that editing is forbidden. */
+const CLOSED =
+  "These tools can't read or change this setting. That doesn't say what the user chose in it.";
 const NO_VALUE = {
   blocked: "blocked",
   needsProject: "needs_project",
@@ -71,7 +75,12 @@ const NO_VALUE = {
 
 function shown(s: Entry, room: number): z.output<typeof entry> {
   const named = { id: s.id, name: s.title, access: s.access };
-  if (s.noValue) return { ...named, no_value: NO_VALUE[s.noValue] };
+  if (s.noValue)
+    return {
+      ...named,
+      no_value: NO_VALUE[s.noValue],
+      ...(s.noValue === "blocked" ? { note: CLOSED } : {}),
+    };
   return sizeOf(s.value) > room ? { ...named, no_value: "long" } : { ...named, value: s.value };
 }
 
@@ -105,7 +114,7 @@ export const listSettings = defineTool({
     '- `setting_id` gives one with what it does, the values it takes, its default and whether a value is stored: {"setting_id":"kinetic.editing.timeFormat"}. Do this before you change one.',
     "",
     "How to read the answer:",
-    "- `access` is what these tools do: `allowed` reads and changes it, `ask` changes it only after Kinetic's question is answered with Allow Once, `blocked` gives its name only.",
+    "- `access` is what these tools do: `allowed` reads and changes it, `ask` changes it only after Kinetic's question is answered with Allow Once, `blocked` gives its name only. It is about the setting, never about what the setting controls: `blocked` on Agent Edits doesn't mean that you may not edit. If the user limited edits or exports, those tools refuse or Kinetic asks the user.",
     "- `no_value` says why a value is missing. `blocked`: as above. `needs_project`: give `project`. `unreadable`: see `problems`. `long`: ask for it alone with `setting_id`; if it is missing there too, it is too long to show.",
     "- `more` is there when the list goes on: call list_settings again with the same arguments and its `cursor`.",
     "",
