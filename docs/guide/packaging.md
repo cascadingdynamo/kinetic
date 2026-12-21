@@ -32,7 +32,7 @@ The Mac app is for Macs with Apple silicon (M1 or later) and macOS 13 or later. 
 
 Apple's own pages: [Open a Mac app from an unknown developer](https://support.apple.com/guide/mac-help/mh40616/mac) and [Safely open apps on your Mac](https://support.apple.com/102445).
 
-To update, quit Kinetic, download the newer file and do the same again, replacing the old app; macOS may ask again, as it can't tell that both come from the same maker. To remove Kinetic, drag it from Applications to the Trash.
+To update, quit Kinetic, download the newer file and do the same again, replacing the old app; macOS may ask again, as it can't tell that both come from the same maker. That is also so if you [downloaded it in Kinetic](settings.md#automatic-update-checks): Kinetic has checked that the file is the published release, and marks it as downloaded from the internet, as a browser does, so that macOS still does its own check. If macOS blocks the app, follow steps 3 to 5 again. To remove Kinetic, drag it from Applications to the Trash.
 
 **No Mac file on the newest release?** It is added some time after the release comes out, and GitHub sometimes has no Mac free to build it. [Add the Mac file again](#the-mac-file) says what to do then.
 
@@ -42,7 +42,7 @@ To update, quit Kinetic, download the newer file and do the same again, replacin
 3. When the installer asks who to install for, keep **Only for me** (already selected). It installs into your own user folder, so Windows doesn't ask for an administrator password. ("Anyone who uses this computer" also works, but asks for one.)
 4. Choose a folder or keep the suggested one, then finish. Kinetic appears in the Start menu and on the desktop.
 
-To update, run the newer setup file; it replaces the old version. To remove Kinetic, open **Settings > Apps > Installed apps** (Windows 11) or **Settings > Apps > Apps & features** (Windows 10), find Kinetic and choose **Uninstall**.
+To update, run the newer setup file; it replaces the old version. The blue box may appear again, also if you [downloaded it in Kinetic](settings.md#automatic-update-checks): Kinetic has checked that the file is the published release, and marks it as downloaded from the internet, as a browser does, so that Windows still does its own check. Follow step 2 again. To remove Kinetic, open **Settings > Apps > Installed apps** (Windows 11) or **Settings > Apps > Apps & features** (Windows 10), find Kinetic and choose **Uninstall**.
 
 ## Ubuntu-based
 Use the `.deb` file. It's the recommended way on Ubuntu 22.04, 24.04 and the distros built on them.
@@ -153,7 +153,7 @@ Each [update manifest](../superpowers/specs/2026-12-18-verified-updates.md) reco
 
 `scripts/package/release-manifest.mjs` compares each build with its smoke observations. Both Ubuntu runs must match both Linux files. Windows must match the installer. `scripts/package/release-evidence.mjs` checks GitHub's asset sizes and SHA-256 digests against those observations. The primary manifest records `workflow_run.head_sha`, the commit CI tested. Only the publish and tagged Mac upload jobs can [attest](https://github.com/actions/attest/blob/v4.2.2/README.md). Those two jobs pin every action they use to a commit. Dry runs compare the numbered files without creating release proofs.
 
-The Mac helper comes from the workflow revision so releases that predate it can still receive a missing DMG. A Mac offer requires both proofs for the same tag and commit, including the primary proof that older releases lack. The editor checks for a verified newer release once a day and on request, shows a badge and opens the release page; it never downloads or installs ([settings](settings.md#automatic-update-checks)).
+The Mac helper comes from the workflow revision so releases that predate it can still receive a missing DMG. A Mac offer requires both proofs for the same tag and commit, including the primary proof that older releases lack. The editor checks for a verified newer release once a day and on request, and shows a badge. When the user chooses Download, it saves the package for that install in Downloads and checks it against the manifest; it never opens or installs it ([settings](settings.md#automatic-update-checks)).
 
 <!-- docs-check: ignore-next-line -->
 Each release also carries `latest.yml` (for Windows) and `latest-linux.yml` (for the AppImage). They name the newest version and its file, size and checksum. Nothing reads them yet: they are there so a future built-in updater ([issue #27](https://github.com/cascadingdynamo/kinetic/issues/27)) can update from every release made from now on.
