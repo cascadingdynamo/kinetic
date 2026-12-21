@@ -18,15 +18,16 @@ import {
 import { beforeEach, describe, expect, it } from "vitest";
 import { registerCommand } from "../../src/ui/commands/registry.js";
 import { runZoneCommand } from "../../src/ui/panels/preview/safe-zones.js";
-import { zoneDrawing } from "../../src/ui/panels/preview/safe-zones-draw.js";
 import { safeZonesMenu } from "../../src/ui/panels/preview/safe-zones-menu.js";
 import {
   appFits,
   appViewers,
   unfitReason,
+  viewersToDraw,
   zoneApps,
   zoneChoice,
 } from "../../src/ui/safe-zones/apps.js";
+import { zoneDrawing } from "../../src/ui/safe-zones/drawing.js";
 
 const set = (id: string) => BUILTIN_SETS.find((s) => s.id === id) as ZoneSet;
 const phones = (s: ZoneSet) => screensOf(s, DEVICES);
@@ -162,7 +163,7 @@ describe("the drawing (zoneDrawing)", () => {
   const apps = zoneApps(BUILTIN_SETS, () => undefined);
   const reels = must(apps, "reels");
   const draw = (opt: boolean, crop: boolean, video = ZONE_VIDEO) =>
-    zoneDrawing(appViewers(reels, null), reels.omit, opt, crop, video);
+    zoneDrawing(viewersToDraw(appViewers(reels, null), reels.omit, opt), crop, video);
   const subpaths = (d: string) => (d.match(/M/g) ?? []).length;
 
   it("Reels: one veil shape per always-shown region, hatched ones only with optional areas on", () => {
@@ -209,7 +210,7 @@ describe("the drawing (zoneDrawing)", () => {
     const video = { w: 1440, h: 1080 };
     const wide = userSet("user.wide", "Wide", 1920, 1080, { fit: "cover" });
     const drawSet = (fit: ZoneSet["fit"], crop = true) =>
-      zoneDrawing([{ id: wide.id, name: wide.name, set: { ...wide, fit } }], [], true, crop, video);
+      zoneDrawing([{ set: { ...wide, fit }, screens: phones(wide) }], crop, video);
     const on = drawSet("cover");
     const icon = on.sketches.find((g) => g.kind === "circle");
     expect(icon?.cy).toBeGreaterThan(135);
@@ -228,8 +229,8 @@ describe("the drawing (zoneDrawing)", () => {
     const viewers = [
       userSet("user.a", "Tall", 1200, 1080, { fit: "cover" }),
       userSet("user.b", "Wide", 1440, 810, { fit: "cover" }),
-    ].map((s) => ({ id: s.id, name: s.name, set: s }));
-    const marks = zoneDrawing(viewers, [], true, true, video).crop;
+    ].map((s) => ({ set: s, screens: phones(s) }));
+    const marks = zoneDrawing(viewers, true, video).crop;
     expect(marks?.x).toEqual([120, 1320]);
     expect(marks?.y).toEqual([135, 945]);
     expect(subpaths(marks?.ticks ?? "")).toBe(8);
@@ -279,7 +280,11 @@ describe("the drawing (zoneDrawing)", () => {
 
   it("TikTok draws its Android and iPhone viewers as one shape", () => {
     const tiktok = must(apps, "tiktok");
-    const d = zoneDrawing(appViewers(tiktok, null), tiktok.omit, true, true, ZONE_VIDEO);
+    const d = zoneDrawing(
+      viewersToDraw(appViewers(tiktok, null), tiktok.omit, true),
+      true,
+      ZONE_VIDEO,
+    );
     expect(subpaths(d.veil)).toBe(7);
     expect(subpaths(d.hatch)).toBe(2);
     expect(d.crop?.x[0]).toBeCloseTo(56.2, 1);

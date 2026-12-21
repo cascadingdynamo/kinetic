@@ -19,6 +19,7 @@ import { SegmentedControl } from "../../look/kit/SegmentedControl.js";
 import { Toggle } from "../../look/kit/Toggle.js";
 import { Tooltip } from "../../look/kit/Tooltip.js";
 import { useViewport, Viewport } from "../../look/kit/Viewport.js";
+import { ZonePicture } from "../ZonePicture.js";
 import { addArea, type Handle, moveArea } from "./draft.js";
 import { ScreenChoice } from "./Fields.js";
 import { preview } from "./preview.js";
@@ -93,7 +94,7 @@ export function Stage({
   const [center, setCenter] = useState<{ x: number; y: number } | null>(null);
   const d = editor.draft();
   const view = preview(d, video, avoid);
-  const { screen: device, areas, boxes, composition: c } = view;
+  const { screen: device, areas, drawing, undrawn, composition: c } = view;
   const port = useViewport({
     axis: "xy",
     content: c?.content ?? device,
@@ -244,12 +245,7 @@ export function Stage({
             >
               <div className="k-zone-box k-zone-device" style={place(c.screen, c.content)} />
               <div className="k-zone-box k-zone-video" style={place(c.video, c.content)}>
-                {showing &&
-                  boxes.map((r, i) => (
-                    // Each rectangle paints the same opaque colour. Overlaps stay just as dark.
-                    // biome-ignore lint/suspicious/noArrayIndexKey: stateless projected rectangles
-                    <span key={i} className="k-zone-box k-zone-cover" style={box(r, video)} />
-                  ))}
+                {showing && drawing && <ZonePicture drawing={drawing} />}
               </div>
               <div
                 className="k-zone-box k-zone-screen"
@@ -271,6 +267,7 @@ export function Stage({
                         data-zone-area={r.id}
                         data-selected={selected}
                         data-optional={!!region.sometimes}
+                        data-drawn={!undrawn.includes(r)}
                       >
                         <Tooltip title={userText(region.label)} disabled={draw} describe={false}>
                           {selected &&

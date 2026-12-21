@@ -1,4 +1,5 @@
 import { mapRegions, shownSet, type VideoSize, type ZoneRect } from "@kinetic/project";
+import { zoneDrawing } from "../drawing.js";
 import { type Draft, screenAreas, screenOf } from "./draft.js";
 
 type Box = Omit<ZoneRect, "id">;
@@ -24,6 +25,13 @@ function composition(
   };
 }
 
+function inVideo(r: Box, { screen: shown, video }: NonNullable<ReturnType<typeof composition>>) {
+  const eps = 1e-6 * Math.max(video.w, video.h);
+  const x = video.x - shown.x - eps;
+  const y = video.y - shown.y - eps;
+  return r.x0 >= x && r.y0 >= y && r.x1 <= x + video.w + 2 * eps && r.y1 <= y + video.h + 2 * eps;
+}
+
 /** Coverage can only change at a horizontal edge. Test the union of intervals in each band. */
 export function coverage({ w, h }: VideoSize, boxes: readonly Box[]) {
   const eps = 8 * Number.EPSILON * Math.max(w, h);
@@ -43,17 +51,24 @@ export function coverage({ w, h }: VideoSize, boxes: readonly Box[]) {
 /** Editing stays in screen points. Only coverage, including the cropped strips, is in video pixels. */
 export function preview(d: Draft, video: VideoSize, avoidOptional: boolean) {
   const screen = screenOf(d);
-  const mapped = mapRegions(shownSet(d.set, avoidOptional), screen, video);
+  const set = shownSet(d.set, avoidOptional);
+  const mapped = mapRegions(set, screen, video);
   const { rects, crop } = mapped;
   const { x, y } = crop;
   const { w, h } = video;
   const boxes: Box[] = [...rects];
   if (x > 0) boxes.push({ x0: 0, x1: x, y0: 0, y1: h }, { x0: w - x, x1: w, y0: 0, y1: h });
   if (y > 0) boxes.push({ x0: 0, x1: w, y0: 0, y1: y }, { x0: 0, x1: w, y0: h - y, y1: h });
+  const c = composition(screen, video, mapped);
+  const areas = screenAreas(d.set, screen);
   return {
     screen,
-    areas: screenAreas(d.set, screen),
-    composition: composition(screen, video, mapped),
+    areas,
+    composition: c,
+    // What the Preview would show of this set, on this one screen.
+    drawing: c && zoneDrawing([{ set, screens: [screen] }], true, video),
+    // The areas the drawing leaves out, wholly or in part: hidden ones, and those over the bars.
+    undrawn: areas.filter((r) => !c || !set.regions.some((g) => g.id === r.id) || !inVideo(r, c)),
     boxes,
     crop,
     empty: coverage(video, boxes),

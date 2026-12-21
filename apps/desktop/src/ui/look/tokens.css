@@ -132,7 +132,7 @@
   --k-syntax-invalid: var(--k-bad);
   /* the kit Scrubber (a time ruler): what lies outside the in and out points, dimmed */
   --k-scrubber-shade: color-mix(in oklab, var(--k-bg) 62%, transparent);
-  /* the preview's safe zones (SafeZones.tsx): the text colour at low strengths, so they read on
+  /* the safe zones' picture (ui/safe-zones/ZonePicture.tsx): the text colour at low strengths, so they read on
      dark video and nothing looks like a warning */
   --k-safe-veil: color-mix(in oklab, var(--k-text) 15%, transparent); /* always covered */
   --k-safe-hatch: color-mix(in oklab, var(--k-text) 30%, transparent); /* sometimes covered */
@@ -140,9 +140,6 @@
   --k-safe-line: color-mix(in oklab, var(--k-text) 42%, transparent); /* the Safe outline */
   --k-safe-line-faint: color-mix(in oklab, var(--k-text) 20%, transparent); /* Safest */
   --k-safe-crop: color-mix(in oklab, var(--k-text) 55%, transparent); /* crop marks */
-  /* The editor paints covered rectangles opaquely, so overlaps never read as a third state. */
-  --k-zone-clear: color-mix(in oklab, var(--k-text) 66%, var(--k-panel));
-  --k-zone-covered: color-mix(in oklab, var(--k-text) 17%, var(--k-panel));
   --k-shadow:
     0 12px 32px color-mix(in oklab, var(--k-bg) 75%, transparent),
     0 0 0 1px color-mix(in oklab, var(--k-bg) 50%, transparent);
