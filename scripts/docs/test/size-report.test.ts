@@ -28,6 +28,23 @@ describe("sizeReport", () => {
     expect(out).toMatch(/Stale.*\n[\s\S]*CLAUDE\.md[^\n]*12/);
   });
 
+  it("counts merges on the base since the last Perspective Review's commit", {
+    timeout: 60_000,
+  }, () => {
+    const root = tempRepo({ "README.md": "r\n" }, true);
+    const reviewed = sh(root, "rev-parse", "HEAD").trim();
+    const user = ["-c", "user.email=t@example.invalid", "-c", "user.name=t"];
+    for (const n of [1, 2]) {
+      sh(root, "checkout", "-q", "-b", `pr${n}`);
+      commit(root, { [`f${n}.md`]: "x\n" }, `docs: ${n}`);
+      sh(root, "checkout", "-q", "main");
+      sh(root, ...user, "merge", "-q", "--no-ff", "-m", `Merge ${n}`, `pr${n}`);
+    }
+    const doc = `Last review commit: \`${reviewed}\`\n`;
+    commit(root, { "docs/development/perspective-reviews.md": doc }, "docs: record");
+    expect(sizeReport({ root, base: "main" })).toMatch(/Perspective Reviews: 2 merged PRs/);
+  });
+
   it("never throws, even without a valid base", () => {
     const root = tempRepo({ "README.md": "r\n" });
     expect(() => sizeReport({ root, base: "nope" })).not.toThrow();

@@ -2,7 +2,7 @@
 
 Kinetic is an open-source, programmable motion graphics editor built for humans and AI agents. Read this before writing code.
 
-**Starting a new session?** Read the latest handoff first: `docs/superpowers/handoffs/2026-12-15-after-v0.31.0.md`.
+**Starting a new session?** Read the latest handoff first: `docs/superpowers/handoffs/2026-12-15-after-v0.31.0.md`. Handoffs also state the [Perspective Review](docs/development/perspective-reviews.md#status) checkpoint (merges since the last review, deferrals).
 
 **Before planning any work,** read `ROADMAP.md` (what is done, being built and next, in order). Handoffs point to it instead of repeating the order.
 
@@ -11,6 +11,7 @@ Kinetic is an open-source, programmable motion graphics editor built for humans 
 - Commit messages: `type(scope): summary`.
 - A pre-commit hook runs `npm run check:fast` (typecheck, lint, architecture, unit tests). Never skip it.
 - **Several worktrees at once:** follow `docs/guide/parallel-work.md` (own worktree and `npm ci`, no plain `git stash`, heavy jobs take turns, the git-config guard).
+- **Permission refusals:** permission boundaries are constraints, not obstacles. An action a tool, hook or permission mode refuses is never tried another way (another tool, command, path or copy); stop and report it, or use a location you are explicitly allowed. No probing for or use of administrator rights unless the task authorizes it (owner, 2026-12-20).
 - **Issues:** a PR says `Closes #N` for each issue it resolves and `Part of #N` for partial work (`.github/pull_request_template.md`). Every handoff does an issue sweep (close, link or comment on what the work touched) and a branch cleanup: delete merged branches, and before deleting a branch that docs point at, copy what they need onto the main line first.
 
 ## UI rules (from the owner)

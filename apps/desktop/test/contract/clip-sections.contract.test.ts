@@ -161,7 +161,7 @@ describe("api.project.clipSections", () => {
     ]);
   });
 
-  it("a project component named like a built-in: the built-in's fields, as edits are checked", () => {
+  it("a project component named like a built-in: the project's fields, as edits are checked (#254)", () => {
     open();
     setPageComponents(
       componentTable({
@@ -170,8 +170,8 @@ describe("api.project.clipSections", () => {
     );
     const api = createKineticApi("ext", fakeDeps);
     const [content] = api.project.clipSections("box")?.content ?? [];
-    expect(fieldOf(content, "w")?.words.title).toBe("Width");
-    expect(fieldOf(content, "radius2")).toBeUndefined();
+    expect(fieldOf(content, "w")).toBeUndefined();
+    expect(fieldOf(content, "radius2")).toBeDefined();
   });
 
   it("a section per modifier, in order, fields at their value paths", () => {

@@ -2,11 +2,12 @@ import { quoted, say } from "@kinetic/engine";
 import { z } from "zod";
 import { isObj, type Obj, takenIds } from "./clips.js";
 import { freshId } from "./context.js";
+import { type Neighbours, neighbourFields, neighbourProblem, placeIn } from "./neighbours.js";
 import { newIdsResultProblem } from "./rules.js";
 import type { Operation, ProjectDoc } from "./types.js";
 import { copyOf } from "./values.js";
 
-export interface AddTrackPayload {
+export interface AddTrackPayload extends Neighbours {
   /** The track as it is written: `kind` and `name` at least. Without an id it gets a new one; without clips, an empty list. */
   track: Obj;
   /** Its place in the tracks (layer order, the first drawn at the bottom). Default: last, on top. */
@@ -15,7 +16,8 @@ export interface AddTrackPayload {
 
 const tracksIn = (doc: ProjectDoc): unknown[] => (Array.isArray(doc.tracks) ? doc.tracks : []);
 
-const placeOf = (doc: ProjectDoc, p: AddTrackPayload): number => p.index ?? tracksIn(doc).length;
+const placeOf = (doc: ProjectDoc, p: AddTrackPayload): number =>
+  placeIn(tracksIn(doc), p) ?? tracksIn(doc).length;
 
 /** Adds a track. The inverse removes it. */
 export const addTrack: Operation<AddTrackPayload> = {
@@ -45,6 +47,7 @@ export const addTrack: Operation<AddTrackPayload> = {
   schema: z.object({
     track: z.record(z.string(), z.unknown()),
     index: z.number().int().min(0).optional(),
+    ...neighbourFields,
   }) as z.ZodType<AddTrackPayload>,
 
   validate(doc, p) {
@@ -65,8 +68,11 @@ export const addTrack: Operation<AddTrackPayload> = {
     if (t.locked === true && Array.isArray(t.clips) && t.clips.length > 0)
       return say`A new track can't be locked with clips on it. Add it unlocked, then lock it.`;
     const n = doc.tracks.length;
-    if (p.index !== undefined && p.index > n)
-      return say`index ${p.index} is past the end of the tracks (${n} tracks)`;
+    const bad = neighbourProblem("addTrack", doc.tracks, p, t.id, takenIds(doc), "track", say``);
+    if (bad) return bad;
+    const at = placeIn(doc.tracks, p);
+    if (at !== undefined && at > n)
+      return say`index ${at} is past the end of the tracks (${n} tracks)`;
     return null;
   },
 

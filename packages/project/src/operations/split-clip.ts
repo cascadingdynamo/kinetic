@@ -30,7 +30,7 @@ type Interp = "number" | "int" | "color" | "discrete";
 
 /**
  * How a keyframed value in this place is resolved between keys, if known (the definition as the
- * value operations find it: built-ins first, then the table; modifier props from the registry).
+ * value operations find it, `registryOf`; modifier props from the registry).
  */
 function interpOf(clip: Obj, at: Place, ctx: OperationContext): Interp | undefined {
   const def = defAtPlace(clip, at, ctx);
@@ -216,7 +216,8 @@ export const splitClip: Operation<SplitClipPayload> = {
     const newId = String(second?.track.clips[second.ci + 1]?.id);
     return {
       type: "replaceClips",
-      payload: { remove: [newId], put: [{ track: at.track.id, index: at.ci, clip: at.clip }] },
+      // its clip stays on the track: put back where it is (no neighbours, which it doesn't need)
+      payload: { remove: [newId], put: [{ track: at.track.id, clip: at.clip }] },
     };
   },
 };

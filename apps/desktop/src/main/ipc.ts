@@ -56,6 +56,7 @@ import {
   registerTemplate,
   type TemplateDef,
 } from "../shared/templates/index.js";
+import type { CheckResult, UpdateNotice } from "../shared/update-notice.js";
 import { type WindowDisplay, WindowKeySchema, WindowSpecSchema } from "../shared/windows.js";
 import { type FileIo, REAL_IO } from "./atomic-file.js";
 import { setCloseHeld } from "./close-hold.js";
@@ -114,6 +115,7 @@ import { flushBoundMs } from "./store-flush.js";
 import { createProject, takenNames } from "./templates/create-project.js";
 import { CreatesInFlight } from "./templates/creates-in-flight.js";
 import { readNewProjectRequest } from "./templates/request.js";
+import { updateReleaseUrl } from "./update-candidate.js";
 import type { WindowHost } from "./window-host.js";
 
 export interface BridgeServices {
@@ -181,6 +183,11 @@ export interface BridgeServices {
       packaged app's `resources` folder. */
   resourceRoot?: string | undefined;
   packaged?: boolean | undefined;
+  /** The update checks (main/update-checks.ts): a check, and the verified newer release found
+      last, if any. Without them a check answers "unsupported". */
+  updates?: { check(): Promise<CheckResult>; notice(): UpdateNotice | undefined } | undefined;
+  /** Opens a web page in the browser (default `shell.openExternal`; tests replace it). */
+  openExternal?: ((url: string) => Promise<void>) | undefined;
 }
 
 /** What the `windows:*` calls ask of the window host. */
@@ -276,8 +283,9 @@ export function checkStatePatch(patch: unknown): Partial<AppState> {
   if (typeof patch !== "object" || patch === null || Array.isArray(patch))
     throw new Error("state:update expects an object");
   for (const key of Object.keys(patch)) {
-    // windows: the extra windows' places, which main alone keeps (window-host.ts)
-    if (key === "version" || key === "windows" || !Object.hasOwn(StateSchema.shape, key))
+    // main alone keeps the extra windows' places (window-host.ts) and the update checks' times
+    const own = key === "version" || key === "windows" || key === "updateChecks";
+    if (own || !Object.hasOwn(StateSchema.shape, key))
       throw new Error(`state:update: unknown field ${key}`);
   }
   checkPlainJson(patch, MAX_STATE_PATCH_BYTES, "state:update", STATE_PATCH);
@@ -624,6 +632,24 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   handle("help:openSandboxGuide", async (e) => {
     requireUi(e, "help:openSandboxGuide");
     await shell.openExternal(SANDBOX_GUIDE_URL);
+  });
+
+  // ---- updates (#27) ----
+  // Main checks and makes the address from the tag it verified: the page never chooses it.
+  const checkUpdates = (): Promise<CheckResult> =>
+    services.updates?.check() ?? Promise.resolve({ kind: "unsupported" });
+  handle("updates:notice", () => services.updates?.notice() ?? null);
+  handle("updates:check", (e) => {
+    requireUi(e, "updates:check");
+    return checkUpdates();
+  });
+  // checked again first: a badge can be a day old, and only a release verified now is opened
+  handle("updates:open", async (e) => {
+    requireUi(e, "updates:open");
+    const result = await checkUpdates();
+    if (result.kind === "verified")
+      await (services.openExternal ?? shell.openExternal)(updateReleaseUrl(result.tag));
+    return result;
   });
 
   // ---- project ----
@@ -1235,6 +1261,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     requireUi(e, "project:applyBatch");
     const calls = batchOf(callsArg);
     const meta = batchMetaOf(metaArg);
+    const step = meta.step ?? "change";
     // an undo step or an outside edit's document only as main handed it out (#205); checked
     // again in the write's turn, where the count is used up, so the same undo sent twice at once
     // runs once
@@ -1275,7 +1302,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         s.writeWatch(),
         // an undo or redo never writes over such a save unasked (the page asks again)
         {
-          flip: meta.step === "undo" || meta.step === "redo" || meta.retry === true,
+          step,
+          flip: step !== "change" || meta.retry === true,
           // other programs' saves the page hadn't heard of when it asked: the session's reload
           // may have read them before this write, so its own read finds nothing new
           unheard:
@@ -1329,7 +1357,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       }
       if (current) snaps?.edited();
       const by = meta.authors ? meta.authors.join("+") : meta.by;
-      services.diagnostics?.recordOperation(operationRecord(calls, by, meta.step ?? "change"));
+      services.diagnostics?.recordOperation(operationRecord(calls, by, step));
       // numbered by the session it was written for (see ProjectPayload.writes)
       return { inverse: r.inverse, touched: r.touched, write: r.write, exact: r.exact };
     });

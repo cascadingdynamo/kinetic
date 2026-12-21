@@ -1,4 +1,4 @@
-import { say } from "@kinetic/engine";
+import { quoted, say } from "@kinetic/engine";
 import { z } from "zod";
 import {
   clipResultProblem,
@@ -13,11 +13,20 @@ import {
   shiftedClip,
   startElsewhere,
   startOrderIndex,
+  takenIds,
   withClips,
 } from "./clips.js";
+import {
+  clipPlace,
+  type Neighbours,
+  neighbourFields,
+  neighbourProblem,
+  placeIn,
+} from "./neighbours.js";
+import { sameDocument } from "./self-check.js";
 import type { Operation, ProjectDoc } from "./types.js";
 
-export interface MoveClipPayload {
+export interface MoveClipPayload extends Neighbours {
   clip: string;
   /** The new start. Every key of the clip moves by the same number of frames. */
   from?: number;
@@ -37,7 +46,7 @@ export function moved(clip: Obj, from: number): Obj {
 
 /**
  * Moves a clip in time and/or to another track. Keys move with it (spec §7.1). The inverse moves
- * it back to its start, track and place.
+ * it back to its start, track and place (next to the clips it sat between, `neighbours.ts`).
  */
 export const moveClip: Operation<MoveClipPayload> = {
   type: "moveClip",
@@ -66,6 +75,7 @@ export const moveClip: Operation<MoveClipPayload> = {
     from: frameField("from").optional(),
     track: idField.optional(),
     index: z.number().int().min(0).optional(),
+    ...neighbourFields,
   }) as z.ZodType<MoveClipPayload>,
 
   validate(doc, p) {
@@ -75,8 +85,13 @@ export const moveClip: Operation<MoveClipPayload> = {
     if (!at) return noClip(doc, p.clip);
     const target = p.track === undefined ? at : findTrack(doc, p.track);
     if (!target) return noTrack(doc, String(p.track));
-    const n = target.track.clips.length - (target.ti === at.ti ? 1 : 0);
-    if (p.index !== undefined && p.index > n) return indexProblem(p.index, target.track, n);
+    const others = target.track.clips.filter((c) => c !== at.clip);
+    const where = say` on track ${quoted(target.track.id)}`;
+    const bad = neighbourProblem("moveClip", others, p, p.clip, takenIds(doc), "clip", where);
+    if (bad) return bad;
+    const place = placeIn(others, p, target.ti === at.ti ? at.ci : undefined);
+    if (place !== undefined && place > others.length)
+      return indexProblem(place, target.track, others.length);
     return null;
   },
 
@@ -89,11 +104,11 @@ export const moveClip: Operation<MoveClipPayload> = {
     };
     const rest = at.track.clips.filter((_, i) => i !== at.ci);
     if (target.ti === at.ti) {
-      rest.splice(p.index ?? at.ci, 0, clip);
+      rest.splice(placeIn(rest, p, at.ci) as number, 0, clip);
       return withClips(doc, new Map([[at.ti, rest]]));
     }
     const into = [...target.track.clips];
-    into.splice(p.index ?? startOrderIndex(into, Number(clip.from)), 0, clip);
+    into.splice(placeIn(into, p) ?? startOrderIndex(into, Number(clip.from)), 0, clip);
     return withClips(
       doc,
       new Map([
@@ -110,11 +125,15 @@ export const moveClip: Operation<MoveClipPayload> = {
     });
   },
 
-  invert(before: ProjectDoc, p) {
+  invert(before: ProjectDoc, p, after) {
     const at = findClip(before, p.clip) as NonNullable<ReturnType<typeof findClip>>;
+    const now = findClip(after, p.clip);
+    const place = clipPlace(at);
+    // kept between the same clips: its place needs no undo, and one named could go stale
+    const kept = now?.ti === at.ti && sameDocument(clipPlace(now), place);
     return {
       type: "moveClip",
-      payload: { clip: p.clip, from: at.clip.from, track: at.track.id, index: at.ci },
+      payload: { clip: p.clip, from: at.clip.from, ...(kept ? { track: place.track } : place) },
     };
   },
 };

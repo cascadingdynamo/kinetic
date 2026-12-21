@@ -23,6 +23,8 @@ export interface Saved {
   plugins?: string[];
   limit_usd: number;
   cost_usd: number;
+  /** All runs' tokens. Missing in records made before it was added. */
+  tokens?: Score["tokens"];
   stopped?: string;
   /** `definition`: see `definitionOf`. */
   scores: (Omit<Score, "faults"> & { definition: string; faults?: string[] })[];
@@ -87,6 +89,8 @@ export function compare(
   let now = 0;
   let was = 0;
   let same = 0;
+  // only tasks where both records counted model turns: an old one lacks them
+  const turns = { now: 0, was: 0, same: 0 };
   const tasks = Map.groupBy(round.scores, (s) => s.task);
   for (const [task, runs] of tasks) {
     const at = runs.findIndex((s) => !s.passed);
@@ -110,6 +114,12 @@ export function compare(
       same++;
       now += tokensOf(first);
       was += like.reduce((sum, s) => sum + tokensOf(s), 0) / like.length;
+      const counted = like.flatMap((s) => s.model_turns ?? []);
+      if (first.model_turns !== undefined && counted.length > 0) {
+        turns.same++;
+        turns.now += first.model_turns;
+        turns.was += counted.reduce((a, b) => a + b) / counted.length;
+      }
     }
   }
   if (failed === 0) lines.push(`No task failed, of the ${tasks.size} that ran.`);
@@ -122,6 +132,10 @@ export function compare(
         : `${figures}.`,
     );
   }
+  if (turns.same > 0)
+    lines.push(
+      `${turns.now} model turns, the baseline ${Math.round(turns.was)} for the same ${turns.same} tasks.`,
+    );
   if (changed.length > 0)
     lines.push(
       `New baseline needed for ${changed.join(", ")}: the task, its project or the scorer changed.`,

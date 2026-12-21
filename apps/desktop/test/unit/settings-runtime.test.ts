@@ -240,6 +240,7 @@ describe("the settings runtime", () => {
       "preview",
       "agents",
       "output",
+      "updates",
     ]);
     expect(() =>
       rt.registerSettingsSection({ id: "acme", title: "acme.section", tab: "app", order: 1 }),

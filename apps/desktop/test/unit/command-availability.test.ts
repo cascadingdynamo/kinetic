@@ -61,6 +61,7 @@ const TABLE: Readonly<Record<string, Row>> = {
   "app.fullscreen": free, // the window, start screen included
   "help.sandboxGuide": { project: "free", requires: ["sandbox:off"] },
   "app.settings": free,
+  "app.checkUpdates": free,
   "app.restart": free,
   "app.settings.export": free,
   "app.settings.import": free,
@@ -102,6 +103,7 @@ const TABLE: Readonly<Record<string, Row>> = {
   // the focused value's keys (editing/commands.ts, #52), with or without the Inspector
   "keyframe.previous": needs,
   "keyframe.next": needs,
+  "keyframe.stopAnimating": needs,
   "view.previewFullscreen": needs,
   "view.exitPreviewFullscreen": needs,
   "view.zoomFit": needs,
@@ -183,6 +185,7 @@ const TABLE: Readonly<Record<string, Row>> = {
   "layout.moveTabLeft": dock,
   "layout.moveTabRight": dock,
   "layout.reset": dock,
+  "layout.closeOthers": dock,
   "window.show.*": dock,
 };
 

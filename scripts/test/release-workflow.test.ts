@@ -43,6 +43,8 @@ const root = join(import.meta.dirname, "../..");
 const load = (name: string) =>
   yaml.load(readFileSync(join(root, ".github/workflows", name), "utf8")) as Workflow;
 const release = load("release.yml");
+const signingJobs = (w: Workflow) =>
+  Object.values(w.jobs).filter((j) => j.permissions?.["id-token"] === "write");
 /** The composite action both package jobs build with. */
 const buildAction = yaml.load(
   readFileSync(join(root, ".github/actions/build-packages/action.yml"), "utf8"),
@@ -766,10 +768,30 @@ describe("release workflow", () => {
     // ci.yml only uploads; a download must match the upload's major (one artifact format).
     const upload = majors.get("actions/upload-artifact") ?? "";
     majors.set("actions/download-artifact", upload.replace("upload-artifact", "download-artifact"));
-    majors.set("actions/attest", "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6");
-    for (const s of allSteps.filter((s) => s.uses && !s.uses.startsWith("./"))) {
+    // the jobs that sign pin commits instead (below)
+    const signing = signingJobs(release).flatMap((j) => j.steps);
+    const others = allSteps.filter((s) => !signing.includes(s));
+    for (const s of others.filter((s) => s.uses && !s.uses.startsWith("./"))) {
       const name = s.uses?.split("@")[0] ?? "";
       expect(majors.get(name), s.uses).toBe(s.uses);
+    }
+  });
+});
+
+describe("the jobs that can sign a release", () => {
+  it.each(["release.yml", "release-mac.yml"])("%s pins their actions to commits", (name) => {
+    const ci = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
+    const text = readFileSync(join(root, ".github/workflows", name), "utf8");
+    const used = signingJobs(load(name)).flatMap((j) => j.steps.flatMap((s) => s.uses ?? []));
+    expect(used).not.toEqual([]);
+    for (const uses of used) {
+      expect(uses).toMatch(/^actions\/[a-z-]+@[0-9a-f]{40}$/);
+      // the version in the comment is what Dependabot and a reader go by
+      const major = text.split(`${uses} # v`)[1]?.match(/^(\d+)\.\d+\.\d+\n/)?.[1];
+      expect(major, uses).toBeDefined();
+      if (uses.startsWith("actions/checkout@")) expect(ci).toContain(`actions/checkout@v${major}`);
+      if (uses.startsWith("actions/download-artifact@"))
+        expect(ci).toContain(`actions/upload-artifact@v${major}`);
     }
   });
 });

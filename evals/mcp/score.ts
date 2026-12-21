@@ -37,6 +37,8 @@ export interface Transcript {
   /** Whether the model has said or done something, which costs money. */
   began: boolean;
   calls: ToolCall[];
+  /** Model turns: answers from the API. One can hold several calls, over several lines. */
+  turns: number;
   result: Result | undefined;
 }
 
@@ -52,10 +54,11 @@ interface Block {
 
 /** Reads the lines so far. One that isn't a message is passed over: the app's own notices. */
 export function readTranscript(lines: readonly string[]): Transcript {
-  const out: Transcript = { init: undefined, began: false, calls: [], result: undefined };
+  const out: Transcript = { init: undefined, began: false, calls: [], turns: 0, result: undefined };
   const open = new Map<string, ToolCall>();
+  const answers = new Set<unknown>();
   for (const line of lines) {
-    let message: { type?: string; subtype?: string; message?: { content?: unknown } };
+    let message: { type?: string; subtype?: string; message?: { id?: string; content?: unknown } };
     try {
       message = JSON.parse(line);
     } catch {
@@ -64,6 +67,8 @@ export function readTranscript(lines: readonly string[]): Transcript {
     if (message?.type === "system" && message.subtype === "init") out.init = message as Init;
     if (message?.type === "result") out.result = message as Result;
     if (message?.type === "result" || message?.type === "assistant") out.began = true;
+    // a line without an id (the stand-in's) is an answer of its own
+    if (message?.type === "assistant") answers.add(message.message?.id ?? {});
     const content = message?.message?.content;
     for (const block of (Array.isArray(content) ? content : []) as Block[]) {
       if (block.type === "tool_use") {
@@ -81,6 +86,7 @@ export function readTranscript(lines: readonly string[]): Transcript {
       call.refused = block.is_error === true;
     }
   }
+  out.turns = answers.size;
   return out;
 }
 
@@ -95,7 +101,11 @@ export interface Score {
   calls: number;
   refusals: number;
   questions: number;
+  /** The app's own count: tool calls + 1, however many answers the model gave. */
   turns: number;
+  /** Answers the model gave. Missing in records made before it was counted. */
+  model_turns?: number;
+  /** `input` is the uncached input; `cache_write` is what was put in the cache. */
   tokens: { input: number; output: number; cache_read: number; cache_write: number };
   /** See `costOf`. */
   cost_usd: number | null;
@@ -144,6 +154,7 @@ export async function scoreOf(
     // transcripts if this number ever decides something
     questions: /\?\W*$/.test(answer) ? 1 : 0,
     turns: result?.num_turns ?? 0,
+    model_turns: transcript.turns,
     tokens: {
       input: sum("inputTokens"),
       output: sum("outputTokens"),

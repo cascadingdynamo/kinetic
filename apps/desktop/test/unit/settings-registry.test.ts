@@ -283,6 +283,18 @@ describe("agent access and owners", () => {
 });
 
 describe("the core settings", () => {
+  it("Automatic Update Checks is Notify or Off, and listed in the generated doc", () => {
+    const def = byId("kinetic.updates.automatic");
+    expect(resolveValue(def, undefined, false)).toEqual({ value: "notify", bad: false });
+    expect(resolveValue(def, "off", true)).toEqual({ value: "off", bad: false });
+    expect(resolveValue(def, "weekly", true)).toEqual({ value: "notify", bad: true });
+    const doc = readFileSync(
+      new URL("../../../../docs/generated/settings.md", import.meta.url),
+      "utf8",
+    );
+    expect(doc).toContain("| Automatic Update Checks | `kinetic.updates.automatic` | machine |");
+  });
+
   it("lists the Code Editor's file tab positions and default in the generated settings", () => {
     const doc = readFileSync(
       new URL("../../../../docs/generated/settings.md", import.meta.url),
@@ -305,6 +317,7 @@ describe("the core settings", () => {
           "kinetic.agents.editing": "0.32.0",
           "kinetic.agents.exporting": "0.32.0",
           "kinetic.agents.outsideFiles": "0.35.0",
+          "kinetic.updates.automatic": "0.55.0",
           "kinetic.startup.startWith": "0.55.0",
         }[s.id] ?? "0.7.0",
       );
@@ -338,6 +351,7 @@ describe("the core settings", () => {
       ["kinetic.agents.editing", "user", "enum", "allowed", "live", "blocked"],
       ["kinetic.agents.exporting", "user", "enum", "allowed", "live", "blocked"],
       ["kinetic.agents.outsideFiles", "user", "enum", "ask", "live", "blocked"],
+      ["kinetic.updates.automatic", "machine", "enum", "notify", "live", "blocked"],
     ]);
     expect(uiScale.kind).toEqual({ type: "number", min: 0.8, max: 2, step: 0.01, unit: "%" });
     expect(byId("kinetic.output.runsKept").kind).toEqual({
@@ -378,6 +392,7 @@ describe("the core settings", () => {
       "kinetic.agents.editing": ["ai", "access", "permission"],
       "kinetic.agents.exporting": ["ai", "access", "permission"],
       "kinetic.agents.outsideFiles": ["ai", "access", "permission"],
+      "kinetic.updates.automatic": ["release", "notifications", "background"],
     });
   });
 
@@ -398,6 +413,7 @@ describe("the core settings", () => {
       ["preview", "app"],
       ["agents", "app"],
       ["output", "app"],
+      ["updates", "app"],
       ["video", "project"],
       ["snapshots", "project"],
     ]);

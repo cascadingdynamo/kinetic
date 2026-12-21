@@ -502,6 +502,13 @@ export interface AppHarness {
   /** The page's zoom factor (Interface Size). Input events take window coordinates: multiply a
       `getBoundingClientRect` point by it. */
   zoom(): Promise<number>;
+  /** Every native text field menu opened so far (text-menu.ts), recorded instead of shown: each
+      item's role and whether it is enabled. */
+  textMenus(): Promise<{ role: string; enabled: boolean }[][]>;
+  /** Runs an item of the last text menu as choosing it does; false when it is missing or greyed. */
+  textMenuRun(role: "paste" | "copy" | "cut" | "selectAll" | "undo"): Promise<boolean>;
+  /** Dismisses the open text menu (Escape or a click elsewhere); choosing an item closes it too. */
+  textMenuClose(): Promise<void>;
   /** The main window's minimum size (outer, as Electron's `getMinimumSize`). */
   minimumSize(): Promise<[number, number]>;
   /** True when Electron's own native menu bar exists or shows (it should not: the app draws its own). */
@@ -622,6 +629,9 @@ export async function launchApp(o: {
   settingsFile?: string;
   /** The project picker response in tests. An empty string cancels. */
   pickedProject?: string;
+  /** What every update check answers (a `CheckResult`) instead of asking GitHub (test hooks
+      only). */
+  updateCheck?: unknown;
   /** Reads of the safe zones library answer this much later (a slow disk): the first read waits
       the first value, each later one the next, the last repeating. "hold": that read waits until
       `releaseLibraryReads()`, however long the launch took. */
@@ -663,6 +673,7 @@ export async function launchApp(o: {
       ...(o.localesDir ? { KINETIC_TEST_LOCALES_DIR: o.localesDir } : {}),
       ...(o.pickedProject !== undefined ? { KINETIC_TEST_OPEN_FOLDER: o.pickedProject } : {}),
       ...(o.settingsFile ? { KINETIC_TEST_SETTINGS_FILE: o.settingsFile } : {}),
+      ...(o.updateCheck ? { KINETIC_TEST_UPDATE_CHECK: JSON.stringify(o.updateCheck) } : {}),
       ...(o.ignoreMountMs ? { KINETIC_TEST_IGNORE_MOUNT_MS: String(o.ignoreMountMs) } : {}),
       ...(o.libraryDelayMs ? { KINETIC_TEST_LIBRARY_DELAY_MS: o.libraryDelayMs.join(",") } : {}),
     },
@@ -789,6 +800,12 @@ export async function launchApp(o: {
     zoom: () => order.readOther(() => driver.call<number>({ cmd: "zoom" })),
     minimumSize: () => order.readOther(() => driver.call<[number, number]>({ cmd: "minimumSize" })),
     nativeMenu: () => order.readOther(() => driver.call<boolean>({ cmd: "nativeMenu" })),
+    textMenus: () => order.readOther(() => driver.call({ cmd: "textMenus" })),
+    textMenuRun: (role) =>
+      order.readOther(() => driver.call<boolean>({ cmd: "textMenuRun", role })),
+    textMenuClose: async () => {
+      await order.readOther(() => driver.call({ cmd: "textMenuClose" }));
+    },
     async desktopName() {
       return await driver.call<string | null>({ cmd: "desktopName" });
     },

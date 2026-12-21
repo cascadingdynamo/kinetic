@@ -29,6 +29,12 @@ export function updateTarget(installed: Installed) {
   if (current !== undefined && target) return { current, target };
 }
 
+/** The address of a file on a release, made here and never taken from GitHub's answer. */
+export const updateFileUrl = (tag: string, name: string) => `${RELEASES}/download/${tag}/${name}`;
+
+/** The page of a release, made the same way: all the update badge ever opens. */
+export const updateReleaseUrl = (tag: string) => `${RELEASES}/tag/${tag}`;
+
 export function updateAsset(metadata: unknown, tag: string, name: string) {
   let match: unknown;
   for (const file of files.safeParse(metadata).data?.assets ?? []) {
@@ -39,7 +45,7 @@ export function updateAsset(metadata: unknown, tag: string, name: string) {
     match = file;
   }
   const asset = uploaded.safeParse(match).data;
-  if (asset && asset.browser_download_url === `${RELEASES}/download/${tag}/${name}`) return asset;
+  if (asset && asset.browser_download_url === updateFileUrl(tag, name)) return asset;
 }
 
 /** Select one candidate for verification. Release metadata alone proves neither the commit

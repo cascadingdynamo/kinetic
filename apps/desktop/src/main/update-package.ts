@@ -1,4 +1,7 @@
 export const UPDATE_REPOSITORY = "cascadingdynamo/kinetic";
+/** GitHub's own numbers for that repository and its owner: a name can pass to someone else. */
+export const UPDATE_REPOSITORY_ID = "1478635567";
+export const UPDATE_OWNER_ID = "94256104";
 export const UPDATE_PROOFS = {
   primary: { manifest: "Kinetic-release.json", bundle: "Kinetic-release.sigstore.json" },
   mac: { manifest: "Kinetic-mac.json", bundle: "Kinetic-mac.sigstore.json" },
