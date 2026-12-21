@@ -1,12 +1,15 @@
 /**
  * The verified download of a newer release (#27), started only by the user. Main alone decides the
  * file: the one the proof it has just verified names for this install. It gets its name in the
- * Downloads folder once its length and SHA-256 match that proof. Nothing here opens or runs it.
+ * Downloads folder once its length and SHA-256 match that proof and it carries the system's
+ * "downloaded from the internet" mark. Nothing here opens or runs it.
  */
+import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, rmSync } from "node:fs";
-import { lstat, mkdir, open, rm, statfs } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, rm, statfs, writeFile } from "node:fs/promises";
 import { join, parse } from "node:path";
+import { promisify } from "node:util";
 import type { CheckResult, UpdateNotice, UpdateProblem } from "../shared/update-notice.js";
 import { placeAtFree, REAL_IO } from "./atomic-file.js";
 import { UpdateTooLarge, updateSource } from "./update-fetch.js";
@@ -25,6 +28,9 @@ const RESERVE = 500e6;
 
 /** The bytes aren't those of the verified proof. */
 class Altered extends Error {}
+
+/** The system's mark couldn't be set on the file. */
+class Unmarked extends Error {}
 
 export interface UpdateDownloadOptions {
   /** A new check: what is downloaded is verified at that moment. */
@@ -51,6 +57,7 @@ interface Job {
 
 function problemOf(error: unknown): UpdateProblem {
   if (error instanceof Altered || error instanceof UpdateTooLarge) return "altered";
+  if (error instanceof Unmarked) return "unmarked";
   // only file errors keep their code: update-fetch.ts gives network errors none
   const { code } = error as NodeJS.ErrnoException;
   if (code === undefined) return "connection";
@@ -72,6 +79,34 @@ async function matches(path: string, { bytes, sha256 }: Verified, signal: AbortS
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(path, { signal })) hash.update(chunk);
   return hash.digest("hex") === sha256;
+}
+
+/**
+ * Gives a file the mark a browser gives a download, so that Gatekeeper and SmartScreen still do
+ * their own check of it when the user opens it; throws unless the mark can be read back. The mark
+ * belongs to the file, not its name. Linux has no such check, so nothing is added there.
+ */
+async function markDownloaded(path: string, url: string, signal: AbortSignal): Promise<void> {
+  try {
+    if (process.platform === "darwin") {
+      const xattr = (...args: string[]) =>
+        promisify(execFile)("/usr/bin/xattr", [...args, path], { signal });
+      const name = "com.apple.quarantine";
+      // flags (hex; 1: a download, 80: as browsers set it), time, program, no event id
+      const time = Math.floor(Date.now() / 1000).toString(16);
+      await xattr("-w", name, `0081;${time};Kinetic;`);
+      // the flag alone: macOS may write the rest its own way
+      if (!(Number.parseInt((await xattr("-p", name)).stdout, 16) & 1)) throw new Unmarked();
+    } else if (process.platform === "win32") {
+      // MS-FSCC, "Zone.Identifier Stream Name": zone 3 is the internet
+      const stream = `${path}:Zone.Identifier`;
+      const mark = `[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=${url}\r\n`;
+      await writeFile(stream, mark, { signal });
+      if ((await readFile(stream, "utf8")) !== mark) throw new Unmarked();
+    }
+  } catch (cause) {
+    throw new Unmarked("no mark", { cause });
+  }
 }
 
 /** One per editor. */
@@ -143,6 +178,8 @@ export function createUpdateDownload(o: UpdateDownloadOptions) {
         await file.close();
       }
       if (!(await matches(part, found, signal))) throw new Altered();
+      signal.throwIfAborted();
+      await markDownloaded(part, found.url, signal);
       for (const path of names) {
         signal.throwIfAborted();
         if ((await placeAtFree(REAL_IO, part, path)) === "placed") return path;

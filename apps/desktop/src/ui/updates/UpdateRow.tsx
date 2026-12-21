@@ -37,6 +37,8 @@ function problem(notice: UpdateNotice): NoticeError | undefined {
       };
     case "folder":
       return { what: t("updates.problem.folder.what"), fix: t("updates.problem.folder.fix") };
+    case "unmarked":
+      return { what: t("updates.problem.unmarked.what"), fix: t("updates.problem.unmarked.fix") };
   }
 }
 

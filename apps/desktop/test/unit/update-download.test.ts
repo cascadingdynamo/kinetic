@@ -3,6 +3,7 @@
  * answered by a server on this computer, so real connections break off, stall and run over.
  * Nothing here contacts GitHub.
  */
+import { execFileSync } from "node:child_process";
 import { hash } from "node:crypto";
 import {
   existsSync,
@@ -22,13 +23,31 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { CheckResult, UpdateNotice } from "../../src/shared/update-notice.js";
 
-/** The error the next write of a download ends with, the free space (undefined: can't be read) and
-    what happens between the partial file's creation and `open`'s answer. */
+/** The error the next write of a download ends with, the free space (undefined: can't be read),
+    what happens between the partial file's creation and `open`'s answer, how the system fails to
+    mark a file (undefined: it marks it), and what happens before a file gets its name. */
 const disk = vi.hoisted(() => ({
   error: undefined as string | undefined,
   free: undefined as number | undefined,
   made: () => {},
+  mark: undefined as "refused" | "forgotten" | undefined,
+  naming: (_from: string) => {},
 }));
+/** The system's part of the mark: really done, unless a test says how it fails. */
+const marking = vi.hoisted(() => async (real: () => Promise<unknown>, nothing: unknown) => {
+  if (disk.mark === "refused") throw Object.assign(new Error("refused"), { code: "EPERM" });
+  return disk.mark ? nothing : real();
+});
+vi.mock("node:child_process", async (original) => {
+  const cp = await original<typeof import("node:child_process")>();
+  const { promisify } = await import("node:util");
+  const run = promisify(cp.execFile);
+  const execFile = Object.assign(() => {}, {
+    [promisify.custom]: (...args: Parameters<typeof run>) =>
+      marking(() => run(...args), { stdout: "", stderr: "" }),
+  });
+  return { ...cp, execFile };
+});
 vi.mock("node:fs/promises", async (original) => {
   const fs = await original<typeof import("node:fs/promises")>();
   return {
@@ -36,6 +55,13 @@ vi.mock("node:fs/promises", async (original) => {
     statfs: async () => {
       if (disk.free === undefined) throw new Error("no answer");
       return { blocks: 1e9, bavail: disk.free / 1000, bsize: 1000 };
+    },
+    writeFile: (...args: Parameters<typeof fs.writeFile>) =>
+      marking(() => fs.writeFile(...args), undefined),
+    readFile: (...args: Parameters<typeof fs.readFile>) => marking(() => fs.readFile(...args), ""),
+    link: (...args: Parameters<typeof fs.link>) => {
+      disk.naming(String(args[0]));
+      return fs.link(...args);
     },
     open: async (...args: Parameters<typeof fs.open>): Promise<FileHandle> => {
       const file = await fs.open(...args);
@@ -135,9 +161,69 @@ beforeEach(() => {
   disk.error = undefined;
   disk.free = 1e12;
   disk.made = () => {};
+  disk.mark = undefined;
+  disk.naming = () => {};
   show.mockClear();
 });
-afterEach(() => rmSync(folder, { recursive: true, force: true }));
+const { platform } = process;
+const onPlatform = (value: NodeJS.Platform) =>
+  Object.defineProperty(process, "platform", { value });
+afterEach(() => {
+  onPlatform(platform);
+  rmSync(folder, { recursive: true, force: true });
+});
+
+/** The system's own "downloaded from the internet" mark on a file, read without Kinetic's code. */
+function markOf(path: string): string | undefined {
+  try {
+    if (platform === "win32") return readFileSync(`${path}:Zone.Identifier`, "utf8");
+    if (platform === "darwin")
+      return execFileSync("/usr/bin/xattr", ["-p", "com.apple.quarantine", path], {
+        encoding: "utf8",
+        stdio: "pipe",
+      }).trim();
+  } catch {
+    // no mark
+  }
+  return undefined;
+}
+
+it("marks the file as downloaded from the internet before it gets its name", async () => {
+  const marks: (string | undefined)[] = [];
+  disk.naming = (from) => marks.push(markOf(from));
+  await start().start();
+  await ended("done");
+  marks.push(markOf(join(folder, NAME)));
+  const mark = {
+    darwin: expect.stringMatching(/^0081;[0-9a-f]{8};Kinetic;$/),
+    win32: `[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=${GITHUB}\r\n`,
+  }[platform as string];
+  // Linux has no such mark
+  expect(marks).toEqual([mark, mark]);
+  expect(readdirSync(folder)).toEqual([NAME]);
+});
+
+it.each([
+  ["darwin", "refused"],
+  ["darwin", "forgotten"],
+  ["win32", "refused"],
+  ["win32", "forgotten"],
+] as const)("delivers no file without the mark (%s, %s)", async (system, how) => {
+  onPlatform(system);
+  disk.mark = how;
+  await start().start();
+  expect(await ended("failed")).toEqual({ kind: "failed", problem: "unmarked" });
+  expect(readdirSync(folder)).toEqual([]);
+  expect(show).not.toHaveBeenCalled();
+});
+
+it("leaves a matching file of the user's as it is, without a mark", async () => {
+  writeFileSync(join(folder, NAME), BYTES);
+  await start().start();
+  await ended("done");
+  expect(asked).toEqual([]);
+  expect(markOf(join(folder, NAME))).toBeUndefined();
+});
 
 it("fetches nothing until the user chooses, then the proof's file, and shows it", async () => {
   const download = start();

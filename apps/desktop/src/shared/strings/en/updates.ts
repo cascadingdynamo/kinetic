@@ -107,6 +107,16 @@ export const updates = {
     slot: "errorFix",
     note: "Follows 'Couldn't save in the downloads folder.', beside a Try Again button.",
   },
+  "updates.problem.unmarked.what": {
+    text: "Couldn't mark the file as downloaded from the internet.",
+    slot: "errorWhat",
+    note: "Settings, Updates: macOS and Windows check a file with this mark before they open it. Without the mark Kinetic removes the file.",
+  },
+  "updates.problem.unmarked.fix": {
+    text: "Get it from the release page.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't mark the file as downloaded from the internet.', beside a Try Again button and the Open Release Notes icon, which opens that page.",
+  },
   "updates.found": {
     text: "Verified release {version} is available",
     slot: "toast",

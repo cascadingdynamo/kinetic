@@ -23,9 +23,9 @@ export type CheckResult =
     };
 
 /** Why a download failed: GitHub didn't send the whole file (no connection, a limit, a removed
-    file), bytes that aren't the release's, too little disk space, or a Downloads folder Kinetic
-    can't write to. */
-export type UpdateProblem = "connection" | "altered" | "space" | "folder";
+    file), bytes that aren't the release's, too little disk space, a Downloads folder Kinetic can't
+    write to, or a file that can't get the system's "downloaded from the internet" mark. */
+export type UpdateProblem = "connection" | "altered" | "space" | "folder" | "unmarked";
 
 /** A newer verified release: the badge shows while there is one. */
 export interface UpdateNotice {

@@ -99,6 +99,13 @@ it.each([
     "download",
   ],
   [
+    { kind: "failed", problem: "unmarked" },
+    "Try Again",
+    "Couldn&#x27;t mark the file as downloaded from the internet. Get it from the release page.",
+    "Release 0.60.0 wasn&#x27;t downloaded",
+    "download",
+  ],
+  [
     { kind: "done" },
     "Show in Folder",
     "Downloaded and verified",
