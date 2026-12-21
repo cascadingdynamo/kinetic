@@ -268,10 +268,10 @@ type PointerLike = Event & {
 
 /**
  * Wires a scrub to its pointer and Esc until it ends, and returns `abort` (the field unmounting
- * mid-scrub). Only a release ends it (`end`); Esc, a lost pointer (pointercancel, the capture lost
- * without a release, or a move with no button held: the release went somewhere the page never
- * heard) and `abort` cancel it. A scrub writes nothing then (spec 4.3); `cancel` hears whether it
- * was Esc, for an owner that keeps what an interruption left (drawing a safe zone).
+ * mid-scrub). A release ends it (`end`), and so does a move or a lost capture that says no button
+ * is held: the button came up, whether the page heard the release or not. Esc, a lost pointer
+ * (pointercancel, the capture taken while the button is held) and `abort` cancel it. A scrub
+ * writes nothing then (spec 4.3); `cancel` hears whether it was Esc, for an owner that keeps what an interruption left (drawing a safe zone).
  * However it ends, it ends once: the listeners come off and `pointerId`'s capture is released.
  */
 export function wireScrub(w: ScrubWiring): () => void {
@@ -286,12 +286,13 @@ export function wireScrub(w: ScrubWiring): () => void {
   const move = (e: Event) => {
     if (!owns(e)) return;
     const p = e as PointerLike;
-    if (p.buttons === 0) {
-      lost();
-      return;
-    }
     w.scrub.move(p.clientX, p, p.clientY);
+    if (p.buttons === 0) up(e);
   };
+  // Chromium on macOS reads the buttons when it handles a mouse event, not when it happened. A
+  // drag move handled just after the release says none is held, and the capture goes before the
+  // pointerup arrives. That is the release, at that move; only a capture taken while held is lost.
+  const lostCapture = (e: Event) => ((e as PointerLike).buttons === 0 ? move(e) : lost(e));
   let cancelled = false;
   const up = (e: Event) => {
     if (!owns(e)) return;
@@ -323,7 +324,7 @@ export function wireScrub(w: ScrubWiring): () => void {
     target.removeEventListener("pointermove", move);
     target.removeEventListener("pointerup", up);
     target.removeEventListener("pointercancel", lost);
-    target.removeEventListener("lostpointercapture", lost);
+    target.removeEventListener("lostpointercapture", lostCapture);
     keys.removeEventListener("keydown", key, true);
     // after the listeners are off: giving it back fires lostpointercapture, heard by no one now
     const id = w.pointerId;
@@ -333,7 +334,7 @@ export function wireScrub(w: ScrubWiring): () => void {
   target.addEventListener("pointermove", move);
   target.addEventListener("pointerup", up);
   target.addEventListener("pointercancel", lost);
-  target.addEventListener("lostpointercapture", lost);
+  target.addEventListener("lostpointercapture", lostCapture);
   keys.addEventListener("keydown", key, true);
   if (w.pointerId !== undefined) target.setPointerCapture?.(w.pointerId);
   return lost;

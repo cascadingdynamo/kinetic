@@ -24,7 +24,7 @@ export function session(initial: Draft) {
   // A copy or an import can be saved without changing a field. A refused write still matters.
   let saveRefused = false;
   let pending: Promise<boolean> | undefined;
-  let drag: { abort: (() => void) | undefined; dirty: boolean } | undefined;
+  let drag: { abort: (() => void) | undefined; dirty: boolean; keep: boolean } | undefined;
   const draft = () => edits.live ?? edits.now;
   function snapshot() {
     const { set } = draft();
@@ -55,14 +55,14 @@ export function session(initial: Draft) {
     publish();
   }
 
-  /** Invalidate callbacks before giving up capture. A new area is kept: only Escape cancels one.
-      Moves, resizes and scrubs go back to where they started. */
+  /** Invalidate callbacks before giving up capture. What a kept drag (the canvas: drawing, moving,
+      resizing) shows stays as one change: only Escape cancels it. A field scrub goes back. */
   function interruptDrag() {
     if (!drag) return;
-    const { abort } = drag;
+    const { abort, keep } = drag;
     drag = undefined;
     abort?.();
-    if (edits.live) update(edits.live.selected === edits.now.selected ? "cancel" : "commit");
+    if (edits.live) update(keep ? "commit" : "cancel");
   }
 
   type Host = EditorHost & { discard: () => Promise<boolean> };
@@ -117,10 +117,10 @@ export function session(initial: Draft) {
     get dragging() {
       return !!drag;
     },
-    beginDrag(abort?: () => void) {
+    beginDrag(abort?: () => void, keep = false) {
       if (busy || closed || drag) return;
       if (edits.live) update("commit");
-      const owner = { abort, dirty: current.dirty };
+      const owner = { abort, dirty: current.dirty, keep };
       drag = owner;
       return (next: Draft | "commit" | "cancel") => {
         if (drag !== owner) return;
