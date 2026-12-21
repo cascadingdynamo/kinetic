@@ -1091,3 +1091,13 @@ describe("InlineNumber field: a prop's description (review I7)", () => {
     expect(html).not.toContain("k-tip-anchor");
   });
 });
+
+describe("text in dialogs", () => {
+  // Every in-window dialog is the kit's (look-kit.test.ts, the interactive elements guard).
+  // Chromium's own style for an open modal is `user-select: text`, which undoes the page's `none`.
+  it("the kit's dialog turns selection off again", async () => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(new URL("../../src/ui/look/kit.css", import.meta.url), "utf8");
+    expect(/^\.k-dialog \{([^}]*)\}/m.exec(css)?.[1]).toMatch(/\buser-select: none;/);
+  });
+});
