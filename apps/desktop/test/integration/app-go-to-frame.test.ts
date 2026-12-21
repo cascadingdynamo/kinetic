@@ -712,10 +712,41 @@ it("keeps folded controls reachable and follows keyboard focus through resize (#
     label: "the jumps moved to More",
   });
   expect(await a.ui(focused("[data-transport=loop]"))).toBe(true);
+  // #407: did the key arrive, and did the menu open and close again (a refit, a blur)?
+  await a.ui(`(() => {
+    const log = [];
+    const row = document.querySelector('.k-transport-row');
+    const note = (s) => log.push(Math.round(performance.now()) + ' ' + s);
+    const name = (n) => n?.className || n?.nodeName || 'window';
+    // measures the row, so only before the input and after a failure
+    const state = () => note('row ' + row.getBoundingClientRect().width + ' ' + JSON.stringify(row.dataset)
+      + ' folded ' + row.querySelectorAll('[data-out]').length + ' focus ' + name(document.activeElement));
+    for (const type of ['keydown', 'keypress', 'click', 'pointerdown', 'focusin', 'blur'])
+      window.addEventListener(type, (e) => note(type + ' ' + (e.key ?? '') + ' on ' + name(e.target)), true);
+    new MutationObserver((all) => {
+      for (const m of all) {
+        if (m.type === 'attributes')
+          note(m.attributeName + '=' + m.target.getAttribute(m.attributeName) + ' on ' + name(m.target));
+        for (const n of m.addedNodes) note('added ' + name(n));
+        for (const n of m.removedNodes) note('removed ' + name(n));
+      }
+    }).observe(row, { subtree: true, childList: true, attributes: true,
+      attributeFilter: ['data-out', 'data-lean', 'data-tiny', 'data-compact', 'aria-expanded'] });
+    state();
+    window.__moreLog = () => (state(), log.join('\\n'));
+    return 0;
+  })()`);
+  const withLog = async (e: Error): Promise<never> => {
+    throw new Error(`${e.message}\n${await a.ui("window.__moreLog()").catch(String)}`, {
+      cause: e,
+    });
+  };
   await tabInto(a, more);
   press(a, "Enter");
-  await a.waitFor(`!!document.querySelector('${menu}')`, { label: "jump menu" });
-  expect(await a.ui(`document.querySelector('${menu}').textContent`)).toContain("Go to End");
+  await a.waitFor(`!!document.querySelector('${menu}')`, { label: "jump menu" }).catch(withLog);
+  expect(await a.ui(`document.querySelector('${menu}').textContent`).catch(withLog)).toContain(
+    "Go to End",
+  );
   expect(await a.ui(`document.querySelector('${menu}').textContent`)).not.toContain(
     "Loop Playback",
   );
