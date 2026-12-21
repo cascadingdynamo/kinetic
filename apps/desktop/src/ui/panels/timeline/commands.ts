@@ -5,7 +5,7 @@
  *   whole length, and pan sideways a quarter of the time area, through the Timeline's viewport
  *   while it is on screen (`needsPanel: "timeline"`; nothing opens it); and the magnet (N).
  * - Edit, on the selected clips, with or without the panel (a closed panel stays closed): split at
- *   the playhead (S) and delete (Delete), the keys ADR 0005 kept for them; nudge by 1 or 10
+ *   the playhead (S; the later half is then selected, #683) and delete (Delete), the keys ADR 0005 kept for them; nudge by 1 or 10
  *   frames (Alt+Arrow, Alt+Shift+Arrow); trim the start or the end to the playhead ([ and ]);
  *   move to the previous or next track it may go on (Alt+ArrowUp/Down); and the ripple edits
  *   (Task 38): Delete and Close Gap (Shift+Delete) and ripple trim the start or the end to
@@ -20,14 +20,16 @@ import { t } from "../../../shared/strings/index.js";
 import { type Command, registerCommand } from "../../commands/registry.js";
 import type { Text } from "../../look/kit/text.js";
 import { NOTCH_ZOOM } from "../../look/kit/viewport-math.js";
+import { getProjectSelection, setProjectSelection } from "../../selection.js";
 import { soloedNow, turnOffSolo } from "../../solo.js";
+import { selectionAfterSplit } from "../../split-selection.js";
 import { useStore } from "../../store.js";
 import { magnetOn, setMagnet } from "./magnet.js";
 import { clipMetaCommands } from "./meta-commands.js";
 import { editPoint } from "./model/edit-points.js";
 import { moveToTrackCall, nudgeCall, splitCall, trimToCalls } from "./model/edits.js";
 import { moveKeys, resolveKeyEdit } from "./model/key-edits.js";
-import type { ClipBox } from "./model/model.js";
+import type { ClipBox, TimelineModel } from "./model/model.js";
 import { rippleDeleteCalls, rippleTrimCalls } from "./model/ripple.js";
 import { type SelectedEdit, selectedEdit } from "./selected-edit.js";
 import { currentTimelineModel } from "./use-model.js";
@@ -239,6 +241,20 @@ const toTrack =
     return first === undefined ? [] : [moveToTrackCall(m, first, dir, rest)];
   };
 
+/** After a split of `clips` (`before` is the model from before it): the later half of each clip it
+    cut is selected in the clip's place; a clip the playhead didn't meet stays selected (#683). */
+function selectLaterHalves(clips: readonly ClipBox[], before: TimelineModel): void {
+  const now = currentTimelineModel();
+  const doc = useStore.getState().project?.load.project;
+  let selection = getProjectSelection();
+  for (const c of clips) {
+    const end = now.clips.get(c.id)?.end;
+    const half = now.tracks[c.track]?.clips.find((x) => x.from === end && !before.clips.has(x.id));
+    if (half) selection = selectionAfterSplit(selection, c.id, half.id, doc);
+  }
+  setProjectSelection(selection);
+}
+
 /**
  * The edits of the selected clips (`selectedEdit`). `repeat`: a held key repeats it. `menu:
  * false`: the palette and its key only, so the Edit menu holds the edits one reaches for there
@@ -259,6 +275,7 @@ function editCommands(): Command[] {
       titleOf: () => t("command.clip.split"),
       doesOf: () => t("command.clip.split.does"),
       calls: (clips, m) => clips.map((c) => splitCall(m, c.id, playhead())),
+      shown: selectLaterHalves,
     }),
     selectedEdit({
       id: "clip.delete",
