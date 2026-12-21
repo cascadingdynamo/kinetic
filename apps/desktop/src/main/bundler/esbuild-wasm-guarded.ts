@@ -7,7 +7,7 @@
  * executable as Node (Electron's Node mode), so it needs no `node` on PATH, works the same in the
  * app, the CLI and the tests, and loads its file from the app's archive.
  */
-import { type ChildProcess, fork } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { type BuildOutcome, type Bundler, BundlerTimeout, type ComponentBuild } from "./types.js";
@@ -59,12 +59,18 @@ export function guardedWasmBundler(
   const start = async (root: string) => {
     wasm ??= readFile(createRequire(import.meta.url).resolve("esbuild-wasm/esbuild.wasm"));
     const bytes = await wasm;
-    const worker: ChildProcess = fork(workerFile, [], {
-      execArgv: V8_FLAGS,
-      env: processEnv(),
-      serialization: "advanced",
-      stdio: ["ignore", "inherit", "inherit", "ipc"],
-    });
+    // not `fork`: Electron's own puts `env` behind a new object, where Node no longer sees a variable
+    // named but undefined, and adds NODE_V8_COVERAGE again. As it does, the Mac app starts its helper.
+    const { helperExecPath } = process as { helperExecPath?: string };
+    const worker: ChildProcess = spawn(
+      helperExecPath || process.execPath,
+      [...V8_FLAGS, workerFile],
+      {
+        env: processEnv(),
+        serialization: "advanced",
+        stdio: ["ignore", "inherit", "inherit", "ipc"],
+      },
+    );
     const unref = (on: boolean) => {
       // the channel holds main open by itself: an idle process keeps none alive (the CLI, tests)
       for (const h of [worker, worker.channel]) on ? h?.ref() : h?.unref();

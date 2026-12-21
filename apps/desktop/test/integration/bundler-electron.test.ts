@@ -57,8 +57,8 @@ afterAll(() => rmSync(base, { recursive: true, force: true }));
 
 /** A build by the process of `workerFile`. Its host runs in Electron's Node mode too, as in the app:
     the two exchange V8's own format, which the Node that runs the tests may not read. */
-function inElectron(workerFile: string, entry: string): BuildOutcome {
-  const code = `
+function inElectron(workerFile: string, entry: string, before = ""): BuildOutcome {
+  const code = `${before}
     const { guardedWasmBundler } = require(${JSON.stringify(host)});
     guardedWasmBundler(${JSON.stringify(workerFile)})
       .build(${JSON.stringify({ root, projectDir: root, entry })})
@@ -103,6 +103,21 @@ it("reads a folder and a file named .asar as a plain folder and a plain file", (
   expect(errors).toEqual([]);
   expect(code).toContain("IN_FOLDER");
   expect(code).toContain("PLAIN_FILE");
+});
+
+it("starts the process without Node's own variables: Electron's fork gave it NODE_V8_COVERAGE back", () => {
+  const standIn = join(base, "stand-in.cjs");
+  write(
+    standIn,
+    `process.once("message", () => process.on("message", ({ id }) => {
+  const code = Object.keys(process.env).filter((k) => /^NODE_/i.test(k)).join();
+  process.send({ id, outcome: { code, inputs: [], errors: [], reads: [], refused: [] }, last: false });
+}));
+process.on("disconnect", () => process.exit(0));`,
+  );
+  const names = ["NODE_V8_COVERAGE", "NODE_COMPILE_CACHE", "NODE_OPTIONS"];
+  const set = names.map((n) => `process.env.${n} = ${JSON.stringify(join(base, n))};`).join("");
+  expect(inElectron(standIn, "", set).code).toBe("");
 });
 
 it("would not start with a flag Electron's V8 doesn't know, so the builds above prove it takes ours", () => {
