@@ -34,6 +34,19 @@ import { realExtraWindows } from "./extra-windows.js";
 import { snapshotWaits, trackMainWork, trackSnapshots, workTracker } from "./main-settled.js";
 import { rendererLoss } from "./renderer-loss.js";
 
+// A developer's clipboard is theirs: on a Mac of theirs the test app's text goes to one of its own.
+if (process.platform === "darwin" && process.env.GITHUB_ACTIONS !== "true") {
+  let text = "";
+  const own = {
+    writeText: async (t: string) => {
+      text = t;
+    },
+    readText: async () => text,
+  };
+  Object.assign(clipboard, own);
+  if (clipboard.writeText !== own.writeText) throw new Error("the test clipboard isn't in place");
+}
+
 /** The text menu's items a test runs (text-menu.ts): what their roles run in the field. */
 type TextRole = "paste" | "copy" | "cut" | "selectAll" | "undo";
 
