@@ -7,14 +7,17 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { build as bundle } from "esbuild";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { guardedWasmBundler } from "../../src/main/bundler/esbuild-wasm-guarded.js";
+import type { BuildOutcome } from "../../src/main/bundler/types.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
 const electron = createRequire(import.meta.url)("electron") as unknown as string;
-const worker = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "dist/bundler-worker.cjs");
+const desktop = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const worker = join(desktop, "dist/bundler-worker.cjs");
 const base = realTempDir("kinetic-bundler-electron-");
+const host = join(base, "host.cjs");
 const root = join(base, "proj");
 const write = (file: string, data: string | Buffer) => {
   mkdirSync(dirname(file), { recursive: true });
@@ -38,23 +41,40 @@ function archive(at: string, files: Record<string, string>) {
   symlinkSync(join(base, "outside"), `${at}.unpacked`, "junction");
 }
 
-const node = process.execPath;
-beforeAll(() => {
-  process.execPath = electron; // the bundler starts this executable, as Node
+beforeAll(async () => {
+  const file = join(desktop, "src/main/bundler/esbuild-wasm-guarded.ts");
+  await bundle({
+    entryPoints: [file],
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    define: { "import.meta.url": JSON.stringify(pathToFileURL(file).href) }, // finds esbuild.wasm
+    logLevel: "error",
+    outfile: host,
+  });
 });
-afterAll(() => {
-  process.execPath = node;
-  rmSync(base, { recursive: true, force: true });
-});
+afterAll(() => rmSync(base, { recursive: true, force: true }));
 
-const bundler = guardedWasmBundler(worker);
-const build = async (entry: string) => {
-  const out = await bundler.build({ root, projectDir: root, entry });
+/** A build by the process of `workerFile`. Its host runs in Electron's Node mode too, as in the app:
+    the two exchange V8's own format, which the Node that runs the tests may not read. */
+function inElectron(workerFile: string, entry: string): BuildOutcome {
+  const code = `
+    const { guardedWasmBundler } = require(${JSON.stringify(host)});
+    guardedWasmBundler(${JSON.stringify(workerFile)})
+      .build(${JSON.stringify({ root, projectDir: root, entry })})
+      .then((v) => process.stdout.write(JSON.stringify(v)), (e) => { console.error(e); process.exit(1); });`;
+  const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
+  const r = spawnSync(electron, ["-e", code], { env, encoding: "utf8" });
+  expect(r.stderr).toBe("");
+  return JSON.parse(r.stdout) as BuildOutcome;
+}
+const build = (entry: string) => {
+  const out = inElectron(worker, entry);
   const [code = "", map = ""] = (out.code ?? "").split("base64,");
   return { errors: out.errors, code, map: Buffer.from(map, "base64").toString() };
 };
 
-it("takes nothing from outside through an archive's unpacked files", async () => {
+it("takes nothing from outside through an archive's unpacked files", () => {
   archive(join(root, "x.asar"), {
     "tsconfig.json": '{"compilerOptions":{"jsx":"react","jsxFactory":"OUTSIDE_SETTINGS"}}',
   });
@@ -67,17 +87,17 @@ it("takes nothing from outside through an archive's unpacked files", async () =>
   });
   write(join(pkg, "index.js"), "console.log(1);\n//# sourceMappingURL=y.asar/m.map\n");
 
-  const { code, map } = await build('import "./components/j.jsx"; import "pkg";');
+  const { code, map } = build('import "./components/j.jsx"; import "pkg";');
   expect(code).toContain("console.log(1)");
   expect(code).not.toContain("OUTSIDE_SETTINGS");
   expect(map).toContain("pkg/index.js");
   expect(map).not.toContain("OUTSIDE_MAP");
 });
 
-it("reads a folder and a file named .asar as a plain folder and a plain file", async () => {
+it("reads a folder and a file named .asar as a plain folder and a plain file", () => {
   write(join(root, "lib.asar", "one.js"), 'export const one = "IN_FOLDER";');
   write(join(root, "note.asar"), "PLAIN_FILE");
-  const { errors, code } = await build(
+  const { errors, code } = build(
     'import { one } from "./lib.asar/one.js"; import note from "./note.asar" with { type: "text" }; console.log(one, note);',
   );
   expect(errors).toEqual([]);
