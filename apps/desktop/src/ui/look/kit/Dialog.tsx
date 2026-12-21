@@ -112,6 +112,19 @@ export function focusTopDialog(root: ParentNode = hostDocument(null)): boolean {
   return top.contains(top.ownerDocument.activeElement);
 }
 
+/**
+ * Whether the focus, just after `dialog` closed, still needs giving back: it is on nothing, the
+ * page, the opener, or still in the closed dialog (Chromium restores nothing when the page itself
+ * had the focus at the open, as after a command run from a menu or a script).
+ */
+export function focusLeftBehind(
+  now: Element | null,
+  dialog: Element,
+  opener: Element | null,
+): boolean {
+  return now === null || now === now.ownerDocument.body || now === opener || dialog.contains(now);
+}
+
 export function Dialog({
   open,
   title,
@@ -175,8 +188,7 @@ export function Dialog({
       d.close();
       // The browser puts focus back on the opener (or nowhere); unless something else took it,
       // the opener gets it back as it was reached.
-      const now = d.ownerDocument.activeElement;
-      if (now === null || now === d.ownerDocument.body || now === opener.current.el)
+      if (focusLeftBehind(d.ownerDocument.activeElement, d, opener.current.el))
         giveFocusBack(opener.current.el, opener.current.how);
       opener.current = { el: null, how: undefined };
     }

@@ -2,7 +2,7 @@
     others track, taken back by Undo Agent Change; or discarded, with the project left alone. */
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { createOperationContext } from "@kinetic/project";
+import { createOperationContext, type OperationCall } from "@kinetic/project";
 import { expect, it } from "vitest";
 import { readDraftView } from "../../src/main/draft-view.js";
 import { copyExample } from "../helpers/example.js";
@@ -33,21 +33,24 @@ const entries = "window.__kineticTest.history.entries()";
 const run = (app: AppHarness, id: string) =>
   app.ui(`window.__kineticTest.api.runCommand(${JSON.stringify(id)}).then(()=>0)`);
 
-/** A draft of two changes. The size must differ from the project's: a draft with nothing to change
-    isn't stored. */
-async function staged(dir: string, id = "r1", size = { width: 640, height: 360 }) {
+/** The project's size as two changes. It must differ from the project's: a draft with nothing to
+    change isn't stored. */
+const sized = (width: number, height: number): OperationCall[] => [
+  { type: "updateSettings", payload: { width } },
+  { type: "updateSettings", payload: { height } },
+];
+/** A draft of `calls`, each staged on its own, as an agent's edits arrive. */
+async function staged(dir: string, id = "r1", calls = sized(640, 360)) {
   const key = { agent: "Test", id };
   const ctx = createOperationContext();
-  const first = await readDraftView(dir, key, null, ctx);
-  const a = await first.stage([{ type: "updateSettings", payload: { width: size.width } }], {
-    allowed: async () => true,
-  });
-  if ("problem" in a || !a.revision) throw new Error("not staged");
-  const next = await readDraftView(dir, key, a.revision, ctx);
-  const b = await next.stage([{ type: "updateSettings", payload: { height: size.height } }], {
-    allowed: async () => true,
-  });
-  if ("problem" in b) throw new Error(b.problem);
+  let revision: string | null = null;
+  for (const call of calls) {
+    const view = await readDraftView(dir, key, revision, ctx);
+    const r = await view.stage([call], { allowed: async () => true });
+    if ("problem" in r) throw new Error(r.problem);
+    if (!r.revision) throw new Error("not staged");
+    revision = r.revision;
+  }
 }
 
 /** The size and an FNV hash of the pixels on a canvas. */
@@ -143,7 +146,7 @@ it("accepts only the changes left on, after asking, and discards another draft u
     await a.waitFor(`!document.querySelector('${rows}')`, discarded);
     await clickOn(a, "[data-dialog-close]");
     await a.waitFor("!document.querySelector('[data-drafts]')");
-    await staged(dir, "r2", { width: 800, height: 450 });
+    await staged(dir, "r2", sized(800, 450));
     const now = settings(dir);
     await run(a, "edit.reviewDrafts");
     await a.waitFor(`document.querySelectorAll('${rows}').length===2`);
@@ -326,13 +329,18 @@ it("steps the picture by the keys after a click on a choice, which only the keyb
   const dir = copyExample();
   let app: AppHarness | undefined;
   try {
-    await staged(dir);
+    // a clip's value, which the creator changes too: a choice between theirs and the agent's (a
+    // setting both changed is blocked, not a choice)
+    const caption = (value: string) => ({
+      type: "setProp",
+      payload: { clip: "cap1", path: ["props", "text"], value },
+    });
+    await staged(dir, "r1", [caption("Draft")]);
     app = await launchApp({ size: [1280, 800], folder: dir });
     const a = app;
     await a.whenSettled();
-    // the creator's own width: the draft's is now a choice between Current and Proposed
     await a.ui(
-      '(window.__kineticTest.history.applyBatch([{type:"updateSettings",payload:{width:1280}}], {by:"you"}), 0)',
+      `(window.__kineticTest.history.applyBatch([${JSON.stringify(caption("Mine"))}], {by:"you"}), 0)`,
     );
     await a.waitFor(`${entries}.length===1`, undone);
     await a.ui("(window.__kineticPreview.store.getState().setFrame(12), 0)");
