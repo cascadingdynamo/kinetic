@@ -39,6 +39,7 @@ const ENDS = /\b(?:app|process)\s*\.\s*(?:exit|quit|reallyExit|abort)\b/;
 /** Files that may end the process themselves. */
 const ENDERS: Record<string, string> = {
   "diagnostics/capture.ts": "a crash: ends with 70 after its report",
+  "main/bundler/worker.ts": "a process of its own in Node mode, not Electron's main process",
   "main/end-command.ts": "the one ending of a command without a window",
   "main/end-run.ts": "the window app's ending",
   "main/mcp-bridge.cjs": "plain Node, not Electron",

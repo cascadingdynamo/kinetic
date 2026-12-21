@@ -221,8 +221,22 @@ describe("a path through a name ending in .asar is refused", () => {
       write("components/T.ts", `${code}\n${COMPONENT}`);
       const built = await bundleComponents(dir);
       expect(built.code).toBeNull();
-      expect(built.problems.map((p) => p.message).join()).toContain(rename(item));
+      expect(built.problems.map((p) => p.message)).toEqual([expect.stringContaining(rename(item))]);
     }
+  });
+
+  it("the build's settings and a package's source map, which esbuild would go on without", async () => {
+    write("components/T.ts", `import "pkg";\n${COMPONENT}`);
+    write("lib/x.asar/t.json", "{}");
+    write("tsconfig.json", '{"extends":"./lib/x.asar/t.json"}');
+    write("node_modules/pkg/index.js", "console.log(1);\n//# sourceMappingURL=y.asar/m.map\n");
+    write("node_modules/pkg/y.asar/m.map", "{}");
+    const { code, problems } = await bundleComponents(dir);
+    expect(code).toBeNull();
+    expect(problems.map((p) => p.message).sort()).toEqual([
+      expect.stringContaining(rename("lib/x.asar")),
+      expect.stringContaining(rename("node_modules/pkg/y.asar")),
+    ]);
   });
 
   it("a components folder that is a link to one", async () => {

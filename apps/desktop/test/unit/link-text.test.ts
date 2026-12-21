@@ -128,12 +128,12 @@ it("a name that really holds U+FFFD is judged by where it leads", async () => {
   expect([...loaded.assetFiles.keys()]).toEqual(["a"]);
 });
 
-it("an import pattern doesn't look through a folder whose name can't be known", async () => {
+it("an import pattern looks through a folder that is really named U+FFFD", async () => {
   write(`lib/${UNKNOWN}/data.json`, '"INSIDE"');
   component('import("../lib/" + name + ".json")');
   const { code, problems } = await bundleComponents(dir);
-  expect(code).toBeNull();
-  expect(problems[0]?.message).toContain('"../lib/**/*.json" is outside the project folder');
+  expect(problems.filter((p) => p.severity === "error")).toEqual([]);
+  expect(code).toContain("INSIDE");
 });
 
 // Windows has no way to make such a link from Node
@@ -170,7 +170,12 @@ describe.skipIf(process.platform === "win32")("a real link with such a text", ()
   });
 
   it.each([
-    ["an import pattern", 'import("../dir/" + name + ".json")', '"../dir/**/*.json" is outside'],
+    // esbuild opens each folder of a pattern through the boundary, and finds none
+    [
+      "an import pattern",
+      'import("../dir/" + name + ".json")',
+      "Could not resolve import('../dir/**/*.json')",
+    ],
     ["an import", 'import("../dir/data.json")', '"../dir/data.json" is outside'],
   ])("%s", async (_, load, said) => {
     component(load);
@@ -181,12 +186,15 @@ describe.skipIf(process.platform === "win32")("a real link with such a text", ()
 
   it("a settings file of the build", async () => {
     symlinkSync(Buffer.concat([FF, Buffer.from("/tsconfig.json")]), join(dir, "tsconfig.json"));
-    component("name");
+    const settings = '{ "compilerOptions": { "jsx": "react", "jsxFactory": "OUTSIDE" } }';
+    writeFileSync(join(base, "outside", "tsconfig.json"), settings);
+    write("lib/j.jsx", "export default <a />;");
+    component('import("../lib/j.jsx")');
     const { code, problems } = await bundleComponents(dir);
-    expect(code).toBeNull();
-    expect(problems[0]?.message).toBe(
-      '"tsconfig.json" is a link that leads outside the project folder',
-    );
+    // built as if the settings weren't there
+    expect(problems.filter((p) => p.severity === "error")).toEqual([]);
+    expect(code).toContain("React.createElement");
+    expect(code).not.toContain("OUTSIDE");
   });
 
   it("a code file", async () => {
@@ -235,16 +243,24 @@ describe.skipIf(process.platform === "win32")("links the check can't follow to t
     expect(readdirSync(join(dir, "dir"))).toContain("data.json"); // the disk follows it
   };
 
+  const unchecked = /^Kinetic can't check where "deep\/.*too long$/;
   it.each([
-    ["an import", 'import("../dir/data.json")'],
-    ["an import as text", 'import("../dir/data.json", { with: { type: "text" } })'],
-    ["an import pattern", 'import("../dir/" + name + ".json")'],
-  ])("%s through a path over the system's limit", async (_, load) => {
+    ["an import", 'import("../dir/data.json")', unchecked],
+    ["an import as text", 'import("../dir/data.json", { with: { type: "text" } })', unchecked],
+    ["a package", 'import("pkg/data.json")', unchecked],
+    [
+      "an import pattern",
+      'import("../dir/" + name + ".json")',
+      /^"Could not resolve import\('\.\.\/dir\/\*\*\/\*\.json'\)"$/,
+    ],
+  ])("%s through a path over the system's limit", async (_, load, said) => {
     deep("../outside");
+    mkdirSync(join(dir, "node_modules"));
+    symlinkSync("../dir", join(dir, "node_modules", "pkg"));
     component(load);
     const { code, problems } = await bundleComponents(dir);
     expect(code).toBeNull();
-    expect(problems[0]?.message).toMatch(/^Kinetic can't check where "deep\/.*too long$/);
+    expect(problems[0]?.message).toMatch(said);
   });
 
   it("an asset and a file to open through such a path", async () => {
@@ -265,8 +281,10 @@ describe.skipIf(process.platform === "win32")("links the check can't follow to t
     symlinkSync("../hidden/first", join(dir, "own", "data.json"));
     component('import("../own/" + name + ".json")');
     const { code, problems } = await bundleComponents(dir);
-    expect(code).toBeNull();
-    expect(problems[0]?.message).toContain('"../own/**/*.json" is outside the project folder');
+    // the build leaves the file out
+    expect(problems.filter((p) => p.severity === "error")).toEqual([]);
+    expect(code).toContain("../own/");
+    expect(code).not.toContain("OUTSIDE");
   });
 
   it("a components folder over more links than the check follows", async () => {
@@ -284,8 +302,8 @@ it.each([
   // capitals without a joined form, whose small letters have one
   ["T\u{308}", "t\u{308}"],
   ["j\u{30c}", "J\u{30c}"],
-])("an import pattern through %s refuses its twin %s", async (asked, twin) => {
-  // esbuild looks names up without case, and may take the twin
+])("an import pattern through %s doesn't take its twin %s", async (asked, twin) => {
+  // esbuild looks names up without case, but opens the one that was asked for
   write(`${asked}/data.json`, '"INSIDE"');
   write(`${asked}/sub/data.json`, '"INSIDE"');
   mkdirSync(join(base, "outside", "sub"));
@@ -295,19 +313,21 @@ it.each([
   for (const pattern of [`../${asked}/`, `../${asked}/sub/`]) {
     component(`import("${pattern}" + name + ".json")`);
     const { code, problems } = await bundleComponents(dir);
-    expect(code ?? "", pattern).not.toContain("OUTSIDE");
-    expect(problems[0]?.message).toContain("differ only in case");
+    expect(problems.filter((p) => p.severity === "error")).toEqual([]);
+    expect(code, pattern).toContain("INSIDE");
+    expect(code, pattern).not.toContain("OUTSIDE");
   }
 });
 
-it("an import pattern refuses a twin of the name it asks for, not only of the folder's own", async () => {
+it("an import pattern doesn't take a twin of the name it asks for, when the folder has another", async () => {
   write("iss/data.json", '"INSIDE"');
   if (!existsSync(join(dir, "iß"))) return; // two names on this disk
   symlinkSync("../outside", join(dir, "İß"), "junction");
   component('import("../iß/" + name + ".json")');
   const { code, problems } = await bundleComponents(dir);
-  expect(code ?? "").not.toContain("OUTSIDE");
-  expect(problems[0]?.message).toContain("differ only in case");
+  expect(problems.filter((p) => p.severity === "error")).toEqual([]);
+  expect(code).toContain("INSIDE");
+  expect(code).not.toContain("OUTSIDE");
 });
 
 describe("an ordinary project still loads", () => {

@@ -12,7 +12,7 @@ import {
 import * as stager from "../package/stage.mjs";
 
 const { stagedPackageJson } = stager as {
-  stagedPackageJson: (o: { version: string; esbuild: string }) => Record<string, unknown>;
+  stagedPackageJson: (o: { version: string; esbuildWasm: string }) => Record<string, unknown>;
 };
 
 const config = createRequire(import.meta.url)("../../apps/desktop/electron-builder.config.cjs") as {
@@ -54,10 +54,9 @@ describe("electron-builder config", () => {
     expect(config.productName).toBe("Kinetic");
   });
 
-  it("unpacks esbuild's binary from the asar", () => {
+  it("keeps everything in the asar: the bundler is esbuild-wasm, read by main", () => {
     expect(config.asar).toBe(true);
-    expect(config.asarUnpack).toContain("node_modules/esbuild/**");
-    expect(config.asarUnpack).toContain("node_modules/@esbuild/**");
+    expect(config.asarUnpack).toBeUndefined();
   });
 
   it("builds AppImage and deb with the static AppImage runtime", () => {
@@ -157,7 +156,7 @@ describe("package metadata (the .deb control file, the Windows file properties)"
   });
 
   it("stages the licence and the homepage electron-builder copies into the .deb", () => {
-    const pkg = stagedPackageJson({ version: "1.2.3-4", esbuild: "0.28.2" });
+    const pkg = stagedPackageJson({ version: "1.2.3-4", esbuildWasm: "0.28.2" });
     expect(pkg).toMatchObject({
       name: "kinetic",
       productName: "Kinetic",
@@ -166,7 +165,7 @@ describe("package metadata (the .deb control file, the Windows file properties)"
       homepage: "https://github.com/cascadingdynamo/kinetic",
       main: "dist/main.cjs",
       desktopName: "kinetic.desktop",
-      dependencies: { esbuild: "0.28.2" },
+      dependencies: { "esbuild-wasm": "0.28.2" },
     });
   });
 
@@ -174,7 +173,7 @@ describe("package metadata (the .deb control file, the Windows file properties)"
     const root = JSON.parse(
       readFileSync(join(import.meta.dirname, "../../package.json"), "utf8"),
     ) as { license: string };
-    expect(stagedPackageJson({ version: "1.2.3", esbuild: "0" }).license).toBe(root.license);
+    expect(stagedPackageJson({ version: "1.2.3", esbuildWasm: "0" }).license).toBe(root.license);
   });
 });
 

@@ -21,8 +21,9 @@ import { edit } from "../../src/main/mcp/tools/edit.js";
 import { findPage } from "../../src/main/mcp/tools/find.js";
 import { withWriteLock } from "../../src/main/write-lock.js";
 import { AGENT_ACCESS_SETTINGS, agentAccess, chooseAgain } from "../../src/shared/agent-access.js";
-import { realTempDir } from "../helpers/real-temp-dir.js";
+import { sharedTempDir } from "../helpers/shared-temp-dir.js";
 
+const freshDir = sharedTempDir("kinetic-mcp-approval-");
 const OK = fileURLToPath(new URL("../fixtures/ok", import.meta.url));
 const COUNTS = /clip/;
 let project: string;
@@ -35,7 +36,7 @@ let server: ReturnType<typeof serving>;
 const exportMp4 = vi.fn<PowerHost["exportMp4"]>();
 
 beforeEach(() => {
-  project = join(realTempDir("kinetic-mcp-approval-"), "Moon Mail");
+  project = join(freshDir(), "Moon Mail");
   cpSync(OK, project, { recursive: true });
   values = { "kinetic.agents.editing": "ask", "kinetic.agents.exporting": "ask" };
   approvals = new Approvals();
