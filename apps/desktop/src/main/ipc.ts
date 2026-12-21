@@ -59,7 +59,13 @@ import {
 } from "../shared/templates/index.js";
 import type { CheckResult, UpdateNotice } from "../shared/update-notice.js";
 import { type WindowDisplay, WindowKeySchema, WindowSpecSchema } from "../shared/windows.js";
-import { DraftError, discardUnreadableDraft, draftRefusal, listDrafts } from "./agent-drafts.js";
+import {
+  DraftError,
+  discardUnreadableDraft,
+  draftRefusal,
+  listDrafts,
+  projectFileOf,
+} from "./agent-drafts.js";
 import { type FileIo, REAL_IO } from "./atomic-file.js";
 import { setCloseHeld } from "./close-hold.js";
 import { applyCodeChange, listCodeFiles, readCodeFile } from "./code-files.js";
@@ -71,7 +77,6 @@ import {
   reviewAskOf,
   reviewForCreator,
 } from "./draft-review.js";
-import { refuseAsarProject } from "./draft-view.js";
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { IssuedCalls } from "./issued-calls.js";
@@ -1321,7 +1326,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       if (refusal) throw new Error(`project:applyBatch: ${refusal}`);
       const dir = s.dir;
       // the write itself would follow project.json's link
-      const asar = draft && (await forDraft(() => refuseAsarProject(dir, services.io)));
+      const asar =
+        draft && (await forDraft(async () => void (await projectFileOf(dir, services.io))));
       if (asar) {
         const { refusal } = asar;
         const problem = { key: "project.write.refused" as const };

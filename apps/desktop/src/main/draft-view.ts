@@ -1,5 +1,4 @@
 /** A proposal's author works on its recorded base. Review alone replays it on the latest project. */
-import { join, resolve } from "node:path";
 import {
   createOperationContext,
   draftObservations,
@@ -15,6 +14,7 @@ import {
 import {
   DraftError,
   type DraftKey,
+  projectFileOf,
   readDraft,
   saveDraft,
   validateDraftRecord,
@@ -23,27 +23,17 @@ import { type FileIo, ioOf } from "./atomic-file.js";
 import { writeDocumentOf } from "./project-write.js";
 import { hashOf } from "./revision-of.js";
 import { singleFile } from "./staged-file.js";
-import { traceLinks } from "./way-out.js";
 
 type Step = Parameters<typeof replayDraft>[2][number];
 type Choice = Step["choice"];
 /** One touchedValues result per live edit, so a later key edit stays distinct from a move. */
 type Observations = readonly (readonly Touched[])[];
 
-/** Throws `AsarPathError` when project.json is a link through a name ending in .asar, before anything
-    looks there. Any other link is `singleFile`'s to refuse. */
-export async function refuseAsarProject(dir: string, part: Partial<FileIo> = {}) {
-  const io = ioOf(part);
-  const root = await io.realpath(dir).catch(() => resolve(dir));
-  await traceLinks(root, "project.json", { also: resolve(dir), readlink: io.readlink });
-}
-
 async function load(dir: string, key: DraftKey, revision: string | null, io: FileIo) {
   const saved = await readDraft(dir, key, io);
   if (!saved && revision !== null) throw new DraftError("missing");
   if (saved && saved.revision !== revision) throw new DraftError("changed");
-  const file = join(dir, "project.json");
-  await refuseAsarProject(dir, io);
+  const file = await projectFileOf(dir, io);
   const source = await singleFile(io, file);
   const project = await io.readFile(file, source.entry.size);
   await source.check(file);

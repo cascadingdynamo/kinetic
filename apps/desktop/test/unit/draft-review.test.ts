@@ -1,6 +1,14 @@
 /** The creator's review of an agent's draft (#401): accepted as one batch through the project
     writer, or discarded; either ends the request for the agent. Replay and staging: draft-view.test.ts. */
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import {
   createOperationContext,
@@ -256,6 +264,53 @@ it("still says discarded when an interrupted acceptance never reached the projec
   expect(readFileSync(project)).toEqual(bytes);
   await expect(readDraft(dir, key)).rejects.toMatchObject({ code: "discarded" });
 });
+
+it.skipIf(process.platform === "win32")(
+  "takes, reviews and accepts a draft when project.json is a link inside the project folder",
+  async () => {
+    mkdirSync(join(dir, "files"));
+    renameSync(project, join(dir, "files/film.json"));
+    symlinkSync("files/film.json", project);
+    const revision = await stage(await stage(null, title("Proposal")), width);
+    const io: Partial<FileIo> = {
+      ...REAL_IO,
+      rename: async (from, to) => {
+        if (to.endsWith("film.json")) throw new Error("not confirmed");
+        return REAL_IO.rename(from, to);
+      },
+    };
+    expect(await accept(revision, [], { io })).toHaveProperty("problem");
+    const saved = await readDraft(dir, key);
+    if (!saved) throw new Error("no draft");
+    const r = await accept(saved.revision);
+    if ("problem" in r) throw new Error(r.reason);
+    expect([textOf(), widthOf()]).toEqual(["Proposal", 340]);
+    expect(lstatSync(project).isSymbolicLink()).toBe(true);
+    await expect(readDraft(dir, key)).rejects.toMatchObject({ code: "accepted" });
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "discards an accept that was cut short when project.json is such a link",
+  async () => {
+    mkdirSync(join(dir, "files"));
+    renameSync(project, join(dir, "files/film.json"));
+    symlinkSync("files/film.json", project);
+    const revision = await stage(null, width);
+    const io: Partial<FileIo> = {
+      ...REAL_IO,
+      rename: async (from, to) => {
+        await REAL_IO.rename(from, to);
+        if (to.endsWith("film.json")) throw new Error("not confirmed");
+      },
+    };
+    expect(await accept(revision, [], { io })).toHaveProperty("problem");
+    const saved = await readDraft(dir, key);
+    if (!saved?.interrupted) throw new Error("not interrupted");
+    await discardForCreator(dir, key, saved.revision);
+    await expect(readDraft(dir, key)).rejects.toMatchObject({ code: "applied" });
+  },
+);
 
 it("says the change may be in the project when the creator edited it after the crash", async () => {
   const revision = await stage(null, width);

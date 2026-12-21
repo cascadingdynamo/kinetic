@@ -1,7 +1,7 @@
 /** Pending proposals (#401) live apart from the pruned request ledgers and revisions.
  * A project can supply these bytes. They never confer permission or carry review choices. */
 import { randomUUID } from "node:crypto";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { jsonBytes, type Sentence, say } from "@kinetic/engine";
 import {
   isWritableJson,
@@ -27,6 +27,7 @@ import { readCalls } from "./cli-apply.js";
 import { ensurePlainFolder, kindOf, LOCAL_DIR } from "./local-folder.js";
 import { hashOf } from "./revision-of.js";
 import { createStagedFile, replaceStagedFile, singleFile } from "./staged-file.js";
+import { traceLinks } from "./way-out.js";
 import { withWriteLock } from "./write-lock.js";
 
 /** Space for the original document and edits, at most 64 MiB of pending work per project. */
@@ -504,6 +505,16 @@ async function revise(
   return syncFolder(folder);
 }
 
+/** The file project.json is, through links inside the project folder as an ordinary edit follows
+    them. A link that leaves the folder isn't followed: `singleFile` refuses it. Throws
+    `AsarPathError` for one through a name ending in .asar, before anything looks there. */
+export async function projectFileOf(dir: string, part: Partial<FileIo> = {}) {
+  const io = ioOf(part);
+  const root = await io.realpath(dir).catch(() => resolve(dir));
+  const at = await traceLinks(root, "project.json", { also: resolve(dir), readlink: io.readlink });
+  return at.outside ? join(dir, "project.json") : at.path;
+}
+
 /**
  * Use as trackWrite, under the writer's lock, after checking the creator's review and access.
  * Each attempt has its own generation. The hashes are evidence for comparing with disk only.
@@ -526,7 +537,7 @@ export async function stageDraftAcceptance(
   if (current.version.interrupted && review.reviewedInterruption !== true)
     throw new DraftError("interrupted");
 
-  const project = join(dir, "project.json");
+  const project = await projectFileOf(dir, io);
   const original = await singleFile(io, project);
   const evidence = { before: hashOf(review.project), after: hashOf(next) };
   const unchanged = async () => {

@@ -591,12 +591,12 @@ export const check = defineTool({
         told: last?.told ?? new Set(),
         all: given.all === true,
       });
+      if (draft) result.head.note += ` ${IN_DRAFT}`;
       lastOf.set(at, result);
-      const answer = nextAnswer(
+      return nextAnswer(
         result,
         given.more ? "Nothing was left of the last check, so this is a new one. " : "",
       );
-      return draft ? { ...answer, note: `${answer.note} ${IN_DRAFT}` } : answer;
     } finally {
       clearTimeout(timer);
     }
