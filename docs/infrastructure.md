@@ -110,7 +110,7 @@ Details: [rendering](guide/rendering.md), [diagnostics](guide/diagnostics.md).
 ### 5. Fault injection
 **Today.** The settings stores, the project writer and the snapshots reach the disk through one replaceable set of steps, `FileIo` in `apps/desktop/src/main/atomic-file.ts`. Tests use it to fail, hold or delay single steps. `KINETIC_SLOW_IO` delays every step, and four CI jobs run the app that way. Other tests kill pages, hang components, pretend the disk is full and race two processes.
 
-The app-wide "try to break it" review ran on 2026-12-17. Its fixes are merged, and the fuzz that found faults stays as seeded tests. #78 stays open for its written findings and the verdict on the risk tiers.
+The app-wide "try to break it" review ran on 2026-12-17. [Its page](research/2026-12-21-break-it-review.md) lists the fixes, the seeded tests that stay and what wasn't covered.
 
 **Planned.** Clear stops for a full disk, a drive pulled out or a file in use during an export (#442).
 
@@ -172,13 +172,13 @@ The app-wide "try to break it" review ran on 2026-12-17. Its fixes are merged, a
 ### 9. Continuous fuzzing
 **Today.** Seeded random tests run on every commit. They cover operations, Undo and Redo, the conflict rule, text edits that keep a file's bytes, placement and docking (`packages/project/test/random-edits.ts` makes the edits). A failure can be repeated from its seed. `KINETIC_FUZZ_SEEDS` runs two of them for longer, the History test has its own setting (`R282_SEEDS`), and the rest have fixed counts.
 
-**Planned.** #78 fuzzes files, the bridge, the extension API, keyboard and docking once, and keeps what it finds as seeded tests.
+**Done once.** #78 fuzzed files, the bridge, the agent tools, keyboard and docking, and kept tests for the faults it found ([what it tried](research/2026-12-21-break-it-review.md)). The extension API was only read.
 
 **Missing.** One way to run everything for an hour. Automatic shrinking of a failing case. Settings, component props and MCP inputs aren't covered the same way.
 
 **Benefit.** Proven here: the review behind #78 found an Undo hole with 200,000 generated cases that ordinary tests had missed, and a property test found #303.
 
-**Build when** #78 is done and shows which targets still give results. Plugin manifests join once they exist.
+**Build when** the milestones are done. #78's page shows which targets gave results. Plugin manifests join once they exist.
 
 **Small step.** The same seed setting in every fuzz test, and one script that runs them all and prints the failing seeds.
 
@@ -309,4 +309,4 @@ In order of value for their cost:
 1. **Keep one real project at each format change** (13). It can't be done afterwards.
 2. **Give new file work the existing failure seam from the start** (5), beginning with M4's import and export.
 3. **Let new long work join the one ending and the one job list** (2, 3), so M4 doesn't create a second way.
-4. **One command for longer fuzz runs** (9), after #78.
+4. **One command for longer fuzz runs** (9).
