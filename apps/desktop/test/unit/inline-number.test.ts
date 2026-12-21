@@ -406,14 +406,27 @@ describe("wireScrub: which pointer event ends the gesture how", () => {
     expect(el.releasePointerCapture).toHaveBeenCalledWith(3);
     expect(scrubSpy.end).toHaveBeenCalledOnce();
   });
-  it("a move with no button held (its release was lost) cancels, and nothing listens after", () => {
+  it("a move with no button held is the release, at that move, and nothing listens after", () => {
     const w = wired();
     w.el.dispatchEvent(Object.assign(pointer("pointermove", 120), { buttons: 1 }));
     w.el.dispatchEvent(Object.assign(pointer("pointermove", 140), { buttons: 0 }));
     w.el.dispatchEvent(pointer("pointermove", 200));
     w.el.dispatchEvent(pointer("pointerup", 200));
-    expect(w.calls).toEqual(["start", "value 15", "value 10", "end false"]);
+    expect(w.calls).toEqual(["start", "value 15", "value 20", "end true"]);
     expect(w.onClick).not.toHaveBeenCalled();
+  });
+  // macOS: a drag move handled after the release reports no button, and the capture goes with it.
+  it("a capture lost with no button held is the release; one lost while held cancels", () => {
+    const up = wired();
+    up.el.dispatchEvent(Object.assign(pointer("pointermove", 120), { buttons: 1 }));
+    up.el.dispatchEvent(Object.assign(pointer("lostpointercapture", 140), { buttons: 0 }));
+    up.el.dispatchEvent(pointer("pointerup", 200));
+    expect(up.calls).toEqual(["start", "value 15", "value 20", "end true"]);
+    const held = wired();
+    held.el.dispatchEvent(Object.assign(pointer("pointermove", 120), { buttons: 1 }));
+    held.el.dispatchEvent(Object.assign(pointer("lostpointercapture", 140), { buttons: 1 }));
+    held.el.dispatchEvent(pointer("pointerup", 200));
+    expect(held.calls).toEqual(["start", "value 15", "value 10", "end false"]);
   });
   it("abort (the field unmounting mid-scrub) cancels, and nothing listens after", () => {
     const w = wired();

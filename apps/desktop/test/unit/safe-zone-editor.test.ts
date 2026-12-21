@@ -578,7 +578,7 @@ describe("editor input and pointer capture", () => {
     send("pointercancel");
     expect(itemAt(editor.draft().set.regions).h).toMatchObject({ near: 21, far: 51 });
   });
-  it("saves a new fit without a held canvas move when switching by keyboard", async () => {
+  it("keeps a held canvas move as its own change when the fit switches by keyboard", async () => {
     const editor = session(openDraft(fixture, size));
     const controls = vi.spyOn(segments, "SegmentedControl");
     try {
@@ -588,16 +588,14 @@ describe("editor input and pointer capture", () => {
       send("pointercancel");
       const library = host();
       await editor.run("save", library);
-      expect(library.onSave.mock.calls[0]?.[0]).toMatchObject({
-        fit: "cover",
-        regions: fixture.regions,
-      });
-      expect(editor.read().edits.past).toHaveLength(1);
+      expect(library.onSave.mock.calls[0]?.[0]).toMatchObject({ fit: "cover" });
+      expect(library.onSave.mock.calls[0]?.[0].regions[0]?.h?.near).toBe(10);
+      expect(editor.read().edits.past).toHaveLength(2);
     } finally {
       controls.mockRestore();
     }
   });
-  it("selects a row during a held move without adding an Undo entry", () => {
+  it("keeps a held move as one change when a row is selected during it", () => {
     const initial = addArea(openDraft(fixture, size));
     const editor = session(initial);
     const send = pressStage(editor);
@@ -605,8 +603,10 @@ describe("editor input and pointer capture", () => {
     areaControls(editor).row.onClick({} as MouseEvent<HTMLButtonElement>);
     send("pointerup");
     expect(editor.draft().selected).toBe("controls");
+    expect(editor.draft().set).not.toEqual(initial.set);
+    expect(editor.read().edits.past).toHaveLength(1);
+    editor.change("undo");
     expect(editor.draft().set).toEqual(initial.set);
-    expect(editor.read().edits.past).toHaveLength(0);
   });
   it.each(["pointercancel", "lostpointercapture", "a release out of reach", "window blur"])(
     "keeps a drawn area as one undoable change after %s",
@@ -623,9 +623,10 @@ describe("editor input and pointer capture", () => {
       send("pointerup", 180, 90);
       send("Escape");
       expect(editor.dragging).toBe(false);
-      expect(preview(editor.draft(), size, true).areas).toMatchObject([
-        { x0: 50, x1: 100, y0: 10, y1: 70 },
-      ]);
+      // a move with no button held is the release, where that move was
+      const end =
+        interruption === "a release out of reach" ? { x1: 150, y1: 90 } : { x1: 100, y1: 70 };
+      expect(preview(editor.draft(), size, true).areas).toMatchObject([{ x0: 50, y0: 10, ...end }]);
       expect(editor.read().edits.past).toHaveLength(1);
       editor.change("undo");
       expect(editor.draft()).toEqual(original);
@@ -710,18 +711,34 @@ describe("editor input and pointer capture", () => {
     await editor.run("save", library);
     expect(library.onSave.mock.calls[0]?.[0].regions).toHaveLength(1);
   });
-  it.each(["pointercancel", "Escape"])("puts a moved area back after %s", (interruption) => {
+  it("puts a moved area back after Escape", () => {
     const editor = session(openDraft(fixture, size));
     const send = pressStage(editor);
     send("pointermove");
-    send(interruption);
+    send("Escape");
     expect(editor.draft().set).toEqual(fixture);
     expect(editor.read().edits.past).toHaveLength(0);
   });
+  it.each(["pointercancel", "lostpointercapture", "window blur"])(
+    "keeps a moved area as one undoable change after %s",
+    (interruption) => {
+      const editor = session(openDraft(fixture, size));
+      const send = pressStage(editor);
+      send("pointermove");
+      if (interruption === "window blur") editor.interruptDrag();
+      else send(interruption);
+      send("pointerup");
+      expect(editor.dragging).toBe(false);
+      expect(editor.draft().set.regions[0]?.h?.near).toBe(10);
+      expect(editor.read().edits.past).toHaveLength(1);
+      editor.change("undo");
+      expect(editor.draft().set).toEqual(fixture);
+    },
+  );
   it("applies a label typed over a drawing to the new area, never the previous one", () => {
     const original = openDraft(fixture, size);
     const editor = session(original);
-    const drag = editor.beginDrag();
+    const drag = editor.beginDrag(undefined, true);
     drag?.(addArea(original));
     const { label } = areaControls(editor);
     label.onChange("Drawn");
@@ -752,7 +769,7 @@ describe("editor input and pointer capture", () => {
   it("applies a number typed over a drawing to the new area, never the previous one", () => {
     const original = openDraft(fixture, size);
     const editor = session(original);
-    const drag = editor.beginDrag();
+    const drag = editor.beginDrag(undefined, true);
     drag?.(addArea(original));
     const { width } = areaControls(editor);
     width.onDraftChange?.("75");
@@ -793,7 +810,7 @@ describe("editor input and pointer capture", () => {
     s.change("undo");
     expect(s.draft().set).toEqual(fixture);
   });
-  it("drops the in-flight position when dismissal takes capture, even after declining", async () => {
+  it("keeps the in-flight position when dismissal takes capture, even after declining", async () => {
     const s = session(openDraft(fixture, size));
     const h = host();
     const decision = Promise.withResolvers<boolean>();
@@ -807,7 +824,7 @@ describe("editor input and pointer capture", () => {
     expect(await closing).toBe(false);
     expect(h.discard).toHaveBeenCalledOnce();
     await s.run("save", h);
-    expect(h.onSave.mock.calls[0]?.[0].regions).toEqual(fixture.regions);
+    expect(h.onSave.mock.calls[0]?.[0].regions[0]?.h?.near).toBe(10);
     expect(s.read().edits.live).toBeUndefined();
   });
   it("drops numeric scrub previews on the same interrupted dismissal", async () => {
@@ -840,6 +857,9 @@ describe("editor input and pointer capture", () => {
     expect(editor.read().dirty).toBe(true);
     expect(await editor.run("close", h)).toBe(false);
     expect(h.discard).toHaveBeenCalledOnce();
+    // the held drag stays as its own change, over the committed move
+    expect(editor.draft().set).toEqual(fixture);
+    editor.change("undo");
     expect(editor.draft().set.regions[0]?.h?.near).toBe(30);
     editor.change("undo");
     expect(editor.draft().set).toEqual(fixture);

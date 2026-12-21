@@ -138,7 +138,7 @@ export function Stage({
     const bounds = hit.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
     if (selected) editor.change((d) => ({ ...d, selected }));
-    const drag = editor.beginDrag(() => abort());
+    const drag = editor.beginDrag(() => abort(), true);
     if (!drag) return;
     const base = editor.draft();
     const { clientX, clientY, pointerId } = e;
