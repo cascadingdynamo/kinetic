@@ -56,6 +56,7 @@ const output = z.strictObject({
   note: z.string().optional(),
   warnings: z.array(z.string()),
   problems: z.array(z.string()),
+  suggestions: z.strictObject({ count: z.int(), how: z.string() }).optional(),
   clip_errors: z.array(
     z.strictObject({ clip: z.string(), at_frame: z.int(), message: z.string() }),
   ),
@@ -103,7 +104,7 @@ export const exportTool = defineTool({
     "- Kinetic never replaces a file of the user's, nor one the project uses. If the name is taken, the refusal may suggest another.",
     "- The user decides in Kinetic's settings whether agents export through it, and apart from that whether such a video may lie outside the project's folder.",
     "- `video` is read back from the saved file. `frames_unlike_drawn`: frames whose decoded picture isn't the one drawn for them (missing, doubled or broken), checked at low resolution; null if unchecked.",
-    "- The answer: `file` is the video, `seconds` its length. `clip_errors` are clips that couldn't be drawn: the video is there, with a red box in their place, so fix them and export again, or tell the user. `problems` is what else Kinetic found. `left_out` counts what was too long to list.",
+    "- The answer: `file` is the video, `seconds` its length. `clip_errors` are clips that couldn't be drawn: the video is there, with a red box in their place, so fix them and export again, or tell the user. `problems` has the other errors and warnings. `suggestions` only counts the advice, which check gives. `left_out` counts what was too long to list.",
   ].join("\n"),
   input,
   output,
@@ -123,6 +124,7 @@ export const exportTool = defineTool({
     if (isRefusal(r)) return r;
     const { video: v, unlikeFrames: unlike } = r;
     const noFull = r.noFull && noFullSize(r.noFull);
+    const advice = r.problems.filter((p) => p.severity === "suggestion" && !p.muted).length;
     return short({
       file: out_file,
       seconds: Math.round(r.seconds * 100) / 100,
@@ -154,10 +156,15 @@ export const exportTool = defineTool({
           }
         : {}),
       warnings: r.warnings,
-      problems: r.problems.map((p) => {
-        const muted = p.muted ? say`, muted by the user: ${quote(p.muted.reason, 100)}` : "";
-        return say`${p.severity}${muted}: ${cutSentence(p.message, 300)}`;
-      }),
+      problems: r.problems
+        .filter((p) => p.severity !== "suggestion")
+        .map((p) => {
+          const muted = p.muted ? say`, muted by the user: ${quote(p.muted.reason, 100)}` : "";
+          return say`${p.severity}${muted}: ${cutSentence(p.message, 300)}`;
+        }),
+      ...(advice > 0
+        ? { suggestions: { count: advice, how: 'To read them, call check with {"all":true}.' } }
+        : {}),
       clip_errors: r.clipErrors.map((e) => ({
         clip: e.clipId,
         at_frame: e.frame,

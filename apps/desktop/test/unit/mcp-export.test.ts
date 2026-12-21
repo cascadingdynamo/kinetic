@@ -634,6 +634,37 @@ it("names the clips that weren't drawn, within the budget", async () => {
   expect(clip_errors.length + left_out.clip_errors).toBe(900);
 });
 
+it("counts suggestions and says where they are, with errors and warnings in full", async () => {
+  const found = (severity: "error" | "warning" | "suggestion", muted = false) => ({
+    severity,
+    code: "odd-size" as const,
+    message: say`Dim.`,
+    path: [],
+    ...(muted ? { muted: { reason: "meant" } } : {}),
+  });
+  const advice = Array.from({ length: 52 }, () => found("suggestion"));
+  exportMp4.mockResolvedValue({
+    comparison: Uint8Array.of(1),
+    problems: [...advice, found("error"), found("warning"), found("suggestion", true)],
+    clipErrors: [],
+  });
+  const server = context();
+  const input = { out_file: "a.mp4", compare_frames: [0] };
+  const { structuredContent: data } = await runTool(exportTool, input, server);
+  expect(data).toMatchObject({
+    problems: ["error: Dim.", "warning: Dim."],
+    suggestions: { count: 52, how: expect.stringContaining('check with {"all":true}') },
+  });
+  expect(data).not.toHaveProperty("left_out");
+  // look counts what the export listed
+  const seen = await runTool(look, { comparison_id: data?.comparison_id }, server);
+  const text = seen.content[1];
+  expect(JSON.parse(text?.type === "text" ? text.text : "{}").export.problems).toBe(2);
+
+  exportMp4.mockResolvedValue({ problems: [found("suggestion", true)], clipErrors: [] });
+  expect((await call({ out_file: "b.mp4" })).data).not.toHaveProperty("suggestions");
+});
+
 it("the eval task knows a replaced video and an answer without a name", async () => {
   const { project, check } = await loadEvalTask("export-a-draft");
   await (project as (d: string) => void)(dir);
