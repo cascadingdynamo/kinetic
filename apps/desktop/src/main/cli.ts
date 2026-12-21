@@ -79,7 +79,7 @@ import { serveMcp } from "./mcp/server.js";
 import { type Lesson, lessonOf } from "./mcp/tools/learn.js";
 import { lookAt, input as lookInput } from "./mcp/tools/look.js";
 import { framesWithValues, NOT_IN_VALUES, valuesAt } from "./mcp/values.js";
-import { whyNotWrite } from "./output-guard.js";
+import { whyNotThrough, whyNotWrite } from "./output-guard.js";
 import { type LoadedProject, loadProjectFolder } from "./project-folder.js";
 import { NothingToExportError, RenderBlockedError, RenderHost } from "./render-host.js";
 import { keepRevision, newReadId, revisionOf } from "./revisions.js";
@@ -574,10 +574,13 @@ class Cli {
       throw new UsageError(say`--${named(option)}: ${quoted(issue?.message ?? "")}`);
     }
     const outFile = userPath(o.out as string);
-    const loaded = await loadProjectFolder(userPath(pos.dir as string));
-    await spareProject(loaded, outFile);
+    const dir = userPath(pos.dir as string);
+    const asar = await whyNotThrough(outFile, dir);
+    if (asar) throw new CommandError(asar);
     if (!(await stat(dirname(outFile)).catch(() => null))?.isDirectory())
       throw new CommandError(say`cannot write ${fileNamed(outFile)}: its folder doesn't exist`);
+    const loaded = await loadProjectFolder(dir);
+    await spareProject(loaded, outFile);
     const seen = await lookAt(loaded, given.data, {
       renderer: () => this.renderHost(),
       signal: new AbortController().signal,

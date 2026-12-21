@@ -115,14 +115,35 @@ async function ownFiles(project: Project): Promise<string[]> {
 
 export const CHECK_OUTPUT_FOLDERS = say`Check the project and output folders, then try again.`;
 
+/** For a `catch`: the message for an output to `file` through an archive. */
+const asarOutput =
+  (file: string) =>
+  (error: unknown): Sentence => {
+    if (!(error instanceof AsarPathError)) throw error;
+    return say`cannot write ${fileNamed(file)}: ${error.why}`;
+  };
+
+/** `whyNotWrite` for a name ending in .asar only: asked before anything looks at `file`'s folder. */
+export async function whyNotThrough(file: string, dir: string): Promise<Sentence | null> {
+  const also = resolve(dir);
+  const target = resolve(file);
+  const root = await realpath(also).catch(() => also);
+  try {
+    await wayOut(root, target, { also });
+    refuseAsarFile(target);
+    return null;
+  } catch (error) {
+    return asarOutput(file)(error);
+  }
+}
+
 /** Why an output may not be written to `file`, as the message for the user; null when it may. */
 export async function whyNotWrite(file: string, project: Project): Promise<Sentence | null> {
   let problem: Awaited<ReturnType<typeof outputProblem>>;
   try {
     problem = await outputProblem(file, project);
   } catch (error) {
-    if (error instanceof AsarPathError) return say`cannot write ${fileNamed(file)}: ${error.why}`;
-    throw error;
+    return asarOutput(file)(error);
   }
   if (!problem) return null;
   const fix = problem.retry ? CHECK_OUTPUT_FOLDERS : say`Choose another name for the output.`;
