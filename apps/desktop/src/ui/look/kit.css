@@ -600,6 +600,10 @@ textarea {
 .k-menu[data-keys] .k-menu-item:hover:not(:focus, [aria-disabled="true"]) .k-kbd {
   color: var(--k-dim);
 }
+/* a press wins over the keyboard's highlight, as over the pointer's */
+.k-menu[data-keys] .k-menu-item:active:not([aria-disabled="true"]) {
+  background: var(--k-hover);
+}
 /* Choosers. A fixed width: the menu never follows its labels. */
 /* A menu with a filter field (Menu's `filter`): the field stays at the top, only the list
    scrolls, and its scrollbar's room is always held so filtering never moves the rows sideways. */
@@ -981,7 +985,16 @@ textarea {
   font-size: var(--k-text-sm);
   cursor: pointer;
 }
+.k-checkbox:hover {
+  color: var(--k-text);
+}
+.k-checkbox:active {
+  border-radius: var(--k-radius);
+  background: var(--k-press);
+}
 .k-checkbox:has(input:disabled) {
+  background: none;
+  color: var(--k-dim);
   cursor: default;
   opacity: 0.6;
 }
@@ -2896,7 +2909,8 @@ button.k-status-item:active {
   min-width: 0;
 }
 .k-fold--switch > .k-tip-anchor {
-  flex: 0 0 calc(var(--k-fold-name-w) + var(--k-space-2));
+  /* it gives way before the switch and the badges would leave a very narrow panel */
+  flex: 0 1 calc(var(--k-fold-name-w) + var(--k-space-2));
 }
 .k-fold--sub.k-fold--switch > .k-tip-anchor {
   flex-basis: var(--k-fold-name-w);
