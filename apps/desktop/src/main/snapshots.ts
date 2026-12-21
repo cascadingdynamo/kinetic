@@ -35,6 +35,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { basename, join } from "node:path";
+import { isAsarName } from "../shared/asar-name.js";
 import { CORE_SETTINGS, SNAPSHOTS_KEPT_ID } from "../shared/settings/core.js";
 import { resolveValue } from "../shared/settings/define.js";
 import { type FileIo, ioOf, isTempName, renameWithRetry, TargetChanged } from "./atomic-file.js";
@@ -49,6 +50,7 @@ import {
   NotAFolderError,
 } from "./project-local.js";
 import { snapshotDigest } from "./snapshot-digest.js";
+import { AsarPathError } from "./way-out.js";
 
 /** At most one snapshot this often while edits happen (spec §4.5). */
 export const SNAPSHOT_EVERY_MS = 10 * 60 * 1000;
@@ -538,6 +540,11 @@ export class ProjectSnapshots {
         const src = join(dir, name);
         let path = `${rel}/${name}`;
         if (opening?.skip(rel, name)) continue;
+        if (isAsarName(name)) {
+          if (mode === "snapshot") throw new AsarPathError(path);
+          omit(path);
+          continue;
+        }
         const info = await this.io.lstat(src);
         const original = opening?.spelling(path);
         // A case or normalization change can address the same directory entry.

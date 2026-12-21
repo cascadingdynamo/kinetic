@@ -83,6 +83,7 @@ import { whyNotWrite } from "./output-guard.js";
 import { type LoadedProject, loadProjectFolder } from "./project-folder.js";
 import { NothingToExportError, RenderBlockedError, RenderHost } from "./render-host.js";
 import { keepRevision, newReadId, revisionOf } from "./revisions.js";
+import { AsarPathError, refuseAsarFile } from "./way-out.js";
 
 type Options = Record<string, string | true>;
 
@@ -962,6 +963,8 @@ export async function runCli(argv: string[], diag: Diagnostics): Promise<number>
   const { positionals: pos, options: o } = parsed;
   diag.log("info", "cli command", { command: parsed.command });
   try {
+    for (const given of [pos.dir, pos.batch, o.project])
+      if (typeof given === "string") refuseAsarFile(userPath(given));
     // the one place access is enforced: a command only declares it (cli-commands.ts)
     const refusal = await accessRefusal(parsed.command, pos, o);
     if (refusal) {
@@ -1012,6 +1015,7 @@ export async function runCli(argv: string[], diag: Diagnostics): Promise<number>
     }
   } catch (e) {
     if (e instanceof CommandError) return fail(json, e.said, EXIT.problems);
+    if (e instanceof AsarPathError) return fail(json, e.why, EXIT.problems);
     if (e instanceof UsageError) return fail(json, e.said, EXIT.usage);
     const error = e instanceof Error ? e : new Error(String(e));
     const dir = await diag

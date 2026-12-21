@@ -190,7 +190,8 @@ export type OpenResult = { ok: true } | OpenFailure;
 /**
  * A failed open: `message` in English for Output; `project` marks the user's own problem (see
  * shared/project-error.ts); `dir` the folder; `cause`, for the user's own problem, why, which the
- * start screen says in the window's language (main sends no words for it, owner decision 3).
+ * start screen says in the window's language (main sends no words for it, owner decision 3);
+ * `item`, with the cause "asar", the file or folder to rename.
  */
 export type OpenFailure = {
   ok: false;
@@ -198,6 +199,7 @@ export type OpenFailure = {
   project?: true;
   dir?: string;
   cause?: OpenCause;
+  item?: string;
 };
 
 /** How the last window session ended (given once per launch; see `diagnostics.lastSession`). */

@@ -11,6 +11,7 @@ import { constants, type Dirent } from "node:fs";
 import { lstat, open, readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { type Sentence, say } from "@kinetic/engine";
+import { isAsarName } from "../shared/asar-name.js";
 
 const FOLDER = "techniques";
 const MAIN = "SKILL.md" as const;
@@ -90,7 +91,8 @@ async function filesOf(dir: string): Promise<Pick<Technique, "files" | "more">> 
     for (const entry of await entriesOf(join(dir, at))) {
       if (full) return;
       const file = at === "" ? entry.name : `${at}/${entry.name}`;
-      if (entry.isDirectory()) {
+      if (isAsarName(entry.name)) more = true;
+      else if (entry.isDirectory()) {
         if (depth < MAX_DEPTH) await walk(file, depth + 1);
         else more = true;
       } else if (entry.isFile() && file !== MAIN) {
@@ -146,6 +148,8 @@ async function readOne(
   entry: Dirent,
 ): Promise<{ why: Sentence } | (Omit<Technique, "folder"> & { body: string })> {
   if (CONTROL.test(entry.name)) return { why: ODD_NAME };
+  if (isAsarName(entry.name))
+    return { why: say`has a name ending in ".asar", which Kinetic can't use: rename it` };
   if (entry.isSymbolicLink()) return { why: say`is a link: links aren't followed` };
   const dir = join(project, FOLDER, entry.name);
   const main = (await entriesOf(dir)).find((e) => e.name === MAIN);

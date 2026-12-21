@@ -35,6 +35,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { listed, named, type Sentence, say } from "@kinetic/engine";
 import { notFound, type Refusal } from "@kinetic/project";
 import {
+  asarNameRefusal,
   CODE_FOLDER,
   CODE_HASH,
   type CodeAnswer,
@@ -61,7 +62,7 @@ import {
   unlinkWithRetry,
 } from "./atomic-file.js";
 import { isInside } from "./library.js";
-import { LinkReadError, wayOut } from "./way-out.js";
+import { AsarPathError, LinkReadError, wayOut } from "./way-out.js";
 
 /** Whether file names on this machine ignore case (Windows and macOS by default). */
 export const NAMES_IGNORE_CASE = process.platform === "win32" || process.platform === "darwin";
@@ -84,6 +85,7 @@ function diskRefusal(
   doing: "read" | "write" | "delete" | "rename",
 ): Refused {
   if (e instanceof LinkReadError) return diskRefusal(e.cause, file, "read");
+  if (e instanceof AsarPathError) return refused(asarNameRefusal(e.item));
   const code = named(errno(e) ?? "no-code");
   const said = say`Couldn't ${doing} ${shownName(file)}`;
   if (code === "ENOSPC" || code === "EDQUOT")

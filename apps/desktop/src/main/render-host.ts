@@ -1112,6 +1112,12 @@ export class RenderHost {
     const out = resolve(outPath);
     const partial = `${out}.partial`;
     const folder = dirname(out);
+    const spareProject = async () => {
+      const why = await whyNotWrite(out, p);
+      if (why) throw new CannotWriteError(why);
+      return "replace" as const;
+    };
+    await spareProject();
     // Fail before rendering anything if the file cannot be written.
     try {
       if (!(await stat(folder)).isDirectory()) throw new Error("not a folder");
@@ -1122,12 +1128,6 @@ export class RenderHost {
         say`cannot write ${fileNamed(out)}: the folder ${fileNamed(folder)} is missing or not writable (${named(why)})`,
       );
     }
-    const spareProject = async () => {
-      const why = await whyNotWrite(out, p);
-      if (why) throw new CannotWriteError(why);
-      return "replace" as const;
-    };
-    await spareProject();
     // Removes the .partial a killed export left (only ours), or says why it can't start.
     let claimed: Awaited<ReturnType<typeof claimPartial>>;
     try {

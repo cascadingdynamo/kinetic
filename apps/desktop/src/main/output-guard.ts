@@ -12,7 +12,14 @@ import { CODE_FOLDER } from "../shared/code-files.js";
 import { isInside } from "./library.js";
 import { LOCAL_DIR } from "./local-folder.js";
 import { assetEntries, type LoadedProject } from "./project-folder.js";
-import { LinkReadError, readlinkOnce, traceLinks, wayOut } from "./way-out.js";
+import {
+  AsarPathError,
+  LinkReadError,
+  readlinkOnce,
+  refuseAsarFile,
+  traceLinks,
+  wayOut,
+} from "./way-out.js";
 
 const PROJECT_FILE = /^project\.json(\.backup(\.\d+)?)?$/i;
 /** Never a picture or a video: a component may import one from anywhere in the project. */
@@ -35,6 +42,11 @@ export function isAbsent(error: unknown): boolean {
 }
 function absent(error: unknown): null {
   return isAbsent(error) ? null : unavailable();
+}
+/** A file of the project that Kinetic can't use because of its name: nothing looks at it. */
+function unusable(error: unknown): "asar" {
+  if (error instanceof AsarPathError) return "asar";
+  throw error;
 }
 
 interface Place {
@@ -105,13 +117,20 @@ export const CHECK_OUTPUT_FOLDERS = say`Check the project and output folders, th
 
 /** Why an output may not be written to `file`, as the message for the user; null when it may. */
 export async function whyNotWrite(file: string, project: Project): Promise<Sentence | null> {
-  const problem = await outputProblem(file, project);
+  let problem: Awaited<ReturnType<typeof outputProblem>>;
+  try {
+    problem = await outputProblem(file, project);
+  } catch (error) {
+    if (error instanceof AsarPathError) return say`cannot write ${fileNamed(file)}: ${error.why}`;
+    throw error;
+  }
   if (!problem) return null;
   const fix = problem.retry ? CHECK_OUTPUT_FOLDERS : say`Choose another name for the output.`;
   return say`cannot write ${fileNamed(file)}: ${problem.why}. ${fix}`;
 }
 
-/** Keep the reason free of paths. A failed check needs a retry with the same name. */
+/** Keep the reason free of paths. A failed check needs a retry with the same name. Throws
+    `AsarPathError` for a file, or a project.json, that goes through an archive. */
 export async function outputProblem(
   file: string,
   project: Project,
@@ -137,6 +156,7 @@ async function outputConflict(file: string, project: Project): Promise<Sentence 
   const target = resolve(file);
   if ((isInside(also, target) || isInside(root, target)) && (await outside(target)) !== null)
     return say`a link leads outside the project folder`;
+  refuseAsarFile(target);
   if ((await outside(join(also, "project.json"))) !== null)
     throw new Unverified(
       say`Kinetic cannot check the project's assets because project.json links outside the folder`,
@@ -159,7 +179,8 @@ async function outputConflict(file: string, project: Project): Promise<Sentence 
       return say`it is a link to a file that isn't there`;
     // a missing file has no id, so by path: it would silently become the asset
     for (const path of await assetPaths(project)) {
-      const asset = await traceLinks(root, path, links);
+      const asset = await traceLinks(root, path, links).catch(unusable);
+      if (asset === "asar") continue; // no output goes there either
       const at = asset.outside ? undefined : (await placeOf(dirname(asset.path)))?.real;
       if (names.includes(folded(at ? join(at, basename(asset.path)) : asset.path)))
         return say`the project has an asset of that name, whose file is missing`;
@@ -179,10 +200,11 @@ async function outputConflict(file: string, project: Project): Promise<Sentence 
     for (const at of [dirname(target), folder]) if (await within(at, source)) return own;
   }
   for (const path of await ownFiles(project)) {
-    if (!isInside(also, path)) {
-      // Already outside by name, so the project cannot use it. Keep protecting the name.
+    const leads = isInside(also, path) ? await outside(path).catch(unusable) : "asar";
+    if (leads === "asar") {
+      // The project cannot use it, by its name alone. Keep protecting the name.
       if (names.includes(folded(path))) return own;
-    } else if ((await outside(path)) !== null) return uncertain;
+    } else if (leads !== null) return uncertain;
     else if (same(there, await placeOf(path))) return own;
   }
   return null;
