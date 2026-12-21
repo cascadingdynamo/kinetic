@@ -1,13 +1,10 @@
 /** Runs the real CLI: `electron dist/main.cjs <command> ...`, as the `kinetic` command does. */
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import {
-  closeSync,
-  constants,
   cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
-  openSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -16,7 +13,6 @@ import {
   watch,
   writeFileSync,
 } from "node:fs";
-import { open } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -669,37 +665,37 @@ describe("apply", () => {
     expect(readFileSync(project, "utf8")).toBe(theirs);
   }, 90_000);
 
-  // Windows has no named pipes in the file system
-  it.skipIf(process.platform === "win32")(
-    "without --base, a value saved while the components build is refused, not written over",
-    async () => {
-      const dir = copy("apply-build-race");
-      const project = join(dir, "project.json");
-      // a component imports a pipe, so the build waits on it: opening it to write succeeds only
-      // once the build reads it, after the project was read and before the batch runs
-      const gate = join(dir, "components", "lib", "gate.ts");
-      execFileSync("mkfifo", [gate]);
-      const chart = join(dir, "components", "BarChart.ts");
-      writeFileSync(chart, `import "./lib/gate";\n${readFileSync(chart, "utf8")}`);
-      const doc = JSON.parse(readFileSync(project, "utf8"));
-      for (const t of doc.tracks)
-        for (const c of t.clips) if (c.id === "chart") c.props.delayFrames = 20;
-      const theirs = JSON.stringify(doc, null, 2);
-      const saved = open(gate, "w").then(async (pipe) => {
-        writeFileSync(project, theirs);
-        // a plain file from now on: the snapshot copies the components
-        rmSync(gate);
-        writeFileSync(gate, "export {};\n");
-        await pipe.writeFile("export {};\n");
-        await pipe.close();
-      });
-      const calls = [
-        { type: "setProp", payload: { clip: "chart", path: ["props", "delayFrames"], value: 10 } },
-      ];
-      const r = await cli("apply", dir, batch("apply-build-race", calls), "--json");
-      // a build that never read the pipe must fail the test, not leave its open waiting
-      closeSync(openSync(gate, constants.O_RDONLY | constants.O_NONBLOCK));
-      await saved;
+  it("without --base, a value saved while the components build is refused, not written over", async () => {
+    const dir = copy("apply-build-race");
+    const project = join(dir, "project.json");
+    // the build waits while the gate exists (KINETIC_TEST_BUNDLE_GATE): after the project was
+    // read and before the batch runs, the user saves, then the build goes on
+    const gates = mkdtempSync(join(tmpRoot, "gate-"));
+    const gate = join(gates, "gate");
+    writeFileSync(gate, "");
+    const doc = JSON.parse(readFileSync(project, "utf8"));
+    for (const t of doc.tracks)
+      for (const c of t.clips) if (c.id === "chart") c.props.delayFrames = 20;
+    const theirs = JSON.stringify(doc, null, 2);
+    const w = watch(gates, (_event, name) => {
+      if (name !== "gate.waiting" || !existsSync(gate)) return;
+      w.close();
+      writeFileSync(project, theirs);
+      rmSync(gate);
+    });
+    const calls = [
+      { type: "setProp", payload: { clip: "chart", path: ["props", "delayFrames"], value: 10 } },
+    ];
+    try {
+      const r = await cliWith(
+        { KINETIC_DIAGNOSTICS_DIR: diagDir, KINETIC_TEST_BUNDLE_GATE: gate },
+        "apply",
+        dir,
+        batch("apply-build-race", calls),
+        "--json",
+      );
+      // the build waited at the gate: the save came while components built
+      expect(existsSync(gate)).toBe(false);
       expect(r.code, r.stdout + r.stderr).toBe(1);
       expect(json(r)).toMatchObject({
         ok: false,
@@ -709,9 +705,10 @@ describe("apply", () => {
         },
       });
       expect(readFileSync(project, "utf8")).toBe(theirs);
-    },
-    90_000,
-  );
+    } finally {
+      w.close();
+    }
+  }, 90_000);
 
   it("--base refuses a write over a value changed since the read, and names it (#248)", async () => {
     const dir = copy("apply-base");
