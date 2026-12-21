@@ -240,7 +240,7 @@ it("closes on Escape with the picture's ruler focused, and undoes nothing on Ctr
     await a.whenSettled();
     // the creator's own step, which Ctrl+Z would take back
     await a.ui(
-      '(window.__kineticTest.history.applyOp({type:"updateSettings",payload:{fps:24}}, "you"), 0)',
+      '(window.__kineticTest.history.applyBatch([{type:"updateSettings",payload:{fps:24}}], {by:"you"}), 0)',
     );
     await a.waitFor(`${entries}.length===1`, undone);
     await a.whenSettled();
@@ -310,8 +310,10 @@ it("plays, steps and jumps in the picture by the app's keys, with the Preview an
     expect(projectFiles(dir)).toEqual(before);
     press(a, "Escape");
     await a.waitFor("!document.querySelector('[data-drafts]')");
+    // where the keyboard went back to, named if the key doesn't reach the Preview
+    const at = await a.ui("document.activeElement?.outerHTML.slice(0, 160) ?? 'nothing'");
     press(a, "ArrowRight");
-    await a.waitFor(`${playback}.frame===13`);
+    await a.waitFor(`${playback}.frame===13`, { label: `the Preview at frame 13, focus on ${at}` });
   } finally {
     await app?.quit();
     removeTestDir(dirname(dir));
@@ -330,7 +332,7 @@ it("steps the picture by the keys after a click on a choice, which only the keyb
     await a.whenSettled();
     // the creator's own width: the draft's is now a choice between Current and Proposed
     await a.ui(
-      '(window.__kineticTest.history.applyOp({type:"updateSettings",payload:{width:1280}}, "you"), 0)',
+      '(window.__kineticTest.history.applyBatch([{type:"updateSettings",payload:{width:1280}}], {by:"you"}), 0)',
     );
     await a.waitFor(`${entries}.length===1`, undone);
     await a.ui("(window.__kineticPreview.store.getState().setFrame(12), 0)");
@@ -420,7 +422,7 @@ it.skipIf(!realExtraWindows())(
       const a = app;
       await a.whenSettled();
       await a.ui(
-        '(window.__kineticTest.history.applyOp({type:"updateSettings",payload:{fps:24}}, "you"), 0)',
+        '(window.__kineticTest.history.applyBatch([{type:"updateSettings",payload:{fps:24}}], {by:"you"}), 0)',
       );
       await a.waitFor(`${entries}.length===1`, undone);
       await a.whenSettled();
@@ -430,6 +432,8 @@ it.skipIf(!realExtraWindows())(
       });
       expect(await a.ui('window.__kineticWindows.openBlank("test.one", {})')).toBe(true);
       const w = a.win("test.one");
+      // the window is there before its shortcuts are
+      await a.waitFor('window.__kineticWindows.mounted("test.one")');
       // raw-key: a lone Shift sent to the extra window focuses it, as the user's click would
       await w.input({ type: "keyDown", keyCode: "Shift" });
       await w.input({ type: "keyUp", keyCode: "Shift" });
