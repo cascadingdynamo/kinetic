@@ -13,9 +13,9 @@ const cutFrom = new Map<string, string>();
 
 const clipOf = (doc: unknown, id: string) => selectedClips(doc, [id])[0]?.clip;
 
-/** `s` with `to` in the place of `from`: `from`'s keyframes (as `doc` holds them) leave, or a
-    nudge would still move them, and a focused value follows. */
-function swapClip(s: ProjectSelection, from: string, to: string, doc: unknown): ProjectSelection {
+/** `s` with `to` in the place of `from`: `from`'s keyframes (as `doc` holds them, if given)
+    leave, or a nudge would still move them, and a focused value follows. */
+function swapClip(s: ProjectSelection, from: string, to: string, doc?: unknown): ProjectSelection {
   if (!s.clips.includes(from)) return s;
   const keys = new Set<unknown>();
   const clip = clipOf(doc, from);
@@ -60,7 +60,8 @@ export function followSplits(
   let next = s;
   for (const [second, first] of cutFrom) {
     if (next.clips.includes(second) && isCut(after, before, first, second))
-      next = swapClip(next, second, first, before);
+      // the whole clip has the later half's keys again, so they stay selected
+      next = swapClip(next, second, first);
     else if (next.clips.includes(first) && isCut(before, after, first, second))
       next = swapClip(next, first, second, after);
   }

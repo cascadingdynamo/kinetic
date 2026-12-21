@@ -242,6 +242,42 @@ describe("a person's split", () => {
     expect(selected().clips).toEqual(["photo"]);
   });
 
+  it("Undo keeps a selected key of the later half selected, with its clip", async () => {
+    select({ clips: ["title"], keyframes: ["k2"] });
+    await run("clip.split");
+    expect(selected().keyframes).toEqual(["k2"]);
+    await hist.undo();
+    expect(selected()).toEqual({ clips: ["title"], keyframes: ["k2"] });
+  });
+
+  it.each<[after: string, next: () => Promise<unknown>]>([
+    [
+      "a split of the later half",
+      () => {
+        store.getState().setFrame(80);
+        return run("clip.split");
+      },
+    ],
+    [
+      "a move of the later half",
+      () =>
+        hist.applyBatch([{ type: "moveClip", payload: { clip: newAt(70), from: 200 } }], {
+          by: "you",
+        }),
+    ],
+  ])(
+    "one Undo To across a split and %s clears the selection, so no wrong clip is edited",
+    async (_after, next) => {
+      select({ clips: ["photo"] });
+      await run("clip.split");
+      await next();
+      const first = Math.min(...hist.historyEntries().map((e) => e.id));
+      await hist.undoTo(first);
+      expect(saved()).toHaveLength(3);
+      expect(selected()).toEqual({ clips: [], keyframes: [] });
+    },
+  );
+
   it("behind an Undo still being saved, selects the half once the split shows", async () => {
     select({ clips: ["photo"] });
     await type("X", 5);
