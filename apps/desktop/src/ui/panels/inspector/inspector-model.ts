@@ -500,3 +500,18 @@ export function listEdit(list: unknown, change: ListChange): unknown[] {
   [items[change.move], items[to]] = [items[to], items[change.move]];
   return items;
 }
+
+/**
+ * What a text row's commit does with `draft` (null: nothing typed): nothing when it is the value
+ * (or an empty mixed box), else write it, or hold it when `mayWrite` (the draft guard) says the
+ * value changed since typing began.
+ */
+export function typedWrite(
+  draft: string | null,
+  value: string,
+  mixed: boolean,
+  mayWrite: () => boolean,
+): "none" | "write" | "held" {
+  if (draft === null || (mixed ? draft === "" : draft === value)) return "none";
+  return mayWrite() ? "write" : "held";
+}

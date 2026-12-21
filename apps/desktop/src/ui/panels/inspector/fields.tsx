@@ -11,18 +11,29 @@
  * own, indented under the value's name; each edits the whole value with the member changed.
  */
 import { CLIP_LABELS, type ClipLabel, type OperationCall, type Problem } from "@kinetic/project";
-import { type CSSProperties, type ReactNode, useId, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useId, useMemo, useRef, useState } from "react";
 import { t, userText } from "../../../shared/strings/index.js";
 import { type ClipMeta, labelCalls, labelState } from "../../editing/clip-meta.js";
 import { editValue } from "../../editing/edit-value.js";
 import { interpolationOf } from "../../editing/key-schema.js";
 import { labelName } from "../../editing/label-names.js";
 import type { ApiPropDef } from "../../extension-api/index.js";
-import { AlertIcon, ErrorIcon, MoreIcon, PlusIcon } from "../../look/icons.js";
+import { type ChangeBy, historyClock, lastChangeAt } from "../../history.js";
+import { agentNameOf } from "../../history-names.js";
+import {
+  AgentIcon,
+  AlertIcon,
+  ErrorIcon,
+  HistoryIcon,
+  MoreIcon,
+  OutsideIcon,
+  PlusIcon,
+} from "../../look/icons.js";
 import { Badge } from "../../look/kit/Badge.js";
 import { BadgeGroup } from "../../look/kit/BadgeGroup.js";
 import { Button } from "../../look/kit/Button.js";
 import { ColorField, type ColorPart } from "../../look/kit/ColorField.js";
+import { type DraftWatch, useDraftGuard } from "../../look/kit/draft-guard.js";
 import { Fieldset } from "../../look/kit/Fieldset.js";
 import { IconButton } from "../../look/kit/IconButton.js";
 import { InlineNumber } from "../../look/kit/InlineNumber.js";
@@ -33,6 +44,7 @@ import { Toggle } from "../../look/kit/Toggle.js";
 import { Tooltip } from "../../look/kit/Tooltip.js";
 import type { Text } from "../../look/kit/text.js";
 import { useIsCut } from "../../look/kit/use-is-cut.js";
+import { Announce } from "../../look/kit/VisuallyHidden.js";
 import { commitCalls, type GestureEdit, gestureEdit, type NumberEdit } from "./inspector-edit.js";
 import {
   colorMixed,
@@ -50,6 +62,7 @@ import {
   shared,
   shownDecimals,
   shownUnit,
+  typedWrite,
   valueAtFrame,
   withMember,
 } from "./inspector-model.js";
@@ -60,17 +73,98 @@ import type { RowContext } from "./row-context.js";
 
 export type { RowContext } from "./row-context.js";
 
-/** The badge slot at a row's end: the worst finding at the value, its words the tooltip. */
-export function FindingSlot({ findings }: { findings: readonly Problem[] }) {
+/** A typed value held over a write made meanwhile (#663): the value's text now, who wrote it, and
+    whether that write was an undo (of `by`'s change). */
+export interface StaleMark {
+  newer: string;
+  by: ChangeBy | undefined;
+  undone: boolean;
+}
+
+/** What a row's typed field edits: the selected clips' value at `path` in each clip. */
+export interface Edited {
+  ids: readonly string[];
+  path: readonly string[];
+}
+
+/** The words of a held value's mark: who set what, Enter keeps the typed one, Esc the newer. */
+function staleWords({ newer, by, undone }: StaleMark) {
+  const value = userText(newer);
+  if (undone) return t("inspector.field.stale.undo", { value });
+  const agent = by === undefined ? undefined : agentNameOf(by);
+  if (agent === null) return t("inspector.field.stale.someAgent", { value });
+  if (agent !== undefined) return t("inspector.field.stale.agent", { agent, value });
+  if (by === "outside") return t("inspector.field.stale.outside", { value });
+  if (by?.startsWith("extension:"))
+    return t("inspector.field.stale.extension", {
+      extension: by.slice("extension:".length),
+      value,
+    });
+  // yours from elsewhere (another window, the History): no name to give
+  return t("inspector.field.stale.unknown", { value });
+}
+
+/** A row's watch for its typed field (the kit's `DraftWatch`) and the mark it shows: whether
+    someone wrote the value since typing began, and who, is the history's newest write to it. */
+export function useStaleMark({ ids, path }: Edited): [DraftWatch, StaleMark | null] {
+  const [mark, setMark] = useState<StaleMark | null>(null);
+  const since = useRef(0);
+  const asked = useRef(0);
+  const target = JSON.stringify([ids, path]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `target` is ids and path
+  const watch = useMemo<DraftWatch>(() => {
+    const at = ids.map((clip) => ({ clip, path: [...path] }));
+    const last = () => lastChangeAt(at, since.current, asked.current);
+    return {
+      target,
+      began: () => {
+        since.current = historyClock();
+        asked.current = Date.now();
+      },
+      written: () => last() !== undefined,
+      stale: (newer) => {
+        const w = newer === null ? undefined : last();
+        setMark(newer === null ? null : { newer, by: w?.by, undone: w?.undone ?? false });
+      },
+    };
+  }, [target]);
+  return [watch, mark];
+}
+
+/** The badge slot at a row's end: a typed value held over a newer one (`stale`), else the worst
+    finding at the value; its words the tooltip. */
+export function FindingSlot({
+  findings,
+  stale = null,
+}: {
+  findings: readonly Problem[];
+  stale?: StaleMark | null;
+}) {
   const first = findings.find((p) => p.severity === "error") ?? findings[0];
-  const words = first
-    ? t("inspector.field.finding", {
-        severity:
-          first.severity === "error" ? t("checks.severity.error") : t("checks.severity.warning"),
-        message: userText(first.message),
-      })
-    : "";
-  const badge = first ? (
+  const words = stale
+    ? staleWords(stale)
+    : first
+      ? t("inspector.field.finding", {
+          severity:
+            first.severity === "error" ? t("checks.severity.error") : t("checks.severity.warning"),
+          message: userText(first.message),
+        })
+      : "";
+  const badge = stale ? (
+    <Badge
+      name="stale"
+      tone="warn"
+      icon={
+        stale.by?.startsWith("agent:") ? (
+          <AgentIcon />
+        ) : stale.by === "outside" ? (
+          <OutsideIcon />
+        ) : (
+          <HistoryIcon />
+        )
+      }
+    />
+  ) : first ? (
     <Badge
       name="finding"
       tone={first.severity === "error" ? "bad" : "warn"}
@@ -78,8 +172,13 @@ export function FindingSlot({ findings }: { findings: readonly Problem[] }) {
     />
   ) : null;
   return (
-    <span className="k-insp-finding" data-insp-finding={first ? first.severity : undefined}>
+    <span
+      className="k-insp-finding"
+      data-insp-finding={stale ? "stale" : first ? first.severity : undefined}
+    >
       <BadgeGroup place="inline" slots="icon" label={words} badges={[badge]} announce={false} />
+      {/* a held value is said once (Enter wrote nothing); a finding is not */}
+      <Announce>{stale ? words : ""}</Announce>
     </span>
   );
 }
@@ -169,6 +268,7 @@ export function NumberRow({
   bare = false,
   onFocus,
   callsFor,
+  edits,
 }: {
   name: Text<"label">;
   unit?: Text<"label"> | undefined;
@@ -201,6 +301,8 @@ export function NumberRow({
   onFocus?: () => void;
   /** The calls that give each clip its new shown value (`next`, in `values`' order). */
   callsFor: (next: readonly number[]) => OperationCall[];
+  /** What a typed value writes: a write to it meanwhile holds the typed one (#663). */
+  edits: Edited;
 }) {
   // a typed value sets them all; a step or scrub on several moves each its own (review C1)
   const edit: NumberEdit = useGestureEdit(
@@ -208,6 +310,7 @@ export function NumberRow({
       callsFor(nextShown(values, n, by, { min: min ?? -Infinity, max: max ?? Infinity })),
     merge,
   );
+  const [watch, stale] = useStaleMark(edits);
   const s = shared(values);
   const value = s.mixed ? (values[0] ?? 0) : (s.value as number);
   const fix =
@@ -238,14 +341,16 @@ export function NumberRow({
         onGestureStart={edit.onGestureStart}
         onCommit={(n, _via, by) => edit.onCommit(n, by)}
         onGestureEnd={edit.onGestureEnd}
+        watch={watch}
       />
       {bare ? null : (keys ?? <KeySlot />)}
-      <FindingSlot findings={findings} />
+      <FindingSlot findings={findings} stale={stale} />
     </div>
   );
 }
 
-/** A text row: the value is written when Enter is pressed or the focus leaves. */
+/** A text row: the value is written when Enter is pressed or the focus leaves; a value someone
+    else changed while it was typed is held (the mark), Enter again writes it, Esc takes theirs. */
 export function TextRow({
   name,
   value,
@@ -254,6 +359,7 @@ export function TextRow({
   bare = false,
   findings,
   callsFor,
+  edits,
 }: {
   name: Text<"label">;
   value: string;
@@ -265,15 +371,26 @@ export function TextRow({
   disabled?: boolean;
   findings: readonly Problem[];
   callsFor: (v: string) => OperationCall[];
+  /** What the typed text writes: a write to it meanwhile holds the typed text (#663). */
+  edits: Edited;
 }) {
   const id = useId();
+  const row = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState<string | null>(null);
-  const write = () => {
-    if (draft !== null && (mixed ? draft !== "" : draft !== value)) commitCalls(callsFor(draft));
+  const [watch, stale] = useStaleMark(edits);
+  const guard = useDraftGuard(watch, () => setDraft(null), row);
+  const drop = () => {
+    guard.end();
     setDraft(null);
   };
+  const write = (leaving: boolean) => {
+    const w = typedWrite(draft, value, mixed, () => guard.mayWrite(() => value, leaving));
+    if (w === "held") return;
+    if (w === "write" && draft !== null) commitCalls(callsFor(draft));
+    drop();
+  };
   return (
-    <div className={rowClass(true, bare)}>
+    <div ref={row} className={rowClass(true, bare)}>
       <NameCell id={id} name={name} />
       <TextField
         label={name}
@@ -281,12 +398,20 @@ export function TextRow({
         value={draft ?? (mixed ? "" : value)}
         mixed={mixed}
         disabled={disabled === true}
-        onChange={setDraft}
-        onEnter={write}
-        onBlur={write}
+        onChange={(v) => {
+          if (draft === null) guard.begin();
+          setDraft(v);
+        }}
+        onEnter={() => write(false)}
+        onBlur={() => write(true)}
+        onEscape={() => {
+          if (draft === null) return false;
+          drop();
+          return true;
+        }}
       />
       {bare ? null : <KeySlot />}
-      <FindingSlot findings={findings} />
+      <FindingSlot findings={findings} stale={stale} />
     </div>
   );
 }
@@ -386,6 +511,7 @@ function control(
   set: (v: unknown) => void,
   colorEdit: ColorEdit,
   ctx: RowContext,
+  watch: DraftWatch,
 ): ReactNode {
   const value = values[0];
   const mixed = shared(values).mixed;
@@ -446,6 +572,7 @@ function control(
           onChange={colorEdit.onCommit}
           onGestureStart={colorEdit.onGestureStart}
           onGestureEnd={colorEdit.onGestureEnd}
+          watch={watch}
         />
       );
     }
@@ -516,6 +643,8 @@ export function ValueRows({
       callsEach(colors(values).map((own) => mergeColor(own, next, part, by))),
     (_next: string, part: ColorPart) => mergeKey(ids, [...prop, ...member], part),
   );
+  const edits: Edited = { ids, path: [...prop, ...member] };
+  const [colorWatch, colorStale] = useStaleMark(edits);
 
   // an object's member or a list's item is never keyframed on its own: its rows, indented
   // already, give the keyframe column's room to their names
@@ -587,6 +716,7 @@ export function ValueRows({
         callsFor={(next) =>
           callsEach(next.map((n) => (def.kind === "int" ? Math.round(n / factor) : n / factor)))
         }
+        edits={edits}
       />
     );
   }
@@ -601,18 +731,19 @@ export function ValueRows({
         bare={bare}
         findings={findings}
         callsFor={calls}
+        edits={edits}
       />
     );
 
   const set = (v: unknown) => commitCalls(calls(v));
-  const body = control(def, name, nameId, values, locked, set, colorEdit, ctx);
+  const body = control(def, name, nameId, values, locked, set, colorEdit, ctx, colorWatch);
   // a colour field has its own name column
   return kindOf === "color" ? (
     // biome-ignore lint/a11y/noStaticElementInteractions: hears its own controls' focus (focusin), adds no interaction
     <div className={rowClass(false, bare)} onFocus={focus}>
       {body}
       {keys}
-      <FindingSlot findings={findings} />
+      <FindingSlot findings={findings} stale={colorStale} />
     </div>
   ) : (
     // biome-ignore lint/a11y/noStaticElementInteractions: hears its own controls' focus (focusin), adds no interaction

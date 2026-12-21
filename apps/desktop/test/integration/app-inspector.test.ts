@@ -7,7 +7,8 @@
  * badge on its row and a count on its section's header. The Modifiers section (Task 32, I3 A):
  * one clip's modifiers as blocks in order, each with its switch and a ⋯ menu (Move Up, Move Down,
  * Reset, Remove), and Add Modifier at the end; every action one change of yours. An extension's
- * section sits among them by order and folds the same way.
+ * section sits among them by order and folds the same way. A typed value over a change someone
+ * else made while it was typed is held and marked, until Enter keeps it or Esc drops it (#663).
  */
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -242,6 +243,103 @@ describe("the Inspector", () => {
     expect(
       await a.ui(`document.getElementById(${PAD}.getAttribute("aria-describedby"))?.textContent`),
     ).toBe("The space between the words and the edge of the box.");
+  });
+
+  it("a typed value over an agent's change made meanwhile is held, marked, then kept or dropped (#663)", async () => {
+    const { a, file } = await openCopy();
+    await select(a, ["cap1"]);
+    const ROT = numberInput("inspector.transform", "Rotation");
+    const rowOf = (input: string) => `(${input}).closest(".k-insp-row")`;
+    const mark = (input: string) =>
+      `(${rowOf(input)}.querySelector(".k-insp-finding")?.getAttribute("data-insp-finding") ?? null)`;
+    const words = (input: string) =>
+      `${rowOf(input)}.querySelector(".k-insp-finding")?.textContent ?? ""`;
+    const agentSets = (path: string[], value: unknown) =>
+      a.ui(
+        `${T}.history.applyBatch([{ type: "setProp", payload: { clip: "cap1", path: ${JSON.stringify(path)}, value: ${JSON.stringify(value)} } }], { by: "agent:Helper" }).then(() => 0)`,
+      );
+    await a.waitFor(`!!${ROT}`, { label: "Rotation" });
+    // a number: typing 45 while the agent sets 30; Enter writes nothing and marks the row
+    await clickOn(a, { js: `${ROT}.closest(".k-inline-num-box")` });
+    await a.waitFor(`document.activeElement === ${ROT}`, { label: "typing in Rotation" });
+    typeText(a, "45");
+    await agentSets(["transform", "rotation"], 30);
+    await a.whenSettled();
+    press(a, "Enter");
+    await a.waitFor(`${mark(ROT)} === "stale"`, { label: "the held mark" });
+    expect(await a.ui(`${ROT}.value`)).toBe("45");
+    expect(await a.ui(words(ROT))).toContain("Helper set 30 as you typed");
+    await a.whenSettled();
+    expect(clipOf(file, "cap1").transform.rotation).toBe(30);
+    // Enter again keeps the typed value, knowingly; the mark goes
+    press(a, "Enter");
+    await a.waitFor(`${mark(ROT)} !== "stale"`, { label: "the mark gone" });
+    await a.whenSettled();
+    expect(clipOf(file, "cap1").transform.rotation).toBe(45);
+    press(a, "Escape");
+    // text: Esc takes the agent's value
+    const TEXT = `[...document.querySelectorAll('${section("inspector.content")} .k-insp-row--named')].find((r) => r.querySelector(".k-insp-name")?.textContent === "Text")?.querySelector("input")`;
+    await a.waitFor(`!!${TEXT}`, { label: "the Text field" });
+    await clickOn(a, { js: TEXT });
+    typeText(a, "Opening");
+    await agentSets(["props", "text"], "Intro v2");
+    await a.whenSettled();
+    press(a, "Enter");
+    await a.waitFor(`${mark(TEXT)} === "stale"`, { label: "the text's held mark" });
+    expect(propsOf(file, ["cap1"])[0]?.text).toBe("Intro v2");
+    press(a, "Escape");
+    await a.waitFor(`${TEXT}.value === "Intro v2" && ${mark(TEXT)} !== "stale"`, {
+      label: "the agent's text shown, the mark gone",
+    });
+    await a.whenSettled();
+    expect(propsOf(file, ["cap1"])[0]?.text).toBe("Intro v2");
+  });
+
+  /** Types 45 in cap1's Rotation while an agent sets 30, then commits: Enter, or a click away. */
+  async function heldRotation(firstCommit: "enter" | "blur") {
+    const { a, file } = await openCopy();
+    await select(a, ["cap1"]);
+    const ROT = numberInput("inspector.transform", "Rotation");
+    // in parentheses: `??` beside `&&` unparenthesised is a SyntaxError, and `?? null === x` binds wrong
+    const mark = `((${ROT}).closest(".k-insp-row").querySelector(".k-insp-finding")?.getAttribute("data-insp-finding") ?? null)`;
+    await a.waitFor(`!!${ROT}`, { label: "Rotation" });
+    await a.whenSettled();
+    const before = clipOf(file, "cap2").transform?.rotation;
+    await clickOn(a, { js: `${ROT}.closest(".k-inline-num-box")` });
+    await a.waitFor(`document.activeElement === ${ROT}`, { label: "typing in Rotation" });
+    typeText(a, "45");
+    await a.ui(
+      `${T}.history.applyBatch([{ type: "setProp", payload: { clip: "cap1", path: ["transform", "rotation"], value: 30 } }], { by: "agent:Helper" }).then(() => 0)`,
+    );
+    await a.whenSettled();
+    if (firstCommit === "enter") press(a, "Enter");
+    else await a.ui(`(${ROT}.blur(), 0)`);
+    await a.waitFor(`${mark} === "stale"`, { label: "the held mark" });
+    // a click away (after Enter, a second commit) writes nothing: only Enter writes a held value
+    await a.ui(`(${ROT}.blur(), 0)`);
+    await a.whenSettled();
+    expect(await a.ui(`${ROT}.value`)).toBe("45");
+    expect(await a.ui(`${mark} === "stale"`)).toBe(true);
+    expect(clipOf(file, "cap1").transform.rotation).toBe(30);
+    // another clip: its own value, no mark; Enter there writes nothing
+    await select(a, ["cap2"]);
+    await a.waitFor(`${ROT}.value !== "45" && ${mark} !== "stale"`, {
+      label: "cap2's own rotation, no mark",
+    });
+    await clickOn(a, { js: `${ROT}.closest(".k-inline-num-box")` });
+    await a.waitFor(`document.activeElement === ${ROT}`, { label: "Rotation focused" });
+    press(a, "Enter");
+    await a.whenSettled();
+    expect(clipOf(file, "cap2").transform?.rotation).toBe(before);
+    expect(clipOf(file, "cap1").transform.rotation).toBe(30);
+  }
+
+  it("held by Enter, a click away writes nothing; selecting another clip drops it and its mark (#663)", async () => {
+    await heldRotation("enter");
+  });
+
+  it("held by a click away, it stays held; selecting another clip drops it and its mark (#663)", async () => {
+    await heldRotation("blur");
   });
 
   it("Start and Duration follow the time format, as the readout does; the error says what a bare number is (M8, I8)", async () => {
