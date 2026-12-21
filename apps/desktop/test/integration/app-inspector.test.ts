@@ -311,11 +311,13 @@ describe("the Inspector", () => {
       `${T}.history.applyBatch([{ type: "setProp", payload: { clip: "cap1", path: ["transform", "rotation"], value: 30 } }], { by: "agent:Helper" }).then(() => 0)`,
     );
     await a.whenSettled();
-    press(a, "Enter");
-    await a.waitFor(`${mark} === "stale"`, { label: "the held mark" });
-    // the focus leaves: the held value stays to be seen
+    // the focus leaves (a click away commits as Enter does): held, the typed value stays to be
+    // seen; a second commit here would write it knowingly, as Enter again does
     await a.ui(`(${ROT}.blur(), 0)`);
+    await a.waitFor(`${mark} === "stale"`, { label: "the held mark" });
     expect(await a.ui(`${ROT}.value`)).toBe("45");
+    await a.whenSettled();
+    expect(clipOf(file, "cap1").transform.rotation).toBe(30);
     // another clip: its own value, no mark; Enter there writes nothing
     await select(a, ["cap2"]);
     await a.waitFor(`${ROT}.value !== "45" && ${mark} !== "stale"`, {
