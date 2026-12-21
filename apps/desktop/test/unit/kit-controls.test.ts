@@ -556,6 +556,14 @@ describe("SegmentedControl", () => {
     key("ArrowLeft");
     expect(onChange.mock.calls).toEqual([["seconds"]]);
     expect(onRepeat).toHaveBeenCalledOnce();
+    // only the chosen one looks like it can be pressed again, and only when somebody asked
+    const drawn = (value: Unit, more = {}) =>
+      renderToStaticMarkup(
+        h(SegmentedControl<Unit>, { label: u("Unit"), options, value, onChange, ...more }),
+      ).match(/k-seg-item--repeat/g) ?? [];
+    expect(drawn("frames", { onRepeat })).toHaveLength(1);
+    expect(drawn("frames")).toHaveLength(0);
+    expect(drawn("time", { onRepeat })).toHaveLength(0); // disabled
   });
 
   it("a disabled segment says so, and its reason is its tooltip and description", () => {

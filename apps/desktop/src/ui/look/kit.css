@@ -2238,6 +2238,14 @@ textarea {
   color: var(--k-text);
   cursor: default;
 }
+/* chosen, and pressing it again does something (`onRepeat`) */
+.k-seg-item--repeat:hover {
+  background: var(--k-accent-fill-hover);
+  cursor: pointer;
+}
+.k-seg-item--repeat:active {
+  background: var(--k-accent-fill-press);
+}
 
 /* ---------- SectionList (look/kit/SectionList.tsx) ---------- */
 

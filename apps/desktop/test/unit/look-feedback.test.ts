@@ -60,9 +60,12 @@ const off = (el: El): boolean =>
   el.attrs.has("disabled") ||
   el.attrs.get("aria-disabled") === "true" ||
   boxOf(el)?.attrs.has("disabled") === true;
-/** The one chosen of a group: pressing it again does nothing, so it answers nothing. */
+/** The one chosen of a group: pressing it again does nothing, so it answers nothing, unless its
+    owner asked for that press (`onRepeat`). */
 const chosen = (el: El) =>
-  (role(el) === "radio" && el.attrs.get("aria-checked") === "true") ||
+  (role(el) === "radio" &&
+    el.attrs.get("aria-checked") === "true" &&
+    !classesOf(el).includes("k-seg-item--repeat")) ||
   (role(el) === "tab" && el.attrs.get("aria-selected") === "true");
 
 const PRESSED_ROLES =
@@ -314,6 +317,8 @@ describe("pointing and pressing show", () => {
       "k-toggle aria-checked=true",
       "k-fold-btn aria-expanded=true",
       "k-seg-item aria-checked=false",
+      "k-seg-item aria-checked=true",
+      "k-seg-item.k-seg-item--repeat aria-checked=true",
       "k-colorfield-pick",
       "k-checkbox",
       "k-checkbox disabled",
