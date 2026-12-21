@@ -236,6 +236,9 @@ interface PreviewLoad {
 /** A document drawn beside the editor's. `frame`: its worker began. */
 type Copy = PreviewLoad & { revision: string | undefined; frame?: number };
 
+/** How long after a draft's drawing ended a lost page may still be its doing. */
+const DRAFT_AFTERMATH_MS = 5000;
+
 const drawingOf = ({ file, project }: Copy) =>
   createHash("sha256")
     .update(JSON.stringify([file, project]))
@@ -254,6 +257,8 @@ export class PreviewRecovery {
   /** The reviewed draft's versions, and the newest ask for each: an older one's answer is late. */
   private readonly drafts = new Map<DraftVersion, Copy>();
   private readonly asked = new Map<DraftVersion, number>();
+  /** When a version last ended (`performance.now()`). */
+  private draftEnded = Number.NEGATIVE_INFINITY;
   /** What a reviewed draft was as it was drawn when the page was lost. It shares the project's
       folder and code, but nobody accepted its values: a record there would stop the Preview. */
   private readonly crashed = new Set<string>();
@@ -300,9 +305,19 @@ export class PreviewRecovery {
   /** Ends the version's render; the answer to this ask goes to `prepareDraft` with its number. */
   askDraft(version: DraftVersion): number {
     const turn = ++this.next;
-    this.drafts.delete(version);
+    this.endDraft(version);
     this.asked.set(version, turn);
     return turn;
+  }
+
+  /** The review closed: ends both versions, and an ask still being read is late. */
+  endDrafts(): void {
+    for (const version of [...this.drafts.keys()]) this.endDraft(version);
+    this.asked.clear();
+  }
+
+  private endDraft(version: DraftVersion): void {
+    if (this.drafts.delete(version)) this.draftEnded = performance.now();
   }
 
   /** Whether `turn` is still the newest ask for the version, in the same project. */
@@ -355,7 +370,7 @@ export class PreviewRecovery {
 
   endSnapshot(id: unknown): void {
     if (this.snapshot?.id === id) this.snapshot = undefined;
-    for (const [version, copy] of this.drafts) if (copy.id === id) this.drafts.delete(version);
+    for (const [version, copy] of this.drafts) if (copy.id === id) this.endDraft(version);
   }
 
   /** A queued reload may already have been superseded before its first frame reaches main. */
@@ -379,27 +394,31 @@ export class PreviewRecovery {
 
   lost(): void {
     const drafts = [...this.drafts].filter(([, c]) => c.frame !== undefined);
-    if (drafts.length > 0) {
-      // The Preview may have been drawing too, but if it lost the page it does so again on its own,
-      // and is recorded then. Without a clue it was the draft: Current draws what the Preview does.
-      const named = drafts.filter(([, c]) => c.draw);
-      const other = drafts.find(([version]) => version === "draft") ?? drafts[0];
-      for (const d of named.length > 0 ? named : [other]) if (d) this.crashed.add(drawingOf(d[1]));
-      this.clear();
-      return;
-    }
+    const named = drafts.filter(([, c]) => c.draw);
     // A snapshot can start while Preview is still drawing in the same renderer.
-    const copies = this.copies().filter((c) => c.frame !== undefined);
-    let known = false;
-    for (const load of [this.drawing, ...copies]) {
-      if (!load?.draw) continue;
-      const draw = verifiedDraw(load.project, load.draw);
-      if (!draw) continue;
-      this.storage.lost(load.file, draw, true);
-      known = true;
+    const clues = [this.drawing, this.snapshot].flatMap((load) => {
+      const draw = load?.draw && verifiedDraw(load.project, load.draw);
+      return draw ? [{ file: load.file, draw }] : [];
+    });
+    // The page can also go as a draft's files arrive in it, or as its worker ends.
+    const near =
+      drafts.length < this.drafts.size || performance.now() - this.draftEnded < DRAFT_AFTERMATH_MS;
+    if (named.length > 0) {
+      // The Preview may have been drawing too, but if it lost the page it does so again on its own,
+      // and is recorded then.
+      for (const [, c] of named) this.crashed.add(drawingOf(c));
+    } else if (clues.length > 0) {
+      for (const { file, draw } of clues) this.storage.lost(file, draw, true);
+    } else if (drafts.length > 0) {
+      // Without a clue it was the draft: Current draws what the Preview does.
+      const [, c] =
+        drafts.find(([version]) => version === "draft") ?? (near ? [] : (drafts[0] ?? []));
+      if (c) this.crashed.add(drawingOf(c));
+    } else if (this.snapshot?.frame !== undefined) {
+      this.storage.lost(this.snapshot.file, undefined, true);
+    } else if (this.current && !near) {
+      this.storage.lost(this.current.file, undefined, true);
     }
-    const active = copies[0] ?? this.current;
-    if (!known && active) this.storage.lost(active.file, undefined, true);
     this.clear();
   }
 
@@ -409,6 +428,7 @@ export class PreviewRecovery {
     this.snapshot = undefined;
     this.drafts.clear();
     this.asked.clear();
+    this.draftEnded = Number.NEGATIVE_INFINITY;
   }
 
   refresh(name: string | null, requested = false): void {
