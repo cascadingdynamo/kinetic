@@ -1,8 +1,9 @@
 /**
  * The bundler's process (esbuild-wasm-guarded.ts): esbuild-wasm whose Go runtime reaches the disk only
  * through the project boundary. Main sends the project folder and esbuild.wasm's bytes once, then
- * builds; the process ends with main (when the channel to it closes).
+ * builds; the process ends with main (when the channel to it closes, or main is gone).
  */
+import { Worker } from "node:worker_threads";
 import type { BuildFailure, Message } from "esbuild-wasm";
 import { projectFs } from "../project-boundary.js";
 import { componentsPlugin, PLUGIN_NAME, type Refusal } from "./components-plugin.js";
@@ -18,6 +19,13 @@ interface Init {
 const send = process.send?.bind(process);
 if (!send) throw new Error("the bundler runs in a process main started");
 process.on("disconnect", () => process.exit(0));
+// a build that hangs never hears that: a thread of its own looks whether main is still there
+new Worker(
+  `setInterval(() => {
+  try { process.kill(${process.ppid}, 0); } catch { process.kill(process.pid, "SIGKILL"); }
+}, 1000);`,
+  { eval: true },
+);
 // Go's runtime may call process.chdir; a worker thread refused it, so a process does too
 process.chdir = () => {
   throw Object.assign(new Error("not implemented"), { code: "ENOSYS" });

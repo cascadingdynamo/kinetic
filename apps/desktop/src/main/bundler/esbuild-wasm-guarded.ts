@@ -3,9 +3,7 @@
  * runtime reaches the disk only through the process's `globalThis.fs`, the project boundary
  * (project-boundary.ts), and a context has one, so each folder gets its own process. A process stays
  * for the next build, which then skips starting esbuild, and ends when it has been idle a while.
- * A process, not a worker thread, because V8 flags are set per process: with --liftoff-only the
- * 14 MB esbuild.wasm compiles once on the baseline compiler, never again optimized, which saves
- * about a CPU-second and 200 MB per start. It is this executable as Node (Electron's Node mode),
+ * A process, not a worker thread, because V8 flags are set per process (V8_FLAGS). It is this executable as Node (Electron's Node mode),
  * so it needs no `node` on PATH, works the same in the app, the CLI and the tests, and loads its
  * file from the app's archive.
  */
@@ -21,6 +19,11 @@ const IDLE_MS = 60_000;
 const BUILD_LIMIT_MS = 120_000;
 /** Processes alive at once: past it, the least recently used one ends. */
 const MAX_WORKERS = 4;
+
+/** V8 optimizes a function of esbuild.wasm only after it ran about 1000 MB of code (its own default is
+    13 MB): an app start skips most of that work, and large projects still get optimized code. Why this
+    number: ADR 0019. */
+const V8_FLAGS = ["--wasm-tiering-budget=1000000000"];
 
 /** Messages from a bundler process. `last`: it ends now, so no build goes to it any more. */
 export type FromWorker = (
@@ -48,8 +51,9 @@ export function guardedWasmBundler(
     wasm ??= readFile(createRequire(import.meta.url).resolve("esbuild-wasm/esbuild.wasm"));
     const bytes = await wasm;
     const worker: ChildProcess = fork(workerFile, [], {
-      execArgv: ["--liftoff-only"],
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+      execArgv: V8_FLAGS,
+      // NODE_OPTIONS could load code into it or stop it at a debugger, which a worker thread ignored
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", NODE_OPTIONS: undefined },
       serialization: "advanced",
       stdio: ["ignore", "inherit", "inherit", "ipc"],
     });
