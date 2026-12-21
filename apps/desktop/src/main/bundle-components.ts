@@ -46,10 +46,13 @@ const refused = (why: Sentence) => ({ errors: [ownError(why)] });
 const ENDING = /^(\.[\w-]+)*\.([cm]?[jt]s|[jt]sx|css|json)$/;
 /** What esbuild reads in every folder it comes by. */
 const SETTINGS = /^((package|tsconfig|jsconfig)\.json|node_modules|\.pnp\.(c?js|data\.json))$/;
-/** One spelling for names a disk or esbuild may hold to be one: accents in one form, and each letter
-    lowered by itself to one letter, as esbuild does ("Σ" at the end of a word, "İ"). */
+/** One spelling for names a disk or esbuild may hold to be one: each letter lowered by itself to one
+    letter, as esbuild does ("Σ" at the end of a word, "İ"), and only then accents in one form: some
+    letters have a joined form only when small. */
 const folded = (name: string) =>
-  Array.from(name.normalize("NFC"), (c) => Array.from(c.toLowerCase())[0]).join("");
+  Array.from(name, (c) => Array.from(c.toLowerCase())[0])
+    .join("")
+    .normalize("NFC");
 const CONFIG_MIB = 1;
 
 /** Read keys only. A TS config can have comments, escaped keys and trailing commas. */
@@ -324,12 +327,21 @@ function outsideCheck(projectDir: string, dependencyRoot: string, also: string) 
       const refusal = say`${quoted(pattern)} is outside the project folder, or a link in there leads outside`;
       const [start = root] = folders;
       if (start !== root && (await leaves(root, start))) return refusal;
-      // esbuild looks a name up without case, so of two such names it may take the other one
+      // esbuild looks a name up without case, so it may take another one than the disk does
       for (let at = start; at !== root && isInside(root, at); at = dirname(at)) {
-        const name = folded(basename(at));
-        const same = (await entries(dirname(at))).filter((e) => folded(e.name) === name);
-        if (same.length > 1)
-          return say`${quoted(pattern)} is unclear: ${quoted(same[0]?.name ?? "")} and ${quoted(same[1]?.name ?? "")} differ only in case. Rename one`;
+        const name = basename(at);
+        const same = (await entries(dirname(at)))
+          .map((e) => e.name)
+          .filter((n) => folded(n) === folded(name));
+        const other = same.find((n) => n !== name) ?? name;
+        const twin = join(dirname(at), other);
+        // one name in another spelling is fine when the disk takes both for the same place
+        if (
+          same.length > 1 ||
+          (await leaves(root, twin)) ||
+          (await real(twin)) !== (await real(at))
+        )
+          return say`${quoted(pattern)} is unclear: ${quoted(name)} and ${quoted(other)} differ only in case. Rename one`;
       }
       for (const at of folders) {
         if (at !== root && (await leaves(root, at))) return refusal;

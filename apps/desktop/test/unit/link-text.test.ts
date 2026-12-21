@@ -281,6 +281,9 @@ it.each([
   ["LIB", "lib"],
   ["ΑΣ", "ασ"], // a sigma at the end of a word lowers differently in JavaScript
   ["i", "İ"], // two names on an ordinary Mac disk too
+  // capitals without a joined form, whose small letters have one
+  ["T\u{308}", "t\u{308}"],
+  ["j\u{30c}", "J\u{30c}"],
 ])("an import pattern through %s refuses its twin %s", async (asked, twin) => {
   // esbuild looks names up without case, and may take the twin
   write(`${asked}/data.json`, '"INSIDE"');
@@ -295,6 +298,16 @@ it.each([
     expect(code ?? "", pattern).not.toContain("OUTSIDE");
     expect(problems[0]?.message).toContain("differ only in case");
   }
+});
+
+it("an import pattern refuses a twin of the name it asks for, not only of the folder's own", async () => {
+  write("iss/data.json", '"INSIDE"');
+  if (!existsSync(join(dir, "iß"))) return; // two names on this disk
+  symlinkSync("../outside", join(dir, "İß"), "junction");
+  component('import("../iß/" + name + ".json")');
+  const { code, problems } = await bundleComponents(dir);
+  expect(code ?? "").not.toContain("OUTSIDE");
+  expect(problems[0]?.message).toContain("differ only in case");
 });
 
 describe("an ordinary project still loads", () => {
@@ -332,6 +345,13 @@ describe("an ordinary project still loads", () => {
     component(`import("../${folder}/" + name + ".json")`);
     await loads();
     expect((await loadProjectFolder(dir)).assetFiles.size).toBe(1);
+  });
+
+  it("with a folder asked for in another case, where the disk allows that", async () => {
+    write("lib/data.json", '"INSIDE"');
+    if (!existsSync(join(dir, "LIB"))) return;
+    component('import("../LIB/" + name + ".json")');
+    await loads();
   });
 
   it("with a missing file, named as missing", async () => {
