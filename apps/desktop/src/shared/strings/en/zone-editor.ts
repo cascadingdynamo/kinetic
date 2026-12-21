@@ -287,11 +287,6 @@ export const zoneEditor = {
     slot: "label",
     note: "Span the full width or height of the screen.",
   },
-  "zoneEditor.anchorInset": {
-    text: "Anchoring here would move or resize the area.",
-    slot: "tooltip",
-    note: "An inset prevents anchoring to this edge without changing the visible area.",
-  },
   "zoneEditor.x": {
     text: "X Offset",
     slot: "label",
