@@ -25,6 +25,7 @@ import { removeTestDir } from "./electron-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
 import { closeMenu, openMenu as openBarMenu } from "./menu-bar.js";
 import { openSettingsOn, SETTINGS_CLOSED } from "./settings-window.js";
+import { browseWait } from "./snapshot-timing.js";
 
 const apps: AppHarness[] = [];
 const dirs: string[] = [];
@@ -803,7 +804,15 @@ describe("text in dialogs", () => {
     for (const id of ["app.palette", "app.shortcuts", "file.new", "file.snapshots"]) {
       await a.ui(`window.__kineticTest.api.runCommand('${id}').then(() => 0)`);
       await a.waitFor("!!document.querySelector('dialog[open]')", { label: `${id} open` });
-      await a.whenSettled();
+      // Only this one fills in after it opens. Its rows are the last text to come: the preview
+      // main then reads is a picture, and reading it takes longer than whenSettled's bound on a
+      // slow disk.
+      if (id === "file.snapshots")
+        await a.waitFor(
+          "!!document.querySelector('[data-snapshots] .k-seclist-item')",
+          browseWait("the open's copy taken and listed", 2),
+        );
+      await a.settle();
       await expectText(a, id);
       press(a, "Escape");
       await a.waitFor("!document.querySelector('dialog[open]')", { label: `${id} closed` });
