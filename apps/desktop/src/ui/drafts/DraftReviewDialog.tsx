@@ -60,6 +60,8 @@ function DraftReviewDialog() {
   const [review, setReview] = useState<DraftReview | null>(null);
   // the choices `review` was made for: a later choice waits for its own review before Accept
   const [reviewedFor, setReviewedFor] = useState<DraftChoice[] | null>(null);
+  // each change's status with no choices made: tells a change a choice blocked (rowsOf)
+  const [baseline, setBaseline] = useState<string[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const panel = useId();
@@ -100,6 +102,7 @@ function DraftReviewDialog() {
           setError("");
           setReview(r);
           setReviewedFor(choices);
+          if (choices.every((c) => c == null)) setBaseline(r.steps.map((s) => s.change.status));
         }
       },
       () => current && failed("tool.failed"),
@@ -109,7 +112,7 @@ function DraftReviewDialog() {
     };
   }, [draft?.agent, draft?.id, draft?.revision, choices, doc]);
 
-  const rows = review ? rowsOf(review) : [];
+  const rows = review ? rowsOf(review, baseline ?? undefined) : [];
   const counts = countsOf(rows);
   const by = draft ? (`agent:${draft.agent}` as const) : "you";
   const nameOf = (index: number) => {
@@ -118,9 +121,15 @@ function DraftReviewDialog() {
       ? entryName({ by, calls: [call], before: namesBefore(doc, [call], []) })
       : t("history.op.other");
   };
+  const needing = rows.find((r) => r.needs !== undefined);
+  const nothingWhy =
+    needing?.needs !== undefined
+      ? t("drafts.nothing.needs", { name: nameOf(needing.index), needed: nameOf(needing.needs) })
+      : t("drafts.nothing");
   const restart = (next?: string) => {
     setChoices([]);
     setReview(null);
+    setBaseline(null);
     if (next !== undefined) pick(next);
     relist((n) => n + 1);
   };
@@ -222,7 +231,7 @@ function DraftReviewDialog() {
       footer={
         <DialogFoot
           said={
-            error && (
+            error ? (
               <Notice
                 tone="bad"
                 live={false}
@@ -233,6 +242,22 @@ function DraftReviewDialog() {
                 as="span"
                 data-draft-error={error}
               />
+            ) : (
+              review &&
+              review.calls.length === 0 &&
+              rows.some((r) => r.kind !== "unchanged") && (
+                // why Accept is off: what can't go in, and what it needs
+                <Notice
+                  tone="warn"
+                  live={false}
+                  icon={<AlertIcon />}
+                  text={nothingWhy}
+                  truncate
+                  cutTip
+                  as="span"
+                  data-draft-nothing=""
+                />
+              )
             )
           }
         >
@@ -355,7 +380,12 @@ function DraftReviewDialog() {
                         checked={row.on}
                         disabled={row.kind !== "take"}
                         {...(row.kind === "blocked"
-                          ? { title: t("drafts.blocked", { reason: userText(row.reason ?? "") }) }
+                          ? {
+                              title:
+                                row.needs !== undefined
+                                  ? t("drafts.needs", { name: nameOf(row.needs) })
+                                  : t("drafts.blocked", { reason: userText(row.reason ?? "") }),
+                            }
                           : row.kind === "unchanged"
                             ? { title: t("drafts.unchanged") }
                             : {})}

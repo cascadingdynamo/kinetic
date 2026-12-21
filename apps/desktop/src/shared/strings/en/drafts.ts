@@ -77,6 +77,21 @@ export const drafts = {
     slot: "tooltip",
     note: "Tooltip of a change that no longer fits the project. {reason}: why, in English.",
   },
+  "drafts.needs": {
+    text: "Can't go in without {name}: turn that on too",
+    slot: "tooltip",
+    note: "Tooltip of a change that only works after an earlier change the user turned off. {name}: that earlier change, as History names it.",
+  },
+  "drafts.nothing.needs": {
+    text: "{name} can't go in without {needed}. Turn {needed} back on.",
+    slot: "notice",
+    note: "Why Accept is off: a change needs an earlier one the user turned off. {name}, {needed}: the changes, as History names them.",
+  },
+  "drafts.nothing": {
+    text: "Nothing to accept. Every change is off or can't go in.",
+    slot: "notice",
+    note: "Why Accept is off: no change is left on that can go into the project.",
+  },
   "drafts.unchanged": {
     text: "Already in the project",
     slot: "tooltip",

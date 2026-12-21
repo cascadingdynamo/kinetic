@@ -71,3 +71,14 @@ describe("a review that failed", () => {
     expect(failedReview("draft.invalid", null)).toEqual([]);
   });
 });
+
+describe("a change that can't go in alone", () => {
+  it("names the change turned off before it that it needs, when only the choice blocked it", () => {
+    const r = review({ status: "skipped" }, { status: "blocked", reason: "inputs" });
+    // in the review with no choices both went in
+    expect(rowsOf(r, ["selected", "selected"])[1]).toMatchObject({ kind: "blocked", needs: 0 });
+    // blocked with no choices too: the project's own reason, not the choice
+    expect(rowsOf(r, ["selected", "blocked"])[1]?.needs).toBeUndefined();
+    expect(rowsOf(r)[1]?.needs).toBeUndefined();
+  });
+});
