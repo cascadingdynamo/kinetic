@@ -14,6 +14,7 @@ import {
   INPUT_WAIT_MS,
   launchApp,
   press,
+  tabInto,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
@@ -311,6 +312,40 @@ it("plays, steps and jumps in the picture by the app's keys, with the Preview an
     await a.waitFor("!document.querySelector('[data-drafts]')");
     press(a, "ArrowRight");
     await a.waitFor(`${playback}.frame===13`);
+  } finally {
+    await app?.quit();
+    removeTestDir(dirname(dir));
+  }
+});
+
+it("opened by keyboard, plays on Space with the focus on the changes, and gives the focus back", {
+  timeout: TEST_MS,
+}, async () => {
+  const dir = copyExample();
+  let app: AppHarness | undefined;
+  try {
+    await staged(dir);
+    app = await launchApp({ size: [1280, 800], folder: dir });
+    const a = app;
+    await a.whenSettled();
+    const opener = '[data-command="playback.toggle"]';
+    await tabInto(a, opener);
+    await run(a, "edit.reviewDrafts");
+    await a.waitFor("!!document.querySelector('[data-draft-picture^=draft]')", {
+      timeoutMs: FRAMES_WAIT_MS,
+    });
+    expect(await a.ui("document.activeElement.matches('dialog[open] [role=tabpanel]')")).toBe(true);
+    press(a, "Space");
+    await a.waitFor(
+      "Number(document.querySelector('[data-draft-picture]')?.dataset.draftPicture.split(':')[1])>2",
+      { timeoutMs: FRAMES_WAIT_MS },
+    );
+    press(a, "Tab");
+    await a.waitFor(`document.activeElement.matches('${rows}:first-child input')`);
+    press(a, "Escape");
+    await a.waitFor("!document.querySelector('[data-drafts]')");
+    await a.waitFor(`document.activeElement.matches('${opener}')`);
+    expect(draftFiles(dir)).toHaveLength(1);
   } finally {
     await app?.quit();
     removeTestDir(dirname(dir));

@@ -38,7 +38,11 @@ import { realTempDir } from "../helpers/real-temp-dir.js";
 type Hook = { value?: unknown; deps?: unknown[] | undefined; clean?: (() => void) | undefined };
 const page = vi.hoisted(() => ({
   hooks: [] as Hook[],
+  /** The hooks of what opens and closes the dialog. */
+  outer: [] as Hook[],
   at: 0,
+  /** A state was set: React would render again. */
+  again: false,
   effects: [] as (() => void)[],
   project: null as unknown,
   session: null as ReturnType<typeof draftSession> | null,
@@ -51,7 +55,14 @@ vi.mock("react", async (original) => {
   const hook = (first: () => Hook) => (page.hooks[page.at++] ??= first());
   return {
     ...(await original<typeof import("react")>()),
-    useState: (first: () => unknown) => [hook(() => ({ value: first() })).value],
+    useState(first: unknown) {
+      const h = hook(() => ({ value: typeof first === "function" ? first() : first }));
+      const set = (v: unknown) => {
+        page.again ||= !Object.is(v, h.value);
+        h.value = v;
+      };
+      return [h.value, set];
+    },
     useRef: (current: unknown) => hook(() => ({ value: { current } })).value,
     useId: () => hook(() => ({ value: `id${page.at}` })).value,
     useSyncExternalStore: (_: unknown, get: () => unknown) => get(),
@@ -87,6 +98,8 @@ let dir: string;
 let dirs: string[];
 let open = false;
 let mounted: El | null = null;
+/** `open` of the kit's dialog at each render. */
+const shows: unknown[] = [];
 /** What is on screen of the draft chosen. */
 const look = () => page.session?.get().look;
 let sent: ProjectBatchMeta["draft"][];
@@ -100,11 +113,13 @@ function unmount() {
 /** Every element on screen, as React would have it now. */
 function screen(): El[] {
   const overlay = getOverlays()[0]?.component as (p: object) => El | null;
+  const inner = page.hooks;
+  page.hooks = page.outer;
+  page.at = 0;
   const el = overlay({ open });
+  page.hooks = inner;
   if (!el || el.type !== mounted?.type || el.key !== mounted.key) unmount();
   mounted = el;
-  if (!el) return [];
-  page.at = 0;
   const all: El[] = [];
   const walk = (n: unknown): void => {
     if (Array.isArray(n)) for (const each of n) walk(each);
@@ -112,9 +127,13 @@ function screen(): El[] {
     all.push(n as El);
     for (const k of ["children", "footer", "said", "actions"]) walk((n as El).props[k]);
   };
-  walk((el.type as () => El)());
+  page.at = 0;
+  if (el) walk((el.type as (p: object) => El)(el.props));
+  for (const e of all) if (e.type === Dialog) shows.push(e.props.open);
   for (const run of page.effects.splice(0)) run();
-  return all;
+  if (!page.again) return all;
+  page.again = false;
+  return screen();
 }
 const marked = (name: string) => screen().find((e) => name in e.props);
 const kind = (type: unknown) => screen().filter((e) => e.type === type);
@@ -241,6 +260,28 @@ afterEach(() => {
 
 const two = (value = "A") =>
   stage(dir, "a", null, title(value)).then((r) => stage(dir, "a", r, width(340)));
+
+it("starts the focus on the changes, before and after they load, and on nothing else", async () => {
+  await two();
+  const focused = () =>
+    screen()
+      .filter((e) => "data-autofocus" in e.props)
+      .map((e) => e.props.role);
+  open = true;
+  expect(focused()).toEqual(["tabpanel"]);
+  await settled();
+  expect(on()).toEqual([true, true]);
+  expect(focused()).toEqual(["tabpanel"]);
+});
+
+it("closes the kit's dialog, which gives the focus back, before it leaves the page", async () => {
+  await two();
+  await reopen();
+  shows.length = 0;
+  open = false;
+  expect(screen()).toEqual([]);
+  expect(shows).toEqual([false]);
+});
 
 it("sends main the choices on screen, and writes only those", async () => {
   await two();

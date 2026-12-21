@@ -43,7 +43,10 @@ export function registerDraftReviewOverlay(): () => void {
 /** One session per open dialog and project: closing it, or another project, drops the choices. */
 function DraftReview({ open }: { open: boolean }) {
   const dir = useStore((s) => s.project?.dir);
-  return open ? <DraftReviewDialog key={dir} /> : null;
+  // one closed render before it goes: the kit's dialog gives the focus back as it closes
+  const [kept, keep] = useState(false);
+  useEffect(() => keep(open), [open]);
+  return open || kept ? <DraftReviewDialog key={dir} open={open} /> : null;
 }
 
 const shown = (v: unknown) => userText(typeof v === "string" ? v : (JSON.stringify(v) ?? ""));
@@ -86,7 +89,7 @@ async function sure(question: ConfirmOptions) {
 
 const close = () => setOverlay(null, { in: MAIN_WINDOW });
 
-function DraftReviewDialog() {
+function DraftReviewDialog({ open }: { open: boolean }) {
   const doc = useStore((s) => s.project?.load.project);
   // it follows the document: only the Preview's worker knows what edited code declares
   const table = useSyncExternalStore(subscribePageComponents, pageComponents);
@@ -220,7 +223,7 @@ function DraftReviewDialog() {
   return (
     <div className="k-drafts-host">
       <Dialog
-        open
+        open={open}
         size="settings"
         title={t("drafts.title")}
         onClose={dismiss}
@@ -308,6 +311,8 @@ function DraftReviewDialog() {
             <div
               ref={pane}
               tabIndex={-1}
+              // there from the first render, and Space plays here: on the close X it would close
+              data-autofocus
               className="k-drafts-changes"
               id={panel}
               role="tabpanel"
