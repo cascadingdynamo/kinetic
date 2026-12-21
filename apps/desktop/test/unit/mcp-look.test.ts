@@ -16,9 +16,10 @@ import { look } from "../../src/main/mcp/tools/look.js";
 import type { LoadedProject } from "../../src/main/project-folder.js";
 import { revisionOf } from "../../src/main/revision-of.js";
 import type { StripPicture } from "../../src/worker/protocol.js";
-import { realTempDir } from "../helpers/real-temp-dir.js";
+import { sharedTempDir } from "../helpers/shared-temp-dir.js";
 import { McpAgent } from "./helpers/mcp-agent.js";
 
+const freshDir = sharedTempDir("kinetic-look-");
 let project: string;
 const PNG = new Uint8Array([1, 2, 3]);
 const frameOf = (_: unknown, _frame: number, _signal?: AbortSignal) =>
@@ -37,7 +38,7 @@ const host = {
 };
 const renderer = vi.fn(async () => host);
 beforeEach(() => {
-  project = realTempDir("kinetic-look-");
+  project = freshDir();
   seen = new SeenProjects();
   draft = null;
   cpSync(fileURLToPath(new URL("../fixtures/ok", import.meta.url)), project, { recursive: true });

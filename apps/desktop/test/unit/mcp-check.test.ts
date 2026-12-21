@@ -842,7 +842,8 @@ describe("in the time a call has", () => {
   });
 });
 
-it("counts what it says of a draft before it fills the answer", async () => {
+// 200 checks each build the components, about 13 ms a warm esbuild-wasm build (ADR 0019): 3 s here, 4x on CI
+it("counts what it says of a draft before it fills the answer", { timeout: 30_000 }, async () => {
   draft = readFileSync(join(project, "project.json"));
   const answers: Answer[] = [];
   // every length of a problem, so that one fills the answer to its last few characters

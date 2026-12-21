@@ -25,7 +25,7 @@ import { withWriteLock } from "../../src/main/write-lock.js";
 import { type ComponentTable, tableAfterLoad } from "../../src/shared/component-table.js";
 import { CORE_SETTINGS } from "../../src/shared/settings/core.js";
 import { describeComponents } from "../../src/worker/describe-components.js";
-import { realTempDir } from "../helpers/real-temp-dir.js";
+import { sharedTempDir } from "../helpers/shared-temp-dir.js";
 
 // every edit writes to disk, which is slow while the whole suite runs
 vi.setConfig({ testTimeout: 30_000 });
@@ -74,11 +74,12 @@ const COMPONENTS = {
 };
 const TABLE = tableAfterLoad([], COMPONENTS);
 
+const freshDir = sharedTempDir("kinetic-mcp-edit-");
 let base: string;
 let dir: string;
 let server: ReturnType<typeof serve>;
 beforeEach(() => {
-  base = realTempDir("kinetic-mcp-edit-");
+  base = freshDir();
   dir = join(base, "project");
   cpSync(join(import.meta.dirname, "..", "fixtures", "ok"), dir, { recursive: true });
   server = serve();

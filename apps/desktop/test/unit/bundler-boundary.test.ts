@@ -233,9 +233,9 @@ describe("a package that can't be resolved", () => {
   ])("gives its problem when the project is the root %s", async (root, rules) => {
     const out = join(base, `root-${rules}.cjs`);
     const main = fileURLToPath(new URL("../../src/main", import.meta.url));
-    // a disk where every path is real and nothing is a link or a component
+    // a disk where every path is real, nothing is a link and one component file is listed
     const disk = `const gone = () => Promise.reject(Object.assign(new Error("ENOENT"), { code: "ENOENT" }));
-      module.exports = { ...require("node:fs/promises"), realpath: async (p) => p, readdir: async () => [], readlink: gone };`;
+      module.exports = { ...require("node:fs/promises"), realpath: async (p) => p, readdir: async () => [{ name: "a.ts", isFile: () => true }], readlink: gone };`;
     const stand: Record<string, string> = {
       "node:path": `module.exports = require("node:path").${rules};`,
       "node:fs/promises": disk,

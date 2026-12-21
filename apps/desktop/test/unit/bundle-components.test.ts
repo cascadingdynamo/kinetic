@@ -1,12 +1,17 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
-import { bundleComponents } from "../../src/main/bundle-components.js";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  bundleComponents,
+  componentsEntry,
+  EMPTY_BUILD,
+} from "../../src/main/bundle-components.js";
 import { BundlerTimeout, bundler, chooseBundler } from "../../src/main/bundler/index.js";
 import { recoveryFile } from "../../src/main/render-recovery.js";
 import { codeLineHash } from "../../src/shared/code-line-hash.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
 
 const fx = (name: string): string => fileURLToPath(new URL(`../fixtures/${name}`, import.meta.url));
 
@@ -246,5 +251,71 @@ export default defineComponent({
     it("the ok fixture raises none (the example: clip-content-time.test.ts)", async () => {
       expect((await bundleComponents(fx("ok"))).problems).toEqual([]);
     });
+  });
+});
+
+describe("a project without component files", () => {
+  let base: string;
+  let dir: string;
+  let builds: number;
+  const real = bundler();
+  beforeEach(() => {
+    base = realTempDir("kinetic-empty-");
+    dir = join(base, "project");
+    mkdirSync(dir);
+    builds = 0;
+    chooseBundler({ build: (r) => (builds++, real.build(r)) });
+  });
+  afterEach(() => {
+    chooseBundler(real);
+    rmSync(base, { recursive: true, force: true });
+  });
+
+  it("starts no bundler, and gives what the bundler gives for no entries", async () => {
+    const empty = { code: EMPTY_BUILD, files: [], problems: [] };
+    expect(await bundleComponents(dir)).toEqual(empty);
+    mkdirSync(join(dir, "components", "lib"), { recursive: true });
+    writeFileSync(join(dir, "components", "lib", "a.ts"), "not code (((");
+    writeFileSync(join(dir, "components", "a.d.ts"), "not code (((");
+    expect(await bundleComponents(dir)).toEqual(empty);
+    expect(builds).toBe(0);
+    const built = await real.build({ root: dir, projectDir: dir, entry: componentsEntry([]) });
+    expect(built.errors).toEqual([]);
+    expect(built.code).toBe(EMPTY_BUILD);
+  });
+
+  it("starts one when it gains its first component file, and builds it", async () => {
+    mkdirSync(join(dir, "components"));
+    await bundleComponents(dir);
+    writeFileSync(join(dir, "components", "Box.ts"), "export default { name: 'BoxFirst' };");
+    const r = await bundleComponents(dir);
+    expect(builds).toBe(1);
+    expect(r).toMatchObject({ files: ["components/Box.ts"], problems: [] });
+    expect(r.code).toContain("BoxFirst");
+  });
+
+  it.each([
+    ["a link outside", () => join(base, "outside")],
+    ["a link to a name ending in .asar", () => join(dir, "x.asar")],
+  ])(
+    "refuses the components folder through %s with the same words, empty or not",
+    async (_, at) => {
+      mkdirSync(at());
+      symlinkSync(at(), join(dir, "components"));
+      const empty = await bundleComponents(dir);
+      writeFileSync(join(at(), "Box.ts"), "export default {};");
+      expect(await bundleComponents(dir)).toEqual(empty);
+      expect(empty.code).toBeNull();
+      expect(empty.problems).toHaveLength(1);
+      expect(builds).toBe(0);
+    },
+  );
+
+  it("refuses a components folder whose link text can't be read, and starts no bundler", async () => {
+    symlinkSync(Buffer.from([0xff]), join(dir, "components"));
+    const r = await bundleComponents(dir);
+    expect(r.code).toBeNull();
+    expect(r.problems).toMatchObject([{ code: "component-build" }]);
+    expect(builds).toBe(0);
   });
 });

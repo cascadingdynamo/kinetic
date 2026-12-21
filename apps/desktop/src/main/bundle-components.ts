@@ -137,6 +137,25 @@ async function hints(dir: string, files: string[]): Promise<Problem[]> {
   return out;
 }
 
+/** The module esbuild builds for the components folder's entry files (names in it, sorted). */
+export function componentsEntry(files: string[]): string {
+  // Keep the generated source map independent of the folder that a snapshot lives in.
+  const entries = files.map((f) => `components/${f}`);
+  const imports = files
+    .map(
+      (f, i) =>
+        `import ${JSON.stringify(LOADING + f)};\nimport d${i} from ${JSON.stringify(`./${entries[i]}`)};`,
+    )
+    .join("\n");
+  // `files[i]` names the file of `default[i]`, so load problems can point at the right file.
+  return `${imports}\nexport default [${files.map((_, i) => `d${i}`).join(", ")}];\nexport const files = ${JSON.stringify(entries)};\n`;
+}
+
+/** What the bundler gives for `componentsEntry([])`, whatever the project holds
+    (bundle-components.test.ts compares them). */
+export const EMPTY_BUILD =
+  "// <stdin>\nvar stdin_default = [];\nvar files = [];\nexport {\n  stdin_default as default,\n  files\n};\n//# sourceMappingURL=data:application/json;base64,ewogICJ2ZXJzaW9uIjogMywKICAic291cmNlcyI6IFsiJTNDc3RkaW4lM0UiXSwKICAic291cmNlc0NvbnRlbnQiOiBbIlxuZXhwb3J0IGRlZmF1bHQgW107XG5leHBvcnQgY29uc3QgZmlsZXMgPSBbXTtcbiJdLAogICJtYXBwaW5ncyI6ICI7QUFDQSxJQUFPLGdCQUFRLENBQUM7QUFDVCxJQUFNLFFBQVEsQ0FBQzsiLAogICJuYW1lcyI6IFtdCn0K\n";
+
 interface ComponentBundle {
   code: string | null;
   files: string[];
@@ -180,16 +199,11 @@ export async function bundleComponents(
     files = [];
   }
   const root = dependencyRoot ? await realpath(dependencyRoot) : dir;
-  // Keep the generated source map independent of the folder that a snapshot lives in.
+  // decided by the listing the build's entry comes from, after the folder's checks: a process for
+  // nothing would cost a bundler start (ADR 0019)
+  if (files.length === 0) return { code: EMPTY_BUILD, files: [], problems: [] };
   const entries = files.map((f) => `components/${f}`);
-  const imports = files
-    .map(
-      (f, i) =>
-        `import ${JSON.stringify(LOADING + f)};\nimport d${i} from ${JSON.stringify(`./${entries[i]}`)};`,
-    )
-    .join("\n");
-  // `files[i]` names the file of `default[i]`, so load problems can point at the right file.
-  const contents = `${imports}\nexport default [${files.map((_, i) => `d${i}`).join(", ")}];\nexport const files = ${JSON.stringify(entries)};\n`;
+  const contents = componentsEntry(files);
 
   let outcome: BuildOutcome;
   try {
