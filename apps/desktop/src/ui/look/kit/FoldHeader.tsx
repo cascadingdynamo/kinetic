@@ -1,13 +1,16 @@
 /**
  * FoldHeader: the header of a section that folds (an Inspector section; look pick I1 A). A filled
  * band: the chevron first, the title (one line, an ellipsis when cut, its words then the
- * tooltip), an optional control of the section's own (`extra`, outside the button), and a fixed
- * row of badge slots that always shows, open or folded, so a count appearing never moves anything.
+ * tooltip), an optional switch of the section's own (`extra`, outside the button), a fixed row of
+ * badge slots that always shows, open or folded, so a count appearing never moves anything, and an
+ * optional menu button (`more`).
  * The badges' words (`badgeWords`) are their tooltip and are read after the title. `level={2}` is a
  * header inside a section (a modifier's): no band, a plain title.
  *
- * The fold button is the band: it grows to the badges, so they and `extra` keep one column at
- * the end, whatever the title's length. Clicking the header (or Enter, Space on it) folds or
+ * The switch starts where the Inspector's values start, at any width: the title keeps to the name
+ * column before it. Without a switch the title may run up to the badges. The badges and `more` end
+ * where the rows end (`--k-insp-row-max-w`). The fold button takes the whole band under them, so
+ * the free space folds too. Clicking the header (or Enter, Space on it) folds or
  * opens the section; with Alt held it asks for every section to do the same (`onToggle(true)`);
  * Alt+Enter or Alt+Space is the keyboard's twin. The header that was clicked stays where it
  * was on screen, as far as the scroll allows: the nearest scrolling box is scrolled by however
@@ -32,8 +35,10 @@ export interface FoldHeaderProps {
   badges?: readonly (ReactNode | null)[];
   /** The badges' words ("1 Live Checks finding"), or "" when they show nothing. */
   badgeWords?: Text<"status"> | NoText;
-  /** A control of the section's own, after the title (outside the fold button). */
+  /** The section's own switch, at the start of the value column (outside the fold button). */
   extra?: ReactNode;
+  /** The section's menu button, at the end of the rows (outside the fold button). */
+  more?: ReactNode;
   /** 2: a header inside a section (a modifier in Modifiers): no band, the title not bold. */
   level?: 1 | 2;
   /** Placement only. */
@@ -57,6 +62,7 @@ export function FoldHeader({
   badges = [],
   badgeWords = "",
   extra,
+  more,
   level = 1,
   className,
 }: FoldHeaderProps) {
@@ -78,7 +84,9 @@ export function FoldHeader({
   return (
     <div
       ref={root}
-      className={["k-fold", level === 2 && "k-fold--sub", className].filter(Boolean).join(" ")}
+      className={["k-fold", level === 2 && "k-fold--sub", extra && "k-fold--switch", className]
+        .filter(Boolean)
+        .join(" ")}
       data-open={open ? "true" : "false"}
     >
       <Tooltip title={title} disabled={!cut} describe={false}>
@@ -112,6 +120,7 @@ export function FoldHeader({
       <span id={badgeId} className="k-fold-badges">
         <BadgeGroup place="inline" label={badgeWords} badges={badges} announce={false} />
       </span>
+      {more && <span className="k-fold-more">{more}</span>}
     </div>
   );
 }

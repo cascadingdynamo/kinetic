@@ -8,6 +8,7 @@ import { CardPicker, focusFellOut, heldAfterBlur } from "../../src/ui/look/kit/C
 import { ColorField } from "../../src/ui/look/kit/ColorField.js";
 import { CARD_COLUMNS } from "../../src/ui/look/kit/card-grid-math.js";
 import { DialogFoot } from "../../src/ui/look/kit/DialogFoot.js";
+import { FoldHeader } from "../../src/ui/look/kit/FoldHeader.js";
 import { HeaderRow } from "../../src/ui/look/kit/HeaderRow.js";
 import { IconButton } from "../../src/ui/look/kit/IconButton.js";
 import { InlineNumber, readEntry } from "../../src/ui/look/kit/InlineNumber.js";
@@ -569,6 +570,14 @@ describe("SegmentedControl", () => {
     key("ArrowLeft");
     expect(onChange.mock.calls).toEqual([["seconds"]]);
     expect(onRepeat).toHaveBeenCalledOnce();
+    // only the chosen one looks like it can be pressed again, and only when somebody asked
+    const drawn = (value: Unit, more = {}) =>
+      renderToStaticMarkup(
+        h(SegmentedControl<Unit>, { label: u("Unit"), options, value, onChange, ...more }),
+      ).match(/k-seg-item--repeat/g) ?? [];
+    expect(drawn("frames", { onRepeat })).toHaveLength(1);
+    expect(drawn("frames")).toHaveLength(0);
+    expect(drawn("time", { onRepeat })).toHaveLength(0); // disabled
   });
 
   it("a disabled segment says so, and its reason is its tooltip and description", () => {
@@ -1021,6 +1030,21 @@ describe("mixed values (several clips, different values: review C1, I2 A)", () =
       }),
     );
     expect(mixed).toMatch(/role="checkbox" aria-checked="mixed"/);
+  });
+
+  it("a fold header keeps its switch's column only when it has one, and its menu button last", () => {
+    const head = (parts: object) =>
+      renderToStaticMarkup(
+        h(FoldHeader, { title: u("Shadow"), open: true, controls: "x", onToggle() {}, ...parts }),
+      );
+    expect(head({})).not.toMatch(/k-fold--switch|k-fold-more/);
+    const html = head({ extra: h("i", { id: "switch" }), more: h("i", { id: "more" }) });
+    expect(html).toContain("k-fold--switch");
+    const at = ["k-fold-btn", 'id="switch"', "k-fold-badges", 'id="more"'].map((x) =>
+      html.indexOf(x),
+    );
+    expect(at).not.toContain(-1);
+    expect(at).toEqual([...at].sort((x, y) => x - y));
   });
 
   it("a select shows the mixed mark as an entry that can't be chosen", () => {

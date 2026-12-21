@@ -6,7 +6,8 @@
  * or next segment, wrapping, and choose it; a disabled one takes the focus without being chosen
  * (its tooltip shows and its reason is its description). Arrows with a modifier are left alone.
  * Space or Enter on a focused enabled segment chooses it. Pressing the chosen one does nothing,
- * unless the owner asks with `onRepeat` (never from an arrow key, nor from the select).
+ * unless the owner asks with `onRepeat` (never from an arrow key, nor from the select); only then
+ * does the chosen one answer the pointer.
  * Every segment has the width of the widest (one grid of equal columns), and the chosen one is
  * not bolder, so choosing or disabling a segment never moves anything. The chosen one is filled
  * (`--k-accent-fill`) with a ring that holds 3:1 (`--k-shadow-seg-chosen`), also when disabled. A
@@ -243,6 +244,7 @@ function Segments<V extends string>({
           option={o}
           chosen={o.value === value}
           stop={o.value === stop}
+          repeats={o.value === value && !o.disabled && onRepeat !== undefined}
           onChoose={() => {
             if (!o.disabled) (o.value === value ? onRepeat : onChange)?.(o.value);
           }}
@@ -257,11 +259,14 @@ function Segment<V extends string>({
   option: o,
   chosen,
   stop,
+  repeats,
   onChoose,
 }: {
   option: SegmentOption<V>;
   chosen: boolean;
   stop: boolean;
+  /** Pressing it again does something. */
+  repeats: boolean;
   onChoose: () => void;
 }) {
   const el = useRef<HTMLButtonElement>(null);
@@ -275,7 +280,7 @@ function Segment<V extends string>({
       aria-checked={chosen}
       tabIndex={stop ? 0 : -1}
       aria-disabled={o.disabled ? true : undefined}
-      className="k-seg-item"
+      className={repeats ? "k-seg-item k-seg-item--repeat" : "k-seg-item"}
       data-value={o.value}
       onClick={onChoose}
     >
