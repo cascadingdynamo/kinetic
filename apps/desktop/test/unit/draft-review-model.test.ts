@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DraftReview } from "../../src/shared/bridge.js";
-import { acceptable, choose, countsOf, rowsOf } from "../../src/ui/drafts/review-model.js";
+import { carried, choose, countsOf, rowsOf } from "../../src/ui/drafts/review-model.js";
 
 const field = { clip: "title", path: ["props", "text"], current: "Mine", proposed: "Theirs" };
 const call = { type: "setProp", payload: {} };
@@ -43,23 +43,28 @@ describe("the draft review's rows", () => {
   });
 });
 
-describe("accept", () => {
-  it("waits for the review of the choices on screen, and for something to write", () => {
-    const choices = ["skip" as const];
-    const r = { ...review({ status: "skipped" }), calls: [call] };
-    expect(acceptable(r, choices, choices)).toBe(true);
-    // a choice made since: the review on screen is of the choices before it
-    expect(acceptable(r, [], choices)).toBe(false);
-    expect(acceptable(null, choices, choices)).toBe(false);
-    expect(acceptable({ ...r, calls: [] }, choices, choices)).toBe(false);
-  });
-});
-
 describe("a change that can't go in alone", () => {
   it("names the change replay says keeps it out, not the nearest one that is off", () => {
     const blocked = { status: "blocked" as const, reason: "inputs" };
     const off = [{ status: "skipped" as const }, { status: "conflict" as const, field }];
     expect(rowsOf(review(...off, { ...blocked, needs: 0 }))[2]).toMatchObject({ needs: 0 });
     expect(rowsOf(review(...off, blocked))[2]?.needs).toBeUndefined();
+  });
+});
+
+describe("choices for another version of the draft or project", () => {
+  const seen = review({ status: "skipped" }, { status: "conflict", field });
+  it("hold for the same call, and Proposed only for the comparison it was taken in", () => {
+    const choices = ["skip" as const, field];
+    expect(
+      carried(seen, review({ status: "skipped" }, { status: "selected", field }), choices),
+    ).toBe(choices);
+    const other = review({ status: "skipped" }, { status: "conflict", field });
+    expect(carried(seen, other, choices)).toEqual(["skip", null]);
+    const replaced = {
+      ...other,
+      steps: other.steps.map((s) => ({ ...s, call: { ...call, type: "x" } })),
+    };
+    expect(carried(seen, replaced, choices)).toEqual([null, null]);
   });
 });

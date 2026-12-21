@@ -64,42 +64,33 @@ export function choose(
   return next;
 }
 
-/** What the creator last saw of a draft and wants: `choices` can be newer than `review`, and `on`
-    says per row whether they saw it on, or turned it on since. */
-export interface Seen {
+/** What is on screen of a draft. */
+export interface Look {
   review: DraftReview;
+  /** The choices `review` was made for, and the creator's newest, which may still be reviewed. */
   choices: DraftChoice[];
-  on: boolean[];
+  wanted: DraftChoice[];
+  /** It shows something else than they last saw, and they haven't said that they looked. */
+  changed: boolean;
 }
 
 /**
- * `choices` as they still hold for `now`, the answer to them, once the project or the draft is
- * another than the creator saw; the same array when they all do. What they left off stays off, also
- * where the reason for it is gone. A proposed value they took over the current one counts for that
- * comparison only. A call that isn't the one they saw is a new change, without a choice.
+ * `choices` made on `seen` as they hold for `now`, the answer to them for another version of the
+ * project or the draft; the same array when they all do. A call that isn't the one they saw is a new
+ * change, without a choice. A proposed value taken over the current one counts for that comparison
+ * only.
  */
-export function carried(seen: Seen, now: DraftReview, choices: DraftChoice[]): DraftChoice[] {
-  const { review } = seen;
-  if (review.project === now.project && review.revision === now.revision) return choices;
+export function carried(
+  seen: DraftReview,
+  now: DraftReview,
+  choices: DraftChoice[],
+): DraftChoice[] {
   const rows = rowsOf(now);
-  const next = now.steps.map(({ call }, i): DraftChoice => {
-    const choice = choices[i] ?? null;
-    const on = !!rows[i]?.on;
-    if (!sameDocument(call, review.steps[i]?.call)) return null;
-    if (choice === null) return on && !seen.on[i] ? "skip" : null;
-    return choice === "skip" || on ? choice : null;
-  });
-  return next.some((c, i) => c !== (choices[i] ?? null)) ? next : choices;
-}
-
-/** Accept writes `review` only while it is the review of the `choices` on screen (a choice made
-    since is still being reviewed) and it has something to write. */
-export function acceptable(
-  review: DraftReview | null,
-  reviewedFor: readonly DraftChoice[] | null,
-  choices: readonly DraftChoice[],
-): review is DraftReview {
-  return !!review && reviewedFor === choices && review.calls.length > 0;
+  const holds = (choice: DraftChoice, i: number) =>
+    sameDocument(seen.steps[i]?.call, now.steps[i]?.call) && (choice === "skip" || rows[i]?.on);
+  return choices.every((c, i) => c === null || holds(c, i))
+    ? choices
+    : choices.map((c, i) => (holds(c, i) ? c : null));
 }
 
 /** How many changes go in, how many are dropped, and how many meet the creator's own edits. */

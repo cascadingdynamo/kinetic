@@ -353,6 +353,37 @@ it("replays once at Accept, without looking for it under the write lock", async 
   expect(replays).toHaveBeenCalledTimes(1);
 });
 
+it("lets main's other work run between two replays", async () => {
+  const { needed } = await farApart(3);
+  replays.mockClear();
+  let before = -1;
+  setTimeout(() => {
+    before = replays.mock.calls.length;
+  }, 0);
+  setImmediate(() => {
+    before = replays.mock.calls.length;
+  });
+  await needed(() => 0);
+  expect(before).toBeGreaterThanOrEqual(0);
+  expect(before).toBeLessThan(replays.mock.calls.length);
+});
+
+it.each([
+  ["other choices", { choices: [null, null] }],
+  ["another version of the project", { project: "0".repeat(64) }],
+  ["another version of the draft", { revision: "0".repeat(64) }],
+])("writes only what was reviewed: refuses %s", async (_, other) => {
+  const revision = await stage(await stage(null, title("A")), width);
+  const choices: DraftChoice[] = ["skip", null];
+  const { project: seen, calls, ids } = await reviewForCreator(dir, key, revision, choices, ctx);
+  const acceptance = { ...key, revision, project: seen, choices, ...other };
+  const { guard } = acceptanceHooks(dir, acceptance, calls, ids, ctx, allowed);
+  const answer = await guard({ bytes: readFileSync(project) } as Parameters<typeof guard>[0]);
+  expect(answer).toMatchObject({
+    refusal: { code: expect.stringMatching(/^draft\..*[cC]hanged$/) },
+  });
+});
+
 it("blocks a later settings change once an earlier one is skipped: nothing to accept", async () => {
   // settings have no review boundary on other inputs yet (draft-replay.ts), so Accept stays off
   const size = (payload: Record<string, number>) => ({ type: "updateSettings", payload });

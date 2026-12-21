@@ -33,9 +33,9 @@ export const drafts = {
     note: "Badge words on a draft's row: how many changes it proposes.",
   },
   "drafts.conflicts": {
-    text: "{count, plural, one {# change meets your edit} other {# changes meet your edits}}",
+    text: "{count, plural, one {# change offers another value} other {# changes offer other values}}",
     slot: "status",
-    note: "Badge words: how many proposed changes are to values the user changed since.",
+    note: "Badge words: how many changes offer Current or Proposed. The current value is the user's, or one an earlier change of the draft sets.",
   },
   "drafts.unreadable": {
     text: "Unreadable Draft",
@@ -52,6 +52,26 @@ export const drafts = {
     slot: "emptyTitle",
     note: "Shown when drafts wait but none is shown, such as after one was accepted.",
   },
+  "drafts.unloaded": {
+    text: "Can't load drafts",
+    slot: "emptyTitle",
+    note: "Shown when the list of drafts couldn't be read. A Try Again button follows.",
+  },
+  "drafts.retry": {
+    text: "Try Again",
+    slot: "button",
+    note: "Loads the drafts again after that failed.",
+  },
+  "drafts.changed": {
+    text: "The draft or the project changed. Check the changes, then mark them as reviewed.",
+    slot: "notice",
+    note: "Why Accept is off: what the dialog shows isn't what the user last saw. The button Mark as Reviewed is above the changes.",
+  },
+  "drafts.looked": {
+    text: "Mark as Reviewed",
+    slot: "button",
+    note: "The user has looked at a draft that changed while it was open. Accept can be used again.",
+  },
   "drafts.loading": {
     text: "Loading drafts",
     slot: "emptyTitle",
@@ -60,12 +80,12 @@ export const drafts = {
   "drafts.yours": {
     text: "Current",
     slot: "label",
-    note: "Choice for a value both the user and the agent changed: keep the value it has now.",
+    note: "Choice for a value that isn't as the agent found it: keep the value it has now.",
   },
   "drafts.agents": {
     text: "Proposed",
     slot: "label",
-    note: "Choice for a value both the user and the agent changed: take the agent's value.",
+    note: "Choice for a value that isn't as the agent found it: take the agent's value.",
   },
   "drafts.which": {
     text: "Value for {name}",
@@ -75,7 +95,7 @@ export const drafts = {
   "drafts.values": {
     text: "Current {current}, proposed {proposed}",
     slot: "tooltip",
-    note: "Tooltip of a value both changed. {current}: the value now. {proposed}: the agent's value.",
+    note: "Tooltip of a value with that choice. {current}: the value now. {proposed}: the agent's value.",
   },
   "drafts.blocked": {
     text: "Can't be accepted: {reason}",
@@ -166,6 +186,16 @@ export const drafts = {
     text: "The project or the draft changed. Review it again.",
     slot: "errorWhat",
     note: "Accept or Discard stopped because something changed since the review; the review is refreshed.",
+  },
+  "drafts.error.gone": {
+    text: "This draft is no longer waiting.",
+    slot: "errorWhat",
+    note: "The draft on screen ended or was removed elsewhere, so none is shown.",
+  },
+  "drafts.error.unloaded": {
+    text: "Couldn't load the drafts.",
+    slot: "errorWhat",
+    note: "The list of drafts, or one draft's changes, couldn't be read.",
   },
   "drafts.error.blocked": {
     text: "Agent edits are blocked in Settings › Agents.",

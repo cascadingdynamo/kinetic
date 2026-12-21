@@ -15,9 +15,15 @@
   scrollbar-gutter: stable;
   padding: var(--k-space-1);
 }
+/* one control tall also while empty: the button that comes and goes moves no row */
 .k-drafts-head {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  min-height: var(--k-control-h);
+}
+.k-drafts-looked {
+  margin-right: auto;
 }
 .k-drafts-list {
   display: flex;

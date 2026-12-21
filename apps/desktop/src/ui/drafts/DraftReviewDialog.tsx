@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { t, userText } from "../../shared/strings/index.js";
 import { registerOverlay } from "../commands/overlay-registry.js";
 import { setOverlay } from "../commands/overlays.js";
@@ -20,8 +20,8 @@ import { Announce } from "../look/kit/VisuallyHidden.js";
 import { appendOutput } from "../output/log.js";
 import { useStore } from "../store.js";
 import { MAIN_WINDOW } from "../window-scope.js";
-import { acceptable, countsOf, rowsOf } from "./review-model.js";
-import { chosenOf, draftSession, type Kept, rowOf } from "./review-session.js";
+import { countsOf, rowsOf } from "./review-model.js";
+import { acceptable, chosenOf, draftSession, rowOf } from "./review-session.js";
 import "./drafts.css";
 
 declare module "../commands/overlay-registry.js" {
@@ -33,32 +33,38 @@ declare module "../commands/overlay-registry.js" {
 export function registerDraftReviewOverlay(): () => void {
   return registerOverlay({
     id: "draftReview",
-    component: ({ open }) => (open ? <DraftReviewDialog /> : null),
+    component: DraftReview,
   });
+}
+
+/** One session per open dialog and project: closing it, or another project, drops the choices. */
+function DraftReview({ open }: { open: boolean }) {
+  const dir = useStore((s) => s.project?.dir);
+  return open ? <DraftReviewDialog key={dir} /> : null;
 }
 
 const shown = (v: unknown) => userText(typeof v === "string" ? v : (JSON.stringify(v) ?? ""));
 
 function explain(code: string) {
-  if (code === "draft.reviewChanged" || code === "draft.changed" || code === "draft.missing")
-    return t("drafts.error.changed");
+  if (code === "draft.reviewChanged" || code === "draft.changed") return t("drafts.error.changed");
+  if (code === "draft.missing") return t("drafts.error.gone");
+  if (code === "drafts.unloaded") return t("drafts.error.unloaded");
   if (code === "agentAccess.blocked") return t("drafts.error.blocked");
   if (code === "project.unsaved") return t("drafts.error.unsaved");
   return t("drafts.error.other");
 }
 
-/** Closing the dialog, such as to look at the project, keeps the choices made in it. */
-const kept: Kept = new Map();
-
 const close = () => setOverlay(null, { in: MAIN_WINDOW });
 
 function DraftReviewDialog() {
   const doc = useStore((s) => s.project?.load.project);
-  const [session] = useState(() => draftSession(window.kinetic.project, kept));
+  const [session] = useState(() => draftSession(window.kinetic.project));
   const state = useSyncExternalStore(session.subscribe, session.get);
-  const { drafts, choices, review, reviewedFor, failed, busy } = state;
+  const { drafts, look, failed, busy } = state;
+  const review = look?.review;
   const error = state.refused || failed;
   const panel = useId();
+  const pane = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     void session.open();
@@ -89,8 +95,18 @@ function DraftReviewDialog() {
       ? t("drafts.nothing.needs", { name: nameOf(needing.index), needed: nameOf(needing.needs) })
       : t("drafts.nothing");
 
+  /** Runs Accept or Discard; Output says why one was refused or broke off. */
+  const run = (act: () => Promise<object>) =>
+    session.run(async () => {
+      const r = (await act().catch((e) => ({
+        refusal: { code: "tool.failed", message: String(e) },
+      }))) as { refusal?: { code: string; message: string } };
+      if (r.refusal) appendOutput({ level: "error", source: "Project", text: r.refusal.message });
+      return r.refusal?.code ?? "";
+    });
   async function accept() {
-    if (!draft || !acceptable(review, reviewedFor, choices) || busy) return;
+    if (!draft || !look || !acceptable(state)) return;
+    const { review, choices } = look;
     if (
       counts.dropped > 0 &&
       !(await confirm({
@@ -103,10 +119,8 @@ function DraftReviewDialog() {
       }))
     )
       return;
-    session.begin();
-    let refused = "tool.failed";
-    try {
-      const r = await applyBatchResult(review.calls, {
+    await run(() =>
+      applyBatchResult(review.calls, {
         by: `agent:${draft.agent}`,
         label: "drafts.history",
         ids: review.ids,
@@ -118,15 +132,13 @@ function DraftReviewDialog() {
           choices: review.steps.map((_, i) => choices[i] ?? null),
           ...(review.interrupted ? { interrupted: true as const } : {}),
         },
-      });
-      refused = r.ok ? "" : r.refusal.code;
-      if (!r.ok) appendOutput({ level: "error", source: "Project", text: r.refusal.message });
-    } finally {
-      void session.end(refused);
-    }
+      }),
+    );
   }
   async function discard() {
     if ((!draft && !broken) || busy) return;
+    // the version on screen, never one that was only listed
+    const revision = review?.revision ?? draft?.revision ?? "";
     if (
       !(await confirm({
         title: draft
@@ -138,19 +150,18 @@ function DraftReviewDialog() {
       }))
     )
       return;
-    session.begin();
-    let refused = "tool.failed";
-    try {
-      const r = draft
-        ? await window.kinetic.project.discardDraft(draft.agent, draft.id, draft.revision)
-        : await window.kinetic.project.discardUnreadableDraft(broken?.file ?? "");
-      refused = "refusal" in r ? r.refusal.code : "";
-      if ("refusal" in r)
-        appendOutput({ level: "error", source: "Project", text: r.refusal.message });
-    } finally {
-      void session.end(refused);
-    }
+    await run(() =>
+      draft
+        ? window.kinetic.project.discardDraft(draft.agent, draft.id, revision)
+        : window.kinetic.project.discardUnreadableDraft(broken?.file ?? ""),
+    );
   }
+  /** For a button that goes when it is pressed: the focus stays in the dialog, and never on Accept,
+      which a held Enter would press. */
+  const fromPane = (act: () => void) => () => {
+    pane.current?.focus();
+    act();
+  };
   const dismiss = () => {
     if (!busy) close();
   };
@@ -181,7 +192,18 @@ function DraftReviewDialog() {
       footer={
         <DialogFoot
           said={
-            error ? (
+            look?.changed ? (
+              <Notice
+                tone="warn"
+                live={false}
+                icon={<AlertIcon />}
+                text={t("drafts.changed")}
+                truncate
+                cutTip
+                as="span"
+                data-draft-changed=""
+              />
+            ) : error ? (
               <Notice
                 tone="bad"
                 live={false}
@@ -224,7 +246,7 @@ function DraftReviewDialog() {
           </Button>
           <Button
             variant="primary"
-            disabled={!acceptable(review, reviewedFor, choices) || busy}
+            disabled={!acceptable(state)}
             data-draft-accept
             onClick={() => void accept()}
           >
@@ -246,13 +268,23 @@ function DraftReviewDialog() {
           )}
         </div>
         <div
+          ref={pane}
+          tabIndex={-1}
           className="k-drafts-changes"
           id={panel}
           role="tabpanel"
+          aria-label={chosen ? undefined : t("drafts.changes")}
           aria-labelledby={chosen ? sectionTabId(panel, rowOf(chosen)) : undefined}
-          aria-busy={!drafts || (!!draft && !review && !failed)}
+          aria-busy={state.asking}
         >
           <div className="k-drafts-head">
+            {look?.changed && (
+              <span className="k-drafts-looked">
+                <Button size="sm" data-draft-looked onClick={fromPane(session.looked)}>
+                  {t("drafts.looked")}
+                </Button>
+              </span>
+            )}
             <BadgeSlot size="icon">
               {review?.interrupted && (
                 <Tooltip
@@ -345,21 +377,33 @@ function DraftReviewDialog() {
             <div data-draft-empty="">
               <EmptyState
                 title={
-                  broken || failed
-                    ? t("drafts.unreadable.empty")
-                    : !drafts || draft
-                      ? t("drafts.loading")
-                      : drafts.length > 0
-                        ? t("drafts.pick")
-                        : t("drafts.empty")
+                  !drafts && failed
+                    ? t("drafts.unloaded")
+                    : broken || failed
+                      ? t("drafts.unreadable.empty")
+                      : !drafts || draft
+                        ? t("drafts.loading")
+                        : drafts.length > 0
+                          ? t("drafts.pick")
+                          : t("drafts.empty")
                 }
                 icon={broken || failed ? <ErrorIcon /> : <HistoryIcon />}
+                actions={
+                  failed && (
+                    <Button data-draft-retry onClick={fromPane(() => void session.open())}>
+                      {t("drafts.retry")}
+                    </Button>
+                  )
+                }
               />
             </div>
           )}
         </div>
       </div>
-      <Announce urgent>{error ? explain(error) : ""}</Announce>
+      <Announce urgent>
+        {look?.changed ? t("drafts.changed") : error ? explain(error) : ""}
+      </Announce>
+      <Announce>{drafts?.length && !chosen ? t("drafts.pick") : ""}</Announce>
     </Dialog>
   );
 }

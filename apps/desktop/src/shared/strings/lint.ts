@@ -517,6 +517,7 @@ export const BUTTON_VERBS: readonly string[] = [
   // an agent's draft the user reviews (#401)
   "Accept",
   "Discard",
+  "Mark",
 ];
 
 /** Words a button never is, whatever follows. */
