@@ -21,8 +21,8 @@ export function browserNodeEnv(env) {
 }
 
 /**
- * The component bundler's worker (src/main/bundler/worker.ts): plain Node code in one file, with
- * esbuild-wasm's browser.js inside, so it needs nothing from the app's archive. build.mjs puts it
+ * The component bundler's process (src/main/bundler/worker.ts): plain Node code in one file, with
+ * esbuild-wasm's browser.js inside, so it needs nothing else from the app's archive. build.mjs puts it
  * beside main.cjs; the unit tests build it the same way (apps/desktop/test/helpers/).
  */
 export const BUNDLER_WORKER = {

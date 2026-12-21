@@ -1,9 +1,8 @@
 /**
- * The bundler's worker (esbuild-wasm-guarded.ts): esbuild-wasm whose Go runtime reaches the disk only
- * through the project boundary. Main sends the project folder and the compiled esbuild.wasm once,
- * then builds.
+ * The bundler's process (esbuild-wasm-guarded.ts): esbuild-wasm whose Go runtime reaches the disk only
+ * through the project boundary. Main sends the project folder and esbuild.wasm's bytes once, then
+ * builds; the process ends with main (when the channel to it closes).
  */
-import { parentPort } from "node:worker_threads";
 import type { BuildFailure, Message } from "esbuild-wasm";
 import { projectFs } from "../project-boundary.js";
 import { componentsPlugin, PLUGIN_NAME, type Refusal } from "./components-plugin.js";
@@ -13,11 +12,16 @@ import type { BuildMessage, BuildOutcome, ComponentBuild } from "./types.js";
 interface Init {
   root: string;
   platform: NodeJS.Platform;
-  wasm: WebAssembly.Module;
+  wasm: Uint8Array<ArrayBuffer>;
 }
 
-const port = parentPort;
-if (!port) throw new Error("the bundler runs in a worker");
+const send = process.send?.bind(process);
+if (!send) throw new Error("the bundler runs in a process main started");
+process.on("disconnect", () => process.exit(0));
+// Go's runtime may call process.chdir; a worker thread refused it, so a process does too
+process.chdir = () => {
+  throw Object.assign(new Error("not implemented"), { code: "ENOSYS" });
+};
 
 const wire = (m: Message): BuildMessage => {
   const own = m.pluginName === PLUGIN_NAME ? (m.detail as { kinetic?: Refusal } | null) : null;
@@ -43,7 +47,7 @@ async function start({ root, platform, wasm }: Init) {
   g.fs = fs;
   g.self ??= globalThis; // browser.js looks for it
   const esbuild = await import("esbuild-wasm/lib/browser.js");
-  await esbuild.initialize({ wasmModule: wasm, worker: false });
+  await esbuild.initialize({ wasmModule: await WebAssembly.compile(wasm), worker: false });
   let active = 0;
 
   return async (request: ComponentBuild): Promise<BuildOutcome> => {
@@ -103,20 +107,20 @@ async function start({ root, platform, wasm }: Init) {
   };
 }
 
-port.once("message", (init: Init) => {
-  const ready = start(init);
-  port.on("message", async ({ id, request }: { id: number; request: ComponentBuild }) => {
-    try {
-      const outcome = await (await ready)(request);
-      // esbuild's Go runtime doesn't survive a panic: end, so the next build gets a new worker
-      const last = outcome.errors.some((m) => m.text.startsWith("panic:"));
-      port.postMessage({ id, outcome, last } satisfies FromWorker);
-      if (last) process.exit(1);
-    } catch (e) {
-      // nor a thrown error (a stack overflow in its code, a failed start)
-      const failure = e instanceof Error ? e.message : String(e);
-      port.postMessage({ id, failure, last: true } satisfies FromWorker);
-      process.exit(1);
-    }
-  });
+const reply = (m: FromWorker) => send(m, undefined, {}, () => m.last && process.exit(1));
+let ready: ReturnType<typeof start> | undefined;
+process.on("message", async (m: Init | { id: number; request: ComponentBuild }) => {
+  if (!ready) {
+    ready = start(m as Init);
+    return;
+  }
+  const { id, request } = m as { id: number; request: ComponentBuild };
+  try {
+    const outcome = await (await ready)(request);
+    // esbuild's Go runtime doesn't survive a panic: end, so the next build gets a new process
+    reply({ id, outcome, last: outcome.errors.some((e) => e.text.startsWith("panic:")) });
+  } catch (e) {
+    // nor a thrown error (a stack overflow in its code, a failed start)
+    reply({ id, failure: e instanceof Error ? e.message : String(e), last: true });
+  }
 });

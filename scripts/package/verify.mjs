@@ -54,7 +54,7 @@ export const PACKAGES = [
   },
 ];
 
-/** What the component bundler needs in app.asar: main reads both (bundler/esbuild-wasm-guarded.ts). */
+/** What the component bundler needs in app.asar: its process's file and esbuild.wasm (bundler/esbuild-wasm-guarded.ts). */
 const BUNDLER_FILES = ["dist/bundler-worker.cjs", "node_modules/esbuild-wasm/esbuild.wasm"];
 /** A native esbuild package, which no package needs any more. */
 const NATIVE_ESBUILD = /(?:^|\/)node_modules\/(esbuild|@esbuild\/[^/]+)\//;

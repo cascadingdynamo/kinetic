@@ -1,24 +1,28 @@
 /**
- * esbuild-wasm, held to the project folder, in a worker thread per project folder (ADR 0019). Its Go
- * runtime reaches the disk only through the worker's `globalThis.fs`, the project boundary
- * (project-boundary.ts), and a context has one, so each folder gets its own worker. A worker stays
+ * esbuild-wasm, held to the project folder, in a process per project folder (ADR 0019). Its Go
+ * runtime reaches the disk only through the process's `globalThis.fs`, the project boundary
+ * (project-boundary.ts), and a context has one, so each folder gets its own process. A process stays
  * for the next build, which then skips starting esbuild, and ends when it has been idle a while.
- * esbuild-wasm's own Node API starts `node` from PATH, which a packaged app lacks: hence a worker.
+ * A process, not a worker thread, because V8 flags are set per process: with --liftoff-only the
+ * 14 MB esbuild.wasm compiles once on the baseline compiler, never again optimized, which saves
+ * about a CPU-second and 200 MB per start. It is this executable as Node (Electron's Node mode),
+ * so it needs no `node` on PATH, works the same in the app, the CLI and the tests, and loads its
+ * file from the app's archive.
  */
+import { type ChildProcess, fork } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { Worker } from "node:worker_threads";
 import { type BuildOutcome, type Bundler, BundlerTimeout, type ComponentBuild } from "./types.js";
 
-/** How long a worker waits for another build before it ends (Go's memory never shrinks). */
+/** How long a process waits for another build before it ends (Go's memory never shrinks). */
 const IDLE_MS = 60_000;
 /** The longest one build may take: large dependency sets build in seconds, so only a runtime that
-    hangs or is dying reaches it (it ends the worker). */
+    hangs or is dying reaches it (it ends the process). */
 const BUILD_LIMIT_MS = 120_000;
-/** Workers alive at once, each 55 to 95 MB: past it, the least recently used one ends. */
+/** Processes alive at once: past it, the least recently used one ends. */
 const MAX_WORKERS = 4;
 
-/** Messages from a worker. `last`: it ends now, so no build goes to it any more. */
+/** Messages from a bundler process. `last`: it ends now, so no build goes to it any more. */
 export type FromWorker = (
   | { id: number; outcome: BuildOutcome }
   | { id: number; failure: string }
@@ -31,23 +35,28 @@ interface Pending {
   reject(e: Error): void;
 }
 
-/** `workerFile`: the bundled worker (worker.ts). Main reads it and esbuild.wasm, so the worker
-    never reads from the app's archive. */
+/** `workerFile`: the bundled process code (worker.ts). Main reads esbuild.wasm and sends it. */
 export function guardedWasmBundler(
   workerFile: string,
   { buildLimitMs = BUILD_LIMIT_MS, maxWorkers = MAX_WORKERS } = {},
 ): Bundler {
-  let code: Promise<string> | undefined;
-  let wasm: Promise<WebAssembly.Module> | undefined;
+  let wasm: Promise<Uint8Array<ArrayBuffer>> | undefined;
   const hosts = new Map<string, ReturnType<typeof start>>();
   let ids = 0;
 
   const start = async (root: string) => {
-    code ??= readFile(workerFile, "utf8");
-    wasm ??= readFile(createRequire(import.meta.url).resolve("esbuild-wasm/esbuild.wasm")).then(
-      (bytes) => WebAssembly.compile(bytes),
-    );
-    const worker = new Worker(await code, { eval: true });
+    wasm ??= readFile(createRequire(import.meta.url).resolve("esbuild-wasm/esbuild.wasm"));
+    const bytes = await wasm;
+    const worker: ChildProcess = fork(workerFile, [], {
+      execArgv: ["--liftoff-only"],
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+      serialization: "advanced",
+      stdio: ["ignore", "inherit", "inherit", "ipc"],
+    });
+    const unref = (on: boolean) => {
+      // the channel holds main open by itself: an idle process keeps none alive (the CLI, tests)
+      for (const h of [worker, worker.channel]) on ? h?.ref() : h?.unref();
+    };
     const pending = new Map<number, Pending>();
     let idle: ReturnType<typeof setTimeout> | undefined;
     let ended = false;
@@ -60,7 +69,7 @@ export function guardedWasmBundler(
     };
     const stop = (why: Error) => {
       end(why);
-      void worker.terminate();
+      worker.kill("SIGKILL");
     };
     worker.on("message", (m: FromWorker) => {
       const p = pending.get(m.id);
@@ -70,14 +79,13 @@ export function guardedWasmBundler(
       if (m.last) return end(new Error("the bundler stopped"));
       if (pending.size > 0) return;
       if (retired) return stop(new Error("the bundler ended"));
-      // an idle worker keeps no process alive (the CLI, tests)
-      worker.unref();
+      unref(false);
       idle = setTimeout(() => stop(new Error("the bundler ended")), IDLE_MS);
       idle.unref();
     });
     worker.on("error", (e: Error) => end(e));
     worker.on("exit", () => end(new Error("the bundler stopped")));
-    worker.postMessage({ root, platform: process.platform, wasm: await wasm });
+    worker.send({ root, platform: process.platform, wasm: bytes });
     return {
       ended: () => ended,
       /** End now if idle, else after its last build. */
@@ -87,7 +95,7 @@ export function guardedWasmBundler(
       },
       run(request: ComponentBuild) {
         clearTimeout(idle);
-        worker.ref();
+        unref(true);
         const id = ++ids;
         return new Promise<BuildOutcome>((resolve, reject) => {
           const limit = setTimeout(() => stop(new BundlerTimeout()), buildLimitMs);
@@ -98,7 +106,7 @@ export function guardedWasmBundler(
               f(a);
             };
           pending.set(id, { resolve: done(resolve), reject: done(reject) });
-          worker.postMessage({ id, request });
+          worker.send({ id, request });
         });
       },
     };

@@ -31,7 +31,7 @@ function gated(b: Bundler, gate = process.env.KINETIC_TEST_BUNDLE_GATE): Bundler
   };
 }
 
-/** The bundler in use. The built app's worker sits beside its main bundle (build.mjs). */
+/** The bundler in use. The built app's bundler process file sits beside its main bundle (build.mjs). */
 export function bundler(): Bundler {
   chosen ??= gated(
     guardedWasmBundler(join(dirname(fileURLToPath(import.meta.url)), "bundler-worker.cjs")),
