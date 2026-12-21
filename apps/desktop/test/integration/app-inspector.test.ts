@@ -251,7 +251,7 @@ describe("the Inspector", () => {
     const ROT = numberInput("inspector.transform", "Rotation");
     const rowOf = (input: string) => `(${input}).closest(".k-insp-row")`;
     const mark = (input: string) =>
-      `${rowOf(input)}.querySelector(".k-insp-finding")?.getAttribute("data-insp-finding") ?? null`;
+      `(${rowOf(input)}.querySelector(".k-insp-finding")?.getAttribute("data-insp-finding") ?? null)`;
     const words = (input: string) =>
       `${rowOf(input)}.querySelector(".k-insp-finding")?.textContent ?? ""`;
     const agentSets = (path: string[], value: unknown) =>
@@ -299,7 +299,8 @@ describe("the Inspector", () => {
     const { a, file } = await openCopy();
     await select(a, ["cap1"]);
     const ROT = numberInput("inspector.transform", "Rotation");
-    const mark = `(${ROT}).closest(".k-insp-row").querySelector(".k-insp-finding")?.getAttribute("data-insp-finding") ?? null`;
+    // in parentheses: `??` beside `&&` unparenthesised is a SyntaxError, and `?? null === x` binds wrong
+    const mark = `((${ROT}).closest(".k-insp-row").querySelector(".k-insp-finding")?.getAttribute("data-insp-finding") ?? null)`;
     await a.waitFor(`!!${ROT}`, { label: "Rotation" });
     await a.whenSettled();
     const before = clipOf(file, "cap2").transform?.rotation;
