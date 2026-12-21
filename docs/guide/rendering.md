@@ -35,12 +35,13 @@ Component code runs in the worker. The host runs the encoder and reports progres
 ## What component code can still influence
 Component code and Kinetic's own drawing code share the worker, so a component can change what the worker sends. The checks above limit what that can do; they don't make the worker trustworthy.
 
-**What a component can't do by sending messages:** declare an export finished, set its progress, or write Kinetic's own sentences. The host page and main decide those, and text from a component is shown as quoted data.
+**What a component can't do by sending messages:** declare an export finished, set its progress, or write Kinetic's own sentences. The host page and main decide those, and problems and clip errors show a component's text as quoted data. Log lines are the exception: a crash report shows them as they were written, without saying which came from a component.
 
-**What it can still do, within its own project:**
+**What it can still do:**
 - draw any picture, including over other clips
 - report false problems, clip errors, timings or component details, or hide real ones
 - stop its own project from being drawn or exported
+- crash the hidden render window, which also fails other renders waiting there, including those of other projects
 
 So a picture or a report about a project is only as reliable as that project's code. The file check of an export confirms that the video is complete and has the right size and length, not that its pictures are what other components meant to draw.
 
