@@ -3,9 +3,9 @@
  * runtime reaches the disk only through the process's `globalThis.fs`, the project boundary
  * (project-boundary.ts), and a context has one, so each folder gets its own process. A process stays
  * for the next build, which then skips starting esbuild, and ends when it has been idle a while.
- * A process, not a worker thread, because V8 flags are set per process (V8_FLAGS). It is this executable as Node (Electron's Node mode),
- * so it needs no `node` on PATH, works the same in the app, the CLI and the tests, and loads its
- * file from the app's archive.
+ * A process, not a worker thread, because V8 flags are set per process (V8_FLAGS). It is this
+ * executable as Node (Electron's Node mode), so it needs no `node` on PATH, works the same in the
+ * app, the CLI and the tests, and loads its file from the app's archive.
  */
 import { type ChildProcess, fork } from "node:child_process";
 import { readFile } from "node:fs/promises";
@@ -24,6 +24,15 @@ const MAX_WORKERS = 4;
     13 MB): an app start skips most of that work, and large projects still get optimized code. Why this
     number: ADR 0019. */
 const V8_FLAGS = ["--wasm-tiering-budget=1000000000"];
+
+/** Main's variables without Node's own, which could load code into the process, stop it at a debugger or
+    make it write files. Named but undefined: Node adds NODE_V8_COVERAGE again when it is only missing. */
+const processEnv = () => ({
+  ...Object.fromEntries(
+    Object.entries(process.env).map(([k, v]) => [k, /^NODE_/i.test(k) ? undefined : v]),
+  ),
+  ELECTRON_RUN_AS_NODE: "1",
+});
 
 /** Messages from a bundler process. `last`: it ends now, so no build goes to it any more. */
 export type FromWorker = (
@@ -52,8 +61,7 @@ export function guardedWasmBundler(
     const bytes = await wasm;
     const worker: ChildProcess = fork(workerFile, [], {
       execArgv: V8_FLAGS,
-      // NODE_OPTIONS could load code into it or stop it at a debugger, which a worker thread ignored
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", NODE_OPTIONS: undefined },
+      env: processEnv(),
       serialization: "advanced",
       stdio: ["ignore", "inherit", "inherit", "ipc"],
     });

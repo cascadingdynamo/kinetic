@@ -16,14 +16,22 @@ interface Init {
   wasm: Uint8Array<ArrayBuffer>;
 }
 
+// Electron's fs opens an .asar archive as a folder, and the files beside it in `.asar.unpacked` through
+// any link: not the path the boundary checked. Off, every path means what it says. Electron asks at
+// each call, so the functions imported above follow it too; this file is already out of the app's archive.
+process.noAsar = true;
 const send = process.send?.bind(process);
 if (!send) throw new Error("the bundler runs in a process main started");
 process.on("disconnect", () => process.exit(0));
-// a build that hangs never hears that: a thread of its own looks whether main is still there
+// a build that hangs never hears that: a thread of its own looks whether main is still there. A process
+// whose parent ended gets another one, except on Windows, where the id itself is asked about.
 new Worker(
-  `setInterval(() => {
-  try { process.kill(${process.ppid}, 0); } catch { process.kill(process.pid, "SIGKILL"); }
-}, 1000);`,
+  `const main = ${process.ppid};
+const gone = () => {
+  if (process.platform !== "win32") return process.ppid !== main;
+  try { return !process.kill(main, 0); } catch { return true; }
+};
+setInterval(() => gone() && process.kill(process.pid, "SIGKILL"), 1000);`,
   { eval: true },
 );
 // Go's runtime may call process.chdir; a worker thread refused it, so a process does too

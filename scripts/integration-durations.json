@@ -61,6 +61,7 @@
     "app-window-min.test.ts": 40,
     "app-windows.test.ts": 300,
     "bounds.test.ts": 1,
+    "bundler-electron.test.ts": 4,
     "cli.test.ts": 114,
     "component-ink.test.ts": 2,
     "export-stream.test.ts": 18,
