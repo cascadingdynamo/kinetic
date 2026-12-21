@@ -90,7 +90,7 @@ async function markDownloaded(path: string, url: string, signal: AbortSignal): P
   try {
     if (process.platform === "darwin") {
       const xattr = (...args: string[]) =>
-        promisify(execFile)("/usr/bin/xattr", [...args, path], { signal });
+        promisify(execFile)("/usr/bin/xattr", [...args, path], { signal, timeout: 10_000 });
       const name = "com.apple.quarantine";
       // flags (hex; 1: a download, 80: as browsers set it), time, program, no event id
       const time = Math.floor(Date.now() / 1000).toString(16);
@@ -101,7 +101,7 @@ async function markDownloaded(path: string, url: string, signal: AbortSignal): P
       // MS-FSCC, "Zone.Identifier Stream Name": zone 3 is the internet
       const stream = `${path}:Zone.Identifier`;
       const mark = `[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=${url}\r\n`;
-      await writeFile(stream, mark, { signal });
+      await writeFile(stream, mark, { signal, flush: true });
       if ((await readFile(stream, "utf8")) !== mark) throw new Unmarked();
     }
   } catch (cause) {

@@ -15,7 +15,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import type { FileHandle } from "node:fs/promises";
+import { type FileHandle, writeFile } from "node:fs/promises";
 import { createServer, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -30,7 +30,7 @@ const disk = vi.hoisted(() => ({
   error: undefined as string | undefined,
   free: undefined as number | undefined,
   made: () => {},
-  mark: undefined as "refused" | "forgotten" | undefined,
+  mark: undefined as "refused" | "forgotten" | "hung" | undefined,
   naming: (_from: string) => {},
 }));
 /** The system's part of the mark: really done, unless a test says how it fails. */
@@ -43,8 +43,12 @@ vi.mock("node:child_process", async (original) => {
   const { promisify } = await import("node:util");
   const run = promisify(cp.execFile);
   const execFile = Object.assign(() => {}, {
-    [promisify.custom]: (...args: Parameters<typeof run>) =>
-      marking(() => run(...args), { stdout: "", stderr: "" }),
+    [promisify.custom]: (...args: Parameters<typeof run>) => {
+      if (disk.mark !== "hung") return marking(() => run(...args), { stdout: "", stderr: "" });
+      // a helper that hangs, its time limit (0: none) a hundred times shorter
+      const timeout = (args[2]?.timeout ?? 0) / 100;
+      return run(process.execPath, ["-e", "setTimeout(() => {}, 9000)"], { ...args[2], timeout });
+    },
   });
   return { ...cp, execFile };
 });
@@ -56,8 +60,9 @@ vi.mock("node:fs/promises", async (original) => {
       if (disk.free === undefined) throw new Error("no answer");
       return { blocks: 1e9, bavail: disk.free / 1000, bsize: 1000 };
     },
-    writeFile: (...args: Parameters<typeof fs.writeFile>) =>
+    writeFile: vi.fn((...args: Parameters<typeof fs.writeFile>) =>
       marking(() => fs.writeFile(...args), undefined),
+    ),
     readFile: (...args: Parameters<typeof fs.readFile>) => marking(() => fs.readFile(...args), ""),
     link: (...args: Parameters<typeof fs.link>) => {
       disk.naming(String(args[0]));
@@ -206,6 +211,7 @@ it("marks the file as downloaded from the internet before it gets its name", asy
 it.each([
   ["darwin", "refused"],
   ["darwin", "forgotten"],
+  ["darwin", "hung"],
   ["win32", "refused"],
   ["win32", "forgotten"],
 ] as const)("delivers no file without the mark (%s, %s)", async (system, how) => {
@@ -215,6 +221,18 @@ it.each([
   expect(await ended("failed")).toEqual({ kind: "failed", problem: "unmarked" });
   expect(readdirSync(folder)).toEqual([]);
   expect(show).not.toHaveBeenCalled();
+});
+
+it("flushes the Windows mark to disk", async () => {
+  onPlatform("win32");
+  disk.mark = "forgotten";
+  await start().start();
+  await ended("failed");
+  expect(writeFile).toHaveBeenLastCalledWith(
+    expect.stringMatching(/:Zone\.Identifier$/),
+    expect.any(String),
+    expect.objectContaining({ flush: true }),
+  );
 });
 
 it("leaves a matching file of the user's as it is, without a mark", async () => {
