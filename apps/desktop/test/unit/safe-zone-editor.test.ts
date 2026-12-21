@@ -8,7 +8,7 @@ import {
 } from "@kinetic/project";
 import { createElement as h, type MouseEvent, type PointerEvent } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../src/shared/strings/index.js";
 import { registerCommand } from "../../src/ui/commands/registry.js";
 import { hostWindowContext } from "../../src/ui/look/kit/host-window.js";
@@ -35,6 +35,20 @@ import { coverage, preview } from "../../src/ui/safe-zones/editor/preview.js";
 import { Stage } from "../../src/ui/safe-zones/editor/Stage.js";
 import { type EditorSession, session } from "../../src/ui/safe-zones/editor/session.js";
 import { ZoneEditor } from "../../src/ui/safe-zones/editor/ZoneEditor.js";
+
+/** Markup never runs effects, and there is no DOM to mount in. Keep them for a test to run. */
+const effects = vi.hoisted((): (() => unknown)[] => []);
+vi.mock("react", async (original) => {
+  const react = await original<typeof import("react")>();
+  const useEffect: typeof react.useEffect = (effect, deps) => {
+    effects.push(effect);
+    react.useEffect(effect, deps);
+  };
+  return { ...react, useEffect };
+});
+beforeEach(() => {
+  effects.length = 0;
+});
 
 function itemAt<T>(items: readonly T[], index = 0): T {
   const item = items[index];
@@ -135,8 +149,8 @@ describe("Safe Zones editor drafts", () => {
       h: { edge: "right", near: 35, far: 65 },
       v: { edge: "top", near: 15, far: 35 },
     });
-    // Each side moves the area there. What shows keeps its size, system bar included.
-    expect(fields(anchor(shifted, "bottom")).v).toEqual({ edge: "bottom", near: 0, far: 15 });
+    // Each side moves the area there. The screens' bars differ, so it rests just inside them.
+    expect(fields(anchor(shifted, "bottom")).v).toEqual({ edge: "bottom", near: 1, far: 21 });
     expect(fields(anchor(shifted, "left")).h).toEqual({ edge: "left", near: 0, far: 30 });
     expect(fields(anchor(shifted, "width")).h).toBeNull();
     expect(fields(anchor(shifted, "height")).v).toBeNull();
@@ -185,45 +199,85 @@ describe("Safe Zones editor drafts", () => {
     expect(preview(moved, size, true).areas[0]).toMatchObject({ x0: 151, y0: 0, y1: 98 });
     expect(moved.set.regions[0]?.v).toEqual(d.set.regions[0]?.v);
   });
-  it("does not stretch a clipped region to match an unrepresentable anchor", () => {
-    const d = editArea(openDraft(fixture, size), { v: { edge: "bottom", near: 90, far: 110 } });
-    expect(preview(anchor(d, "top"), size, true).areas[0]).toMatchObject({ y0: 0, y1: 5 });
-    const editor = session(d);
-    const render = () => renderToStaticMarkup(h(Areas, { editor, activate: vi.fn() }));
-    const choices = render();
-    expect(choices.match(/<button[^>]+data-value="top"[^>]*>/)?.[0]).toContain(
-      'aria-disabled="true"',
-    );
-    expect(choices.match(/<button[^>]+data-value="bottom"[^>]*>/)?.[0]).not.toContain(
-      "aria-disabled",
-    );
-    const drag = editor.beginDrag();
-    drag?.(moveArea(d, "move", 0, 18));
-    expect(render().match(/<button[^>]+data-value="top"[^>]*>/)?.[0]).toContain(
-      'aria-disabled="true"',
-    );
-    drag?.("commit");
-    expect(render().match(/<button[^>]+data-value="top"[^>]*>/)?.[0]).not.toContain(
-      "aria-disabled",
-    );
+  it("brings back the part of an area the screen clipped, at its full size", () => {
+    const d = editArea(openDraft(fixture, size), {
+      h: { edge: "left", near: 150, far: 300 },
+      v: { edge: "bottom", near: 90, far: 110 },
+    });
+    expect(anchor(d, "right").set.regions[0]?.h).toEqual({ edge: "right", near: 0, far: 150 });
+    expect(preview(anchor(d, "top"), size, true).areas[0]).toMatchObject({ y0: 11, y1: 31 });
+  });
+  it.each([
+    // the same bar on every screen: at the edge, bar included
+    [[34, 34], { near: 10, far: 60 }, { near: 0, far: 16 }, [50, 50]],
+    [[34, 34], { near: 10, far: 44 }, { near: 0, far: 0 }, [34, 34]],
+    [[0, 0], { near: 10, far: 60 }, { near: 0, far: 50 }, [50, 50]],
+    // different bars, or one thicker than the area: just inside the bar
+    [[34, 0], { near: 10, far: 60 }, { near: 1, far: 51 }, [50, 50]],
+    [[34, 0], { near: 10, far: 44 }, { near: 1, far: 35 }, [34, 34]],
+    [[34, 34], { near: 10, far: 20 }, { near: 1, far: 11 }, [10, 10]],
+    // no room for that: over the bar, never smaller
+    [[34, 0], { near: 10, far: 780 }, { near: 0, far: 770 }, [800, 770]],
+    [[795, 795], { near: 10, far: 20 }, { near: 0, far: 0 }, [795, 795]],
+    // it covered the top bar, so its size there differed: the larger one everywhere
+    [[34, 34], { near: 0, far: 50 }, { near: 0, far: 36 }, [70, 70], [20, 0]],
+  ] as const)(
+    "never makes an area smaller on any screen: bottom bars %j, %j",
+    (bars, span, v, sizes, top: readonly number[] = [0, 0]) => {
+      const blank = openDraft(null, { w: 400, h: 800 });
+      const devices = bars.map((bottom, i) => ({
+        ...screenOf(blank),
+        id: `s${i}`,
+        name: `S${i}`,
+        insets: { top: top[i] ?? 0, bottom, left: 0, right: 0 },
+      }));
+      const set = { ...blank.set, devices, screens: devices.map((s) => s.id) };
+      const d = editArea(addArea({ ...blank, set, screen: "s0" }), { v: { edge: "top", ...span } });
+      const heights = (state: typeof d) =>
+        devices.map((s) => {
+          const [box] = preview({ ...state, screen: s.id }, size, true).areas;
+          return box ? box.y1 - box.y0 : 0;
+        });
+      const moved = anchor(d, "bottom");
+      expect(moved.set.regions[0]?.v).toEqual({ edge: "bottom", ...v });
+      expect(heights(moved)).toEqual(sizes);
+      for (const [i, height] of heights(d).entries())
+        expect(heights(moved)[i]).toBeGreaterThanOrEqual(height);
+      expect(anchor(moved, "bottom").set).toEqual(moved.set);
+      expect(writeZoneSetFile(moved.set, DEVICES).ok).toBe(true);
+    },
+  );
+  it("stays inside the format's limit when the largest area changes side", () => {
+    const d = editArea(openDraft(fixture, size), {
+      v: { edge: "top", near: 0, far: ZONE_LIMITS.points },
+    });
+    expect(writeZoneSetFile(anchor(d, "bottom").set, DEVICES).ok).toBe(true);
+  });
+  it("leaves no rounding noise in a fractional area", () => {
+    const d = editArea(openDraft(fixture, size), {
+      h: { edge: "left", near: 10.1, far: 20.3 },
+      v: { edge: "top", near: 10.1, far: 20.3 },
+    });
+    expect(anchor(d, "right").set.regions[0]?.h).toEqual({ edge: "right", near: 0, far: 10.2 });
+    expect(anchor(d, "bottom").set.regions[0]?.v).toEqual({ edge: "bottom", near: 1, far: 11.2 });
   });
   it("changes the vertical anchor even when the horizontal span is off screen", () => {
     const h = { edge: "left" as const, near: 250, far: 270 };
     const d = editArea(openDraft(fixture, size), { h, v: null });
     expect(anchor(d, "top").set.regions[0]).toMatchObject({
       h,
-      v: { edge: "top", near: 0, far: 23 },
+      v: { edge: "top", near: 1, far: 34 },
     });
     expect(anchor(d, "bottom").set.regions[0]).toMatchObject({
       h,
-      v: { edge: "bottom", near: 0, far: 28 },
+      v: { edge: "bottom", near: 1, far: 34 },
     });
   });
   it.each([
     ["left", "width", { x0: 0, x1: 67 }],
     ["right", "width", { x0: 133, x1: 200 }],
-    ["top", "height", { y0: 0, y1: 33 }],
-    ["bottom", "height", { y0: 67, y1: 100 }],
+    ["top", "height", { y0: 11, y1: 44 }],
+    ["bottom", "height", { y0: 61, y1: 94 }],
   ] as const)("takes a third of the screen at the %s after Full", (edge, full, expected) => {
     const d = anchor(anchor(openDraft(fixture, size), full), edge);
     expect(preview(d, size, true).areas[0]).toMatchObject(expected);
@@ -319,12 +373,15 @@ describe("preserving a draft through edge cases", () => {
     });
   });
 
-  it("can re-anchor the hidden axis of a region clipped off this screen", () => {
-    const d = editArea(openDraft(fixture, size), { h: { edge: "left", near: 500, far: 600 } });
-    const other = anchor(d, "right");
-    expect(other.set.regions[0]?.h).toEqual({ edge: "right", near: 500, far: 600 });
-    expect(other.set.regions[0]?.v).toEqual(d.set.regions[0]?.v);
-  });
+  it.each(["left", "right"] as const)(
+    "brings an area off this screen into view at the %s",
+    (edge) => {
+      const d = editArea(openDraft(fixture, size), { h: { edge: "left", near: 500, far: 600 } });
+      const moved = anchor(d, edge);
+      expect(moved.set.regions[0]?.h).toEqual({ edge, near: 0, far: 100 });
+      expect(moved.set.regions[0]?.v).toEqual(d.set.regions[0]?.v);
+    },
+  );
 });
 
 function host() {
@@ -337,13 +394,18 @@ function host() {
 }
 
 /** Exercise the real stage press, capture listeners and draft, without an app window. */
-function pressStage(editor: EditorSession, focus = vi.fn<() => void>()) {
+function pressStage(
+  editor: EditorSession,
+  focus = vi.fn<() => void>(),
+  activate = vi.fn<() => void>(),
+  host: object = {},
+) {
   const view = vi.spyOn(viewport, "Viewport");
   try {
     renderToStaticMarkup(
       h(
         hostWindowContext.Provider,
-        { value: { devicePixelRatio: 1 } as Window },
+        { value: Object.assign(host, { devicePixelRatio: 1 }) as Window },
         h(Stage, {
           editor,
           video: size,
@@ -352,7 +414,7 @@ function pressStage(editor: EditorSession, focus = vi.fn<() => void>()) {
           showing: true,
           show: vi.fn(),
           setDraw: vi.fn(),
-          activate: vi.fn(),
+          activate,
         }),
       ),
     );
@@ -571,6 +633,60 @@ describe("editor input and pointer capture", () => {
       expect(editor.draft()).toEqual(original);
     },
   );
+  it.each(["pointercancel", "lostpointercapture"])(
+    "shows the list of areas after %s kept a drawing",
+    (interruption) => {
+      const activate = vi.fn();
+      const send = pressStage(session(openDraft(null, size)), undefined, activate);
+      send("pointermove", 100, 70);
+      expect(activate).not.toHaveBeenCalled();
+      send(interruption);
+      expect(activate).toHaveBeenCalledOnce();
+    },
+  );
+  it.each(["Escape before it draws", "Escape", "pointercancel before it draws"])(
+    "leaves the sidebar as it was after %s",
+    (interruption) => {
+      const activate = vi.fn();
+      const send = pressStage(session(openDraft(null, size)), undefined, activate);
+      if (!interruption.includes("before")) send("pointermove", 100, 70);
+      send(interruption.startsWith("Escape") ? "Escape" : "pointercancel");
+      expect(activate).not.toHaveBeenCalled();
+    },
+  );
+  it("interrupts a drawing when its window loses focus, until the stage is gone", () => {
+    const editor = session(openDraft(null, size));
+    const window = new EventTarget();
+    const send = pressStage(editor, undefined, undefined, window);
+    const cleanups = effects.map((effect) => effect());
+    send("pointermove", 100, 70);
+    expect(editor.dragging).toBe(true);
+    window.dispatchEvent(new Event("blur"));
+    expect(editor.dragging).toBe(false);
+    expect(editor.read().edits.now.set.regions).toHaveLength(1);
+    for (const cleanup of cleanups) if (typeof cleanup === "function") cleanup();
+    editor.beginDrag();
+    window.dispatchEvent(new Event("blur"));
+    expect(editor.dragging).toBe(true);
+  });
+  it("moves an area to the side already chosen when that side is pressed again", () => {
+    const drawn = addArea(openDraft(null, size), { x: 40, y: 20 }, { x: 140, y: 60 });
+    const editor = session(drawn);
+    const controls = vi.spyOn(segments, "SegmentedControl");
+    try {
+      renderToStaticMarkup(h(Areas, { editor, activate: vi.fn() }));
+      const side = itemAt(controls.mock.calls, 1)[0];
+      expect(side.value).toBe("left");
+      side.onRepeat?.("left");
+      expect(editor.draft().set.regions[0]?.h).toEqual({ edge: "left", near: 0, far: 100 });
+      side.onRepeat?.("left");
+      expect(editor.read().edits.past).toHaveLength(1);
+      editor.change("undo");
+      expect(editor.draft()).toEqual(drawn);
+    } finally {
+      controls.mockRestore();
+    }
+  });
   it("cancels a drawn area only on Escape", () => {
     const original = openDraft(null, size);
     const editor = session(original);

@@ -9,6 +9,7 @@ import {
   type ZoneSet,
 } from "@kinetic/project";
 import { t } from "../../../shared/strings/index.js";
+import { roundTo } from "../../look/kit/number-scrub.js";
 
 export type Area = ZoneSet["regions"][number];
 export type Handle = "move" | "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
@@ -180,42 +181,35 @@ function span<E extends Horizontal | Vertical>(
   };
 }
 
-/** Moves the area to that side at the size it shows. A full axis takes a third of the screen. */
+/**
+ * Moves the area to that side, never smaller than it was on any of the set's screens. Where their
+ * system bars match, it reaches the edge, bar included. Otherwise, or when it is thinner than the
+ * bar, it rests just inside the bar at its own size. A full axis takes a third of this screen.
+ */
 export function anchor(d: Draft, edge: Anchor): Draft {
   const old = areaOf(d);
-  if (!old || old.h?.edge === edge || old.v?.edge === edge) return d;
+  if (!old) return d;
   if (edge === "width") return editArea(d, { h: null });
   if (edge === "height") return editArea(d, { v: null });
-  const screen = screenOf(d);
-  // Project only this axis. The other one can be entirely off the current screen.
   const horizontal = edge === "left" || edge === "right";
-  const [box] = screenAreas({ regions: [{ ...old, [horizontal ? "v" : "h"]: null }] }, screen);
-  if (!box) {
-    // No visible box to preserve here. Keep its distances from the chosen edge.
-    if (horizontal && old.h) return editArea(d, { h: { ...old.h, edge } });
-    if (!horizontal && old.v) return editArea(d, { v: { ...old.v, edge } });
-    return d;
-  }
   const axis = horizontal ? old.h : old.v;
-  const { w, h, insets } = screen;
-  const length = horizontal ? w : h;
-  const inset = insets[edge];
+  if (axis?.edge === edge && axis.near === 0) return d;
+  const side = horizontal ? "w" : "h";
+  const length = screenOf(d)[side];
+  const screens = screensOf(d.set, DEVICES);
+  const bars = screens.map((s) => s.insets[edge]);
+  // An area at the edge also covers the bar there, so it is largest on the screen with the largest.
   const size = !axis
     ? Math.max(Math.min(1, length), Math.round(length / 3))
-    : horizontal
-      ? box.x1 - box.x0
-      : box.y1 - box.y0;
-  // Zero reaches the screen's edge and includes the system bar.
-  let near = 0;
-  let far = size - inset;
-  if (far < 0) {
-    // Too thin to cover the bar: rest just inside it. Never stretch a clipped area to do so.
-    const clipped = axis && insets[axis.edge] + axis.far > length;
-    if (clipped || inset + 1 + size > length) return d;
-    near = 1;
-    far = 1 + size;
-  }
-  return editArea(d, { [horizontal ? "h" : "v"]: { edge, near, far } });
+    : axis.near === 0
+      ? axis.far + Math.max(...screens.map((s) => s.insets[axis.edge]))
+      : axis.far - axis.near;
+  const bar = Math.min(...bars);
+  const exact = size >= bar && bars.every((b) => b === bar);
+  const inside = !exact && screens.every((s) => s.insets[edge] + 1 + size <= s[side]);
+  const near = inside ? 1 : 0;
+  const far = inside ? 1 + size : clamp(size - bar, 0, ZONE_LIMITS.points);
+  return editArea(d, { [horizontal ? "h" : "v"]: { edge, near, far: roundTo(far, 4) } });
 }
 
 export function addArea(d: Draft, a?: Point, b?: Point): Draft {

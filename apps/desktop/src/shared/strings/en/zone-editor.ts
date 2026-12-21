@@ -287,11 +287,6 @@ export const zoneEditor = {
     slot: "label",
     note: "Span the full width or height of the screen.",
   },
-  "zoneEditor.anchorInset": {
-    text: "Moving here would resize the area.",
-    slot: "tooltip",
-    note: "Why a side is disabled: the system bar there is thicker than what shows of the area.",
-  },
   "zoneEditor.x": {
     text: "X Offset",
     slot: "label",

@@ -171,7 +171,10 @@ export function Stage({
         },
         cancel(escaped) {
           if (escaped) drag("cancel");
-          else editor.interruptDrag();
+          else {
+            editor.interruptDrag();
+            if (started) activate();
+          }
           setDraw(false);
         },
       },

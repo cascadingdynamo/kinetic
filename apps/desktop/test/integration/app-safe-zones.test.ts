@@ -736,6 +736,19 @@ describe("editing Safe Zones", () => {
     await a.ui("getSelection().selectAllChildren(document.querySelector('dialog[open]')); 0");
     await a.drag(await at(0.1, 0.1), await at(0.4, 0.2));
     await rows(1, "drawn over selected text");
+
+    // Left is already chosen, since X Offset is measured from it. Pressing it still moves the area.
+    const left = "document.querySelector('dialog[open] [role=radio][data-value=left]')";
+    const gap = `Math.round(document.querySelector('dialog[open] [data-zone-area]').getBoundingClientRect().left - ${screen}.getBoundingClientRect().left)`;
+    expect(await a.ui(`${left}.getAttribute("aria-checked")`)).toBe("true");
+    for (const key of ["Space", "Enter"]) {
+      await a.ui(`${left}.focus(); 0`);
+      press(a, key);
+      await a.waitFor(`${gap} === 0`, { label: `${key} moves the area to the left side` });
+      press(a, "Z", ["control"]);
+      await a.waitFor(`${gap} > 0`, { label: "one undo puts it back" });
+    }
+
     expect(
       await a.ui(
         `${screen}.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true }))`,
@@ -748,7 +761,8 @@ describe("editing Safe Zones", () => {
     a.press(from);
     a.moveHeld(to, { steps: 5 });
     await a.settle();
-    a.input({ type: "mouseMove", x: to[0], y: to[1] });
+    // a few pixels on: the browser may drop a move that goes nowhere
+    a.input({ type: "mouseMove", x: to[0] + 4, y: to[1] + 4 });
     await a.settle();
     a.release(to);
     await a.settle();
