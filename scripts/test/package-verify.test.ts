@@ -122,7 +122,10 @@ function asar(files: string[], contents: Record<string, string> = {}): Buffer {
 }
 
 interface AppTree {
-  esbuild: "win32-x64" | "linux-x64";
+  /** A native esbuild file planted in the unpacked folder (none belongs). */
+  native?: string;
+  /** Leave out what the component bundler needs in the asar. */
+  noBundler?: boolean;
   /** The embedded kinetic.desktop (Linux packages; default DESKTOP_OK, null for none). */
   desktop?: string | null;
   extra?: string[];
@@ -146,18 +149,21 @@ const LICENCES = [
 /** The Example template's project file, which `extraResources` puts under the app's resources. */
 const EXAMPLE = "resources/templates/example/project.json";
 
-/** An installed app folder: resources/app.asar plus the unpacked esbuild binary. */
+/** What the component bundler needs in the asar. */
+const BUNDLER = ["dist/bundler-worker.cjs", "node_modules/esbuild-wasm/esbuild.wasm"];
+
+/** An installed app folder: resources/app.asar and the files beside it. */
 function appTree(root: string, t: AppTree) {
+  const files = [
+    ...(t.asarFiles ?? ["dist/main.cjs", "package.json"]),
+    ...(t.noBundler ? [] : BUNDLER),
+  ];
   put(
     root,
     "resources/app.asar",
-    asar(t.asarFiles ?? ["dist/main.cjs", "package.json"], t.asarContents).subarray(
-      0,
-      t.asarCut ? -t.asarCut : undefined,
-    ),
+    asar(files, t.asarContents).subarray(0, t.asarCut ? -t.asarCut : undefined),
   );
-  const bin = t.esbuild === "win32-x64" ? "esbuild.exe" : "bin/esbuild";
-  put(root, `resources/app.asar.unpacked/node_modules/@esbuild/${t.esbuild}/${bin}`);
+  if (t.native) put(root, `resources/app.asar.unpacked/node_modules/${t.native}`);
   for (const e of t.extra ?? []) put(root, e);
   for (const l of LICENCES) if (!(t.without ?? []).includes(l)) put(root, l);
   if (!(t.without ?? []).includes(EXAMPLE)) put(root, EXAMPLE);
@@ -194,9 +200,9 @@ const metadataFor = (v: string) => ({
 });
 
 const GOOD: Required<Pick<Fake, "win" | "appImage" | "deb">> = {
-  win: { esbuild: "win32-x64" },
-  appImage: { esbuild: "linux-x64" },
-  deb: { esbuild: "linux-x64" },
+  win: {},
+  appImage: {},
+  deb: {},
 };
 
 function fakeOut(f: Fake = GOOD): string {
@@ -264,23 +270,33 @@ describe.skipIf(process.platform !== "linux")("verify", () => {
     expect(await check(fakeOut())).toEqual([]);
   }, 60_000);
 
-  it("catches a Windows package carrying the Linux esbuild", async () => {
-    const problems = await check(fakeOut({ ...GOOD, win: { esbuild: "linux-x64" } }));
-    expect(problems.join("\n")).toMatch(/windows-x64-setup\.exe.*win32-x64/);
-    expect(problems.join("\n")).toMatch(/windows-x64-setup\.exe.*linux-x64/);
+  it("catches a package carrying a native esbuild, unpacked or in the asar", async () => {
+    const problems = await check(
+      fakeOut({
+        ...GOOD,
+        win: { native: "@esbuild/win32-x64/esbuild.exe" },
+        deb: { asarFiles: ["dist/main.cjs", "node_modules/esbuild/lib/main.js"] },
+      }),
+    );
+    expect(problems).toEqual([
+      "Kinetic-1.2.3-windows-x64-setup.exe: carries the native @esbuild/win32-x64",
+      "kinetic_1.2.3_amd64.deb: carries the native esbuild",
+    ]);
   }, 60_000);
 
-  it("catches a Linux package carrying the Windows esbuild", async () => {
-    const problems = await check(fakeOut({ ...GOOD, deb: { esbuild: "win32-x64" } }));
-    expect(problems.join("\n")).toMatch(/amd64\.deb.*linux-x64/);
+  it("catches a package without what the component bundler needs", async () => {
+    const problems = await check(fakeOut({ ...GOOD, appImage: { noBundler: true } }));
+    expect(problems).toEqual(
+      BUNDLER.map((f) => `Kinetic-1.2.3-linux-x64.AppImage: app.asar has no ${f}`),
+    );
   }, 60_000);
 
   it("catches test files shipped, on disk or in the asar", async () => {
     const problems = await check(
       fakeOut({
         ...GOOD,
-        appImage: { esbuild: "linux-x64", extra: ["resources/test-driver.cjs"] },
-        win: { esbuild: "win32-x64", asarFiles: ["dist/main.cjs", "dist/test-driver.cjs"] },
+        appImage: { extra: ["resources/test-driver.cjs"] },
+        win: { asarFiles: ["dist/main.cjs", "dist/test-driver.cjs"] },
       }),
     );
     expect(problems.join("\n")).toMatch(/AppImage.*test-driver\.cjs/);
@@ -291,7 +307,7 @@ describe.skipIf(process.platform !== "linux")("verify", () => {
     const problems = await check(
       fakeOut({
         ...GOOD,
-        win: { esbuild: "win32-x64", asarFiles: ["dist/main.cjs", "dist/.tsbuildinfo"] },
+        win: { asarFiles: ["dist/main.cjs", "dist/.tsbuildinfo"] },
       }),
     );
     expect(problems).toEqual([
@@ -303,7 +319,7 @@ describe.skipIf(process.platform !== "linux")("verify", () => {
     const problems = await check(
       fakeOut({
         ...GOOD,
-        win: { esbuild: "win32-x64", asarFiles: ["dist/main.cjs", "dist/.in-use-4242.json"] },
+        win: { asarFiles: ["dist/main.cjs", "dist/.in-use-4242.json"] },
       }),
     );
     expect(problems).toEqual([
@@ -317,7 +333,7 @@ describe.skipIf(process.platform !== "linux")("verify", () => {
     const problems = await check(
       fakeOut({
         ...GOOD,
-        deb: { esbuild: "linux-x64", asarContents: { "dist/ui.js": UI_DEVELOPMENT } },
+        deb: { asarContents: { "dist/ui.js": UI_DEVELOPMENT } },
       }),
     );
     expect(problems).toEqual([
@@ -330,7 +346,7 @@ describe.skipIf(process.platform !== "linux")("verify", () => {
     const problems = await check(
       fakeOut({
         ...GOOD,
-        deb: { esbuild: "linux-x64", asarContents: { "dist/ui.js": UI_DEVELOPMENT }, asarCut: 40 },
+        deb: { asarContents: { "dist/ui.js": UI_DEVELOPMENT }, asarCut: 40 },
       }),
     );
     const n = Buffer.byteLength(UI_DEVELOPMENT);
@@ -340,18 +356,14 @@ describe.skipIf(process.platform !== "linux")("verify", () => {
   }, 60_000);
 
   it("catches an empty dist/ui.js", async () => {
-    const problems = await check(
-      fakeOut({ ...GOOD, win: { esbuild: "win32-x64", asarContents: { "dist/ui.js": "" } } }),
-    );
+    const problems = await check(fakeOut({ ...GOOD, win: { asarContents: { "dist/ui.js": "" } } }));
     expect(problems).toEqual([
       "Kinetic-1.2.3-windows-x64-setup.exe: app.asar has an empty dist/ui.js",
     ]);
   }, 60_000);
 
   it("catches an asar without dist/main.cjs", async () => {
-    const problems = await check(
-      fakeOut({ ...GOOD, deb: { esbuild: "linux-x64", asarFiles: [] } }),
-    );
+    const problems = await check(fakeOut({ ...GOOD, deb: { asarFiles: [] } }));
     expect(problems.join("\n")).toMatch(/amd64\.deb.*dist\/main\.cjs/);
   }, 60_000);
 
@@ -359,7 +371,7 @@ describe.skipIf(process.platform !== "linux")("verify", () => {
     const problems = await check(
       fakeOut({
         ...GOOD,
-        appImage: { esbuild: "linux-x64", appRun: '#!/bin/bash\nexec "$BIN" --no-sandbox "$@"\n' },
+        appImage: { appRun: '#!/bin/bash\nexec "$BIN" --no-sandbox "$@"\n' },
       }),
     );
     expect(problems.join("\n")).toMatch(/AppRun.*unshare -Ur true/);
@@ -370,10 +382,9 @@ describe.skipIf(process.platform !== "linux")("verify", () => {
       fakeOut({
         ...GOOD,
         appImage: {
-          esbuild: "linux-x64",
           desktop: DESKTOP_OK.replace(/^StartupWMClass=.*\n/m, ""),
         },
-        deb: { esbuild: "linux-x64", desktop: null },
+        deb: { desktop: null },
       }),
     );
     expect(problems).toEqual([
@@ -384,7 +395,6 @@ describe.skipIf(process.platform !== "linux")("verify", () => {
       fakeOut({
         ...GOOD,
         deb: {
-          esbuild: "linux-x64",
           desktop: DESKTOP_OK.replace("Name=Kinetic", "Name=kinetic").replace(/^Icon=.*\n/m, ""),
         },
       }),
@@ -442,9 +452,8 @@ describe.skipIf(process.platform !== "linux")("verify", () => {
 
   it("requires the licence files in the unpacked trees electron-builder leaves", async () => {
     const out = fakeOut();
-    appTree(join(out, "win-unpacked"), { esbuild: "win32-x64", without: ["LICENSE"] });
+    appTree(join(out, "win-unpacked"), { without: ["LICENSE"] });
     appTree(join(out, "linux-unpacked"), {
-      esbuild: "linux-x64",
       without: ["THIRD_PARTY_NOTICES.md"],
     });
     expect(await check(out)).toEqual([

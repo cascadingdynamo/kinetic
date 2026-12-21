@@ -38,9 +38,9 @@ module.exports = {
   },
   // Everything staged except stage.mjs's marker file, which only matters to the next stage.
   files: ["**/*", "!.kinetic-stage"],
+  // Nothing is unpacked: the component bundler is esbuild-wasm in a process of this executable in
+  // Node mode, which loads its file from the archive; main reads esbuild.wasm and sends it (ADR 0019).
   asar: true,
-  // esbuild runs as a child process, so its binary cannot stay inside the asar.
-  asarUnpack: ["node_modules/esbuild/**", "node_modules/@esbuild/**"],
   icon: "apps/desktop/assets/icon.png",
   // Folders the app copies from (resource templates, ADR 0013): `to` is the template's `path`
   // under `resources/`, `from` its DEV_RESOURCE_PATHS entry (apps/desktop/src/main/templates/

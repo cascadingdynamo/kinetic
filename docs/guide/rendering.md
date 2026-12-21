@@ -24,6 +24,8 @@ For a project from a newer version of Kinetic, the folder reader keeps the origi
 - `renderFrame` fails with `RenderBlockedError` if the project file is missing, cannot be parsed or fails schema validation, or if component files cannot build or [time out during loading](#stalls-and-a-frozen-host-page). The error carries the problems.
 - A component module that builds but fails to load gives a `component-build` problem. Its clips draw placeholders in still pictures and Preview. MP4 export stops on any error loading the project, its components or its assets. A warning allows export. A clip that throws or times out while drawing gets a placeholder in the video. A [renderer crash](#crashes) blocks export while the project contains a clip that uses the disabled component.
 
+Opening a project bundles its components (`apps/desktop/src/main/bundle-components.ts`) through the bundler seam in `apps/desktop/src/main/bundler/`: esbuild-wasm in a process per project folder (Kinetic's executable as Node, with `--wasm-tiering-budget=1000000000`: V8 optimizes only what runs a lot, so an app start stays cheap; ADR 0019 has the numbers), kept for the next build and ended with the app, whose file access goes through the project boundary (`apps/desktop/src/main/project-boundary.ts`, [ADR 0019](../decisions/0019-bundler-project-boundary.md)). Nothing outside the project folder is opened, listed or looked at, and a link is followed only when its target is inside. An import that only exists outside is esbuild's "Could not resolve", in Kinetic's words: a path "is outside the project folder", a package must be installed in the project's `node_modules`. Anything in the project that is not a file, folder or link (a FIFO, a socket, a device) reads as missing, unopened. A build has two minutes: past that its process ends and the build has a component build problem, as does a bundler process that dies; the next build starts a new one. At most four processes stay alive; past that the least recently used one ends. For tests, an unpackaged app holds each build while the file named by `KINETIC_TEST_BUNDLE_GATE` exists, after writing that name plus `.waiting` (the CLI's apply race test).
+
 When a component throws during drawing, the [worker](../../apps/desktop/src/worker/render-location.ts) can trace the failing frame through the current bundle's inline source map. A located clip error carries a project-relative file, a one-based line and column, and a hash of the source line. The stack and source stay in the worker. If it cannot map the frame, the clip error and placeholder still appear. The worker shortens long exception messages to fit the 2 KiB limit on the error details, including JSON escapes.
 
 ## Which process decides
@@ -31,6 +33,23 @@ When a component throws during drawing, the [worker](../../apps/desktop/src/work
 Main gets the picture size, frame rate and frame count from its own project read. It checks the build and the loaded component definitions and decides which problems block output. The host page asks for each frame in order. It checks the worker's replies against the current request, the project and the bundle's entry files. The two pages use [the same checks](../../apps/desktop/src/shared/worker-messages.ts) on message size and picture dimensions. For PNGs the host also decodes the picture and main checks its signature, size and dimensions. An invalid answer stops the job.
 
 Component code runs in the worker. The host runs the encoder and reports progress after accepting each frame. The worker still controls the picture it draws and shares a renderer process with the host page. These checks cannot establish what the pixels should show or isolate the page from a process crash.
+
+## What component code can still influence
+Component code and Kinetic's own drawing code share the worker, so a component can change what the worker sends. The checks above limit what that can do; they don't make the worker trustworthy.
+
+**What a component can't do by sending messages:** declare an export finished, set its progress, or write Kinetic's own sentences. The host page and main decide those, and problems and clip errors show a component's text as quoted data. Log lines are the exception: they are shown as they were written. The crash report window doesn't say which came from a component; the text version of a report names the process each line came from.
+
+**What it can still do:**
+- draw any picture, including over other clips
+- report false problems, clip errors, timings or component details, or hide real ones
+- stop its own project from being drawn or exported
+- crash the hidden render window, which also fails other renders waiting there, including those of other projects
+
+So a picture or a report about a project is only as reliable as that project's code. The file check of an export confirms that the video is complete and has the right size and length, not that its pictures are what other components meant to draw.
+
+**Architectural limits:** the worker shares a process with the page around it: the host page for exports, and Kinetic's window for the Preview. These message checks are not a sandbox, and wouldn't contain a flaw in the browser engine itself. Stronger process isolation could reduce this risk. It isn't planned now.
+
+Open only projects from people you trust.
 
 ## Export rules
 - The encoder reserves room for the index at the front of the MP4 so playback can start during a download. It sends up to 4 MiB at a time to main and waits for the writes. Main checks each position and length and the final frame count. Before publication [the file check](../../apps/desktop/src/main/mp4-check.ts) reads the box headers and index. It checks the picture size, frame timing and duration in the movie, track and media headers and verifies that the sample tables cover the video data. The video itself stays on disk.

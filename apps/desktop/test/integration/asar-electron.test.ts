@@ -63,7 +63,6 @@ beforeAll(async () => {
     platform: "node",
     format: "cjs",
     alias: { electron: noElectron },
-    external: ["esbuild"], // loaded only by a real component build, which no case here makes
     logLevel: "error",
     outfile: script,
   });

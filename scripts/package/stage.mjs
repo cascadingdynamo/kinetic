@@ -1,5 +1,5 @@
 // Stages the minimal app folder electron-builder packs: package.json, the esbuild output
-// (without test-only files) and production node_modules for ONE target platform.
+// (without test-only files) and production node_modules (esbuild-wasm) for ONE target platform.
 // Usage: node scripts/package/stage.mjs [--target linux|win|mac] [--out <dir>]
 //        [--release | --run <N> | --version <v>]  (the version rule of npm run package)
 import { execFile } from "node:child_process";
@@ -17,10 +17,11 @@ const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 const OS = { linux: "linux", win: "win32", mac: "darwin" };
 
-async function esbuildVersion() {
+/** The component bundler (esbuild-wasm, ADR 0019): the app's one npm dependency. */
+async function esbuildWasmVersion() {
   const lock = JSON.parse(await readFile(join(repo, "package-lock.json"), "utf8"));
-  const v = lock.packages?.["node_modules/esbuild"]?.version;
-  if (!v) throw new Error("esbuild is not in package-lock.json");
+  const v = lock.packages?.["node_modules/esbuild-wasm"]?.version;
+  if (!v) throw new Error("esbuild-wasm is not in package-lock.json");
   return v;
 }
 
@@ -127,7 +128,7 @@ export async function clearStage(out) {
  * become the .deb control file's License and Homepage (the maintainer and copyright are in
  * electron-builder.config.cjs). The licence is the repo's own (the root package.json).
  */
-export function stagedPackageJson({ version, esbuild }) {
+export function stagedPackageJson({ version, esbuildWasm }) {
   const root = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
   return {
     name: "kinetic",
@@ -138,7 +139,7 @@ export function stagedPackageJson({ version, esbuild }) {
     main: "dist/main.cjs",
     // The window's app_id on Wayland/KDE/GNOME: matches the installed kinetic.desktop.
     desktopName: "kinetic.desktop",
-    dependencies: { esbuild },
+    dependencies: { "esbuild-wasm": esbuildWasm },
   };
 }
 
@@ -174,7 +175,7 @@ export async function stage({ target, out, version, build = buildApp }) {
     recursive: true,
     filter: (src) => shipsFromDist(src.slice(join(desktop, "dist").length + 1)),
   });
-  const pkg = stagedPackageJson({ version, esbuild: await esbuildVersion() });
+  const pkg = stagedPackageJson({ version, esbuildWasm: await esbuildWasmVersion() });
   await writeFile(join(out, "package.json"), `${JSON.stringify(pkg, null, 2)}\n`);
   // Marks the folder as a stage, so the next stage() may delete it (assertSafeStageDir).
   await writeFile(join(out, STAGE_MARKER), "Kinetic staging folder, recreated by stage.mjs\n");

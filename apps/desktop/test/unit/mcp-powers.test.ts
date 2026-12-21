@@ -25,8 +25,9 @@ import { type PowerHost, powersOf } from "../../src/main/mcp/powers.js";
 import { SeenProjects } from "../../src/main/mcp/seen.js";
 import type { Asked } from "../../src/main/mcp/tool.js";
 import { withWriteLock } from "../../src/main/write-lock.js";
-import { realTempDir } from "../helpers/real-temp-dir.js";
+import { sharedTempDir } from "../helpers/shared-temp-dir.js";
 
+const freshDir = sharedTempDir("kinetic-mcp-powers-");
 const OK = fileURLToPath(new URL("../fixtures/ok", import.meta.url));
 let base: string;
 let project: string;
@@ -34,7 +35,7 @@ let other: string;
 let seen: SeenProjects;
 beforeEach(() => {
   seen = new SeenProjects();
-  base = realTempDir("kinetic-mcp-powers-");
+  base = freshDir();
   [project, other] = ["project", "other"].map((name) => join(base, name)) as [string, string];
   for (const dir of [project, other]) cpSync(OK, dir, { recursive: true });
 });

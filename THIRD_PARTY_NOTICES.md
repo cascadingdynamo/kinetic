@@ -46,7 +46,7 @@ This list covers the desktop app's production dependencies in `package-lock.json
 | dockview-core | 8.11.0 | MIT | https://github.com/dockview/dockview | yes |
 | electron | 45.6.0 | MIT | https://github.com/electron/electron | yes (runtime, added by the packager) |
 | env-paths | 3.0.0 | MIT | https://github.com/sindresorhus/env-paths | no (installed with the `electron` npm package; build time only) |
-| esbuild | 0.28.2 | MIT | https://github.com/evanw/esbuild | yes |
+| esbuild-wasm | 0.28.2 | MIT | https://github.com/evanw/esbuild | yes |
 | fast-deep-equal | 3.1.3 | MIT | https://github.com/epoberezkin/fast-deep-equal | yes |
 | fast-uri | 3.1.9 | BSD-3-Clause | https://github.com/fastify/fast-uri | yes |
 | graceful-fs | 4.2.12 | BlueOak-1.0.0 | https://github.com/isaacs/node-graceful-fs | no (installed with the `electron` npm package; build time only) |
@@ -65,7 +65,6 @@ This list covers the desktop app's production dependencies in `package-lock.json
 | w3c-keyname | 2.2.8 | MIT | https://github.com/marijnh/w3c-keyname | yes |
 | zod | 4.6.7 | MIT | https://github.com/colinhacks/zod | yes |
 | zustand | 5.1.0 | MIT | https://github.com/pmndrs/zustand | yes |
-| @esbuild/* | 0.28.2 | MIT | https://github.com/evanw/esbuild | yes (one binary per OS and CPU) |
 | Inter font (Inter-Bold.ttf) | as bundled | OFL-1.1 | https://github.com/rsms/inter | yes (bundled example project) |
 
 ## Electron, Chromium and FFmpeg
@@ -79,10 +78,6 @@ Kinetic runs on [Electron](https://github.com/electron/electron) (MIT). Electron
 ## Inter font
 
 The example project bundles the Inter typeface (Inter-Bold.ttf), Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter), licensed under the SIL Open Font License, Version 1.1 (OFL-1.1). The full license text is in [examples/hello-short/assets/fonts/LICENSE.txt](examples/hello-short/assets/fonts/LICENSE.txt), next to the font file (the test fixture copy carries the same text in [apps/desktop/test/fixtures/fonts/Inter-LICENSE.txt](apps/desktop/test/fixtures/fonts/Inter-LICENSE.txt)).
-
-## esbuild platform binaries
-
-esbuild's optional dependencies in `package-lock.json` list the supported platforms. Each packaged app includes the native binary for its target (for example `@esbuild/linux-x64` or `@esbuild/win32-x64`). These packages use the same MIT license as esbuild, reproduced in the esbuild section below.
 
 ## License texts
 
@@ -1573,7 +1568,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ````
 
-### esbuild 0.28.2
+### esbuild-wasm 0.28.2
 
 - License: MIT
 - Source: https://github.com/evanw/esbuild

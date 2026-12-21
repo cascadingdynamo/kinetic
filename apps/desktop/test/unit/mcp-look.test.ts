@@ -16,9 +16,10 @@ import { look } from "../../src/main/mcp/tools/look.js";
 import type { LoadedProject } from "../../src/main/project-folder.js";
 import { revisionOf } from "../../src/main/revision-of.js";
 import type { StripPicture } from "../../src/worker/protocol.js";
-import { realTempDir } from "../helpers/real-temp-dir.js";
+import { sharedTempDir } from "../helpers/shared-temp-dir.js";
 import { McpAgent } from "./helpers/mcp-agent.js";
 
+const freshDir = sharedTempDir("kinetic-look-");
 let project: string;
 const PNG = new Uint8Array([1, 2, 3]);
 const frameOf = (_: unknown, _frame: number, _signal?: AbortSignal) =>
@@ -37,7 +38,7 @@ const host = {
 };
 const renderer = vi.fn(async () => host);
 beforeEach(() => {
-  project = realTempDir("kinetic-look-");
+  project = freshDir();
   seen = new SeenProjects();
   draft = null;
   cpSync(fileURLToPath(new URL("../fixtures/ok", import.meta.url)), project, { recursive: true });
@@ -1087,9 +1088,8 @@ describe('"motion": what changes in the picture', () => {
     return shown;
   }
 
-  it("shows every start and stop when next_from_frame is followed, however little time there is", async () => {
+  describe("shows every start and stop when next_from_frame is followed, however little time there is", () => {
     const length = 60;
-    write(length, [{ id: "a" }]);
     const runs = (...all: [number, number][]) =>
       new Set(all.flatMap(([a, b]) => Array.from({ length: b - a + 1 }, (_, i) => a + i)));
     // a fixed sequence that looks random
@@ -1107,7 +1107,9 @@ describe('"motion": what changes in the picture', () => {
       return on;
     };
     const cases = [runs([10, 20], [30, 40], [50, 55]), ...Array.from({ length: 3 }, random)];
-    for (const on of cases)
+    // a test each: every look builds the components, which together takes seconds
+    it.each(cases.map((on, i) => [i + 1, on] as const))("sequence %i", async (_, on) => {
+      write(length, [{ id: "a" }]);
       for (const time of [3, 11, length]) {
         timed(on, time);
         const shown = await followed(0);
@@ -1115,6 +1117,7 @@ describe('"motion": what changes in the picture', () => {
           if (on.has(f) !== on.has(f - 1))
             expect(shown, `frame ${f} of ${[...on]}, ${time} at a time`).toContain(f);
       }
+    });
   });
 
   it("says that nothing could be compared, and why, instead of the same place to go on", async () => {

@@ -783,6 +783,86 @@ describe("editing Safe Zones", () => {
     expect(await a.ui(`!!${EDITOR} && !${ALERT} && ${ROWS}`)).toBe(2);
     expect(await a.errors()).toEqual([]);
   }, 90000);
+
+  // On macOS, Chromium stamps a mouse event with the buttons held when it handles it, so the last
+  // drag move can arrive saying no button is held, which drops the capture before the release.
+  it("lands every drawing, move and resize whose last move arrives after the release", async () => {
+    const a = await open([1280, 800], profile().dir);
+    await edit(a, "new");
+    await a.waitFor(ANIMATIONS_DONE);
+    const screen = "document.querySelector('dialog[open] [data-zone-screen]')";
+    const area = "document.querySelector('dialog[open] [data-zone-area][data-selected=true]')";
+    const at = (x: number, y: number) =>
+      a.ui(
+        `(() => { const r = ${screen}.getBoundingClientRect(); return [Math.round(r.left + r.width * ${x}), Math.round(r.top + r.height * ${y})]; })()`,
+      ) as Promise<[number, number]>;
+    const box = () =>
+      a.ui(
+        `(() => { const r = ${area}.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round); })()`,
+      ) as Promise<number[]>;
+    /** A real drag whose final move says no button is held, as macOS can deliver it. */
+    const lateDrag = async (from: [number, number], to: [number, number], steps: number) => {
+      a.press(from);
+      a.moveHeld([to[0] - 6, to[1] - 6], { steps });
+      a.input({ type: "mouseMove", x: to[0], y: to[1] });
+      a.release(to);
+      await a.settle();
+    };
+    for (const steps of [1, 3, 10]) {
+      await a.ui(`${editorButton("Delete Area")}?.click(); 0`);
+      await a.waitFor(`${ROWS} === 0`, { label: "no area" });
+      await lateDrag(await at(0.3, 0.3), await at(0.7, 0.6), steps);
+      await a.waitFor(`${ROWS} === 1`, { label: `drawn in ${steps} moves` });
+      for (const handle of ["move", "nw", "n", "ne", "e", "se", "s", "sw", "w"]) {
+        const before = await box();
+        const [l, t, r, b] = before as [number, number, number, number];
+        const x = handle.includes("w") ? l : handle.includes("e") ? r : Math.round((l + r) / 2);
+        const y = handle.includes("n") ? t : handle.includes("s") ? b : Math.round((t + b) / 2);
+        const from: [number, number] =
+          handle === "move" ? [Math.round((l + r) / 2), Math.round((t + b) / 2)] : [x, y];
+        await lateDrag(from, [from[0] + 20, from[1] + 20], steps);
+        const after = await box();
+        expect(after, `${handle} in ${steps} moves`).not.toEqual(before);
+        press(a, "Z", ["control"]);
+        await a.waitFor(
+          `(() => { const r = ${area}.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round).join(); })() === ${JSON.stringify(before.join())}`,
+          {
+            label: `one undo puts the ${handle} back`,
+          },
+        );
+      }
+    }
+    expect(await a.errors()).toEqual([]);
+  }, 120000);
+
+  it("keeps a move interrupted by losing focus as one change, and drops one only on Escape", async () => {
+    const a = await open([1280, 800], profile().dir);
+    await edit(a, "new");
+    await a.waitFor(ANIMATIONS_DONE);
+    const screen = "document.querySelector('dialog[open] [data-zone-screen]')";
+    const area = "document.querySelector('dialog[open] [data-zone-area][data-selected=true]')";
+    const at = (x: number, y: number) =>
+      a.ui(
+        `(() => { const r = ${screen}.getBoundingClientRect(); return [Math.round(r.left + r.width * ${x}), Math.round(r.top + r.height * ${y})]; })()`,
+      ) as Promise<[number, number]>;
+    const left = `Math.round(${area}.getBoundingClientRect().left)`;
+    await a.drag(await at(0.3, 0.3), await at(0.6, 0.6));
+    await a.waitFor(`${ROWS} === 1`);
+    const start = (await a.ui(left)) as number;
+    const middle = await at(0.45, 0.45);
+    await a.drag(middle, [middle[0] + 30, middle[1]], { esc: true });
+    expect(await a.ui(left)).toBe(start);
+    a.press(middle);
+    a.moveHeld([middle[0] + 30, middle[1]], { steps: 5 });
+    await a.settle();
+    await a.ui("window.dispatchEvent(new Event('blur')); 0");
+    a.release([middle[0] + 30, middle[1]]);
+    await a.settle();
+    await a.waitFor(`${left} === ${start + 30}`, { label: "kept where the move was" });
+    press(a, "Z", ["control"]);
+    await a.waitFor(`${left} === ${start}`, { label: "one undo puts it back" });
+    expect(await a.errors()).toEqual([]);
+  }, 90000);
 });
 
 describe("text in dialogs", () => {

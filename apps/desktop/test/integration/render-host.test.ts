@@ -14,12 +14,16 @@ import { fileURLToPath } from "node:url";
 import { ALL_FORMATS, BufferSource, Input } from "mediabunny";
 import { PNG } from "pngjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { guardedWasmBundler } from "../../src/main/bundler/esbuild-wasm-guarded.js";
+import { chooseBundler } from "../../src/main/bundler/index.js";
 import { loadProjectFolder } from "../../src/main/project-folder.js";
 import { RenderRecovery, recoveryFile } from "../../src/main/render-recovery.js";
 import { type Driver, removeTestDir, startDriver } from "./electron-harness.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const okFixture = join(here, "..", "fixtures", "ok");
+// this file also bundles in the test process: with the built app's worker, as the app does
+chooseBundler(guardedWasmBundler(join(here, "..", "..", "dist", "bundler-worker.cjs")));
 const interFont = join(here, "..", "fixtures", "fonts", "Inter-Bold.ttf");
 
 interface ClipErr {

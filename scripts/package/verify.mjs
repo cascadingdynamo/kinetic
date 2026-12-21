@@ -7,7 +7,8 @@
 // (`npm run version:next`); any other build is <next>-<N>. All of them must state one version.
 //
 // For each of the Windows installer, the AppImage and the .deb: it exists and is over 50 MB, it
-// unpacks, its app.asar holds dist/main.cjs, it carries only its own platform's esbuild binary,
+// unpacks, its app.asar holds dist/main.cjs and what the component bundler needs (BUNDLER_FILES),
+// it carries no native esbuild binary (the bundler is esbuild-wasm, ADR 0019),
 // no test-*.cjs, .tsbuildinfo or test-run dist claim ships, and its dist/ui.js is not React's
 // development build (REACT_DEV_MARKERS; issue #40). The AppImage's AppRun must turn the sandbox off only
 // when `unshare -Ur true` fails (Decision B). The embedded kinetic.desktop of the AppImage and the
@@ -53,11 +54,10 @@ export const PACKAGES = [
   },
 ];
 
-/** The esbuild package each target must carry, and the file inside it. */
-const ESBUILD = {
-  win: { pkg: "win32-x64", bin: "esbuild.exe" },
-  linux: { pkg: "linux-x64", bin: "bin/esbuild" },
-};
+/** What the component bundler needs in app.asar: its process's file and esbuild.wasm (bundler/esbuild-wasm-guarded.ts). */
+const BUNDLER_FILES = ["dist/bundler-worker.cjs", "node_modules/esbuild-wasm/esbuild.wasm"];
+/** A native esbuild package, which no package needs any more. */
+const NATIVE_ESBUILD = /(?:^|\/)node_modules\/(esbuild|@esbuild\/[^/]+)\//;
 
 /** The AppRun of toolset appimage 1.0.3: `--no-sandbox` only when the namespace probe fails. */
 const APPRUN_GUARD = /!\s*unshare -Ur true[^\n]*\n\s*NO_SANDBOX=\(--no-sandbox\)/;
@@ -226,7 +226,7 @@ const isTestFile = (p) =>
   /(^|\/)\.in-use-\d+\.json$/.test(p);
 
 /** Checks one installed app folder (the one holding resources/app.asar). */
-async function checkApp(root, target, label) {
+async function checkApp(root, label) {
   const problems = [];
   const files = walk(root);
   const asar = files.find((f) => f === "resources/app.asar" || f.endsWith("/resources/app.asar"));
@@ -238,18 +238,12 @@ async function checkApp(root, target, label) {
   problems.push(...missingLicences(files, base, label));
   problems.push(...missingTemplates(files, base, label));
 
-  const want = ESBUILD[target];
-  const unpacked = `${base}resources/app.asar.unpacked/node_modules/@esbuild/`;
-  if (!files.includes(`${unpacked}${want.pkg}/${want.bin}`)) {
-    problems.push(`${label}: no @esbuild/${want.pkg}/${want.bin}`);
-  }
-  const others = new Set(
-    files
-      .map((f) => /(?:^|\/)node_modules\/@esbuild\/([^/]+)\//.exec(f)?.[1])
-      .filter((p) => p && p !== want.pkg),
+  for (const f of BUNDLER_FILES)
+    if (!inAsar.includes(f)) problems.push(`${label}: app.asar has no ${f}`);
+  const natives = new Set(
+    [...files, ...inAsar].map((f) => NATIVE_ESBUILD.exec(f)?.[1]).filter(Boolean),
   );
-  for (const p of others)
-    problems.push(`${label}: carries @esbuild/${p} (only ${want.pkg} belongs)`);
+  for (const p of natives) problems.push(`${label}: carries the native ${p}`);
 
   for (const f of [...files, ...inAsar.map((f) => `app.asar/${f}`)].filter(isTestFile)) {
     problems.push(`${label}: ships ${f}`);
@@ -265,13 +259,13 @@ async function checkWin(file, tmp, label) {
   if (!existsSync(app7z)) return [`${label}: no $PLUGINSDIR/app-64.7z inside`];
   const app = join(tmp, "app");
   await mustRun(z, ["x", "-bd", "-y", `-o${app}`, app7z]);
-  return checkApp(app, "win", label);
+  return checkApp(app, label);
 }
 
 async function checkAppImage(file, tmp, label) {
   await mustRun(resolve(file), ["--appimage-extract"], tmp);
   const root = join(tmp, "squashfs-root");
-  const problems = await checkApp(root, "linux", label);
+  const problems = await checkApp(root, label);
   problems.push(...(await checkDesktop(root, "kinetic.desktop", label)));
   const appRun = join(root, "AppRun");
   const text = existsSync(appRun) ? await readFile(appRun, "utf8") : "";
@@ -291,7 +285,7 @@ async function checkDeb(file, tmp, label) {
   await mkdir(root);
   await mustRun("tar", ["-xf", join(parts, data), "-C", root]);
   return [
-    ...(await checkApp(root, "linux", label)),
+    ...(await checkApp(root, label)),
     ...(await checkDesktop(root, "usr/share/applications/kinetic.desktop", label)),
     ...(await checkDebControl(parts, tmp, label)),
   ];

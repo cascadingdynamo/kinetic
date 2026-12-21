@@ -63,6 +63,7 @@
     "app-windows.test.ts": 315,
     "asar-electron.test.ts": 1,
     "bounds.test.ts": 1,
+    "bundler-electron.test.ts": 4,
     "cli.test.ts": 86,
     "component-ink.test.ts": 3,
     "export-stream.test.ts": 18,

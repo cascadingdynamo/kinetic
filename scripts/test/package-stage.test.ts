@@ -33,16 +33,17 @@ async function staged(target: "linux" | "win"): Promise<string> {
 }
 
 describe.skipIf(!net)("stage (needs network, KINETIC_NET_TESTS=1)", () => {
-  it("win gets only the win32 esbuild binary", async () => {
+  it("win gets esbuild-wasm and no native esbuild", async () => {
     const out = await staged("win");
-    expect(existsSync(join(out, "node_modules/@esbuild/win32-x64/esbuild.exe"))).toBe(true);
-    expect(existsSync(join(out, "node_modules/@esbuild/linux-x64"))).toBe(false);
+    expect(existsSync(join(out, "node_modules/esbuild-wasm/esbuild.wasm"))).toBe(true);
+    expect(existsSync(join(out, "node_modules/@esbuild"))).toBe(false);
   }, 240_000);
 
-  it("linux gets only the linux esbuild binary and a clean app folder", async () => {
+  it("linux gets esbuild-wasm, the bundler's worker and a clean app folder", async () => {
     const out = await staged("linux");
-    expect(existsSync(join(out, "node_modules/@esbuild/linux-x64/bin/esbuild"))).toBe(true);
-    expect(existsSync(join(out, "node_modules/@esbuild/win32-x64"))).toBe(false);
+    expect(existsSync(join(out, "node_modules/esbuild-wasm/esbuild.wasm"))).toBe(true);
+    expect(existsSync(join(out, "node_modules/@esbuild"))).toBe(false);
+    expect(existsSync(join(out, "dist/bundler-worker.cjs"))).toBe(true);
     expect(existsSync(join(out, "dist/test-driver.cjs"))).toBe(false);
     expect(existsSync(join(out, "dist/test"))).toBe(false);
     expect(existsSync(join(out, "dist/src"))).toBe(false);
@@ -56,7 +57,7 @@ describe.skipIf(!net)("stage (needs network, KINETIC_NET_TESTS=1)", () => {
       version: "1.2.3",
       main: "dist/main.cjs",
     });
-    expect(pkg.dependencies.esbuild).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(pkg.dependencies["esbuild-wasm"]).toMatch(/^\d+\.\d+\.\d+$/);
   }, 240_000);
 });
 
