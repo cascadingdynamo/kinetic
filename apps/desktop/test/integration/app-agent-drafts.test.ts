@@ -83,6 +83,8 @@ it("accepts only the changes left on, after asking, and discards another draft u
     await a.waitFor(`document.querySelectorAll('${rows}').length===2`);
     await clickOn(a, `${rows}:first-child input`);
     await a.waitFor(`!document.querySelector('${rows}:first-child input').checked`);
+    // Accept waits for the review of the choice just made
+    await a.waitFor("!document.querySelector('[data-draft-accept]').disabled");
     await clickOn(a, "[data-draft-accept]");
     await a.waitFor("!!document.querySelector('[data-confirm-ok]')");
     await clickOn(a, "[data-confirm-ok]");

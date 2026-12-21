@@ -21,7 +21,7 @@ import { Announce } from "../look/kit/VisuallyHidden.js";
 import { appendOutput } from "../output/log.js";
 import { useStore } from "../store.js";
 import { MAIN_WINDOW } from "../window-scope.js";
-import { choose, countsOf, rowsOf } from "./review-model.js";
+import { acceptable, choose, countsOf, rowsOf } from "./review-model.js";
 import "./drafts.css";
 
 declare module "../commands/overlay-registry.js" {
@@ -58,6 +58,8 @@ function DraftReviewDialog() {
   const [picked, pick] = useState("");
   const [choices, setChoices] = useState<DraftChoice[]>([]);
   const [review, setReview] = useState<DraftReview | null>(null);
+  // the choices `review` was made for: a later choice waits for its own review before Accept
+  const [reviewedFor, setReviewedFor] = useState<DraftChoice[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const panel = useId();
@@ -90,7 +92,10 @@ function DraftReviewDialog() {
         if ("refusal" in r) {
           setReview(null);
           setError(r.refusal.code);
-        } else setReview(r);
+        } else {
+          setReview(r);
+          setReviewedFor(choices);
+        }
       });
     return () => {
       current = false;
@@ -114,7 +119,7 @@ function DraftReviewDialog() {
   };
 
   async function accept() {
-    if (!draft || !review || busy) return;
+    if (!draft || !acceptable(review, reviewedFor, choices) || busy) return;
     if (
       counts.dropped > 0 &&
       !(await confirm({
@@ -237,7 +242,7 @@ function DraftReviewDialog() {
           </Button>
           <Button
             variant="primary"
-            disabled={!review || review.calls.length === 0 || busy}
+            disabled={!acceptable(review, reviewedFor, choices) || busy}
             data-draft-accept
             onClick={() => void accept()}
           >

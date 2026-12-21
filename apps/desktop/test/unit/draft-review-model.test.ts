@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DraftReview } from "../../src/shared/bridge.js";
-import { choose, countsOf, rowsOf } from "../../src/ui/drafts/review-model.js";
+import { acceptable, choose, countsOf, rowsOf } from "../../src/ui/drafts/review-model.js";
 
 const field = { clip: "title", path: ["props", "text"], current: "Mine", proposed: "Theirs" };
 const call = { type: "setProp", payload: {} };
@@ -40,5 +40,17 @@ describe("the draft review's rows", () => {
     const taken = review({ status: "selected", field });
     expect(rowsOf(taken)[0]).toMatchObject({ kind: "both", on: true });
     expect(choose(taken, [field], 0, false)).toEqual([null]);
+  });
+});
+
+describe("accept", () => {
+  it("waits for the review of the choices on screen, and for something to write", () => {
+    const choices = ["skip" as const];
+    const r = { ...review({ status: "skipped" }), calls: [call] };
+    expect(acceptable(r, choices, choices)).toBe(true);
+    // a choice made since: the review on screen is of the choices before it
+    expect(acceptable(r, [], choices)).toBe(false);
+    expect(acceptable(null, choices, choices)).toBe(false);
+    expect(acceptable({ ...r, calls: [] }, choices, choices)).toBe(false);
   });
 });

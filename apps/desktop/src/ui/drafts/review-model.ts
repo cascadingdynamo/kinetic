@@ -55,6 +55,16 @@ export function choose(
   return next;
 }
 
+/** Accept writes `review` only while it is the review of the `choices` on screen (a choice made
+    since is still being reviewed) and it has something to write. */
+export function acceptable(
+  review: DraftReview | null,
+  reviewedFor: readonly DraftChoice[] | null,
+  choices: readonly DraftChoice[],
+): review is DraftReview {
+  return !!review && reviewedFor === choices && review.calls.length > 0;
+}
+
 /** How many changes go in, how many are dropped, and how many meet the creator's own edits. */
 export function countsOf(rows: readonly Row[]) {
   const kept = rows.filter((r) => (r.kind === "take" || r.kind === "both") && r.on).length;
