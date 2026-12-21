@@ -819,12 +819,17 @@ it("gives a comparison a second more for each pair", async () => {
     diagnostics: { log: diagLog, reportCrash } as never,
     stallTimeoutMs: 100,
   });
+  const timers = vi.spyOn(globalThis, "setTimeout");
+  const limit = (ms: number) => timers.mock.calls.find(([, delay]) => delay === ms)?.[0];
+  fullPage(() => fullBytes());
+  expect(await exportFull([0, 1])).toHaveProperty("pairs");
+  expect(limit(2100)).toBeDefined();
+  expect(limit(1100)).toBeUndefined();
+  // one pair: its time is up before the page answers
   fullPage(
     () => fullBytes(),
-    () => new Promise((done) => setTimeout(done, 1300)),
+    async () => limit(1100)?.(),
   );
-  // 1.3 s is too long for one pair, not for two
-  expect(await exportFull([0, 1])).toHaveProperty("pairs");
   await expect(exportFull([0])).rejects.toThrow();
   expect(diagLog).toHaveBeenCalledWith("warn", "export comparison unavailable", {
     error: "The comparison took too long",

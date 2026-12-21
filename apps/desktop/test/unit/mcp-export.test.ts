@@ -157,7 +157,8 @@ function paint({ width, height, crop, cells }: StripPicture): Uint8Array {
 }
 
 /** A comparison of flat gray frames whose decoded side has fine blocks of damage at 400, 800. */
-function damaged(frames: number[], size = { width: 1080, height: 1920 }) {
+function damaged(frames: number[]) {
+  const size = { width: 1080, height: 1920 };
   const picture = (off: number) => {
     const png = new PNG(size);
     for (let at = 0; at < png.data.length; at += 4) png.data.writeUInt32BE(0x808080ff, at);
@@ -190,11 +191,21 @@ function differs(png: Uint8Array, cells: readonly Box[]): number {
   return most;
 }
 
-/** A server whose exports give `damaged` frames, and `look` on it. */
-async function compared(frames: number[], seen = new SeenProjects()) {
-  const strip = vi.fn(async (_: unknown, picture: StripPicture) => paint(picture));
+/** A comparison of 1080 × 1920 without real pictures: what is refused depends on the size alone. */
+function blank(frames: number[]): ReturnType<typeof damaged> {
+  const png = Buffer.of(1);
+  const pairs = frames.map(() => ({ drawn: png, decoded: png }));
+  const full = { width: 1080, height: 1920, pairs };
+  return { comparison: png, full, problems: [], clipErrors: [] };
+}
+
+/** A server whose exports give `made` frames, and `look` on it. */
+async function compared(frames: number[], { seen = new SeenProjects(), made = blank } = {}) {
+  const strip = vi.fn(async (_: unknown, picture: StripPicture) =>
+    made === blank ? Uint8Array.of(1) : paint(picture),
+  );
   const server = { ...context({}, [dir], seen), renderer: async () => ({ strip }) as never };
-  exportMp4.mockResolvedValue(damaged(frames));
+  exportMp4.mockResolvedValue(made(frames));
   const saved = await runTool(exportTool, { out_file: "a.mp4", compare_frames: frames }, server);
   const comparison_id = saved.structuredContent?.comparison_id;
   const view = async (more: object) => {
@@ -208,7 +219,7 @@ async function compared(frames: number[], seen = new SeenProjects()) {
 }
 
 it("shows damage in a crop at full size that the smaller pair hides, also after the file was replaced", async () => {
-  const { view, strip, saved } = await compared([0, 60, 299]);
+  const { view, strip, saved } = await compared([0, 60, 299], { made: damaged });
   expect(saved?.note).toContain("crop");
   const whole = { width: 1080, height: 1920 };
   const small = await view({});
@@ -284,7 +295,7 @@ it.each([
   "gives a way to a crop that works when the pairs aren't kept: %s, %j",
   async (why, frames, again) => {
     const { view, server } = await compared([...frames]);
-    const { full: _, ...rest } = damaged([...frames]);
+    const { full: _, ...rest } = blank([...frames]);
     exportMp4.mockResolvedValueOnce({ ...rest, full: { why, again: [...again] } });
     const again2 = { out_file: "b.mp4", compare_frames: [...frames] };
     const saved = (await runTool(exportTool, again2, server)).structuredContent;
@@ -303,7 +314,7 @@ it.each([
       expect(told.includes("fewer")).toBe(why === "large");
       const compare_frames = JSON.parse(list ?? "null");
       expect(compare_frames).toEqual(again);
-      exportMp4.mockResolvedValueOnce(damaged(compare_frames));
+      exportMp4.mockResolvedValueOnce(blank(compare_frames));
       const next = await runTool(exportTool, { out_file: "c.mp4", compare_frames }, server);
       const id = next.structuredContent?.comparison_id;
       expect((await view({ comparison_id: id, crop })).png.length).toBeGreaterThan(0);
@@ -313,7 +324,7 @@ it.each([
 
 it("keeps the pairs at full size for the server's latest comparison only", async () => {
   const seen = new SeenProjects();
-  const { view } = await compared([0], seen);
+  const { view } = await compared([0], { seen });
   const crop = { x: 0, y: 0, width: 50, height: 50 };
   const next = {
     png: Uint8Array.of(1),
@@ -329,7 +340,7 @@ it("keeps the pairs at full size for the server's latest comparison only", async
   // one without them takes nothing away
   seen.keepComparison(join(base, "small"), next);
   expect((await view({ crop })).png.length).toBeGreaterThan(0);
-  seen.keepComparison(join(base, "other"), { ...next, full: damaged([0]).full });
+  seen.keepComparison(join(base, "other"), { ...next, full: blank([0]).full });
   const { text } = await view({ crop });
   expect(text).toContain("look.noFullSize");
   expect(text).toMatch(/newer one was made.*export again with `compare_frames` \[0\]/s);
