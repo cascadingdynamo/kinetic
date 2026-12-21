@@ -294,9 +294,10 @@ it("no description sends an agent to a tool that isn't there", () => {
 });
 
 /** Refusals of the server itself, which no tool brings about alone: mcp-run-tool.test.ts,
-    mcp-approval.test.ts, mcp-export-approval.test.ts, mcp-projects.test.ts and mcp-seen.test.ts (an edit's) have them. */
+    mcp-approval.test.ts, mcp-export-approval.test.ts, mcp-projects.test.ts, mcp-seen.test.ts and
+    mcp-edit-draft.test.ts (an edit's, and a draft's reads) have them. */
 const OF_THE_SERVER =
-  /^(approval|arguments|call|conflict|path|tool)\.|^project\.(gone|linksOut|needed|notReachable)$|^read\.(expired|refresh)$/;
+  /^(approval|arguments|call|conflict|path|tool)\.|^project\.(gone|linksOut|needed|notReachable)$|^read\.(expired|refresh|draft|draftChanged|draftView|otherDraft)$/;
 
 it("every refusal in the code is listed above", () => {
   const dir = fileURLToPath(new URL("../../src/main/mcp/", import.meta.url));

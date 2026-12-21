@@ -36,6 +36,7 @@ import {
   withoutShown,
 } from "@kinetic/project";
 import { agentOf } from "../../shared/change-by.js";
+import type { DraftKey } from "../agent-drafts.js";
 import { readAgentNotes } from "../agent-write.js";
 import { type ApplyResult, planSeen, type SeenCheck, type Unseen } from "../cli-apply.js";
 import { writeDocumentOf } from "../project-write.js";
@@ -52,7 +53,11 @@ const NO_STATE = "0".repeat(16);
 /** `rd_<revision>_`, then its server's mark and a random part. */
 const READ_ID = /^rd_([0-9a-f]{16})_([0-9a-f]{8})[0-9a-f]{8}$/;
 /** The server's mark in a read id, a find's cursor or an export comparison id. */
-const MARKED = /^(?:rd_[0-9a-f]{16}|cur|cmp)_([0-9a-f]{8})[0-9a-f]+$/;
+const MARKED = /^(?:rd_[0-9a-f]{16}|drd|cur|cmp)_([0-9a-f]{8})[0-9a-f]+$/;
+/** A read of a request's draft (#401): it tells nothing of the project. */
+const DRAFT_READ = "drd_";
+/** The draft reads kept per project; an older one is refused as a read of no draft. */
+const MAX_DRAFT_READS = 256;
 /** A cursor of `learn`: it names a text of any server, and nothing that was seen of a project. */
 const OF_LEARN = /^cur_[0-9a-f]{16}_\d+$/;
 
@@ -95,6 +100,8 @@ export class ProjectReads implements Reads {
   /** This server's write, from just before its rename until it is known to have landed. `taken`: a
       find read those bytes meanwhile and took them for it. */
   private pending: { next: Buffer; taken?: boolean } | undefined;
+  /** Each read id that saw a request's draft, with the draft's version it saw. */
+  private readonly drafts = new Map<string, DraftKey & { revision: string }>();
 
   constructor(
     private readonly dir: string,
@@ -196,6 +203,75 @@ export class ProjectReads implements Reads {
     // can't be kept: after a restart the id is expired
     if (names) await keepRevision(this.dir, bytes).catch(() => {});
     return ids;
+  }
+
+  /** A new id for a find of `key`'s draft at `revision`. */
+  draftFound(key: DraftKey, revision: string): string {
+    const id = `${DRAFT_READ}${this.mark}${randomBytes(8).toString("hex")}`;
+    this.draftSeen(id, key, revision);
+    return id;
+  }
+
+  /** `readId` saw `key`'s draft at `revision`: a find of it, or its own edit. */
+  draftSeen(readId: string, key: DraftKey, revision: string): void {
+    this.drafts.delete(readId);
+    this.drafts.set(readId, { ...key, revision });
+    for (const [old] of this.drafts) {
+      if (this.drafts.size <= MAX_DRAFT_READS) break;
+      this.drafts.delete(old);
+    }
+  }
+
+  /** The refusal an edit of `key`'s draft at `revision` would get for `readId`; null when it
+      read that draft as it is. A draft without edits yet starts from the project, so a read of
+      the project is enough for it. */
+  async draftReadRefusal(
+    readId: string | undefined,
+    key: DraftKey,
+    revision: string | null,
+    calls: readonly OperationCall[],
+    ctx: OperationContext,
+  ): Promise<(Refusal & { fix?: Sentence }) | null> {
+    const read = readId === undefined ? undefined : this.drafts.get(readId);
+    const fix = say`Call find with this request_id, then send the edit with the read_id it gives.`;
+    const field = "read_id";
+    if (read && (read.agent !== key.agent || read.id !== key.id))
+      return {
+        code: "read.otherDraft",
+        message: say`${quote(readId ?? "", 40)} is from a find of another request's draft.`,
+        field,
+        fix,
+      };
+    if (read)
+      return read.revision === revision
+        ? null
+        : {
+            code: "read.draftChanged",
+            message: say`This request's draft changed after ${quote(readId ?? "", 40)} was read.`,
+            field,
+            fix,
+          };
+    // an unknown draft read too: the project's check refuses it as one (`rootOf`)
+    if (revision === null) return this.readRefusal(readId, calls, ctx);
+    return {
+      code: "read.draft",
+      message: say`This request's draft has edits, so the read_id must be from a find of that draft.`,
+      field,
+      fix,
+    };
+  }
+
+  /** The refusal an edit would get for `readId` alone, with the find to call; null for one this
+      server knows. A draft (#401) is checked against the project only when it is reviewed. */
+  async readRefusal(
+    readId: string | undefined,
+    calls: readonly OperationCall[],
+    ctx: OperationContext,
+  ): Promise<Refusal | null> {
+    const start = await this.snapshot(readId, () => this.read());
+    if (isRefusal(start)) return start;
+    if (start.chain === null || start.known) return null;
+    return this.withNext(readId ? expired(readId) : MISSING, readId, calls, ctx);
   }
 
   /**
@@ -301,6 +377,13 @@ export class ProjectReads implements Reads {
 
   private async rootOf(readId: string | undefined): Promise<Root | Refused> {
     if (!readId) return "new";
+    if (readId.startsWith(DRAFT_READ))
+      return {
+        code: "read.draftView",
+        message: say`${quote(readId, 40)} is from a find of a draft, and this reads the project.`,
+        field: "read_id",
+        fix: say`Give the request_id of that draft too, or call find without it and use its read_id.`,
+      };
     const chain = this.chains.get(readId);
     if (chain) {
       // the one used last goes last

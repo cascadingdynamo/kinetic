@@ -33,7 +33,7 @@ import { exportSettingsToFile, importSettingsFromFile } from "../settings/transf
 import { canRedoSetting, canUndoSetting } from "../settings/undo.js";
 import { useStore } from "../store.js";
 import { checkForUpdates } from "../updates/update-status.js";
-import { carryWindow } from "../window-scope.js";
+import { carryWindow, MAIN_WINDOW } from "../window-scope.js";
 import { openSettings, setOverlay, toggleOverlay } from "./overlays.js";
 import { type Command, commandStatesChanged, registerCommand } from "./registry.js";
 
@@ -508,6 +508,20 @@ export function registerDefaultCommands(): () => void {
       needsProject: true,
       when: () => canRedo("others"),
       run: () => redo("others"),
+    },
+    {
+      // an agent's drafts (#401); the Agents section's button too (ADR 0018)
+      id: "edit.reviewDrafts",
+      get title() {
+        return t("command.edit.reviewDrafts");
+      },
+      get does() {
+        return t("command.edit.reviewDrafts.does");
+      },
+      category: "Edit",
+      needsProject: true,
+      opens: true,
+      run: () => setOverlay("draftReview", { in: MAIN_WINDOW }),
     },
     {
       // Settings' own undo (settings/undo.ts): the setting changed last in the Settings window

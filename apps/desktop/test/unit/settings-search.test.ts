@@ -225,6 +225,7 @@ describe("a palette entry per setting", () => {
         "kinetic.agents.editing",
         "kinetic.agents.exporting",
         "kinetic.agents.outsideFiles",
+        "kinetic.agents.workMode",
         "kinetic.updates.automatic",
       ].map(settingCommandId),
     );
