@@ -1045,23 +1045,27 @@ export default defineComponent<{ on: boolean; size: number }>({
       await select(a, ["f1"]);
       const CONTENT = section("inspector.content");
       const KEYS = `document.querySelectorAll('${CONTENT} .k-keybutton-key')`;
+      // Size's alone: an on/off value is never keyframed
       await a.waitFor(
-        `${KEYS}.length === 2 && !!document.querySelector('${PANEL} [data-modifier="m2"]')`,
+        `${KEYS}.length === 1 && !!document.querySelector('${PANEL} [data-modifier="m2"]')`,
         { label: "the Flag's rows and the modifiers" },
       );
       await a.settle();
+      // from the panel's edge, for a click may scroll a wide panel sideways; a colour's alpha
+      // (compact) has no name column and sits after the colour
       const columns = () =>
         a.ui(`(() => {
           const all = (s) => [...document.querySelectorAll('${PANEL} ' + s)].map((e) => e.getBoundingClientRect());
-          const nums = [...document.querySelectorAll('${PANEL} .k-insp-row .k-inline-num')].map((f) => ({
+          const left = document.querySelector('${PANEL}').getBoundingClientRect().left;
+          const nums = [...document.querySelectorAll('${PANEL} .k-insp-row .k-inline-num:not(.k-inline-num--compact)')].map((f) => ({
             name: f.querySelector(".k-inline-num-name").getBoundingClientRect(),
             box: f.querySelector(".k-inline-num-box").getBoundingClientRect() }));
           return {
-            switches: all(".k-toggle-track").map((r) => r.left),
+            switches: all(".k-toggle-track").map((r) => r.left - left),
             tops: all(".k-toggle-track").map((r) => r.top),
-            keys: all(".k-keybutton-key").map((r) => r.left + r.width / 2),
-            values: nums.filter((n) => n.box.top < n.name.bottom - 1).map((n) => n.box.left),
-            badges: all("[data-inspector-section] > .k-fold .k-fold-badges").map((r) => r.right) };
+            keys: all(".k-keybutton-key").map((r) => r.left - left + r.width / 2),
+            values: nums.filter((n) => n.box.top < n.name.bottom - 1).map((n) => n.box.left - left),
+            badges: all("[data-inspector-section] > .k-fold .k-fold-badges").map((r) => r.right - left) };
         })()`) as Promise<Record<"switches" | "tops" | "keys" | "values" | "badges", number[]>>;
       const spread = (xs: number[]) => Math.max(...xs) - Math.min(...xs);
       const was = await columns();
@@ -1077,7 +1081,7 @@ export default defineComponent<{ on: boolean; size: number }>({
         expect(spread([...was.values, was.switches[0] as number])).toBeLessThanOrEqual(1);
 
       // a key at the playhead: its arrows and the header's count come in, nothing moves
-      await clickOn(a, { js: `${KEYS}[1]` });
+      await clickOn(a, { js: `${KEYS}[0]` });
       await a.waitFor(
         `!!document.querySelector('${CONTENT} .k-fold [data-badge="animated"] .k-badge-count')`,
         { label: "the header counts the animated value" },
