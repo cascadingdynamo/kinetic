@@ -66,9 +66,10 @@ export interface ClipBox {
   /**
    * Its animated values, one row each when the clip is expanded, in the order validation walks
    * them (transform, props, modifiers), as the operations' value path (`["props", name]`,
-   * `["transform", key]`, `["modifiers", modifierId, "props", name]`).
+   * `["transform", key]`, `["modifiers", modifierId, "props", name]`). An open clip's are its
+   * track's rows instead (`alignRows`): undefined where it doesn't animate that row's value.
    */
-  readonly rows: readonly (readonly string[])[];
+  readonly rows: readonly (readonly string[] | undefined)[];
   /** Its keys inside it (from ≤ frame < end), by frame then row. Keys outside draw nothing. */
   readonly keys: readonly KeyMark[];
   /** Still editable in a selected group, never drawn, hit or snapped. */

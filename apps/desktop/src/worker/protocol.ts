@@ -11,6 +11,7 @@ import {
   type Transform,
 } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
+import type { ChangedBox } from "../shared/picture-motion.js";
 import type { DrawNotice, RenderState } from "../shared/render-recovery.js";
 import type { ComponentInfo } from "./describe-components.js";
 
@@ -119,12 +120,21 @@ export type WorkerProblem = { file?: string } & (
 // ---- host page (or the UI window's preview) -> worker ----
 /** `skip`: clips drawn as a placeholder (watchdog); `frameTimeoutMs` is for their error message. */
 export type ToWorker =
-  | ({ type: "load" } & LoadPayload)
+  /** `readsPixels`: the job reads the canvas back on every frame (a check with `motion`). */
+  | ({ type: "load"; readsPixels?: true } & LoadPayload)
   | { type: "render"; frame: number; skip: string[]; frameTimeoutMs: number }
   /** Preview and export: draw the frame and send the canvas as an ImageBitmap (no PNG encoding). */
   | { type: "bitmap"; frame: number; measure?: false; skip: string[]; frameTimeoutMs: number }
-  /** Draw these frames only to find their clip errors: no picture is made. */
-  | { type: "check"; first: number; last: number; skip: string[]; frameTimeoutMs: number };
+  /** Draw these frames only to find their clip errors: no picture is made. `motion`: also say which
+      part of each frame changed since the one before (shared/picture-motion.ts). */
+  | {
+      type: "check";
+      first: number;
+      last: number;
+      skip: string[];
+      frameTimeoutMs: number;
+      motion?: true;
+    };
 
 export type { DrawNotice };
 
@@ -153,8 +163,15 @@ export type FromWorker =
       clipErrors: WorkerClipError[];
       clips: ClipGeometry[];
     }
-  /** One frame of a `check` is done. */
-  | { type: "checked"; frame: number; clipErrors: WorkerClipError[]; cost?: DrawCost }
+  /** One frame of a `check` is done. `moved` (with `motion`): the part of the frame unlike the frame
+      before, null when none is; absent for the first frame the worker drew in the job. */
+  | {
+      type: "checked";
+      frame: number;
+      clipErrors: WorkerClipError[];
+      cost?: DrawCost;
+      moved?: ChangedBox | null;
+    }
   | { type: "fatal"; message: string }
   | { type: "diag"; msg: DiagMessage };
 
@@ -168,6 +185,11 @@ export interface VideoSpec {
 
 /** The most cells in one labelled strip, counting both sides of a comparison. */
 export const MAX_CELLS = 16;
+
+/** The most bytes that compared frames may take at their own size, both sides together: once for all
+    exports running at the same time, and once for the one comparison an MCP server keeps.
+    Measured: 8 pairs of 1080 × 1920 take 18 MB (graphics) to 92 MB (noise), of 4K 61 to 369 MB. */
+export const MAX_FULL_BYTES = 128 * 1024 * 1024;
 
 /** Keep a private copy so the frame numbers still match the labels after encoding. */
 export function exportFrames(frames: readonly number[], total: number): number[] {
@@ -285,6 +307,7 @@ export type HostJob =
       first: number;
       last: number;
       until: number;
+      motion?: true;
     } & JobLimits)
   /** Load and validate only (no frame drawn); answered with `inspected`. */
   | ({ type: "inspect"; jobId: number; load: LoadPayload } & JobLimits)
@@ -321,6 +344,9 @@ export type HostReply =
     }
   /** `png` is null only for a compare job without pairs; `prints` only from a compare job. */
   | { type: "strip"; jobId: number; png: Uint8Array | null; prints?: Uint8Array }
+  /** One frame of `pairs` at its own size: as drawn from an export job, as decoded from a compare
+      job. Optional: a pair without it can only be seen smaller. */
+  | { type: "full"; jobId: number; frame: number; png: Uint8Array }
   | { type: "progress"; jobId: number; done: number; total: number }
   /** `ended`: the last one of the job. */
   | {
@@ -330,6 +356,7 @@ export type HostReply =
       clipErrors: ClipError[];
       ended: boolean;
       cost?: DrawCost;
+      moved?: ChangedBox | null;
     }
   /** Optional RGBA bytes of the bounded strip, with its drawn cells filled in, and the prints of
       every drawn frame (shared/frame-prints.ts). */

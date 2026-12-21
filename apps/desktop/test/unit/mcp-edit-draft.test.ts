@@ -1,6 +1,6 @@
 /** `edit` with the creator's choice of how a request runs (#401): a draft or a direct edit, under the
     same gate. Through the server's wrapper, over real files. Replay and storage: draft-view.test.ts. */
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { exampleProject, isRefusal } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -20,6 +20,7 @@ import { edit } from "../../src/main/mcp/tools/edit.js";
 import { find, findPage } from "../../src/main/mcp/tools/find.js";
 import { look as lookTool } from "../../src/main/mcp/tools/look.js";
 import { setSetting } from "../../src/main/mcp/tools/settings.js";
+import { applyProjectBatch } from "../../src/main/project-write.js";
 import { agentAccess } from "../../src/shared/agent-access.js";
 import { CORE_SETTINGS } from "../../src/shared/settings/core.js";
 import { defineSetting } from "../../src/shared/settings/define.js";
@@ -216,6 +217,31 @@ describe("a request's mode", () => {
     expect(r.data).toMatchObject({ saved: false, draft: expect.any(String) });
     expect(projectText()).toBe(before);
     expect(await drafts()).toHaveLength(1);
+  });
+
+  it("names a second hard link of project.json as the cause, until a save in Kinetic parts the two", async () => {
+    await server.call(await editOf(640, { mode: "draft" }));
+    const ownRead = { read_id: await server.look({ request_id: "r1" }) };
+    store({ [WORK_MODE_ID]: "draft" });
+    linkSync(join(project, "project.json"), join(root, "copy.json"));
+    const before = projectText();
+    for (const answer of [
+      await server.call(await editOf(650, { request_id: "r2" })),
+      await server.call(await editOf(650, ownRead)),
+      await server.call({ request_id: "r1" }, undefined, find),
+      await server.call({ request_id: "r1", frames: [0] }, undefined, lookTool),
+      await server.call({ request_id: "r1" }, undefined, check),
+    ]) {
+      expect(code(answer)).toBe("draft.linked");
+      expect(answer.text).toContain("hard link");
+    }
+    expect(projectText()).toBe(before);
+    expect(await drafts()).toHaveLength(1);
+    // the way out the refusal names
+    const height = { type: "updateSettings", payload: { height: 700 } };
+    expect(await applyProjectBatch(project, [height])).toHaveProperty("inverse");
+    expect(readFileSync(join(root, "copy.json"), "utf8")).toBe(before);
+    expect((await server.call({ request_id: "r1" }, undefined, find)).isError).toBeUndefined();
   });
 
   it("tells the agent once the user accepted or discarded the request's draft", async () => {

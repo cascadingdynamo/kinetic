@@ -802,7 +802,7 @@ Every point raised. "Open" means this spec doesn't settle it. "Next release" mea
 | Preview, project, source, assets, notes, exercise | §7 |
 | Inspect intermediate frames and cuts | `look` |
 | Review at playback speed | **Open**, #233. Until then the agent or user plays an export |
-| Compare preview with export | **Open**, #418. `look` and export share the renderer, but no tool compares a frame with the finished video |
+| Compare preview with export | `export` with `compare_frames`, then `look` (#418). Its sound waits for #435 |
 | Discover summaries, fetch on demand; works across clients and from the CLI | §7 |
 | Existing operations and permissions; reading never authorizes | §7, §4 |
 | Personal direction kept apart from techniques | [The user decides what the AI app may remember](../../guide/ax.md#personal-direction) (#419). `learn` writes nothing |

@@ -1,6 +1,7 @@
 /** `kinetic apply` and `inspect` in a request's draft (#401): the same view as the MCP server's
     reads and edits. The drafts themselves: draft-view.test.ts. */
 import {
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -132,6 +133,25 @@ it.skipIf(process.platform === "win32")(
     }
   },
 );
+
+it("names a second hard link of project.json as the cause, and leaves the project alone", async () => {
+  await apply("--draft", "--request", "r1");
+  linkSync(join(project, "project.json"), join(at.dir, "copy.json"));
+  prepareDraft();
+  for (const r of [await apply("--request", "r1"), await apply("--request", "r2")]) {
+    expect(r.code).toBe(1);
+    expect(r.out.refused).toMatchObject({
+      code: "draft.linked",
+      message: expect.stringContaining("hard link"),
+      fix: expect.stringContaining("in Kinetic"),
+    });
+  }
+  const read = await run("inspect", project, "--request", "r1");
+  expect(read.code).toBe(1);
+  expect(read.out.error).toContain("hard link");
+  expect(width()).toBe(WIDTH);
+  expect(await listDrafts(project)).toHaveLength(1);
+});
 
 describe("inspect --request", () => {
   it("shows the request's draft with its version, and the project without", async () => {

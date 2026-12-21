@@ -92,13 +92,13 @@ export interface CliRun {
  */
 export function runCli(
   args: string[],
-  o: { cwd: string; env?: Record<string, string | undefined> },
+  o: { cwd: string; env?: Record<string, string | undefined>; entry?: string },
 ): Promise<CliRun> {
   buildOnce();
   const electron = createRequire(import.meta.url)("electron") as unknown as string;
   const profile = mkdtempSync(join(tmpdir(), "kinetic-cli-profile-"));
   const started = Date.now();
-  const child = spawn(electron, [join(desktopDir, "dist", "main.cjs"), ...args], {
+  const child = spawn(electron, [o.entry ?? join(desktopDir, "dist", "main.cjs"), ...args], {
     cwd: o.cwd,
     stdio: ["ignore", "pipe", "pipe"],
     env: envWith(process.env, { KINETIC_USER_DATA: profile, ...o.env }),

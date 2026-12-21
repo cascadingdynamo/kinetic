@@ -110,7 +110,9 @@ Details: [rendering](guide/rendering.md), [diagnostics](guide/diagnostics.md).
 ### 5. Fault injection
 **Today.** The settings stores, the project writer and the snapshots reach the disk through one replaceable set of steps, `FileIo` in `apps/desktop/src/main/atomic-file.ts`. Tests use it to fail, hold or delay single steps. `KINETIC_SLOW_IO` delays every step, and four CI jobs run the app that way. Other tests kill pages, hang components, pretend the disk is full and race two processes.
 
-**Planned.** The app-wide "try to break it" review after the MCP server (#78). Clear stops for a full disk, a drive pulled out or a file in use during an export (#442).
+The app-wide "try to break it" review ran on 2026-12-17. Its fixes are merged, and the fuzz that found faults stays as seeded tests. #78 stays open for its written findings and the verdict on the risk tiers.
+
+**Planned.** Clear stops for a full disk, a drive pulled out or a file in use during an export (#442).
 
 **Missing.** Exports write outside that seam (with some replaceable steps of their own for tests), and imports don't exist yet. There is no list of which failures are covered.
 

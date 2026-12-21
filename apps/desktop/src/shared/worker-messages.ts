@@ -118,6 +118,16 @@ function validError(e: WorkerClipError, frame: number, clips: Set<string>): bool
       return false;
   }
 }
+/** A part of the frame in whole pixels, all of it inside the frame. */
+const inside = (b: unknown, { width, height }: Picture) =>
+  record(b) &&
+  [b.x, b.y, b.width, b.height].every(Number.isInteger) &&
+  (b.x as number) >= 0 &&
+  (b.y as number) >= 0 &&
+  (b.width as number) > 0 &&
+  (b.height as number) > 0 &&
+  (b.x as number) + (b.width as number) <= width &&
+  (b.y as number) + (b.height as number) <= height;
 const bounds = (b: Bounds | null) =>
   b === null || (!!b && [b.x, b.y, b.width, b.height].every(Number.isFinite));
 
@@ -181,7 +191,8 @@ function valid(m: FromWorker, picture: Picture, files?: Set<string>): boolean {
               TRANSFORM_KEYS.every((k) => Number.isFinite(c.transform[k])),
           )
         );
-      const cost = m.cost;
+      const { cost, moved } = m;
+      if (moved !== undefined && moved !== null && !inside(moved, picture)) return false;
       return (
         cost === undefined ||
         (!!cost &&

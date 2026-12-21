@@ -23,6 +23,7 @@ const ctxAt = (frame: number, ...xs: unknown[]): RowContext => ({
   assets: [],
   playhead: () => frame,
   focus: () => {},
+  lit: () => false,
 });
 const render = (ctx: RowContext) =>
   renderToStaticMarkup(

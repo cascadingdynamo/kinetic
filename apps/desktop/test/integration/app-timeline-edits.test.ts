@@ -926,6 +926,84 @@ describe("Timeline keyframes", () => {
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(JSON.parse(before));
   });
 
+  it("names each row in the header as the Inspector does, and lights a chosen key's value (#685)", async () => {
+    const key = (id: string, frame: number) => ({ keyframes: [{ id, frame, value: 1 }] });
+    const a = await open(
+      timelineProject([
+        {
+          id: "main",
+          name: "Main",
+          kind: "visual",
+          clips: [
+            {
+              ...rect("a", 0, 30),
+              // out of the Inspector's order; no key at frame 15, where a click on the clip lands
+              transform: { opacity: key("kO", 5), x: key("kX", 10) },
+              modifiers: [
+                { id: "m1", type: "Shadow", props: { blur: key("kS", 25) } },
+                { id: "m2", type: "Blur", props: { radius: key("kB", 20) } },
+              ],
+            },
+          ],
+        },
+        { id: "over", name: "Over", kind: "visual", clips: [rect("d", 40, 10)] },
+      ]),
+    );
+    await a.ui("window.__kineticTest.api.runCommand('window.show.inspector').then(() => 0)");
+    await clickOn(a, `${TL} [data-clip="a"]`);
+    await a.waitFor(`${STORE}.selection.clips.join() === "a"`);
+    const header = await box(a, `${TL} .k-tl-head[data-track="main"]`);
+    await clickOn(a, `${TL} [aria-label="Show Keyframe Rows"]`);
+    const NAMES = `${TL} .k-tl-rowname`;
+    await a.waitFor(`document.querySelectorAll('${NAMES}').length === 4`);
+    await a.settle();
+    expect(
+      await a.ui(`[...document.querySelectorAll('${NAMES}')].map((n) => n.textContent)`),
+    ).toEqual(["X", "Opacity", "Blur of Shadow", "Radius of Blur"]);
+    // the header stayed, and each name is beside its own marks
+    expect(await box(a, `${TL} .k-tl-head[data-track="main"]`)).toEqual(header);
+    const beside = await a.ui(`["kX", "kO", "kS", "kB"].map((id, i) => {
+      const m = document.querySelector(\`${TL} .k-tlclip-row [data-key="\${id}"]\`).getBoundingClientRect();
+      const n = document.querySelectorAll('${NAMES}')[i].getBoundingClientRect();
+      return n.right <= m.left && n.top <= m.top && m.bottom <= n.bottom;
+    })`);
+    expect(beside).toEqual([true, true, true, true]);
+    // said once: the names are a picture, the clip's description holds them
+    const said = `document.querySelector('${body}').getAttribute("aria-description")`;
+    expect(String(await a.ui(said)).match(/Blur of Shadow/g)).toHaveLength(1);
+    expect(await a.ui(`!!document.querySelector('${NAMES}').closest('[aria-hidden="true"]')`)).toBe(
+      true,
+    );
+
+    const LIT = '[data-panel-body="inspector"] .k-insp-row[data-lit]';
+    const place = `JSON.stringify([${STORE}.playback.frame, document.querySelector('${TL} .k-tl-body').scrollTop,
+      document.querySelector('${TL} [data-clip="a"]').getBoundingClientRect().x])`;
+    const before = await a.ui(place);
+    expect(await a.ui(`document.querySelectorAll('${LIT}').length`)).toBe(0);
+    for (const [id, row, name] of [
+      ["kS", "Blur of Shadow", "Blur"],
+      ["kX", "X", "X"],
+    ]) {
+      await clickOn(a, rowMark(String(id)));
+      await a.waitFor(`${selected} === "${id}"`);
+      await a.settle();
+      expect(
+        await a.ui(
+          `[...document.querySelectorAll('${NAMES}[data-lit]')].map((n) => n.textContent)`,
+        ),
+      ).toEqual([row]);
+      expect(
+        await a.ui(
+          `[...document.querySelectorAll('${LIT}')].map((r) => r.querySelector(".k-insp-name, .k-inline-num-name").textContent)`,
+        ),
+      ).toEqual([name]);
+      expect(await a.ui(place)).toBe(before);
+    }
+    // choosing X does not limit Next Keyframe to X: the clip's first key is Opacity's
+    press(a, "K", ["shift"]);
+    await a.waitFor(`${STORE}.playback.frame === 5`);
+  });
+
   it("opens the same menu by keyboard and pointer, restores focus and reopens with the Inspector in sync", {
     timeout: INTEGRATION_TIMEOUT_MS + slowWritesMs(4, Number(process.env.KINETIC_SLOW_IO || 0)),
   }, async () => {

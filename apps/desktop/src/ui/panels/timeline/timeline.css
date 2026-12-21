@@ -84,6 +84,38 @@
 .k-tl-head[data-shown="off"] .k-tl-name {
   color: var(--k-faint);
 }
+/* the value rows' names (#685), each beside its row of marks (TimelineClip's height) */
+.k-tl-rownames {
+  position: absolute;
+  top: calc(var(--k-tl-y) * var(--k-geom-px) + var(--k-tl-lane-h));
+  left: 0;
+  right: 0;
+  color: var(--k-dim);
+  font-size: var(--k-text-xs);
+}
+.k-tl-rowname {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: calc(var(--k-tl-row-h) * var(--k-geom-px));
+  padding: 0 var(--k-space-1) 0 var(--k-space-4);
+  border-bottom: var(--k-line-w) solid var(--k-line);
+}
+.k-tl-rowname-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.k-tl-rownames[data-shown="off"] .k-tl-rowname {
+  color: var(--k-faint);
+}
+/* a chosen key's row */
+.k-tl-rownames .k-tl-rowname[data-lit] {
+  background: var(--k-hover);
+  color: var(--k-text);
+}
 /* hide (or mute), solo and lock (#55): each toggle in a fixed slot, so on and off move nothing */
 .k-tl-slot {
   position: relative;
