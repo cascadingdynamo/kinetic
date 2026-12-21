@@ -21,7 +21,12 @@ const WRAPPER = /^Error invoking remote method '[^']*': (?:(?:[A-Za-z_$][\w$]*)?
 export class ProjectError extends Error {
   /** Why a project didn't open, for the start screen's words (in main only: lost over IPC). */
   readonly openCause: OpenCause | undefined;
-  constructor(message: string, openCause?: OpenCause) {
+  constructor(
+    message: string,
+    openCause?: OpenCause,
+    /** With the cause "asar": the file or folder to rename. */
+    readonly item?: string,
+  ) {
     super(PROJECT_MARK + message);
     this.name = "ProjectError";
     this.openCause = openCause;
@@ -29,8 +34,15 @@ export class ProjectError extends Error {
 }
 
 /** Why a project didn't open: the folder is gone, has no project.json, can't be read, its files
-    have errors, or the open project is still saving, so it was kept. The start screen says it in the window's language (E16). */
-export type OpenCause = "missing" | "noProjectJson" | "unreadable" | "errors" | "stillSaving";
+    have errors, its project.json leads through a name ending in .asar, or the open project is still
+    saving, so it was kept. The start screen says it in the window's language (E16). */
+export type OpenCause =
+  | "missing"
+  | "noProjectJson"
+  | "unreadable"
+  | "errors"
+  | "asar"
+  | "stillSaving";
 
 /** A failure's message as main threw it: without Electron's wrapper and the thrown class's
     name (#322). Every reader of a failed call's message goes through it. */

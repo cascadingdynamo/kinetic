@@ -152,7 +152,7 @@ function failOpen(
     setStartFailure({
       // Resolve the wording at render time. A language switch keeps the path and reason.
       get text() {
-        return openFailureText(path, r.cause);
+        return openFailureText(path, r.cause, r.item);
       },
       slot,
       ...(slot === "recent" && dir
@@ -176,6 +176,7 @@ export function failureWords({ text }: StartFailure): string {
 export function openFailureText(
   dir: string | undefined,
   cause: OpenCause | undefined,
+  item = "",
 ): StartFailure["text"] {
   const what = t("start.failed.what", { folder: userText(dir ? folderName(dir) : "") });
   switch (cause) {
@@ -187,6 +188,8 @@ export function openFailureText(
       return { what, fix: t("start.failed.unreadable") };
     case "errors":
       return { what, fix: t("start.failed.errors") };
+    case "asar":
+      return { what, fix: t("project.asar.fix", { item: userText(item) }) };
     default:
       return { what };
   }

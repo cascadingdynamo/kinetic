@@ -6,6 +6,7 @@
  * offers New Code File… instead.
  */
 import { useEffect, useState } from "react";
+import { isAsarName } from "../../shared/asar-name.js";
 import { CODE_FOLDER } from "../../shared/code-files.js";
 import { t, userText } from "../../shared/strings/index.js";
 import { type FilterWords, Menu, type MenuEntry } from "../look/kit/Menu.js";
@@ -18,6 +19,23 @@ export const fileFilter = (): FilterWords => ({
   noMatch: t("codeEditor.files.noMatch"),
   found: (count) => t("codeEditor.files.found", { count }),
 });
+
+/** The rows: a name ending in .asar is there to say why it can't be used. */
+export function fileItems(
+  files: readonly string[],
+  onPick: (file: string) => void,
+  onNew: () => void,
+): MenuEntry[] {
+  const items: MenuEntry[] = files.map((file) => ({
+    id: file,
+    label: fileLabel(file) as Text<"menu">,
+    onSelect: () => onPick(file),
+    ...(isAsarName(file) && { disabled: true, hint: t("codeEditor.files.asar") }),
+  }));
+  if (files.every(isAsarName))
+    items.unshift({ label: t("command.codeEditor.newFile"), onSelect: onNew });
+  return items;
+}
 
 export function FilesMenu({
   opener,
@@ -47,14 +65,6 @@ export function FilesMenu({
   }, []);
   if (files === null) return null;
   const r = opener?.getBoundingClientRect();
-  const items: MenuEntry[] =
-    files.length === 0
-      ? [{ label: t("command.codeEditor.newFile"), onSelect: onNew }]
-      : files.map((file) => ({
-          id: file,
-          label: fileLabel(file) as Text<"menu">,
-          onSelect: () => onPick(file),
-        }));
   return (
     <Menu
       at={{ x: r?.right ?? 0, y: r?.bottom ?? 0 }}
@@ -65,7 +75,7 @@ export function FilesMenu({
       label={t("codeEditor.files.label")}
       filter={fileFilter()}
       onClose={onClose}
-      items={items}
+      items={fileItems(files, onPick, onNew)}
     />
   );
 }

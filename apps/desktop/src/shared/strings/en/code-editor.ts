@@ -97,6 +97,11 @@ export const codeEditor = {
     slot: "placeholder",
     note: "Placeholder of the search field at the top of the Code Editor's Go to file list.",
   },
+  "codeEditor.files.asar": {
+    text: "Rename it without “.asar” so that Kinetic can use it.",
+    slot: "tooltip",
+    note: "Why a grayed out row of the Code Editor's Go to file list can't be chosen: its name ends in .asar. '.asar' is a file ending: keep it as is.",
+  },
   "codeEditor.files.noMatch": {
     text: "No matching files",
     slot: "emptyTitle",

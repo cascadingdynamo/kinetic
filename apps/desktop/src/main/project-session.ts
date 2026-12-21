@@ -31,6 +31,7 @@ import { buildEditorLoad } from "./load-payload.js";
 import {
   type BundleComponents,
   type LoadedProject,
+  type LoadOptions,
   loadProjectFolder,
   projectFileReader,
 } from "./project-folder.js";
@@ -258,7 +259,7 @@ export class ProjectSession {
   }
 
   /** Reads the folder through the seam (`bytes`: project.json as already read). */
-  private load(bytes?: Buffer | null, opening?: OpeningSources): Promise<LoadedProject> {
+  private load(bytes?: LoadOptions["bytes"], opening?: OpeningSources): Promise<LoadedProject> {
     const bundle = this.bundle ?? bundleComponents;
     return loadProjectFolder(this.dir, {
       io: this.io,
@@ -481,12 +482,16 @@ export class ProjectSession {
   /** Reads project.json under the writes' lock and looks at it; null when it can't be read. */
   private readProject(
     changed: readonly string[],
-  ): Promise<{ bytes: Buffer | null; writes: number }> {
+  ): Promise<{ bytes: Buffer | ProjectError | null; writes: number }> {
     const reader = projectFileReader(this.dir, this.io);
+    let unusable: ProjectError | null = null;
     return whileNoWrite(this.dir, reader, async () => {
       const look = async () => ({
         // the load reports one that can't be read
-        bytes: await readWithRetry(reader, join(this.dir, "project.json")).catch(() => null),
+        bytes: await readWithRetry(reader, join(this.dir, "project.json")).catch((e) => {
+          unusable = e instanceof ProjectError && e.openCause === "asar" ? e : null;
+          return null;
+        }),
         notes: await readAgentNotes(this.dir, this.io),
       });
       let { bytes, notes } = await look();
@@ -503,7 +508,7 @@ export class ProjectSession {
         }).catch(() => ({ bytes, notes })));
       }
       if (bytes) await this.observe(bytes, notes);
-      return { bytes, writes: this.writes };
+      return { bytes: bytes ?? unusable, writes: this.writes };
     });
   }
 

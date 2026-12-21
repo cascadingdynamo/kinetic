@@ -1,7 +1,9 @@
 /**
- * Three decisions kept by reading the sources, each with its short list of exceptions:
+ * Four decisions kept by reading the sources, each with its short list of exceptions:
  * - project.json is written by the project writer alone; every other change is an operation
  *   (hard rules 2 and 3);
+ * - a project path never goes through a name ending in .asar, so a new file that reaches the disk
+ *   says how its paths are checked;
  * - the Inspector asks the clip source what a clip's content is, never `clip.component` (ADR 0015);
  * - shortcuts live in commands, so a key listener on a window or a container is listed (ADR 0005).
  *
@@ -79,6 +81,120 @@ describe("project.json has one writer", () => {
     expect(writesProject("await replaceStagedFile(file, was, next, io, current);")).toBe(true);
     expect(writesProject('await readFile(join(dir, "project.json"), "utf8");')).toBe(false);
     expect(writesProject('await writeFile(join(dir, "state.json"), text);')).toBe(false);
+  });
+});
+
+const CHECKED = "asks way-out.ts (wayOut, traceLinks, refuseAsarFile) before it uses a path";
+const GIVEN = "opens only paths that project-folder.ts or output-guard.ts checked";
+const FIXED = "only fixed names in the project folder or .kinetic, never one the project gives";
+const SEAM = "file steps that callers give a checked path";
+const NEW_FOLDER = "makes a new project from Kinetic's own resources, in a folder the user picked";
+const OWN = "Kinetic's own files, the user's profile or a file the user picked, not a project's";
+
+/** Files of main that reach the disk, and why none opens a project path that goes through a name
+    ending in .asar, which Electron's `node:fs` reads as an archive (shared/asar-name.ts).
+    shortcut: it knows files, not reads: a new unchecked read in a file listed here passes, so
+    review looks at those. Upgrade: a type that only `traceLinks` gives, taken by every read. */
+const DISK_USERS: Record<string, string> = {
+  "agent-access.ts": OWN,
+  "agent-drafts.ts": FIXED,
+  "agent-requests.ts": FIXED,
+  "agent-settings.ts": FIXED,
+  "agent-write.ts": FIXED,
+  "atomic-file.ts": SEAM,
+  "bounded-file.ts": SEAM,
+  "bundle-components.ts": CHECKED,
+  "cli-apply.ts": FIXED,
+  "cli.ts": CHECKED,
+  "code-files.ts": CHECKED,
+  "crash-marker.ts": OWN,
+  "draft-view.ts": FIXED,
+  "editor.ts": CHECKED,
+  "export-partial.ts": GIVEN,
+  "gone-screen.ts": OWN,
+  "ipc.ts": "hands main's file steps to the modules listed here",
+  "keyed-file.ts": FIXED,
+  "launch-args.ts": "only asks whether a folder the user gave is there",
+  "library-folder.ts": OWN,
+  "library.ts": OWN,
+  "load-payload.ts": GIVEN,
+  "local-folder.ts": FIXED,
+  "locales.ts": OWN,
+  "mcp/export-file.ts": CHECKED,
+  "mcp/friction.ts": OWN,
+  "mcp/powers.ts": CHECKED,
+  "mcp/projects.ts": CHECKED,
+  "mcp/seen.ts": FIXED,
+  "mp4-check.ts": GIVEN,
+  "output-guard.ts": CHECKED,
+  "output-log.ts": OWN,
+  "pending-file.ts": OWN,
+  "project-cache.ts": FIXED,
+  "project-folder.ts": CHECKED,
+  "project-local.ts": FIXED,
+  "project-session.ts": "watches the folder, and opens project.json through project-folder.ts",
+  "project-write.ts": FIXED,
+  "render-host.ts": GIVEN,
+  "render-recovery.ts": OWN,
+  "revisions.ts": FIXED,
+  "safe-zone-files.ts": OWN,
+  "settings-migrate.ts": OWN,
+  "settings-transfer.ts": OWN,
+  "settings.ts": OWN,
+  "snapshot-restore.ts": "changes code through code-files.ts",
+  "snapshot-session.ts":
+    "reads copies through snapshots.ts, project.json through project-folder.ts",
+  "snapshots.ts": "skips such a name in its walk of components/",
+  "staged-file.ts": SEAM,
+  "start.ts": OWN,
+  "state.ts": OWN,
+  "techniques.ts": "skips such a name in its walk of techniques/",
+  "templates/create-project.ts": NEW_FOLDER,
+  "templates/creates-in-flight.ts": NEW_FOLDER,
+  "templates/make-generated.ts": NEW_FOLDER,
+  "templates/make-resource.ts": NEW_FOLDER,
+  "templates/stale-builds.ts": NEW_FOLDER,
+  "ui-window.ts": OWN,
+  "waveform-files.ts": GIVEN,
+  "way-out.ts": "the check itself",
+  "window-app.ts": OWN,
+  "write-lock.ts": FIXED,
+};
+const usesDisk = (code: string) =>
+  /["'](?:node:)?(?:original-)?fs(?:\/promises)?["']|\bREAL_IO\b|\bioOf\(|\bFileIo\b/.test(code);
+
+describe("project paths through a name ending in .asar are refused", () => {
+  it("only the listed files of main reach the disk, and those marked so ask the check", () => {
+    const files = uiFiles(/./, join(SRC, "main"))
+      .filter(isUiScript)
+      .map((f) => ({ name: relative(join(SRC, "main"), f).split(sep).join("/"), code: read(f) }));
+    expect(
+      checkOptOuts(
+        files.filter((f) => usesDisk(f.code)).map((f) => f.name),
+        DISK_USERS,
+      ),
+      "A file outside the list reaches the disk. Electron reads a project path through a name " +
+        "ending in .asar differently, so a path that a project or an agent names goes through " +
+        "wayOut or traceLinks (main/way-out.ts) first. Then list the file in DISK_USERS with the " +
+        "reason; take out an entry that is gone.",
+    ).toEqual(NONE);
+    const unasked = files.filter(
+      (f) => DISK_USERS[f.name] === CHECKED && !/\/way-out\.js["']/.test(f.code),
+    );
+    expect(unasked.map((f) => f.name)).toEqual([]);
+  });
+
+  it("finds each way to the disk", () => {
+    for (const code of [
+      'import { readFile } from "node:fs/promises";',
+      'import fs from "fs";',
+      'const { readFileSync } = require("original-fs");',
+      "const bytes = await REAL_IO.readFile(path);",
+      "const io = ioOf(part);",
+      "export const read = (io: FileIo, path: string) => io.readFile(path);",
+    ])
+      expect(usesDisk(code)).toBe(true);
+    expect(usesDisk('import { join } from "node:path";')).toBe(false);
   });
 });
 

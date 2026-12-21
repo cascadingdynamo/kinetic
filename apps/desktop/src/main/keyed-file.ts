@@ -50,6 +50,7 @@ import {
   stampOf,
   startPending,
 } from "./pending-file.js";
+import { AsarPathError } from "./way-out.js";
 import { WriteLocked, WriteLockFailed, withWriteLock, withWriteLockSync } from "./write-lock.js";
 
 export {
@@ -103,6 +104,7 @@ export function unreadableNotice(e: unknown): Notice {
 
 /** A short, plain reason for a failed read or write ("permission denied"), for the diagnostics log. */
 export function reasonOf(e: unknown): Sentence {
+  if (e instanceof AsarPathError) return e.why;
   const code = (e as NodeJS.ErrnoException | undefined)?.code;
   if (code === "EACCES" || code === "EPERM") return say`permission denied`;
   if (code === "ENOSPC") return say`the disk is full`;

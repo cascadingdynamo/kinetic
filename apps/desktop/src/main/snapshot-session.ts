@@ -16,6 +16,7 @@ import { documentOf } from "./project-write.js";
 import type { PreviewRecovery } from "./render-recovery.js";
 import { restoreSnapshot, snapshotDigest } from "./snapshot-restore.js";
 import { MAX_SNAPSHOT_BYTES, type ProjectSnapshots, SNAPSHOTS_DIR } from "./snapshots.js";
+import { AsarPathError } from "./way-out.js";
 
 type Files = Map<string, Buffer>;
 const refuse = (code: string, message: string) => ({
@@ -82,7 +83,12 @@ export class SnapshotSession {
       const token = randomUUID();
       this.previewed = { token, target, expected, previewId: selected?.previewId };
       return { token, load: selected };
-    } catch {
+    } catch (e) {
+      if (e instanceof AsarPathError) {
+        // refused before anything is changed: the copy stays, to take files from by hand
+        const asar = { item: e.item, folder: `${LOCAL_DIR}/${SNAPSHOTS_DIR}/${name}` };
+        return { refusal: { code: "snapshot.asar", message: e.why, asar } };
+      }
       return refuse("invalid", "The snapshot could not be read.");
     }
   }
