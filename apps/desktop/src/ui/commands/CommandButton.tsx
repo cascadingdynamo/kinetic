@@ -34,7 +34,7 @@ export function CommandButton({
   size?: "sm" | "md" | "lg" | "row";
 } & { [k: `data-${string}`]: string | undefined }) {
   const c = getCommands().find((x) => x.id === id);
-  // greyed with its reason when it can't run now (Play with no clips: "Add a clip to play")
+  // greyed with its reason when it can't run now (Play with no clips: "No clips to play")
   const reason = c ? unavailableReason(c) : undefined;
   return (
     <IconButton

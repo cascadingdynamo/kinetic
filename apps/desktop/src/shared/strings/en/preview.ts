@@ -175,7 +175,7 @@ export const preview = {
     note: "Accessible name and tooltip of the play button under the Preview (Space).",
   },
   "preview.play.empty": {
-    text: "Add a clip to play",
+    text: "No clips to play",
     slot: "description",
     note: "Why Play can't run: the project has no clips and its length matches its final clip, so it is 0 frames long and there is nothing to play. The tooltip of the grayed-out Play button, and the palette's reason on Play.",
   },
