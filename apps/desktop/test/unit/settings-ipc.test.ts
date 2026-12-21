@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { whenBackupsWritten } from "../../src/main/keyed-file.js";
+import { STANDARD_ITEMS } from "../../src/shared/system-menu.js";
 
 type Handler = (e: unknown, ...args: unknown[]) => unknown;
 const handlers = new Map<string, Handler>();
@@ -701,5 +702,33 @@ describe("settings import and export (plan Task 11)", () => {
     ])
       await expect(call(ch, other, [])).rejects.toThrow("only available to the Kinetic window");
     expect(existsSync(join(dir, "x.json"))).toBe(false);
+  });
+});
+
+describe("menu:show, the Mac's menu bar", () => {
+  const menu = (item: Record<string, unknown>) => ({
+    menus: [
+      {
+        id: "File",
+        label: "File",
+        items: [{ id: "file.new", label: "New", disabled: false, ...item }],
+      },
+    ],
+    editing: false,
+    standard: Object.fromEntries(STANDARD_ITEMS.map((i) => [i, i])),
+  });
+
+  it("draws only what the app's own window sends, and only commands' items", async () => {
+    const showMenu = vi.fn();
+    await start([], {}, { showMenu });
+    await call("menu:show", ui, menu({}));
+    expect(showMenu).toHaveBeenCalledTimes(1);
+    await expect(call("menu:show", other, menu({}))).rejects.toThrow(
+      "only available to the Kinetic window",
+    );
+    // a page can't put macOS's own items (roles) or anything else into the system menu
+    for (const bad of [{ role: "quit" }, { type: "submenu" }, { inField: "close" }, { id: "" }])
+      await expect(call("menu:show", ui, menu(bad))).rejects.toThrow();
+    expect(showMenu).toHaveBeenCalledTimes(1);
   });
 });
