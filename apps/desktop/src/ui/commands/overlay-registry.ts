@@ -26,9 +26,9 @@ export interface OverlayDef {
   /** Mounted for as long as it is registered; `open` while it is the open overlay. */
   /** Drawn in each app window; `windowKey` is the window it is drawn in (its own overlay state). */
   component: FC<{ open: boolean; windowKey: string }>;
-  /** While it is open no shortcut runs in its window, and none that needs the project in another
-      one: a command would act behind what it shows. Escape still closes it, and its fields and
-      controls keep their keys. */
+  /** While it is open no shortcut runs in any window: a command would act behind what it shows, or
+      open something in its place. Escape still closes it and works in the other windows, and
+      fields and controls keep their keys. */
   noShortcuts?: true;
 }
 
