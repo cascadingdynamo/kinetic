@@ -24,7 +24,8 @@ import { writeDocumentOf } from "./project-write.js";
 import { hashOf } from "./revision-of.js";
 import { singleFile } from "./staged-file.js";
 
-type Choice = Parameters<typeof replayDraft>[2][number]["choice"];
+type Step = Parameters<typeof replayDraft>[2][number];
+type Choice = Step["choice"];
 /** One touchedValues result per live edit, so a later key edit stays distinct from a move. */
 type Observations = readonly (readonly Touched[])[];
 
@@ -122,6 +123,32 @@ export async function readViewOf(dir: string, key: DraftKey, part: Partial<FileI
   return { revision: saved.revision, bytes: Buffer.from(JSON.stringify(doc)) };
 }
 
+/** shortcut: only the nearest choices to skip are tried, so a review stays quick; raise it if a draft
+    with more off names too little. */
+const MAX_TRIED = 32;
+
+/** For each blocked change, the skipped one before it that alone keeps it out: with that one back
+    in, replay takes it or offers it. One that needs several, or that the project keeps out, has
+    none. */
+function neededSkips(
+  proposed: readonly Step[],
+  steps: readonly Step[],
+  changes: readonly { status: string }[],
+  replayed: (steps: readonly Step[]) => readonly { status: string }[],
+): Map<number, number> {
+  const needs = new Map<number, number>();
+  const blocked = changes.flatMap((c, i) => (c.status === "blocked" ? [i] : []));
+  const skipped = steps.flatMap((s, i) => (s.choice === "skip" ? [i] : []));
+  for (const at of skipped.reverse().slice(0, MAX_TRIED)) {
+    const open = blocked.filter((i) => i > at && !needs.has(i));
+    if (!open.length) continue;
+    const after = replayed(steps.map((s, i) => (i === at ? (proposed[i] ?? s) : s)));
+    for (const i of open)
+      if (["selected", "conflict"].includes(after[i]?.status ?? "")) needs.set(i, at);
+  }
+  return needs;
+}
+
 /** Choices belong to this review only. Keep the exact project bytes for the acceptance check. */
 export async function reviewDraft(
   dir: string,
@@ -146,6 +173,10 @@ export async function reviewDraft(
   const seen = draftObservations(base, current, observed, since);
   const result = replayDraft(base, current, selected, ctx, seen);
   if ("problem" in result) throw new DraftError("invalid");
+  const needs = neededSkips(steps, selected, result.changes, (tried) => {
+    const r = replayDraft(base, current, tried, ctx, seen);
+    return "problem" in r ? [] : r.changes;
+  });
   const proposed = steps.map((s) => s.call);
-  return { ...result, steps: proposed, revision, project, interrupted: saved.interrupted };
+  return { ...result, steps: proposed, needs, revision, project, interrupted: saved.interrupted };
 }

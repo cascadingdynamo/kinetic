@@ -100,7 +100,8 @@ export type DraftSummary =
 export type DraftChange =
   | { status: "selected"; field?: DraftField }
   | { status: "unchanged" | "skipped" }
-  | { status: "blocked"; reason: string }
+  /** `needs`: the change turned off before it that alone keeps it out, when there is one. */
+  | { status: "blocked"; reason: string; needs?: number }
   | { status: "conflict"; field: DraftField };
 /** A draft replayed on the project as it is now, with the creator's choices. */
 export interface DraftReview {

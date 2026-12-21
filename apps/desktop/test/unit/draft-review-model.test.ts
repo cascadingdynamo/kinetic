@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DraftReview } from "../../src/shared/bridge.js";
-import {
-  acceptable,
-  choose,
-  countsOf,
-  failedReview,
-  rowsOf,
-} from "../../src/ui/drafts/review-model.js";
+import { acceptable, choose, countsOf, rowsOf } from "../../src/ui/drafts/review-model.js";
 
 const field = { clip: "title", path: ["props", "text"], current: "Mine", proposed: "Theirs" };
 const call = { type: "setProp", payload: {} };
@@ -61,24 +55,11 @@ describe("accept", () => {
   });
 });
 
-describe("a review that failed", () => {
-  it("lists the drafts again when the draft changed or went, else goes back to the last choices", () => {
-    expect(failedReview("draft.changed", null)).toBe("relist");
-    expect(failedReview("draft.missing", [])).toBe("relist");
-    const last = ["skip" as const];
-    expect(failedReview("draft.invalid", last)).toBe(last);
-    // the first review failed: no choices to go back to, Discard stays
-    expect(failedReview("draft.invalid", null)).toEqual([]);
-  });
-});
-
 describe("a change that can't go in alone", () => {
-  it("names the change turned off before it that it needs, when only the choice blocked it", () => {
-    const r = review({ status: "skipped" }, { status: "blocked", reason: "inputs" });
-    // in the review with no choices both went in
-    expect(rowsOf(r, ["selected", "selected"])[1]).toMatchObject({ kind: "blocked", needs: 0 });
-    // blocked with no choices too: the project's own reason, not the choice
-    expect(rowsOf(r, ["selected", "blocked"])[1]?.needs).toBeUndefined();
-    expect(rowsOf(r)[1]?.needs).toBeUndefined();
+  it("names the change replay says keeps it out, not the nearest one that is off", () => {
+    const blocked = { status: "blocked" as const, reason: "inputs" };
+    const off = [{ status: "skipped" as const }, { status: "conflict" as const, field }];
+    expect(rowsOf(review(...off, { ...blocked, needs: 0 }))[2]).toMatchObject({ needs: 0 });
+    expect(rowsOf(review(...off, blocked))[2]?.needs).toBeUndefined();
   });
 });

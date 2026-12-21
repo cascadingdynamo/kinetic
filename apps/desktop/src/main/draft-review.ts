@@ -94,7 +94,10 @@ export async function reviewForCreator(
       !!r.interrupted && ![r.interrupted.before, r.interrupted.after].includes(hashOf(r.project)),
     steps: r.steps.map((call, i) => ({
       call,
-      change: (r.changes[i] ?? { status: "unchanged" }) as DraftReview["steps"][number]["change"],
+      change: {
+        ...(r.changes[i] ?? { status: "unchanged" }),
+        ...(r.needs.has(i) ? { needs: r.needs.get(i) } : {}),
+      } as DraftReview["steps"][number]["change"],
     })),
     calls: r.calls,
     ids: [...r.ids],

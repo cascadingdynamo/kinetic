@@ -271,12 +271,42 @@ it("says the change may be in the project when the creator edited it after the c
   expect(draftRefusal("maybeApplied").code).toBe("draft.maybeApplied");
 });
 
+it("names the change turned off that alone keeps another out, never one it doesn't need", async () => {
+  const revision = await stage(await stage(await stage(null, title("A")), width), title("B"));
+  const needs = async (...choices: DraftChoice[]) =>
+    (await reviewForCreator(dir, key, revision, choices, ctx)).steps.map((s) =>
+      s.change.status === "blocked" ? (s.change.needs ?? null) : s.change.status,
+    );
+  expect(await needs("skip")).toEqual(["skipped", "selected", 0]);
+  // the width is off too, and nearer, but B doesn't need it
+  expect(await needs("skip", "skip")).toEqual(["skipped", "skipped", 0]);
+  // the creator's own width, which they never turned off
+  const mine = JSON.parse(bytes.toString());
+  clip(mine, "box").props.w = 111;
+  writeFileSync(project, JSON.stringify(mine));
+  expect(await needs("skip")).toEqual(["skipped", "conflict", 0]);
+  // with the creator's own title, turning A back on doesn't let B in: the project keeps it out
+  clip(mine, "title").props.text = "Mine";
+  writeFileSync(project, JSON.stringify(mine));
+  expect(await needs("skip")).toEqual(["skipped", "conflict", null]);
+});
+
+it("names nothing when a change needs two that are off", async () => {
+  const revision = await stage(await stage(await stage(null, title("A")), title("B")), title("C"));
+  const review = await reviewForCreator(dir, key, revision, ["skip", "skip"], ctx);
+  expect(review.steps[2]?.change).toEqual({
+    status: "blocked",
+    reason: "A required change was omitted.",
+  });
+});
+
 it("blocks a later settings change once an earlier one is skipped: nothing to accept", async () => {
   // settings have no review boundary on other inputs yet (draft-replay.ts), so Accept stays off
   const size = (payload: Record<string, number>) => ({ type: "updateSettings", payload });
   const revision = await stage(await stage(null, size({ width: 640 })), size({ height: 360 }));
   const review = await reviewForCreator(dir, key, revision, ["skip"], ctx);
   expect(review.steps.map((s) => s.change.status)).toEqual(["skipped", "blocked"]);
+  expect(review.steps[1]?.change).toMatchObject({ needs: 0 });
   expect(review.calls).toEqual([]);
   const second = await reviewForCreator(dir, key, revision, [null, "skip"], ctx);
   expect(second.calls).toEqual([size({ width: 640 })]);

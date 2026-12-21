@@ -150,7 +150,7 @@ export const drafts = {
   "drafts.unreadable.empty": {
     text: "Can't read this draft",
     slot: "emptyTitle",
-    note: "Shown for a stored draft Kinetic can't read. It can only be discarded.",
+    note: "Shown for a stored draft Kinetic can't read, or whose review failed.",
   },
   "drafts.discardUnreadable.title": {
     text: "Discard the unreadable draft?",

@@ -6,25 +6,36 @@ import { createOperationContext } from "@kinetic/project";
 import { expect, it } from "vitest";
 import { readDraftView } from "../../src/main/draft-view.js";
 import { copyExample } from "../helpers/example.js";
-import { INTEGRATION_TIMEOUT_MS } from "../helpers/test-timeouts.js";
-import { type AppHarness, clickOn, launchApp } from "./app-harness.js";
+import { INTEGRATION_TIMEOUT_MS, slowWritesMs } from "../helpers/test-timeouts.js";
+import { type AppHarness, clickOn, INPUT_WAIT_MS, launchApp } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
+
+/** What the slow-disk mode adds, as project writes (`slowWritesMs`): an accept takes 145 file steps
+    (its review again, the marks beside the draft, the write) and a discard 64, where a plain write
+    takes about 24. A whole test makes fewer than 336. */
+const slow = Number(process.env.KINETIC_SLOW_IO || 0);
+const TEST_MS = INTEGRATION_TIMEOUT_MS + slowWritesMs(14, slow);
+const accepted = { timeoutMs: INPUT_WAIT_MS + slowWritesMs(7, slow) };
+const undone = { timeoutMs: INPUT_WAIT_MS + slowWritesMs(2, slow) };
+const discarded = { timeoutMs: INPUT_WAIT_MS + slowWritesMs(4, slow) };
 
 const rows = "[data-drafts] .k-drafts-row";
 const entries = "window.__kineticTest.history.entries()";
 const run = (app: AppHarness, id: string) =>
   app.ui(`window.__kineticTest.api.runCommand(${JSON.stringify(id)}).then(()=>0)`);
 
-async function staged(dir: string, id = "r1") {
+/** A draft of two changes. The size must differ from the project's: a draft with nothing to change
+    isn't stored. */
+async function staged(dir: string, id = "r1", size = { width: 640, height: 360 }) {
   const key = { agent: "Test", id };
   const ctx = createOperationContext();
   const first = await readDraftView(dir, key, null, ctx);
-  const a = await first.stage([{ type: "updateSettings", payload: { width: 640 } }], {
+  const a = await first.stage([{ type: "updateSettings", payload: { width: size.width } }], {
     allowed: async () => true,
   });
   if ("problem" in a || !a.revision) throw new Error("not staged");
   const next = await readDraftView(dir, key, a.revision, ctx);
-  const b = await next.stage([{ type: "updateSettings", payload: { height: 360 } }], {
+  const b = await next.stage([{ type: "updateSettings", payload: { height: size.height } }], {
     allowed: async () => true,
   });
   if ("problem" in b) throw new Error(b.problem);
@@ -36,7 +47,7 @@ const draftFiles = (dir: string) =>
   readdirSync(join(dir, ".kinetic", "drafts")).filter((f) => f.endsWith(".json"));
 
 it("accepts a draft as one agent entry, and Undo Agent Change takes it back whole", {
-  timeout: INTEGRATION_TIMEOUT_MS,
+  timeout: TEST_MS,
 }, async () => {
   const dir = copyExample();
   let app: AppHarness | undefined;
@@ -53,13 +64,13 @@ it("accepts a draft as one agent entry, and Undo Agent Change takes it back whol
       true,
     );
     await clickOn(a, "[data-draft-accept]");
-    await a.waitFor(`${entries}.length===1 && !document.querySelector('${rows}')`);
+    await a.waitFor(`${entries}.length===1 && !document.querySelector('${rows}')`, accepted);
     await a.whenSettled();
     expect(settings(dir)).toMatchObject({ width: 640, height: 360 });
     expect(await a.ui(`${entries}[0].by`)).toBe("agent:Test");
     expect(draftFiles(dir)).toEqual([]);
     await run(a, "history.undoOthers");
-    await a.waitFor(`${entries}[0].done===false`);
+    await a.waitFor(`${entries}[0].done===false`, undone);
     await a.whenSettled();
     expect(settings(dir)).toEqual(before);
   } finally {
@@ -69,7 +80,7 @@ it("accepts a draft as one agent entry, and Undo Agent Change takes it back whol
 });
 
 it("accepts only the changes left on, after asking, and discards another draft untouched", {
-  timeout: INTEGRATION_TIMEOUT_MS,
+  timeout: TEST_MS,
 }, async () => {
   const dir = copyExample();
   let app: AppHarness | undefined;
@@ -90,19 +101,23 @@ it("accepts only the changes left on, after asking, and discards another draft u
     await clickOn(a, "[data-draft-accept]");
     await a.waitFor("!!document.querySelector('[data-confirm-ok]')");
     await clickOn(a, "[data-confirm-ok]");
-    await a.waitFor(`${entries}.length===1`);
+    await a.waitFor(`${entries}.length===1`, accepted);
     await a.whenSettled();
     expect(settings(dir)).toMatchObject({ width: 640, height: before.height });
     expect(draftFiles(dir)).toEqual([]);
 
-    await staged(dir, "r2");
+    // the open dialog doesn't look for new drafts: open it again
+    await a.waitFor(`!document.querySelector('${rows}')`, discarded);
+    await clickOn(a, "[data-dialog-close]");
+    await a.waitFor("!document.querySelector('[data-drafts]')");
+    await staged(dir, "r2", { width: 800, height: 450 });
     const now = settings(dir);
     await run(a, "edit.reviewDrafts");
     await a.waitFor(`document.querySelectorAll('${rows}').length===2`);
     await clickOn(a, "[data-draft-discard]");
     await a.waitFor("!!document.querySelector('[data-confirm-ok]')");
     await clickOn(a, "[data-confirm-ok]");
-    await a.waitFor(`!document.querySelector('${rows}')`);
+    await a.waitFor(`!document.querySelector('${rows}')`, discarded);
     expect(settings(dir)).toEqual(now);
     expect(await a.ui(`${entries}.length`)).toBe(1);
     expect(draftFiles(dir)).toEqual([]);
@@ -113,7 +128,7 @@ it("accepts only the changes left on, after asking, and discards another draft u
 });
 
 it("lists a draft Kinetic can't read and discards it by its file, with the project untouched", {
-  timeout: INTEGRATION_TIMEOUT_MS,
+  timeout: TEST_MS,
 }, async () => {
   const dir = copyExample();
   let app: AppHarness | undefined;
@@ -130,7 +145,7 @@ it("lists a draft Kinetic can't read and discards it by its file, with the proje
     await clickOn(a, "[data-draft-discard]");
     await a.waitFor("!!document.querySelector('[data-confirm-ok]')");
     await clickOn(a, "[data-confirm-ok]");
-    await a.waitFor("!document.querySelector('[data-drafts] [role=tab]')");
+    await a.waitFor("!document.querySelector('[data-drafts] [role=tab]')", discarded);
     expect(draftFiles(dir)).toEqual([]);
     expect(settings(dir)).toEqual(before);
   } finally {

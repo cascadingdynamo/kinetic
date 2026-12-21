@@ -1,5 +1,4 @@
-import { useEffect, useId, useState } from "react";
-import type { DraftChoice, DraftReview, DraftSummary } from "../../shared/bridge.js";
+import { useEffect, useId, useState, useSyncExternalStore } from "react";
 import { t, userText } from "../../shared/strings/index.js";
 import { registerOverlay } from "../commands/overlay-registry.js";
 import { setOverlay } from "../commands/overlays.js";
@@ -21,7 +20,8 @@ import { Announce } from "../look/kit/VisuallyHidden.js";
 import { appendOutput } from "../output/log.js";
 import { useStore } from "../store.js";
 import { MAIN_WINDOW } from "../window-scope.js";
-import { acceptable, choose, countsOf, failedReview, rowsOf } from "./review-model.js";
+import { acceptable, countsOf, rowsOf } from "./review-model.js";
+import { chosenOf, draftSession, rowOf } from "./review-session.js";
 import "./drafts.css";
 
 declare module "../commands/overlay-registry.js" {
@@ -37,8 +37,6 @@ export function registerDraftReviewOverlay(): () => void {
   });
 }
 
-type Pending = Extract<DraftSummary, { revision: string }>;
-const keyOf = (d: Pending) => `${d.agent}/${d.id}`;
 const shown = (v: unknown) => userText(typeof v === "string" ? v : (JSON.stringify(v) ?? ""));
 
 function explain(code: string) {
@@ -53,66 +51,27 @@ const close = () => setOverlay(null, { in: MAIN_WINDOW });
 
 function DraftReviewDialog() {
   const doc = useStore((s) => s.project?.load.project);
-  const [drafts, setDrafts] = useState<DraftSummary[] | null>(null);
-  const [listed, relist] = useState(0);
-  const [picked, pick] = useState("");
-  const [choices, setChoices] = useState<DraftChoice[]>([]);
-  const [review, setReview] = useState<DraftReview | null>(null);
-  // the choices `review` was made for: a later choice waits for its own review before Accept
-  const [reviewedFor, setReviewedFor] = useState<DraftChoice[] | null>(null);
-  // each change's status with no choices made: tells a change a choice blocked (rowsOf)
-  const [baseline, setBaseline] = useState<string[] | null>(null);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [session] = useState(() => draftSession(window.kinetic.project));
+  const state = useSyncExternalStore(session.subscribe, session.get);
+  const { drafts, choices, review, reviewedFor, failed, busy } = state;
+  const error = state.refused || failed;
   const panel = useId();
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `listed` asks for a fresh list.
   useEffect(() => {
-    let current = true;
-    void window.kinetic.project.drafts().then(
-      (list) => current && setDrafts(list),
-      () => current && setDrafts([]),
-    );
-    return () => {
-      current = false;
-    };
-  }, [listed]);
-  const rowOf = (d: DraftSummary) => ("revision" in d ? keyOf(d) : `problem/${d.file}`);
-  const chosen = (drafts ?? []).find((d) => rowOf(d) === picked) ?? drafts?.[0];
+    void session.open();
+    return session.close;
+  }, [session]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new project document needs a fresh review.
+  useEffect(() => {
+    void session.projectChanged();
+  }, [session, doc]);
+
+  const chosen = chosenOf(state);
   const draft = chosen && "revision" in chosen ? chosen : undefined;
   // a draft Kinetic can't read: it can't be reviewed, only discarded by its file
   const broken = chosen && "problem" in chosen ? chosen : undefined;
-  // reviewed again on the project as it is now, whenever it or a choice changes
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new version, choice or project document needs a fresh review.
-  useEffect(() => {
-    if (!draft) return setReview(null);
-    let current = true;
-    // a refused or failed review says why and never leaves Accept waiting (failedReview)
-    const failed = (code: string) => {
-      setError(code);
-      const next = failedReview(code, reviewedFor);
-      if (next === "relist") restart();
-      else if (next !== reviewedFor) setChoices(next);
-    };
-    void window.kinetic.project.reviewDraft(draft.agent, draft.id, draft.revision, choices).then(
-      (r) => {
-        if (!current) return;
-        if ("refusal" in r) failed(r.refusal.code);
-        else {
-          setError("");
-          setReview(r);
-          setReviewedFor(choices);
-          if (choices.every((c) => c == null)) setBaseline(r.steps.map((s) => s.change.status));
-        }
-      },
-      () => current && failed("tool.failed"),
-    );
-    return () => {
-      current = false;
-    };
-  }, [draft?.agent, draft?.id, draft?.revision, choices, doc]);
 
-  const rows = review ? rowsOf(review, baseline ?? undefined) : [];
+  const rows = review ? rowsOf(review) : [];
   const counts = countsOf(rows);
   const by = draft ? (`agent:${draft.agent}` as const) : "you";
   const nameOf = (index: number) => {
@@ -126,13 +85,6 @@ function DraftReviewDialog() {
     needing?.needs !== undefined
       ? t("drafts.nothing.needs", { name: nameOf(needing.index), needed: nameOf(needing.needs) })
       : t("drafts.nothing");
-  const restart = (next?: string) => {
-    setChoices([]);
-    setReview(null);
-    setBaseline(null);
-    if (next !== undefined) pick(next);
-    relist((n) => n + 1);
-  };
 
   async function accept() {
     if (!draft || !acceptable(review, reviewedFor, choices) || busy) return;
@@ -148,8 +100,8 @@ function DraftReviewDialog() {
       }))
     )
       return;
-    setBusy(true);
-    setError("");
+    session.begin();
+    let refused = "";
     try {
       const r = await applyBatchResult(review.calls, {
         by: `agent:${draft.agent}`,
@@ -165,12 +117,11 @@ function DraftReviewDialog() {
         },
       });
       if (!r.ok) {
-        setError(r.refusal.code);
+        refused = r.refusal.code;
         appendOutput({ level: "error", source: "Project", text: r.refusal.message });
       }
-      restart();
     } finally {
-      setBusy(false);
+      void session.end(refused);
     }
   }
   async function discard() {
@@ -186,19 +137,18 @@ function DraftReviewDialog() {
       }))
     )
       return;
-    setBusy(true);
-    setError("");
+    session.begin();
+    let refused = "";
     try {
       const r = draft
         ? await window.kinetic.project.discardDraft(draft.agent, draft.id, draft.revision)
         : await window.kinetic.project.discardUnreadableDraft(broken?.file ?? "");
       if ("refusal" in r) {
-        setError(r.refusal.code);
+        refused = r.refusal.code;
         appendOutput({ level: "error", source: "Project", text: r.refusal.message });
       }
-      restart();
     } finally {
-      setBusy(false);
+      void session.end(refused);
     }
   }
   const dismiss = () => {
@@ -291,10 +241,7 @@ function DraftReviewDialog() {
               items={items}
               value={rowOf(chosen)}
               panel={panel}
-              onChange={(v) => {
-                setError("");
-                restart(v);
-              }}
+              onChange={(v) => void session.pick(v)}
             />
           )}
         </div>
@@ -303,7 +250,7 @@ function DraftReviewDialog() {
           id={panel}
           role="tabpanel"
           aria-labelledby={chosen ? sectionTabId(panel, rowOf(chosen)) : undefined}
-          aria-busy={!drafts || (!!draft && !review)}
+          aria-busy={!drafts || (!!draft && !review && !failed)}
         >
           <div className="k-drafts-head">
             <BadgeSlot size="icon">
@@ -367,9 +314,7 @@ function DraftReviewDialog() {
                                 { value: "agents", title: t("drafts.agents") },
                               ]}
                               value={row.on ? "agents" : "yours"}
-                              onChange={(v) =>
-                                setChoices(choose(review, choices, row.index, v === "agents"))
-                              }
+                              onChange={(v) => void session.toggle(row.index, v === "agents")}
                             />
                           </span>
                         </Tooltip>
@@ -389,7 +334,7 @@ function DraftReviewDialog() {
                           : row.kind === "unchanged"
                             ? { title: t("drafts.unchanged") }
                             : {})}
-                        onChange={(on) => setChoices(choose(review, choices, row.index, on))}
+                        onChange={(on) => void session.toggle(row.index, on)}
                       />
                     )}
                   </li>
@@ -400,13 +345,13 @@ function DraftReviewDialog() {
             <div data-draft-empty="">
               <EmptyState
                 title={
-                  broken
+                  broken || failed
                     ? t("drafts.unreadable.empty")
                     : !drafts || draft
                       ? t("drafts.loading")
                       : t("drafts.empty")
                 }
-                icon={broken ? <ErrorIcon /> : <HistoryIcon />}
+                icon={broken || failed ? <ErrorIcon /> : <HistoryIcon />}
               />
             </div>
           )}
