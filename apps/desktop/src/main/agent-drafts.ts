@@ -97,7 +97,7 @@ export function draftRefusal(code: DraftError["code"]): {
     denied: [say`The user's settings no longer let this edit through.`, say`Tell the user.`],
     full: [
       say`This project already has ${MAX_DRAFTS} drafts waiting for the user.`,
-      say`Tell the user. Add to one of your drafts with its request_id instead.`,
+      say`Tell the user to review them in Kinetic: Edit > Review Agent Drafts. Or add to one of your drafts with its request_id.`,
     ],
     interrupted: [
       say`Accepting this draft was interrupted: only the user can review it now.`,
@@ -110,6 +110,10 @@ export function draftRefusal(code: DraftError["code"]): {
     discarded: [
       say`The user discarded this request's draft: the request has ended.`,
       say`Ask the user what to change before you use a new request_id.`,
+    ],
+    applied: [
+      say`The user accepted this request's draft and the project has it, but Kinetic stopped before adding it to History, so Undo can't take it back: the request has ended.`,
+      say`Tell the user. Call find without request_id to see the project. Use a new request_id for more changes.`,
     ],
   } satisfies Record<DraftError["code"], [Sentence, Sentence]>;
   const [message, fix] = said[code];
@@ -272,8 +276,8 @@ export async function readDraft(dir: string, key: DraftKey, io: Partial<FileIo> 
 }
 
 /** How the creator ended a request's draft (#401). */
-export type Ending = "accepted" | "discarded";
-const ENDINGS: readonly Ending[] = ["accepted", "discarded"];
+export type Ending = "accepted" | "discarded" | "applied";
+const ENDINGS: readonly Ending[] = ["accepted", "discarded", "applied"];
 /** Ended requests remembered per project. shortcut: an older one is forgotten, and its id could
     start a new draft or a direct edit; upgrade to a ledger if agents reuse ids that long. */
 export const MAX_ENDED = 64;
@@ -294,15 +298,16 @@ async function endingOf(folder: string, name: string, io: FileIo): Promise<Endin
 
 /** Marks `key`'s request as ended (an empty file beside its draft), or clears that with null.
     Written before the draft goes, so a crash in between never frees the request id. */
-export async function endDraft(
+export function endDraft(
   dir: string,
   key: DraftKey,
   ending: Ending | null,
   part: Partial<FileIo> = {},
 ) {
-  const io = ioOf(part);
-  const folder = folderOf(dir);
-  const name = nameOf(key);
+  return endByName(folderOf(dir), nameOf(key), ending, ioOf(part));
+}
+
+async function endByName(folder: string, name: string, ending: Ending | null, io: FileIo) {
   if (ending) await ensurePlainFolder(io, folder);
   else if (!(await available(folder, io))) return;
   await requireFolder(folder, io);
@@ -313,7 +318,7 @@ export async function endDraft(
     if (e?.code !== "EEXIST") throw e;
   });
   const ended = (await io.readdir(folder)).filter((s) =>
-    /^[a-f0-9]{64}\.(accepted|discarded)$/.test(s),
+    /^[a-f0-9]{64}\.(accepted|discarded|applied)$/.test(s),
   );
   if (ended.length <= MAX_ENDED) return;
   const aged = await Promise.all(
@@ -326,7 +331,7 @@ export async function endDraft(
 export async function listDrafts(dir: string, part: Partial<FileIo> = {}) {
   const io = ioOf(part);
   const folder = folderOf(dir);
-  const list: ((DraftKey & Version) | { problem: DraftError["code"] })[] = [];
+  const list: ((DraftKey & Version) | { problem: DraftError["code"]; file: string })[] = [];
   if (!(await available(folder, io))) return list;
   for (const name of await names(folder, io)) {
     try {
@@ -334,7 +339,7 @@ export async function listDrafts(dir: string, part: Partial<FileIo> = {}) {
       if (d) list.push({ agent: d.agent, id: d.id, ...d.version });
     } catch (e) {
       if (!(e instanceof DraftError)) throw e;
-      list.push({ problem: e.code });
+      list.push({ problem: e.code, file: name });
     }
   }
   return list;
@@ -374,6 +379,46 @@ export function discardDraft(
   part: Partial<FileIo> = {},
 ) {
   return change(dir, nameOf(key), expected, null, ioOf(part));
+}
+
+/** Discards a draft Kinetic can't read, for the creator (#401): named only by its file in this
+    project's drafts folder, never a path. One that reads again is refused `changed` (review it);
+    its request is marked discarded, as its key can't be read. */
+export async function discardUnreadableDraft(
+  dir: string,
+  name: unknown,
+  part: Partial<FileIo> = {},
+) {
+  if (typeof name !== "string" || !/^[a-f0-9]{64}\.json$/i.test(name))
+    throw new DraftError("invalid");
+  const io = ioOf(part);
+  const folder = folderOf(dir);
+  if (!(await available(folder, io))) throw new DraftError("missing");
+  await withWriteLock(
+    dir,
+    async () => {
+      const readable = await open(folder, name, io).then(
+        (d) => (d ? "changed" : "missing"),
+        (e) => {
+          if (e instanceof DraftError && (e.code === "unreadable" || e.code === "oversize")) return;
+          throw e;
+        },
+      );
+      if (readable) throw new DraftError(readable);
+      await endByName(folder, name, "discarded", io);
+      try {
+        await unlinkWithRetry(io, join(folder, name), async (path) => {
+          await requireFolder(folder, io);
+          await io.unlink(path);
+        });
+      } catch (e) {
+        await endByName(folder, name, null, io).catch(() => {});
+        throw e;
+      }
+      await syncFolder(folder);
+    },
+    { io },
+  );
 }
 
 async function change(

@@ -144,7 +144,7 @@ describe("a request's mode", () => {
     const before = projectText();
     const first = await server.call(await editOf(640, { mode: "draft" }));
     expect(first.data).toMatchObject({ saved: false, draft: expect.any(String) });
-    expect(first.data.note).toMatch(/draft/);
+    expect(first.data.note).toMatch(/Edit > Review Agent Drafts/);
     expect(first.data.verify).toBeUndefined();
     expect(projectText()).toBe(before);
     expect(await drafts()).toMatchObject([{ agent: "Test", revision: first.data.draft }]);

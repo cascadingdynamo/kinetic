@@ -769,7 +769,7 @@ class Cli {
     const note = o.dryRun
       ? say`Nothing was staged: this was a dry run.`
       : r.staged
-        ? say`The project is unchanged: the batch is in this request's draft, which the user reviews in Kinetic.`
+        ? say`The project is unchanged: the batch is in this request's draft, which the user reviews in Kinetic: Edit > Review Agent Drafts.`
         : say`Nothing was staged: the draft already is as the batch asks.`;
     if (o.json)
       await outJson({

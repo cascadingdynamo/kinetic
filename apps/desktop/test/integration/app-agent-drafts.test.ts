@@ -1,6 +1,6 @@
 /** Reviewing an agent's draft in the real window (#401): accepted as one History entry on the
     others track, taken back by Undo Agent Change; or discarded, with the project left alone. */
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createOperationContext } from "@kinetic/project";
 import { expect, it } from "vitest";
@@ -102,6 +102,33 @@ it("accepts only the changes left on, after asking, and discards another draft u
     expect(settings(dir)).toEqual(now);
     expect(await a.ui(`${entries}.length`)).toBe(1);
     expect(draftFiles(dir)).toEqual([]);
+  } finally {
+    await app?.quit();
+    removeTestDir(dirname(dir));
+  }
+});
+
+it("lists a draft Kinetic can't read and discards it by its file, with the project untouched", {
+  timeout: INTEGRATION_TIMEOUT_MS,
+}, async () => {
+  const dir = copyExample();
+  let app: AppHarness | undefined;
+  try {
+    const before = settings(dir);
+    mkdirSync(join(dir, ".kinetic", "drafts"), { recursive: true });
+    writeFileSync(join(dir, ".kinetic", "drafts", `${"a".repeat(64)}.json`), "{");
+    app = await launchApp({ size: [1280, 800], folder: dir });
+    const a = app;
+    await a.whenSettled();
+    await run(a, "edit.reviewDrafts");
+    await a.waitFor("!!document.querySelector('[data-drafts] [role=tab]')");
+    expect(await a.ui("document.querySelector('[data-draft-discard]').disabled")).toBe(false);
+    await clickOn(a, "[data-draft-discard]");
+    await a.waitFor("!!document.querySelector('[data-confirm-ok]')");
+    await clickOn(a, "[data-confirm-ok]");
+    await a.waitFor("!document.querySelector('[data-drafts] [role=tab]')");
+    expect(draftFiles(dir)).toEqual([]);
+    expect(settings(dir)).toEqual(before);
   } finally {
     await app?.quit();
     removeTestDir(dirname(dir));

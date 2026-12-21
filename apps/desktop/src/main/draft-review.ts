@@ -6,6 +6,7 @@
  * discarding ends the request (`endDraft`), so the agent is told and never edits for it again.
  */
 
+import { join } from "node:path";
 import { say } from "@kinetic/engine";
 import type { OperationCall, OperationContext } from "@kinetic/project";
 import { sameDocument } from "@kinetic/project";
@@ -18,13 +19,15 @@ import {
   discardDraft,
   draftRefusal,
   endDraft,
+  readDraft,
   stageDraftAcceptance,
 } from "./agent-drafts.js";
 import { validRequest } from "./agent-requests.js";
-import type { FileIo } from "./atomic-file.js";
+import { type FileIo, ioOf } from "./atomic-file.js";
 import { reviewDraft } from "./draft-view.js";
 import type { WriteGuard } from "./project-write.js";
 import { hashOf } from "./revision-of.js";
+import { singleFile } from "./staged-file.js";
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const choice = z.union([z.null(), z.literal("skip"), z.record(z.string(), z.unknown())]);
@@ -86,6 +89,7 @@ export async function reviewForCreator(
     revision,
     project: hashOf(r.project),
     interrupted: r.interrupted !== undefined,
+    applied: r.interrupted?.after === hashOf(r.project),
     steps: r.steps.map((call, i) => ({
       call,
       change: (r.changes[i] ?? { status: "unchanged" }) as DraftReview["steps"][number]["change"],
@@ -168,6 +172,17 @@ export function acceptanceHooks(
   return { guard, trackWrite };
 }
 
+/** An interrupted acceptance whose project write landed ends as "applied": the changes are in the
+    project and only their History entry is gone, so the agent isn't told "discarded". */
+async function landed(dir: string, key: DraftKey, revision: string, io?: Partial<FileIo>) {
+  const saved = await readDraft(dir, key, io);
+  if (saved?.revision !== revision || !saved.interrupted) return "discarded";
+  const file = join(dir, "project.json");
+  const { entry } = await singleFile(ioOf(io), file);
+  const project = await ioOf(io).readFile(file, entry.size);
+  return hashOf(project) === saved.interrupted.after ? "applied" : "discarded";
+}
+
 /** Discards the draft of `key` the creator saw at `revision`: the project stays as it is. */
 export async function discardForCreator(
   dir: string,
@@ -175,7 +190,7 @@ export async function discardForCreator(
   revision: string,
   io?: Partial<FileIo>,
 ) {
-  await endDraft(dir, key, "discarded", io);
+  await endDraft(dir, key, await landed(dir, key, revision, io), io);
   try {
     await discardDraft(dir, key, revision, io);
   } catch (e) {

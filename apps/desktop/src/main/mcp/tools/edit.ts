@@ -104,7 +104,7 @@ function draftAnswerOf({ revision, staged, changed, created }: Drafted, dryRun: 
   const note = dryRun
     ? "Nothing was staged: this was a dry run. To add the edit to the draft, send it again without `dry_run`."
     : staged
-      ? "The project is unchanged: the edit is in a draft that the user reviews in Kinetic. To see the draft, give find, check and look this request_id. Tell the user it waits for their review."
+      ? "The project is unchanged: the edit is in this request's draft. To see the draft, give find, check and look this request_id. Tell the user it waits for their review in Kinetic: Edit > Review Agent Drafts."
       : "Nothing was staged: the draft already is as these calls ask.";
   return {
     saved: false,

@@ -73,8 +73,11 @@ function DraftReviewDialog() {
       current = false;
     };
   }, [listed]);
-  const pending = (drafts ?? []).filter((d): d is Pending => "revision" in d);
-  const draft = pending.find((d) => keyOf(d) === picked) ?? pending[0];
+  const rowOf = (d: DraftSummary) => ("revision" in d ? keyOf(d) : `problem/${d.file}`);
+  const chosen = (drafts ?? []).find((d) => rowOf(d) === picked) ?? drafts?.[0];
+  const draft = chosen && "revision" in chosen ? chosen : undefined;
+  // a draft Kinetic can't read: it can't be reviewed, only discarded by its file
+  const broken = chosen && "problem" in chosen ? chosen : undefined;
   // reviewed again on the project as it is now, whenever it or a choice changes
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new version, choice or project document needs a fresh review.
   useEffect(() => {
@@ -150,10 +153,12 @@ function DraftReviewDialog() {
     }
   }
   async function discard() {
-    if (!draft || busy) return;
+    if ((!draft && !broken) || busy) return;
     if (
       !(await confirm({
-        title: t("drafts.discard.title", { agent: userText(draft.agent) }),
+        title: draft
+          ? t("drafts.discard.title", { agent: userText(draft.agent) })
+          : t("drafts.discardUnreadable.title"),
         body: t("drafts.discard.body"),
         action: t("drafts.discard"),
         variant: "danger",
@@ -163,7 +168,9 @@ function DraftReviewDialog() {
     setBusy(true);
     setError("");
     try {
-      const r = await window.kinetic.project.discardDraft(draft.agent, draft.id, draft.revision);
+      const r = draft
+        ? await window.kinetic.project.discardDraft(draft.agent, draft.id, draft.revision)
+        : await window.kinetic.project.discardUnreadableDraft(broken?.file ?? "");
       if ("refusal" in r) {
         setError(r.refusal.code);
         appendOutput({ level: "error", source: "Project", text: r.refusal.message });
@@ -176,10 +183,10 @@ function DraftReviewDialog() {
   const dismiss = () => {
     if (!busy) close();
   };
-  const items = (drafts ?? []).map((d, i) =>
+  const items = (drafts ?? []).map((d) =>
     "revision" in d
       ? {
-          value: keyOf(d),
+          value: rowOf(d),
           title: userText(d.agent),
           badge:
             d === draft && review
@@ -190,7 +197,7 @@ function DraftReviewDialog() {
                 }
               : null,
         }
-      : { value: `problem/${i}`, title: t("drafts.unreadable"), badge: null },
+      : { value: rowOf(d), title: t("drafts.unreadable"), badge: null },
   );
   return (
     <Dialog
@@ -222,7 +229,7 @@ function DraftReviewDialog() {
           </Button>
           <Button
             variant="danger"
-            disabled={!draft || busy}
+            disabled={(!draft && !broken) || busy}
             data-draft-discard
             onClick={() => void discard()}
           >
@@ -241,14 +248,13 @@ function DraftReviewDialog() {
     >
       <div data-drafts="" className="k-drafts" inert={busy}>
         <div className="k-drafts-pick">
-          {draft && (
+          {chosen && (
             <SectionList
               label={t("drafts.list")}
               items={items}
-              value={keyOf(draft)}
+              value={rowOf(chosen)}
               panel={panel}
               onChange={(v) => {
-                if (v.startsWith("problem/")) return;
                 setError("");
                 restart(v);
               }}
@@ -259,13 +265,19 @@ function DraftReviewDialog() {
           className="k-drafts-changes"
           id={panel}
           role="tabpanel"
-          aria-labelledby={draft ? sectionTabId(panel, keyOf(draft)) : undefined}
+          aria-labelledby={chosen ? sectionTabId(panel, rowOf(chosen)) : undefined}
           aria-busy={!drafts || (!!draft && !review)}
         >
-          {review?.interrupted && (
-            <Notice tone="warn" live={false} icon={<AlertIcon />} text={t("drafts.interrupted")} />
-          )}
           <div className="k-drafts-head">
+            <BadgeSlot size="icon">
+              {review?.interrupted && (
+                <Tooltip title={review.applied ? t("drafts.applied") : t("drafts.interrupted")}>
+                  <span data-draft-interrupted={review.applied ? "applied" : ""}>
+                    <Badge tone="warn" icon={<HistoryIcon />} name="draft-interrupted" />
+                  </span>
+                </Tooltip>
+              )}
+            </BadgeSlot>
             <BadgeSlot>
               {counts.both > 0 && (
                 <Tooltip title={t("drafts.conflicts", { count: counts.both })}>
@@ -333,8 +345,14 @@ function DraftReviewDialog() {
           ) : (
             <div data-draft-empty="">
               <EmptyState
-                title={!drafts || draft ? t("drafts.loading") : t("drafts.empty")}
-                icon={<HistoryIcon />}
+                title={
+                  broken
+                    ? t("drafts.unreadable.empty")
+                    : !drafts || draft
+                      ? t("drafts.loading")
+                      : t("drafts.empty")
+                }
+                icon={broken ? <ErrorIcon /> : <HistoryIcon />}
               />
             </div>
           )}

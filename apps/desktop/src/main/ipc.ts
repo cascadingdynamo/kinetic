@@ -57,7 +57,7 @@ import {
   type TemplateDef,
 } from "../shared/templates/index.js";
 import { type WindowDisplay, WindowKeySchema, WindowSpecSchema } from "../shared/windows.js";
-import { DraftError, draftRefusal, listDrafts } from "./agent-drafts.js";
+import { DraftError, discardUnreadableDraft, draftRefusal, listDrafts } from "./agent-drafts.js";
 import { type FileIo, REAL_IO } from "./atomic-file.js";
 import { setCloseHeld } from "./close-hold.js";
 import { applyCodeChange, listCodeFiles, readCodeFile } from "./code-files.js";
@@ -1389,6 +1389,14 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const { revision: seen } = reviewAskOf(revision, []);
     return forDraft(async (dir) => {
       await discardForCreator(dir, key, seen, services.io ?? {});
+      return { ok: true as const };
+    });
+  });
+  // by its file name alone, checked in agent-drafts.ts: only a draft file of this project's folder
+  handle("drafts:discardUnreadable", (e, file: unknown) => {
+    requireUi(e, "drafts:discardUnreadable");
+    return forDraft(async (dir) => {
+      await discardUnreadableDraft(dir, file, services.io ?? {});
       return { ok: true as const };
     });
   });

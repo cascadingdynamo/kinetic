@@ -40,7 +40,7 @@ export const drafts = {
   "drafts.unreadable": {
     text: "Unreadable Draft",
     slot: "title",
-    note: "Row for a stored draft Kinetic can't read. It can't be reviewed.",
+    note: "Row for a stored draft Kinetic can't read. It can't be reviewed, only discarded.",
   },
   "drafts.empty": {
     text: "No drafts waiting",
@@ -118,9 +118,24 @@ export const drafts = {
     note: "Body of the question before discarding a draft.",
   },
   "drafts.interrupted": {
-    text: "Accepting this draft was interrupted. Check each change against the project.",
-    slot: "notice",
-    note: "Shown above a draft whose earlier acceptance stopped halfway, such as in a crash.",
+    text: "Accepting this draft was interrupted: check each change against the project",
+    slot: "tooltip",
+    note: "Tooltip of the badge on a draft whose earlier acceptance stopped halfway, such as in a crash.",
+  },
+  "drafts.applied": {
+    text: "Accepted into the project before a crash, with no step in History",
+    slot: "tooltip",
+    note: "Tooltip of the badge on a draft whose acceptance was written before a crash, without its History step.",
+  },
+  "drafts.unreadable.empty": {
+    text: "Can't read this draft",
+    slot: "emptyTitle",
+    note: "Shown for a stored draft Kinetic can't read. It can only be discarded.",
+  },
+  "drafts.discardUnreadable.title": {
+    text: "Discard the unreadable draft?",
+    slot: "confirm",
+    note: "Asked before discarding a stored draft Kinetic can't read.",
   },
   "drafts.error.changed": {
     text: "The project or the draft changed. Review it again.",

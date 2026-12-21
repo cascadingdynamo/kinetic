@@ -9,7 +9,13 @@ import {
   seededContext,
 } from "@kinetic/project";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { endDraft, listDrafts, MAX_ENDED, readDraft } from "../../src/main/agent-drafts.js";
+import {
+  draftRefusal,
+  endDraft,
+  listDrafts,
+  MAX_ENDED,
+  readDraft,
+} from "../../src/main/agent-drafts.js";
 import { type FileIo, REAL_IO } from "../../src/main/atomic-file.js";
 import {
   acceptanceHooks,
@@ -202,4 +208,44 @@ it("reads the acceptance the page sends, and nothing else", () => {
   expect(() => draftAcceptanceOf({ ...good, revision: "x" })).toThrow();
   expect(() => draftAcceptanceOf({ ...good, agent: "../x" })).toThrow();
   expect(() => draftAcceptanceOf({ ...good, extra: 1 })).toThrow();
+});
+
+it("tells the review and the agent when the project was written but History was not", async () => {
+  const revision = await stage(null, width);
+  const io: Partial<FileIo> = {
+    ...REAL_IO,
+    rename: async (from, to) => {
+      await REAL_IO.rename(from, to);
+      // the crash: the project is written, the page never hears it and records no History entry
+      if (to.endsWith("project.json")) throw new Error("not confirmed");
+    },
+  };
+  expect(await accept(revision, [], { io })).toHaveProperty("problem");
+  expect(widthOf()).toBe(340);
+  const saved = await readDraft(dir, key);
+  if (!saved?.interrupted) throw new Error("not interrupted");
+  const review = await reviewForCreator(dir, key, saved.revision, [], ctx);
+  expect(review).toMatchObject({ interrupted: true, applied: true });
+  await discardForCreator(dir, key, saved.revision);
+  expect(widthOf()).toBe(340);
+  await expect(readDraft(dir, key)).rejects.toMatchObject({ code: "applied" });
+  expect(draftRefusal("applied").code).toBe("draft.applied");
+});
+
+it("still says discarded when an interrupted acceptance never reached the project", async () => {
+  const revision = await stage(null, width);
+  const io: Partial<FileIo> = {
+    ...REAL_IO,
+    rename: async (from, to) => {
+      if (to.endsWith("project.json")) throw new Error("not confirmed");
+      return REAL_IO.rename(from, to);
+    },
+  };
+  expect(await accept(revision, [], { io })).toHaveProperty("problem");
+  const saved = await readDraft(dir, key);
+  if (!saved) throw new Error("no draft");
+  expect((await reviewForCreator(dir, key, saved.revision, [], ctx)).applied).toBe(false);
+  await discardForCreator(dir, key, saved.revision);
+  expect(readFileSync(project)).toEqual(bytes);
+  await expect(readDraft(dir, key)).rejects.toMatchObject({ code: "discarded" });
 });

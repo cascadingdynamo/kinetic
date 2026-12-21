@@ -92,7 +92,9 @@ export interface DraftAcceptance {
   interrupted?: true;
 }
 /** A pending draft of the open project, or one Kinetic can't read. */
-export type DraftSummary = { agent: string; id: string; revision: string } | { problem: string };
+export type DraftSummary =
+  | { agent: string; id: string; revision: string }
+  | { problem: string /** its file name in the drafts folder, to discard it by */; file: string };
 export type DraftChange =
   | { status: "selected"; field?: DraftField }
   | { status: "unchanged" | "skipped" }
@@ -103,6 +105,8 @@ export interface DraftReview {
   revision: string;
   project: string;
   interrupted: boolean;
+  /** The interrupted acceptance did write project.json; only its History entry is missing. */
+  applied: boolean;
   /** Each call the agent proposed, in order, and what review makes of it. */
   steps: { call: OperationCall; change: DraftChange }[];
   /** What accepting writes, as one batch, and the ids it makes. */
@@ -560,6 +564,8 @@ export interface KineticBridge {
       id: string,
       revision: string,
     ): Promise<{ ok: true } | { refusal: ShownRefusal }>;
+    /** Discards a draft Kinetic can't read, by its `file` from `drafts()`. */
+    discardUnreadableDraft(file: string): Promise<{ ok: true } | { refusal: ShownRefusal }>;
     previewSnapshot(name: string): Promise<SnapshotPreview>;
     /** Bracket the one-frame worker, independently of the token for Restore. */
     beginSnapshot(previewId: number, frame: number): Promise<boolean>;
