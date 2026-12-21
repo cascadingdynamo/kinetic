@@ -15,6 +15,7 @@ export type EditorFailureCode =
   | "badCommand"
   | "missing"
   | "outside"
+  | "asar"
   | "invalid"
   | "notFile"
   | "notOpenable";

@@ -11,6 +11,7 @@
  */
 import { listed, named, type Quoted, quoted, type Sentence, say } from "@kinetic/engine";
 import type { Refusal } from "@kinetic/project";
+import { asarItem, asarRefusal } from "./asar-name.js";
 
 /** The folder code files live in. `project.json` is never one: it is changed by operations. */
 export const CODE_FOLDER = "components";
@@ -117,10 +118,19 @@ const badPath = (file: Quoted, field: string, why: Sentence): Refusal => ({
   accepted: EXAMPLE,
 });
 
+/** Why a code file can't be used: `item`, on the way to it, has a name Electron takes for an
+    archive. */
+export const asarNameRefusal = (item: string, field = "file"): Refusal => ({
+  code: "code.asarName",
+  message: asarRefusal(item),
+  field,
+});
+
 /**
  * Why `file` can't name a code file, or null: not text, empty or too long, absolute (`/`, a
  * drive, UNC), with `\`, `.` or `..` parts, characters or device names Windows refuses, a part
- * ending in a dot or a space (Windows drops them), `project.json`, or outside `components/`.
+ * ending in a dot or a space (Windows drops them) or in `.asar`, `project.json`, or outside
+ * `components/`.
  * By the name's text alone; main still checks where links lead. `field`: the payload member.
  */
 export function codeFileRefusal(file: unknown, field = "file"): Refusal | null {
@@ -159,6 +169,8 @@ export function codeFileRefusal(file: unknown, field = "file"): Refusal | null {
     if (DEVICE.test(part))
       return badPath(shown, field, say`has ${quoted(part)}, a name Windows keeps`);
   }
+  const asar = asarItem(file);
+  if (asar !== null) return asarNameRefusal(asar, field);
   if (parts[0] !== CODE_FOLDER || parts.length < 2)
     return {
       code: "code.outsideComponents",

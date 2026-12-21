@@ -106,10 +106,10 @@ export function Stage({
   });
   const host = useHostWindow();
   useEffect(() => {
-    host.addEventListener("blur", editor.cancelDrag);
+    host.addEventListener("blur", editor.interruptDrag);
     return () => {
-      host.removeEventListener("blur", editor.cancelDrag);
-      editor.cancelDrag();
+      host.removeEventListener("blur", editor.interruptDrag);
+      editor.interruptDrag();
     };
   }, [host, editor]);
 
@@ -169,8 +169,12 @@ export function Stage({
           drag("commit");
           if (started) activate();
         },
-        cancel() {
-          drag("cancel");
+        cancel(escaped) {
+          if (escaped) drag("cancel");
+          else {
+            editor.interruptDrag();
+            if (started) activate();
+          }
           setDraw(false);
         },
       },
@@ -218,7 +222,8 @@ export function Stage({
           }}
         />
       </div>
-      <div className="k-zone-bed">
+      {/* A press on text selected elsewhere starts a native drag, which takes the pointer. */}
+      <div role="none" className="k-zone-bed" onDragStart={(e) => e.preventDefault()}>
         <Viewport
           view={port}
           focusable

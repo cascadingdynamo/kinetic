@@ -82,12 +82,31 @@ jobs:
         run: echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 2 # the PR's merge commit and both its parents, for the next step
           persist-credentials: false
+      # A PR that changes only documentation skips the steps below (#547). The jobs still run and
+      # report: these are required checks, a matrix job skipped as a whole never reports its
+      # names, and GitHub counts other skipped checks as passed. Each job decides for itself, so
+      # there is no shared job whose failure could skip them. No clear yes (a crash, any other
+      # file) means the full suite.
+      # Never on main: release.yml releases main's newest commit after that commit's own CI run,
+      # so a short run there could release code that was never fully tested. Nor on a PR into
+      # another branch: retargeted to main it keeps its checks, and would bring that branch's code.
+      - name: Look for a docs-only change
+        id: scope
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/docs-only.mjs
       - uses: actions/setup-node@v7
+        if: steps.scope.outputs.docs_only != 'true'
         with:
           node-version: 26
           cache: npm
       - name: Install a virtual display and Electron's system libraries
+        if: steps.scope.outputs.docs_only != 'true'
         run: |
           # packages.microsoft.com has failed apt-get update with 403; nothing installed here comes from it.
           sudo find /etc/apt/sources.list.d -type f -exec grep -q 'packages.microsoft.com' {} ';' -delete
@@ -100,14 +119,16 @@ jobs:
       # Ubuntu 24.04 blocks unprivileged user namespaces, which Chromium's sandbox needs.
       # Allow them instead of running Electron with --no-sandbox, so the tested setup is the shipped one.
       - name: Allow Electron's sandbox
-        if: ${{ !matrix.editing }}
+        if: ${{ !matrix.editing && steps.scope.outputs.docs_only != 'true' }}
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: npm ci
+        if: steps.scope.outputs.docs_only != 'true'
       # The script starts Xvfb itself (XVFB_SERVER_ARGS in scripts/test-integration.mjs, with
       # -noreset) and exits 1 if it cannot, so CI and local xvfb runs share one display setup.
       # It runs the job's *.alone.test.ts files (frame ceilings, issue #297) after the rest, one
       # at a time with no other test app open; their times go to integration-timing.alone.json.
       - name: Integration tests
+        if: steps.scope.outputs.docs_only != 'true'
         env:
           KINETIC_VDISPLAY: xvfb
           KINETIC_SLOW_IO: ${{ matrix.slow_io }}
@@ -125,12 +146,12 @@ jobs:
       # Fails a shard that used over 90% of its timeout, warns above 75%. Runs after a failed test
       # run too (not when the job was cancelled, as it would be at the timeout itself).
       - name: Check the shard's time against the job timeout
-        if: ${{ matrix.shard && !cancelled() }}
+        if: ${{ matrix.shard && !cancelled() && steps.scope.outputs.docs_only != 'true' }}
         env:
           TIMEOUT_MIN: "30" # the job's timeout-minutes (scripts/test/test-shards.test.ts checks they match)
         run: node scripts/test-shards.mjs guard --started "$JOB_STARTED" --timeout-min "$TIMEOUT_MIN"
       - uses: actions/upload-artifact@v7
-        if: ${{ matrix.shard && !cancelled() }}
+        if: ${{ matrix.shard && !cancelled() && steps.scope.outputs.docs_only != 'true' }}
         with:
           name: integration-timing-${{ matrix.shard }}
           path: integration-timing*.json
@@ -138,7 +159,7 @@ jobs:
           retention-days: 14
       # The kit snapshot report and the actual images (what seeds a linux-ci baseline folder later).
       - uses: actions/upload-artifact@v7
-        if: ${{ !matrix.editing && !cancelled() }}
+        if: ${{ !matrix.editing && !cancelled() && steps.scope.outputs.docs_only != 'true' }}
         with:
           name: kit-snapshots${{ matrix.slow_io && format('-slow-io-{0}', matrix.shard) || '' }}
           path: apps/desktop/test/kit-snapshots/out/

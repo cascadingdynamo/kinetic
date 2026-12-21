@@ -36,7 +36,8 @@ export type ViewerBody =
 /** Why a file can't be shown, one reason per read refusal the panel can name: over the size
     code files may have, not text, no permission to read it, another program has it locked, a
     disk error (only `code.ioFailed`), a link leading outside components/, a folder named like
-    a file, components/ a link to a folder that isn't there; `unknown` for anything else (no
+    a file, components/ a link to a folder that isn't there, a name ending in .asar on the way
+    to it; `unknown` for anything else (no
     project, a bad path, a code this panel doesn't know, the call to main failed), where the
     panel gives no reason rather than guess one. */
 export type UnreadableWhy =
@@ -48,6 +49,7 @@ export type UnreadableWhy =
   | "outside"
   | "folder"
   | "noFolder"
+  | "asar"
   | "unknown";
 
 /** A read's refusal code to the reason the panel gives. */
@@ -60,6 +62,7 @@ const WHY: Record<string, UnreadableWhy> = {
   "code.outsideComponents": "outside",
   "code.notFile": "folder",
   "code.unavailable": "noFolder",
+  "code.asarName": "asar",
 };
 
 export interface ViewerState {

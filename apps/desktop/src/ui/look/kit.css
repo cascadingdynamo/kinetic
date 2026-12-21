@@ -768,6 +768,8 @@ textarea {
   background: transparent;
   color: var(--k-text);
   overflow: visible;
+  /* Chromium's own style for an open modal is `text`. */
+  user-select: none;
 }
 .k-dialog--wide {
   width: min(var(--k-dialog-w-wide), calc(100vw - 2 * var(--k-space-5)));

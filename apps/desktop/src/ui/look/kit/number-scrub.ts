@@ -178,8 +178,8 @@ export interface Scrub {
   move(x: number, keys: StepKeys, y?: number): void;
   /** Let go: keeps the value. */
   end(): void;
-  /** Esc: puts the start value back. */
-  cancel(): void;
+  /** Puts the start value back. `escaped`: by Esc, not by a lost pointer or `abort`. */
+  cancel(escaped?: boolean): void;
   /** Has it moved past its threshold (is it a gesture, not a click)? */
   readonly started: boolean;
 }
@@ -268,9 +268,10 @@ type PointerLike = Event & {
 
 /**
  * Wires a scrub to its pointer and Esc until it ends, and returns `abort` (the field unmounting
- * mid-scrub). Only a release keeps what the scrub reached; Esc, a lost pointer (pointercancel,
- * the capture lost without a release, or a move with no button held: the release went somewhere
- * the page never heard) and `abort` cancel it, with nothing written (spec 4.3).
+ * mid-scrub). Only a release ends it (`end`); Esc, a lost pointer (pointercancel, the capture lost
+ * without a release, or a move with no button held: the release went somewhere the page never
+ * heard) and `abort` cancel it. A scrub writes nothing then (spec 4.3); `cancel` hears whether it
+ * was Esc, for an owner that keeps what an interruption left (drawing a safe zone).
  * However it ends, it ends once: the listeners come off and `pointerId`'s capture is released.
  */
 export function wireScrub(w: ScrubWiring): () => void {
@@ -298,22 +299,23 @@ export function wireScrub(w: ScrubWiring): () => void {
     if (!w.scrub.started && !cancelled) w.onClick?.();
     w.scrub.end(); // keeps a started scrub; nothing after a cancel
   };
-  const cancel = () => {
+  const cancel = (escaped: boolean) => {
     cancelled = true;
-    w.scrub.cancel();
+    w.scrub.cancel(escaped);
   };
   // Esc, a lost pointer and abort all end the drag the same way: stop listening (and give the
   // pointer back) first, then cancel, so nothing that comes after reaches the scrub.
   const lost = (e?: Event) => {
     if (!live || (e && !owns(e))) return;
     finish();
-    cancel();
+    cancel(false);
   };
   const key = (e: Event) => {
     if ((e as KeyboardEvent).key !== "Escape") return;
     e.preventDefault();
     e.stopPropagation();
-    lost();
+    finish();
+    cancel(true);
   };
   function finish() {
     if (!live) return;

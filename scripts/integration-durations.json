@@ -60,6 +60,7 @@
     "app-video-settings.test.ts": 292,
     "app-window-min.test.ts": 40,
     "app-windows.test.ts": 300,
+    "asar-electron.test.ts": 4,
     "bounds.test.ts": 1,
     "cli.test.ts": 114,
     "component-ink.test.ts": 2,
