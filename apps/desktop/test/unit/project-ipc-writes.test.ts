@@ -66,6 +66,7 @@ vi.mock("../../src/main/project-session.js", () => {
       return this.writes;
     }
     constructor(readonly dir: string) {}
+    follow() {}
     static async open(
       dir: string,
       send: (p: unknown) => void,

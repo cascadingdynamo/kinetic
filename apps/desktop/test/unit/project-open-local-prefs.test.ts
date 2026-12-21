@@ -31,6 +31,7 @@ vi.mock("electron", () => ({
 vi.mock("../../src/main/project-session.js", () => {
   class FakeSession {
     constructor(readonly dir: string) {}
+    follow() {}
     static async open(dir: string, send: (p: unknown) => void) {
       send({
         dir,

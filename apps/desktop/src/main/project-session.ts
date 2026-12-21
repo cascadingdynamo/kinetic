@@ -360,7 +360,7 @@ export class ProjectSession {
   }
 
   /** A draft's document is drawn beside the project (#401): the files only it uses matter too,
-      until another one is followed. */
+      until another one is followed, or null: the review closed. */
   follow(json: unknown): void {
     this.followed = new Set(assetPaths(json));
   }

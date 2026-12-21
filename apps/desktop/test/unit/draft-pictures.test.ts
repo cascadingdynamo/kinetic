@@ -98,6 +98,7 @@ const bridge = {
   },
   beginSnapshot: vi.fn(async (_id: number, _frame: number) => begins.shift() ?? true),
   endSnapshot: (id: number) => held.delete(id),
+  endDraftPreview: vi.fn(),
 };
 const show = async (part: Partial<Wanted> = {}) => {
   shownNow = { ...shownNow, ...part };
@@ -292,6 +293,14 @@ it.each([
   await show({ review: review() });
   expect(stale).toHaveBeenCalledTimes(1);
   expect(undrawable).toHaveBeenCalledWith(shownNow.review, "draft.changed", "");
+});
+
+it("tells main when the review ends, not when only a version does", async () => {
+  await show();
+  await show({ choices: ["skip"], review: review() });
+  expect(bridge.endDraftPreview).not.toHaveBeenCalled();
+  pictures.end();
+  expect(bridge.endDraftPreview).toHaveBeenCalledOnce();
 });
 
 it("releases an answer that comes after the dialog closed", async () => {

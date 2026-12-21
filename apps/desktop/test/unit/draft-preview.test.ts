@@ -282,6 +282,35 @@ it("checks its caller and input as drafts:review does", async () => {
   }
 });
 
+it("stops watching the draft's files once the review closed, also for a read under way", async () => {
+  const revision = await stage(dir, "a", null, title("Proposal"));
+  const { h, call } = await bridge();
+  const end = (e: unknown) => (listeners.get("drafts:endPreview") as Handler)(e);
+  const ask = () => call("drafts:preview", "Agent", "a", revision, [], "draft");
+  try {
+    await call("project:open", dir);
+    followed.length = 0;
+    await ask();
+    end({ sender: wc, senderFrame: {} });
+    expect(followed).toHaveLength(1);
+    end(ui);
+    expect(followed.at(-1)).toBeNull();
+    const late = ask();
+    await Promise.resolve(); // main has it, and reads
+    end(ui);
+    expect(await late).toEqual({ superseded: true });
+    expect(followed.at(-1)).toBeNull();
+    // the page came anew, and its review is gone with it
+    await ask();
+    expect(followed.at(-1)).not.toBeNull();
+    (listeners.get("project:listening") as Handler)(ui);
+    expect(followed.at(-1)).toBeNull();
+  } finally {
+    await h.finishSnapshots();
+    h.dispose();
+  }
+});
+
 it("reads one version once at a time, and of the asks that wait only the newest", async () => {
   const revision = await stage(dir, "a", null, title("Proposal"));
   const { h, call } = await bridge();

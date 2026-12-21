@@ -279,14 +279,14 @@ describe("ProjectSession watching", () => {
   }
   const reloads = (got: ProjectPayload[]) => got.filter((p) => p.reason === "reload");
 
-  it("reads again when a file only a followed draft uses changes, until another draft is followed", async () => {
+  it("reads again when a file only a followed draft uses changes, until none is followed", async () => {
     const { dir, got, s } = await openCopy();
     changed(dir, "images/new.png");
     expect(await idle()).toBe(true);
     s.follow({ assets: [{ id: "new", type: "image", path: "./images/new.png" }] });
     changed(dir, "images/new.png");
     await until("the draft's image", () => reloads(got).length === 1);
-    s.follow({ assets: [] });
+    s.follow(null);
     changed(dir, "images/new.png");
     expect(await idle()).toBe(true);
     expect(reloads(got)).toHaveLength(1);

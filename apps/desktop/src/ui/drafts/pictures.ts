@@ -249,6 +249,7 @@ export function draftPictures(
     end() {
       stop("current");
       stop("draft");
+      bridge.endDraftPreview();
       want = undefined;
     },
   };

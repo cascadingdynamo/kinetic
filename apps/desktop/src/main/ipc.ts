@@ -1034,6 +1034,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       // project-local prefs as they are now. Keep the cached read's own version. Replies
       // for writes already queued belong to the old page, even if they land after this open.
       const active = session;
+      active.follow(null); // a review open in the old page is gone with it
       const boundary: { through?: number } = {};
       previousPage = boundary;
       void projectWrites.then(() => {
@@ -1480,6 +1481,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       });
     },
   );
+  listen("drafts:endPreview", (e) => {
+    if (!fromUi(e)) return;
+    preview?.endDrafts();
+    session?.follow(null);
+  });
   handle("drafts:discard", (e, agent: unknown, id: unknown, revision: unknown) => {
     requireUi(e, "drafts:discard");
     const key = draftKeyOf(agent, id);

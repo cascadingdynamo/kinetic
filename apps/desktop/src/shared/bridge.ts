@@ -616,6 +616,8 @@ export interface KineticBridge {
       choices: DraftChoice[],
       version: DraftVersion,
     ): Promise<DraftPreview | { superseded: true } | { refusal: DraftRefusal }>;
+    /** The review's picture closed: main ends what it draws and stops watching the draft's files. */
+    endDraftPreview(): void;
     /** Discards the draft the creator saw at `revision`; the request ends for its agent. */
     discardDraft(
       agent: string,

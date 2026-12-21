@@ -232,6 +232,7 @@ const bridge: KineticBridge = {
       ipcRenderer.invoke("drafts:review", agent, id, revision, choices),
     previewDraft: (agent, id, revision, choices, version) =>
       ipcRenderer.invoke("drafts:preview", agent, id, revision, choices, version),
+    endDraftPreview: () => ipcRenderer.send("drafts:endPreview"),
     discardDraft: (agent, id, revision) =>
       ipcRenderer.invoke("drafts:discard", agent, id, revision),
     discardUnreadableDraft: (file) => ipcRenderer.invoke("drafts:discardUnreadable", file),
