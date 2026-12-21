@@ -292,6 +292,11 @@ export const drafts = {
     slot: "errorWhat",
     note: "Reason why the draft can't be drawn. The Preview has a Try Again button after a crash.",
   },
+  "drafts.picture.crashed": {
+    text: "Drawing this crashed Kinetic. Change the draft or the project to retry.",
+    slot: "errorWhat",
+    note: "Reason why Current or Draft can't be drawn. Changing which changes are on, or a file of the project, is enough.",
+  },
   "drafts.picture.arrived": {
     text: "Picture of {version} updated",
     slot: "status",

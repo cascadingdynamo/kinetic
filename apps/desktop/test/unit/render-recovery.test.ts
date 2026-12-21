@@ -201,6 +201,46 @@ it("keeps a verified live draw when a different snapshot starts before process l
   expect(memory.read(recoveryFile(profile, "snapshot"))).toBeUndefined();
 });
 
+it.each([
+  ["a clip it names", first, true],
+  ["nothing named", undefined, false],
+  ["the Preview's own clip still pending", undefined, true],
+] as const)(
+  "a page lost while a draft is drawn stops only that draft: %s",
+  (_, draw, previewDraws) => {
+    const editor = new PreviewRecovery(memory, vi.fn());
+    const live = editor.attach(payload()).load;
+    const same = payload().load;
+    const other = payload(30, 3).load;
+    if (!live || !same || !other) throw new Error("missing load");
+    if (previewDraws) {
+      expect(editor.beginPreview(live.previewId)).toBe(true);
+      editor.slow(live.previewId, first);
+    }
+    // the draft shares its folder and code with the project, so it would share the record too
+    const prepare = (load: typeof same, version: "draft" | "current" = "draft") =>
+      editor.prepareDraft(version, editor.askDraft(version), profile, load);
+    const idOf = (p: ReturnType<typeof prepare>) =>
+      p && p !== "crashed" ? p.previewId : undefined;
+    expect(editor.beginSnapshot(idOf(prepare(payload(30, 2).load ?? same, "current")), 0)).toBe(
+      true,
+    );
+    const id = idOf(prepare(other));
+    expect(editor.beginSnapshot(id, 2)).toBe(true);
+    if (draw) editor.slow(id, draw);
+    editor.lost();
+    expect(memory.read(file)).toBeUndefined();
+    expect(editor.attach({ ...payload(), reason: "open" }).load?.recovery).toBeUndefined();
+    // never the same draft again, but any other choice, and Current
+    expect(prepare(other)).toBe("crashed");
+    expect(idOf(prepare(same))).toEqual(expect.any(Number));
+    expect(idOf(prepare(payload(30, 2).load ?? same, "current"))).toEqual(expect.any(Number));
+    // a file of the project changed: it may draw now
+    editor.attach(payload());
+    expect(idOf(prepare(other))).toEqual(expect.any(Number));
+  },
+);
+
 it.each(["both", "retracted", "wrong frame"] as const)(
   "checks each pending draw separately when Preview and a snapshot overlap (%s)",
   (which) => {

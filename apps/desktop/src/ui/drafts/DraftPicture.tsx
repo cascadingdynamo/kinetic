@@ -159,11 +159,13 @@ export function DraftPicture({
   const reasonOf = ({ code, detail }: Undrawn) =>
     code === "drafts.paused"
       ? t("drafts.picture.paused")
-      : code === "drafts.undrawable"
-        ? detail
-          ? userText(detail)
-          : t("drafts.picture.stopped")
-        : explain(code, detail).what;
+      : code === "drafts.crashed"
+        ? t("drafts.picture.crashed")
+        : code === "drafts.undrawable"
+          ? detail
+            ? userText(detail)
+            : t("drafts.picture.stopped")
+          : explain(code, detail).what;
   const nameOf = (v: DraftVersion) =>
     v === "draft" ? t("drafts.picture.draft") : t("drafts.yours");
   const off = undrawn && t("drafts.picture.off", { reason: reasonOf(undrawn) });

@@ -1466,6 +1466,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         });
         if (!preview || turn === undefined || !p.load) return p;
         const load = preview.prepareDraft(shown, turn, dir, p.load);
+        if (load === "crashed") return { ...p, load: null, crashed: true as const };
         return load ? { ...p, load } : { ...p, load, superseded: true as const };
       });
     },

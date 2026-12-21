@@ -222,6 +222,13 @@ it("says why the draft can't be drawn, and draws Current", async () => {
   expect(asked).toEqual(["draft", "current"]);
 });
 
+it("says that the draft crashed the page before, and doesn't draw it", async () => {
+  answer = (v) => (v === "draft" ? { load: null, crashed: true } : {});
+  await show();
+  expect(undrawable).toHaveBeenCalledWith(shownNow.review, "drafts.crashed", "");
+  expect(workers).toHaveLength(1);
+});
+
 it("says so when drawing breaks off later", async () => {
   await show();
   await workers[0]?.frames[0]?.fail(new Error("stopped"));

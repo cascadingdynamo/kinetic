@@ -128,6 +128,7 @@ export function draftPictures(
       }
       if ("refusal" in a) return fail(s, code);
       if (a.superseded) return;
+      if (a.crashed) return fail(s, "drafts.crashed");
       const timing = a.load && editorTiming(a.load);
       if (!a.load || !timing || id === undefined)
         return fail(s, "drafts.undrawable", a.problem ?? "");

@@ -236,6 +236,11 @@ interface PreviewLoad {
 /** A document drawn beside the editor's. `frame`: its worker began. */
 type Copy = PreviewLoad & { revision: string | undefined; frame?: number };
 
+const drawingOf = ({ file, project }: Copy) =>
+  createHash("sha256")
+    .update(JSON.stringify([file, project]))
+    .digest("hex");
+
 /** The editor, its one-frame snapshot worker and the workers of a draft's review share a
     renderer, but only the editor can retry. Main supplies the folder, component code and project. */
 export class PreviewRecovery {
@@ -249,6 +254,9 @@ export class PreviewRecovery {
   /** The reviewed draft's versions, and the newest ask for each: an older one's answer is late. */
   private readonly drafts = new Map<DraftVersion, Copy>();
   private readonly asked = new Map<DraftVersion, number>();
+  /** What a reviewed draft was as it was drawn when the page was lost. It shares the project's
+      folder and code, but nobody accepted its values: a record there would stop the Preview. */
+  private readonly crashed = new Set<string>();
 
   constructor(
     private readonly storage: RenderRecovery,
@@ -262,6 +270,7 @@ export class PreviewRecovery {
     if (p.reason === "reload") {
       if (p.writes !== undefined && p.writes < Math.max(this.current?.writes ?? 0, latestWrite))
         return { ...p, load: null, superseded: true };
+      this.crashed.clear(); // its files changed: any draft may draw now
       const rejected = rejectedReload(p.load);
       if (rejected) return { ...p, load: null, problems: [...p.problems, ...rejected] };
     }
@@ -296,15 +305,17 @@ export class PreviewRecovery {
     return turn;
   }
 
-  /** Null once a newer ask, or another project, took its place. */
+  /** Null once a newer ask, or another project, took its place. "crashed": drawing the same lost
+      the page, and no file of the project changed since. */
   prepareDraft(
     version: DraftVersion,
     turn: number,
     dir: string,
     load: LoadPayload,
-  ): LoadPayload | null {
+  ): LoadPayload | "crashed" | null {
     if (this.asked.get(version) !== turn) return null;
     const { copy, payload } = this.copyOf(dir, load);
+    if (this.crashed.size > 0 && this.crashed.has(drawingOf(copy))) return "crashed";
     this.drafts.set(version, copy);
     return payload;
   }
@@ -364,7 +375,17 @@ export class PreviewRecovery {
   }
 
   lost(): void {
-    // A snapshot or a draft can start while Preview is still drawing in the same renderer.
+    const drafts = [...this.drafts].filter(([, c]) => c.frame !== undefined);
+    if (drafts.length > 0) {
+      // The Preview may have been drawing too, but if it lost the page it does so again on its own,
+      // and is recorded then. Without a clue it was the draft: Current draws what the Preview does.
+      const named = drafts.filter(([, c]) => c.draw);
+      const other = drafts.find(([version]) => version === "draft") ?? drafts[0];
+      for (const d of named.length > 0 ? named : [other]) if (d) this.crashed.add(drawingOf(d[1]));
+      this.clear();
+      return;
+    }
+    // A snapshot can start while Preview is still drawing in the same renderer.
     const copies = this.copies().filter((c) => c.frame !== undefined);
     let known = false;
     for (const load of [this.drawing, ...copies]) {

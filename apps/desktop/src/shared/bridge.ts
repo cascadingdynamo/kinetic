@@ -133,6 +133,8 @@ export interface DraftPreview {
   /** Null when it can't be drawn (`problem` says why) or a newer ask took its place. */
   load: LoadPayload | null;
   problem?: string;
+  /** Null as well: drawing the same crashed the page before. */
+  crashed?: true;
   superseded?: true;
 }
 

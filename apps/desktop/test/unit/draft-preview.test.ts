@@ -237,14 +237,15 @@ it("keeps the newest render of each version, and none once the project closed", 
       true,
       true,
     ]);
-    // a lost renderer is laid to the clip the draft was drawing, at whatever frame it had reached
+    // a lost renderer is laid to the draft alone: the Preview draws the same component as before
     const slow = { clipId: "title", component: "Text", frame: 31 };
     (listeners.get("project:slowDraw") as Handler)(ui, newest.load?.previewId, slow);
     await h.rendererGone(false);
     const file = recoveryFile(dir, newest.load?.componentCode ?? "");
-    expect(new RenderRecovery(home).read(file)?.crashes).toEqual([slow]);
+    expect(new RenderRecovery(home).read(file)).toBeUndefined();
+    expect(await ask("draft")).toMatchObject({ load: null, crashed: true });
 
-    const last = await ask("draft");
+    const last = await ask("draft", ["skip"]);
     const late = ask("current");
     await call("project:close");
     expect(await begin(last, 3)).toBe(false);
