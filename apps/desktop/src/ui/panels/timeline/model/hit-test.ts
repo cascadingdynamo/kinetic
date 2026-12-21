@@ -122,7 +122,7 @@ export function hitTest(
       to: Math.floor(rawFrameAtX(v, p.x + o.keyPx)) + 1,
     });
     for (const clip of nearby) {
-      if (row !== undefined && (!layout.expanded.has(clip.id) || row >= clip.rows.length)) continue;
+      if (row !== undefined && (!layout.expanded.has(clip.id) || !clip.rows[row])) continue;
       const found = keyNear(clip, v, p.x, o.keyPx, row, dims, o.selectedKeys);
       if (found && (!hit || found.d < hit.d)) hit = { clip, ...found };
     }
@@ -139,7 +139,7 @@ export function hitTest(
   if (!c) return empty;
   if (row !== undefined) {
     // a value row: only an expanded clip has one
-    if (!layout.expanded.has(c.id) || row >= c.rows.length) return empty;
+    if (!layout.expanded.has(c.id) || !c.rows[row]) return empty;
     return { kind: "clip", clip: c.id, track: track.id, frame };
   }
   const x0 = frameX(v, c.from);

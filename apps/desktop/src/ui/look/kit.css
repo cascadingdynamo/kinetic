@@ -162,6 +162,10 @@ textarea {
 .k-menu-row--active {
   background: var(--k-press);
 }
+/* a pressed row steps back, as a button does; its marks keep their contrast */
+.k-menu-row--active:active:not(.k-menu-row--dimmed) {
+  background: var(--k-hover);
+}
 .k-menu-row--dimmed {
   color: var(--k-faint);
   cursor: default;
@@ -319,6 +323,10 @@ textarea {
   background: var(--k-bad-fill);
   border-color: var(--k-bad);
 }
+.k-btn--danger:active {
+  background: var(--k-bad-fill-strong);
+  color: var(--k-text);
+}
 .k-btn--sm {
   height: var(--k-control-h-sm);
   padding: 0 var(--k-space-2);
@@ -378,6 +386,15 @@ textarea {
   background: var(--k-accent-fill);
   color: var(--k-accent);
 }
+/* on, it answers the pointer as it does off: the same steps, in the accent */
+.k-iconbtn:is([aria-pressed="true"], .k-iconbtn--on):not(:disabled, [aria-disabled="true"]):hover {
+  background: var(--k-accent-fill-hover);
+  color: var(--k-accent-hover);
+}
+.k-iconbtn:is([aria-pressed="true"], .k-iconbtn--on):not(:disabled, [aria-disabled="true"]):active {
+  background: var(--k-accent-fill-press);
+  color: var(--k-accent-press);
+}
 .k-iconbtn--sm {
   width: var(--k-control-h-sm);
   height: var(--k-control-h-sm);
@@ -410,8 +427,24 @@ textarea {
   font-size: var(--k-text-sm);
   white-space: nowrap;
   text-overflow: ellipsis;
+  color: var(--k-faint);
+  transition: color var(--k-dur-fast) var(--k-ease);
 }
-.k-iconbtn--caption:not(.k-iconbtn--on, :hover) .k-iconbtn-caption {
+/* A colour of its own in every state, so it fades with the icon: a caption that began to inherit
+   on hover jumped first, then faded (a flicker). */
+.k-iconbtn--caption:hover .k-iconbtn-caption {
+  color: var(--k-text);
+}
+.k-iconbtn--on .k-iconbtn-caption {
+  color: var(--k-accent);
+}
+.k-iconbtn--on:hover .k-iconbtn-caption {
+  color: var(--k-accent-hover);
+}
+.k-iconbtn--on:active .k-iconbtn-caption {
+  color: var(--k-accent-press);
+}
+.k-iconbtn:is(:disabled, [aria-disabled="true"]) .k-iconbtn-caption {
   color: var(--k-faint);
 }
 /* The play button: bigger and always in the full text colour. Use it with a "lg" icon. */
@@ -525,6 +558,9 @@ textarea {
 .k-menu-item:hover {
   background: var(--k-press);
 }
+.k-menu-item:active {
+  background: var(--k-hover);
+}
 .k-menu-item:hover .k-kbd {
   color: var(--k-text);
 }
@@ -563,6 +599,10 @@ textarea {
 }
 .k-menu[data-keys] .k-menu-item:hover:not(:focus, [aria-disabled="true"]) .k-kbd {
   color: var(--k-dim);
+}
+/* a press wins over the keyboard's highlight, as over the pointer's */
+.k-menu[data-keys] .k-menu-item:active:not([aria-disabled="true"]) {
+  background: var(--k-hover);
 }
 /* Choosers. A fixed width: the menu never follows its labels. */
 /* A menu with a filter field (Menu's `filter`): the field stays at the top, only the list
@@ -699,8 +739,12 @@ textarea {
 .k-morebtn[aria-expanded="true"] {
   background: var(--k-hover);
 }
-.k-morebtn:active {
+.k-morebtn:active,
+.k-morebtn[aria-expanded="true"]:hover {
   background: var(--k-press);
+}
+.k-morebtn[aria-expanded="true"]:active {
+  background: var(--k-hover);
 }
 .k-morebtn--empty {
   visibility: hidden;
@@ -943,7 +987,16 @@ textarea {
   font-size: var(--k-text-sm);
   cursor: pointer;
 }
+.k-checkbox:hover {
+  color: var(--k-text);
+}
+.k-checkbox:active {
+  border-radius: var(--k-radius);
+  background: var(--k-press);
+}
 .k-checkbox:has(input:disabled) {
+  background: none;
+  color: var(--k-dim);
   cursor: default;
   opacity: 0.6;
 }
@@ -1156,10 +1209,15 @@ textarea {
 /* A chip that goes somewhere (TextField `onPrefix`, the ask stage's Back): a pointer target. */
 .k-field-prefix--button {
   cursor: pointer;
-  transition: border-color var(--k-dur-fast) var(--k-ease);
+  transition:
+    background-color var(--k-dur-fast) var(--k-ease),
+    border-color var(--k-dur-fast) var(--k-ease);
 }
 .k-field-prefix--button:hover {
   border-color: var(--k-line-strong);
+}
+.k-field-prefix--button:active {
+  background: var(--k-raised);
 }
 /* The Enter key at an asking field's end (TextField `enterButton`): quiet like the range beside
    it, lit when the pointer is on it; a touch target of --k-field-enter-h. */
@@ -1177,6 +1235,9 @@ textarea {
 }
 .k-field-enter:hover {
   background: var(--k-press);
+}
+.k-field-enter:active {
+  background: var(--k-hover);
 }
 .k-field-enter:hover .k-field-enter-key {
   color: var(--k-text);
@@ -1218,6 +1279,17 @@ textarea {
   padding-right: var(--k-space-6);
   background-color: var(--k-panel-2);
   cursor: pointer;
+  transition:
+    background-color var(--k-dur-fast) var(--k-ease),
+    border-color var(--k-dur-fast) var(--k-ease);
+}
+.k-select:active {
+  background-color: var(--k-raised);
+}
+.k-select:disabled {
+  border-color: var(--k-line);
+  background-color: var(--k-panel-2);
+  cursor: default;
 }
 /* The chevron is a ChevronDownIcon in the wrap: fixed in the padding, never takes a click. */
 .k-select-chevron {
@@ -1265,6 +1337,13 @@ textarea {
   font-variant-numeric: inherit;
   line-height: inherit;
   cursor: text;
+  transition: background-color var(--k-dur-fast) var(--k-ease);
+}
+.k-inline-num-value:hover {
+  background: var(--k-hover);
+}
+.k-inline-num-value:active {
+  background: var(--k-press);
 }
 .k-inline-num-value:focus-visible {
   outline: var(--k-focus);
@@ -1383,6 +1462,16 @@ textarea {
   text-overflow: ellipsis;
   white-space: nowrap;
   user-select: none;
+}
+/* In a row marked as lit (the Inspector's, a chosen keyframe's value): the band reaches out by its
+   padding, so nothing moves. The Inspector's own names do the same (inspector.css). */
+[data-lit] .k-inline-num-name {
+  box-sizing: content-box;
+  margin-inline: calc(-1 * var(--k-space-1));
+  padding-inline: var(--k-space-1);
+  border-radius: var(--k-radius-sm);
+  background: var(--k-press);
+  color: var(--k-text);
 }
 /* The name is the scrub handle: the resize cursor says it drags sideways. */
 .k-inline-num--scrub .k-inline-num-name {
@@ -1536,6 +1625,14 @@ textarea {
     transparent 0
   );
   background-size: calc(2 * var(--k-swatch-check)) calc(2 * var(--k-swatch-check));
+  transition: border-color var(--k-dur-fast) var(--k-ease);
+}
+/* the edge answers: the colour itself never changes under the pointer */
+.k-colorfield-swatch:has(.k-colorfield-pick:hover:not(:disabled)) {
+  border-color: var(--k-dim);
+}
+.k-colorfield-swatch:has(.k-colorfield-pick:active:not(:disabled)) {
+  border-color: var(--k-text);
 }
 /* several colours: a diagonal split of two text tones */
 .k-colorfield-swatch[data-mixed] {
@@ -1627,14 +1724,17 @@ textarea {
 .k-keybutton .k-keybutton-key[aria-pressed="true"] {
   background: transparent;
 }
-.k-keybutton .k-keybutton-key[aria-pressed="true"]:hover {
+.k-keybutton .k-keybutton-key[aria-pressed="true"]:not(:disabled):hover {
   background: var(--k-hover);
 }
-.k-keybutton-key[data-state="off"]:hover {
+.k-keybutton .k-keybutton-key[aria-pressed="true"]:not(:disabled):active {
+  background: var(--k-press);
+}
+.k-keybutton-key[data-state="off"]:not(:disabled):hover {
   color: var(--k-dim);
 }
-.k-keybutton-key[data-state="between"]:hover,
-.k-keybutton-key[data-state="on-key"]:hover {
+.k-keybutton
+  .k-keybutton-key:is([data-state="between"], [data-state="on-key"]):not(:disabled):hover {
   color: var(--k-accent-hover);
 }
 
@@ -1995,6 +2095,11 @@ textarea {
   background: var(--k-panel-2);
   box-shadow: var(--k-shadow-strip);
 }
+/* a value of the track's that this clip doesn't animate */
+.k-tlclip-row--none {
+  background: none;
+  box-shadow: none;
+}
 .k-tlclip-row .k-tlclip-key {
   top: calc((100% - var(--k-icon-xs)) / 2);
 }
@@ -2117,6 +2222,9 @@ textarea {
   background: var(--k-hover);
   color: var(--k-text);
 }
+.k-seg-item:active {
+  background: var(--k-press);
+}
 .k-seg-item[aria-disabled="true"],
 .k-seg-item[aria-disabled="true"]:hover {
   background: transparent;
@@ -2129,6 +2237,14 @@ textarea {
   box-shadow: var(--k-shadow-seg-chosen);
   color: var(--k-text);
   cursor: default;
+}
+/* chosen, and pressing it again does something (`onRepeat`) */
+.k-seg-item--repeat:hover {
+  background: var(--k-accent-fill-hover);
+  cursor: pointer;
+}
+.k-seg-item--repeat:active {
+  background: var(--k-accent-fill-press);
 }
 
 /* ---------- SectionList (look/kit/SectionList.tsx) ---------- */
@@ -2164,9 +2280,13 @@ textarea {
   background: var(--k-hover);
   color: var(--k-text);
 }
+.k-seclist-item:active,
 .k-seclist-item[aria-selected="true"] {
   background: var(--k-press);
   color: var(--k-text);
+}
+.k-seclist-item[aria-selected="true"] {
+  cursor: default;
 }
 .k-seclist-item:focus-visible {
   outline: var(--k-focus);
@@ -2264,6 +2384,9 @@ textarea {
 .k-filetab:hover {
   background: var(--k-hover);
   color: var(--k-text);
+}
+.k-filetab:active {
+  background: var(--k-press);
 }
 .k-filetab[aria-selected="true"] {
   background: var(--k-panel-2);
@@ -2375,6 +2498,9 @@ textarea {
   color: var(--k-text);
 }
 /* the SegmentedControl's chosen look: the accent tint ringed in --k-dim (3:1, WCAG 1.4.11) */
+.k-cardpicker-card:active {
+  background: var(--k-raised);
+}
 .k-cardpicker-card[aria-checked="true"] {
   border-color: transparent;
   background: var(--k-accent-fill);
@@ -2475,11 +2601,20 @@ textarea {
 .k-toggle[aria-checked="mixed"] .k-toggle-thumb {
   transform: translateX(calc((var(--k-toggle-w) - var(--k-toggle-h)) / 2));
 }
-.k-toggle:hover .k-toggle-track {
+.k-toggle:not(:disabled):hover .k-toggle-track {
   background: var(--k-line-strong);
 }
-.k-toggle[aria-checked="true"]:hover .k-toggle-track {
+.k-toggle:not(:disabled):active .k-toggle-thumb {
+  background: var(--k-text);
+}
+.k-toggle[aria-checked="true"]:not(:disabled):hover .k-toggle-track {
   background: var(--k-accent-hover);
+}
+.k-toggle[aria-checked="true"]:not(:disabled):active .k-toggle-track {
+  background: var(--k-accent-press);
+}
+.k-toggle[aria-checked="true"]:not(:disabled):active .k-toggle-thumb {
+  background: var(--k-on-accent);
 }
 .k-toggle:disabled {
   color: var(--k-faint);
@@ -2659,6 +2794,9 @@ button.k-status-item:hover {
   background: var(--k-hover);
   color: var(--k-text);
 }
+button.k-status-item:active {
+  background: var(--k-press);
+}
 .k-status-item--ok {
   color: var(--k-ok);
 }
@@ -2773,27 +2911,48 @@ button.k-status-item:hover {
 /* ---------- FoldHeader (look/kit/FoldHeader.tsx) ---------- */
 
 .k-fold {
+  --k-fold-name-w: var(--k-insp-name-w);
+  position: relative;
   display: flex;
   align-items: center;
   min-height: var(--k-control-h);
   gap: var(--k-space-2);
-  padding-right: var(--k-space-2);
+  /* it ends where the rows under it end, however wide the panel */
+  padding-right: max(var(--k-space-2), calc(100% - var(--k-insp-row-max-w) - var(--k-space-2)));
   background: var(--k-panel-2);
 }
 .k-fold--sub {
+  padding-right: max(0px, calc(100% - var(--k-insp-row-max-w)));
   background: none;
 }
-/* The button is the band (look pick I1 A): its tooltip anchor grows, so the badges and a
-   section's own control sit in one column at the end whatever the title's length. */
+/* The title takes the free room, up to the badges. With a switch it keeps to the name column, so
+   the switch starts where the rows' values start. */
 .k-fold > .k-tip-anchor {
   display: flex;
   flex: 1;
   align-self: stretch;
   min-width: 0;
 }
-/* hovering the button lights the whole band, badges included */
+.k-fold--switch > .k-tip-anchor {
+  /* it gives way before the switch and the badges would leave a very narrow panel */
+  flex: 0 1 calc(var(--k-fold-name-w) + var(--k-space-2));
+}
+.k-fold--sub.k-fold--switch > .k-tip-anchor {
+  flex-basis: var(--k-fold-name-w);
+}
+/* the button lights the whole band, badges included: one step up from the band's own surface, and
+   down to the panel's while pressed (as a Button); a header with no band takes the overlays */
 .k-fold:has(> .k-tip-anchor > .k-fold-btn:hover) {
+  background: var(--k-raised);
+}
+.k-fold:has(> .k-tip-anchor > .k-fold-btn:active) {
+  background: var(--k-panel);
+}
+.k-fold--sub:has(> .k-tip-anchor > .k-fold-btn:hover) {
   background: var(--k-hover);
+}
+.k-fold--sub:has(> .k-tip-anchor > .k-fold-btn:active) {
+  background: var(--k-press);
 }
 .k-fold--sub .k-fold-btn {
   font-weight: inherit;
@@ -2813,6 +2972,13 @@ button.k-status-item:hover {
   font-weight: var(--k-weight-strong);
   text-align: left;
   cursor: pointer;
+}
+/* The button is the band (look pick I1 A): it takes the presses of all its free space, under the
+   switch, the badges and the menu button. */
+.k-fold-btn::after {
+  content: "";
+  position: absolute;
+  inset: 0;
 }
 .k-fold-btn:focus-visible {
   outline: var(--k-focus);
@@ -2834,10 +3000,16 @@ button.k-status-item:hover {
   white-space: nowrap;
 }
 .k-fold-extra,
-.k-fold-badges {
+.k-fold-badges,
+.k-fold-more {
+  position: relative;
+  z-index: var(--k-z-raise);
   display: inline-flex;
   flex: none;
   align-items: center;
+}
+.k-fold-badges {
+  margin-left: auto;
 }
 
 /* ---------- Narrow containers (InlineNumber, ColorField) ---------- */
@@ -2848,6 +3020,10 @@ button.k-status-item:hover {
    never while it is edited (review R3). The container is the panel that holds the fields
    (`container-type: inline-size`). After the fields' own rules, so it wins over them. */
 @container (max-width: 42ch) {
+  /* a section's switch stays beside its name, as an on/off value does (inspector.css) */
+  .k-fold {
+    --k-fold-name-w: var(--k-insp-name-w-narrow);
+  }
   .k-inline-num--field:not(.k-inline-num--compact) {
     grid-template-columns: minmax(0, 1fr);
     row-gap: 0;
