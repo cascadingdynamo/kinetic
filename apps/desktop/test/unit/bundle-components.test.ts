@@ -311,11 +311,30 @@ describe("a project without component files", () => {
     },
   );
 
-  it("refuses a components folder whose link text can't be read, and starts no bundler", async () => {
-    symlinkSync(Buffer.from([0xff]), join(dir, "components"));
+  // a listing that is empty or fails gives what the bundler gave before the shortcut; Windows makes
+  // this link from the byte 0xff, as it has no way to make one whose text can't be read
+  it.each([
+    ["a link to a missing name", (c: string) => symlinkSync(String.fromCodePoint(0xfffd), c)],
+    ["a file", (c: string) => writeFileSync(c, "export default {};")],
+    ["a folder of folders only", (c: string) => mkdirSync(join(c, "Box.ts"), { recursive: true })],
+  ])("gives what the bundler gives when the components folder is %s", async (_, make) => {
+    make(join(dir, "components"));
     const r = await bundleComponents(dir);
-    expect(r.code).toBeNull();
-    expect(r.problems).toMatchObject([{ code: "component-build" }]);
     expect(builds).toBe(0);
+    const built = await real.build({ root: dir, projectDir: dir, entry: componentsEntry([]) });
+    expect(built.errors).toEqual([]);
+    expect(r).toEqual({ code: built.code, files: [], problems: [] });
   });
+
+  // Windows has no way to make such a link from Node
+  it.skipIf(process.platform === "win32")(
+    "refuses a components folder whose link text can't be read, and starts no bundler",
+    async () => {
+      symlinkSync(Buffer.from([0xff]), join(dir, "components"));
+      const r = await bundleComponents(dir);
+      expect(r.code).toBeNull();
+      expect(r.problems).toMatchObject([{ code: "component-build" }]);
+      expect(builds).toBe(0);
+    },
+  );
 });
