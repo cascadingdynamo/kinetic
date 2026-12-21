@@ -1,6 +1,7 @@
 /**
  * When Kinetic looks for a newer release (#27): once a day on its own, and whenever the user asks.
- * It only tells; nothing is downloaded or installed. `update-offer.ts` does one check.
+ * It only tells; `update-download.ts` downloads, and only when the user asks. `update-offer.ts` does
+ * one check.
  */
 import type { UpdateTiming } from "../shared/state-schema.js";
 import type { CheckResult, UpdateNotice } from "../shared/update-notice.js";
@@ -19,8 +20,10 @@ export interface UpdateCheckOptions {
   timing: UpdateTiming | undefined;
   /** Rejects when the times weren't written. */
   save(timing: UpdateTiming): Promise<void>;
-  /** The badge: a verified newer release, or undefined for none. Must not throw. */
+  /** The offer: a verified newer release, or undefined for none. Must not throw. */
   publish(notice: UpdateNotice | undefined): void;
+  /** The setting was turned Off: ends a download too. */
+  onOff(): void;
   /** Tests: answers in place of the check against GitHub. */
   look?: (signal: AbortSignal) => Promise<CheckResult>;
 }
@@ -90,7 +93,9 @@ export function createUpdateChecks(installed: Installed, options: UpdateCheckOpt
       nextAt = Date.now() + DAY;
       void save();
       publish(
-        result.kind === "verified" ? { version: result.tag.slice(1), url: result.url } : undefined,
+        result.kind === "verified"
+          ? { version: result.tag.slice(1), bytes: result.bytes }
+          : undefined,
       );
     } else if (result.kind === "rate-limited") {
       retryAt = result.retryAt;
@@ -124,12 +129,14 @@ export function createUpdateChecks(installed: Installed, options: UpdateCheckOpt
   return {
     /** The user asked: runs whatever the setting says. */
     check: () => request(true),
-    /** The setting changed. Off ends an automatic check, never one the user waits for. */
+    /** The setting changed. Off ends an automatic check and any download, never a check the user
+        waits for. */
     setAutomatic(on: boolean) {
       if (stopped || automatic === on) return;
       automatic = on;
       if (!on) {
         if (running && !running.manual) running.controller.abort();
+        options.onOff();
         publish(undefined);
       }
       schedule();

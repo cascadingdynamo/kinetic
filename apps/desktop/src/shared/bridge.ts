@@ -310,9 +310,10 @@ export interface KineticBridge {
     /** Opens the packaging guide's Ubuntu-based section (a fixed URL) in the browser. */
     openSandboxGuide(): Promise<void>;
   };
-  /** Newer releases of Kinetic (#27). Main checks; nothing is downloaded or installed. */
+  /** Newer releases of Kinetic (#27). Main checks, and downloads what it verified when the user
+      chooses to; no call takes an address, a name or a path. Nothing is installed. */
   updates: {
-    /** The verified newer release main found last, or null: the status bar's badge. */
+    /** The verified newer release main found last and its download, or null. */
     notice(): Promise<UpdateNotice | null>;
     /** Hears each change of `notice`. Returns the removal. */
     onNotice(cb: (notice: UpdateNotice | null) => void): () => void;
@@ -320,6 +321,12 @@ export interface KineticBridge {
     check(): Promise<CheckResult>;
     /** Checks now and, when that verifies a newer release, opens its page in the browser. */
     open(): Promise<CheckResult>;
+    /** Checks again, then downloads the offered release's package to the Downloads folder;
+        `onNotice` tells how it goes. Answers the check when nothing is downloaded because of it. */
+    download(): Promise<CheckResult | undefined>;
+    cancelDownload(): Promise<void>;
+    /** Shows the downloaded file, selected, in the file manager. */
+    showDownload(): Promise<void>;
   };
   /**
    * Settings of user and machine scope (settings.json, machine.json), keyed by setting id

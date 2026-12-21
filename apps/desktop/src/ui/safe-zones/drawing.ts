@@ -1,7 +1,7 @@
 /**
- * What the safe-zone overlay draws, in video pixels (design §8.3; the prototype's `drawZones`,
- * spikes/dock-option-a/index.html:1504-1563), as plain shapes and numbers: no words, no phone
- * frame. `SafeZones.tsx` turns it into the picture.
+ * What the Preview's overlay and the editor draw of a set, in video pixels (design §8.3; the
+ * prototype's `drawZones`, spikes/dock-option-a/index.html:1504-1563), as plain shapes and
+ * numbers: no words, no phone frame. `ZonePicture.tsx` turns it into the picture.
  *
  * - The veil: what always covers the video, one shape (so overlapping areas don't darken twice).
  * - The hatch: what covers it only sometimes, when optional areas are shown.
@@ -16,13 +16,13 @@
 import {
   drawScale,
   type VideoSize,
+  type Viewer,
   type ViewerRegion,
   viewersTiers,
   worstOverViewers,
   ZONE_PAD,
   type ZoneRect,
 } from "@kinetic/project";
-import { type AppViewer, viewersToDraw } from "../../safe-zones/apps.js";
 
 export type Sketch =
   | { kind: "rect"; x: number; y: number; w: number; h: number; rx: number }
@@ -57,18 +57,16 @@ function roundRect(x: number, y: number, w: number, h: number, rx: number): stri
   );
 }
 
-/** The drawing for the viewers of one entry (see `appViewers`). */
+/** The drawing for some viewers, each holding only the regions to show. */
 export function zoneDrawing(
-  viewers: readonly AppViewer[],
-  omit: readonly string[],
-  showOptional: boolean,
+  viewers: readonly Viewer[],
   crop: boolean,
   video: VideoSize,
 ): ZoneDrawing {
   const k = drawScale(video);
   const W = video.w;
   const H = video.h;
-  const view = worstOverViewers(viewersToDraw(viewers, omit, showOptional), video);
+  const view = worstOverViewers(viewers, video);
   const regOf = (id: string): ViewerRegion | undefined => view.regions.find((g) => g.id === id);
   const rectOf = (id: string) => view.rects.find((r) => r.id === id);
   const cx = view.crop.x;

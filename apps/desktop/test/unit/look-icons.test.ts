@@ -26,7 +26,9 @@ import {
 const OPT_OUTS: Record<string, OptOut> = {
   'panels/preview/PreviewHandles.tsx: <svg className="k-preview-handles" data-preview-handles="" aria-hidden="true">':
     "Interactive transform geometry projected into the viewport in CSS pixels",
-  "panels/preview/SafeZones.tsx: <svg": "a drawing of the safe area in video pixels, not an icon",
+  "safe-zones/ZonePicture.tsx: <svg": "a drawing of the safe area in video pixels, not an icon",
+  'safe-zones/ZonePicture.tsx: <svg className="k-safe-key" focusable="false" aria-hidden="true">':
+    "a swatch of that drawing's veil or hatch, in the editor's list",
   "look/kit/TimelineClip.tsx: <svg": "an audio clip's waveform, drawn from its sound, not an icon",
   'look/kit/TimelineClip.tsx: <path className="k-tlclip-wave-mid" d={`M0 1H${Math.max(1, cols)}`} />':
     "the waveform's centre line, part of that drawing",
@@ -253,7 +255,8 @@ describe("icon guard", () => {
   it("lists the opt-outs (with their reasons)", () => {
     expect(Object.keys(OPT_OUTS)).toEqual([
       'panels/preview/PreviewHandles.tsx: <svg className="k-preview-handles" data-preview-handles="" aria-hidden="true">',
-      "panels/preview/SafeZones.tsx: <svg",
+      "safe-zones/ZonePicture.tsx: <svg",
+      'safe-zones/ZonePicture.tsx: <svg className="k-safe-key" focusable="false" aria-hidden="true">',
       "look/kit/TimelineClip.tsx: <svg",
       'look/kit/TimelineClip.tsx: <path className="k-tlclip-wave-mid" d={`M0 1H${Math.max(1, cols)}`} />',
     ]);
@@ -262,7 +265,12 @@ describe("icon guard", () => {
         'panels/preview/PreviewHandles.tsx: <svg className="k-preview-handles" data-preview-handles="" aria-hidden="true">'
       ],
     ).toMatch(/transform geometry/);
-    expect(OPT_OUTS["panels/preview/SafeZones.tsx: <svg"]).toMatch(/safe area/);
+    expect(OPT_OUTS["safe-zones/ZonePicture.tsx: <svg"]).toMatch(/safe area/);
+    expect(
+      OPT_OUTS[
+        'safe-zones/ZonePicture.tsx: <svg className="k-safe-key" focusable="false" aria-hidden="true">'
+      ],
+    ).toMatch(/swatch/);
     expect(OPT_OUTS["look/kit/TimelineClip.tsx: <svg"]).toMatch(/waveform/);
   });
 

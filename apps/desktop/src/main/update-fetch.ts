@@ -1,6 +1,6 @@
 import { hash } from "node:crypto";
 import { z } from "zod";
-import { updateAsset } from "./update-candidate.js";
+import { updateAsset, updateFileUrl } from "./update-candidate.js";
 import {
   isUpdateCommit,
   PROOF_LIMITS,
@@ -24,6 +24,9 @@ export class UpdateRateLimit extends Error {
   }
 }
 
+/** The answer is larger than the file asked for: not that file. */
+export class UpdateTooLarge extends Error {}
+
 // https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api
 function checkLimit({ status, headers }: Response) {
   const retry = headers.get("retry-after");
@@ -46,17 +49,12 @@ function redirect(location: string | null, file: string) {
   return location;
 }
 
-async function read(response: Response, limit: number, signal: AbortSignal) {
+async function* read(response: Response, limit: number, signal: AbortSignal) {
   const length = response.headers.get("content-length");
   const maximum = length === null ? limit : Number(length);
-  if (
-    !response.body ||
-    (length !== null && !/^\d+$/.test(length)) ||
-    maximum > limit ||
-    maximum <= 0
-  )
+  if (!response.body || (length !== null && !/^\d+$/.test(length)) || maximum <= 0)
     throw unavailable();
-  const bytes = Buffer.alloc(maximum);
+  if (maximum > limit) throw new UpdateTooLarge();
   const reader = response.body.getReader();
   const stop = () => void reader.cancel().catch(() => {});
   signal.addEventListener("abort", stop, { once: true });
@@ -67,11 +65,11 @@ async function read(response: Response, limit: number, signal: AbortSignal) {
       signal.throwIfAborted();
       if (done) {
         if (!size || (length !== null && size !== maximum)) throw unavailable();
-        return bytes.subarray(0, size);
+        return;
       }
-      if (size + value.byteLength > maximum) throw unavailable();
-      bytes.set(value, size);
       size += value.byteLength;
+      if (size > maximum) throw new UpdateTooLarge();
+      yield value;
     }
   } finally {
     signal.removeEventListener("abort", stop);
@@ -79,14 +77,14 @@ async function read(response: Response, limit: number, signal: AbortSignal) {
   }
 }
 
-/** Only these public endpoints and proof files can be requested. */
-export function updateSource(signal: AbortSignal) {
-  async function get(url: string, limit: number, file?: string) {
+/** Only these public endpoints, proof files and packages can be requested. */
+export function updateSource(signal: AbortSignal, request: typeof fetch = (...a) => fetch(...a)) {
+  async function* stream(url: string, limit: number, file?: string) {
     for (let hop = 0; ; hop++) {
       let response: Response | undefined;
       try {
         signal.throwIfAborted();
-        response = await fetch(url, {
+        response = await request(url, {
           signal,
           redirect: "manual",
           credentials: "omit",
@@ -105,15 +103,22 @@ export function updateSource(signal: AbortSignal) {
           continue;
         }
         if (response.status !== 200) throw unavailable();
-        return await read(response, limit, signal);
+        yield* read(response, limit, signal);
+        return;
       } catch (error) {
         // Network errors can include the temporary signed address.
-        if (error instanceof UpdateRateLimit) throw error;
+        if (error instanceof UpdateRateLimit || error instanceof UpdateTooLarge) throw error;
         throw unavailable();
       } finally {
         void response?.body?.cancel().catch(() => {});
       }
     }
+  }
+
+  async function get(url: string, limit: number, file?: string) {
+    const parts: Uint8Array[] = [];
+    for await (const part of stream(url, limit, file)) parts.push(part);
+    return Buffer.concat(parts);
   }
 
   async function json(path: string, limit: number) {
@@ -151,6 +156,13 @@ export function updateSource(signal: AbortSignal) {
         return bytes;
       }
       return { manifest: await file("manifest"), bundle: await file("bundle") };
+    },
+
+    /** The bytes of a package the verified proof names, never more than it says. The caller
+        checks them against its SHA-256. */
+    package({ tag, name, bytes }: { tag: string; name: string; bytes: number }) {
+      checkTag(tag);
+      return stream(updateFileUrl(tag, name), bytes, name);
     },
   };
 }

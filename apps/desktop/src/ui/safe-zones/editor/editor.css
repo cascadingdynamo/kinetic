@@ -73,51 +73,46 @@
   width: calc(var(--zone-w) * 100%);
   height: calc(var(--zone-h) * 100%);
 }
-.k-zone-device {
+/* Where this screen shows no video: the bars beside it, and the strips it crops. */
+.k-zone-device,
+.k-zone-video {
   background: var(--k-panel-2);
 }
 .k-zone-video {
-  background: var(--k-zone-clear);
-  outline: var(--k-line-w) solid var(--k-safe-line);
+  outline: var(--k-line-w) solid var(--k-line);
   overflow: clip;
 }
-.k-zone-cover {
-  background: var(--k-zone-covered);
+/* The Preview's own ground, so the shared picture looks the same on both. */
+.k-zone-shown {
+  background: var(--k-bg);
+}
+.k-zone-picture {
+  position: absolute;
+  inset: 0;
 }
 .k-zone-screen {
-  outline: var(--k-line-w-strong) solid var(--k-text);
+  outline: var(--k-line-w) solid var(--k-dim);
 }
-.k-zone-area,
-.k-zone-key {
-  outline: var(--k-line-w) solid var(--k-text);
-}
+/* The picture joins areas that touch or overlap, and leaves out what lies over the bars. A faint
+   outline tells every area apart (dashed when it covers only sometimes). */
 .k-zone-area {
   cursor: move;
+  outline: var(--k-line-w) solid var(--k-safe-line-faint);
   outline-offset: calc(-1 * var(--k-line-w));
+  /* Room for the outline of an area thinner than its lines. */
+  min-width: calc(3 * var(--k-line-w));
+  min-height: calc(3 * var(--k-line-w));
 }
-.k-zone-area[data-optional="true"],
-.k-zone-key[data-optional="true"] {
+.k-zone-area[data-optional="true"][data-selected="false"] {
   outline-style: dashed;
+}
+.k-zone-screen[data-draw="false"] .k-zone-area[data-selected="false"]:hover {
+  outline-color: var(--k-dim);
 }
 .k-zone-area[data-selected="true"] {
   z-index: var(--k-z-raise);
   outline-width: var(--k-line-w-strong);
-}
-.k-zone-area[data-selected="true"][data-optional="false"] {
   outline-color: var(--k-accent);
-}
-/* Optional edges can lie on both clear and covered video. Pair the dashed strokes. */
-.k-zone-area[data-optional="true"]::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  outline: inherit;
-  outline-color: var(--k-bg);
-  outline-offset: calc(-1 * var(--k-line-w) - var(--k-line-w-strong));
-}
-.k-zone-area[data-optional="true"][data-selected="false"]::before {
-  outline-offset: calc(-2 * var(--k-line-w));
 }
 .k-zone-screen[data-visible="true"],
 .k-zone-screen[data-draw="true"] .k-zone-area {
@@ -203,11 +198,6 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-}
-.k-zone-key {
-  width: var(--k-space-3);
-  height: var(--k-space-2);
-  background: var(--k-zone-covered);
 }
 .k-zone-frequency {
   display: grid;

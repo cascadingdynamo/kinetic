@@ -64,6 +64,7 @@ import { SegmentedControl } from "../look/kit/SegmentedControl.js";
 import { Tooltip } from "../look/kit/Tooltip.js";
 import { Announce } from "../look/kit/VisuallyHidden.js";
 import { useStore } from "../store.js";
+import { UpdateRow } from "../updates/UpdateRow.js";
 import { requestCloseWindow } from "../windows/index.js";
 import { type Feedback, resetSayLater, resetWithUndo, routeFeedback } from "./feedback.js";
 import {
@@ -84,6 +85,8 @@ import { inSettings, SETTINGS_WINDOW } from "./window-key.js";
 
 /** The Project tab's Video section: project.json's settings, not registry settings (`settings/video.tsx`). */
 const VIDEO = "video";
+/** The Updates section: under its settings, a newer release and its download (UpdateRow). */
+const UPDATES = "updates";
 
 let version = 0;
 subscribeSettings(() => {
@@ -375,6 +378,7 @@ function SettingsBody({
         ) : (
           current.rows.map((def) => <SettingRow key={def.id} def={def} />)
         )}
+        {current.section.id === UPDATES && <UpdateRow />}
         {actionsFound(current.section, query).map((id) => (
           <ActionRow key={id} id={id} />
         ))}
@@ -403,6 +407,7 @@ function SettingsBody({
                 .filter((d) => foundIds.has(d.id))
                 .map((def) => <SettingRow key={def.id} def={def} />)
             )}
+            {s.id === UPDATES && <UpdateRow />}
             {actionsFound(s, query).map((id) => (
               <ActionRow key={id} id={id} />
             ))}

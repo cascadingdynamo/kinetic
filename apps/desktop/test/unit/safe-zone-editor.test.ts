@@ -1045,18 +1045,19 @@ describe("one exact coverage preview", () => {
           screen: { x: 0, y: 0, w: 360, h: 720 },
           video: { x: 90, y: 322.5, w: 240, h: 135 },
         });
-        expect(view.boxes).toEqual([{ id: drawn.selected, x0: 1280, x1: 1520, y0: 180, y1: 420 }]);
+        expect(view.drawing?.veilRects).toEqual([
+          { id: drawn.selected, x0: 1280, x1: 1520, y0: 180, y1: 420 },
+        ]);
       } else {
         expect(view.composition).toEqual({
           content: { w: 960, h: 720 },
           screen: { x: 270, y: 0, w: 360, h: 720 },
           video: { x: 0, y: 120, w: 960, h: 540 },
         });
-        expect(view.boxes).toEqual([
+        expect(view.drawing?.veilRects).toEqual([
           { id: drawn.selected, x0: 1040, x1: 1100, y0: 450, y1: 510 },
-          { x0: 0, x1: 720, y0: 0, y1: 1080 },
-          { x0: 1200, x1: 1920, y0: 0, y1: 1080 },
         ]);
+        expect(view.drawing?.crop?.x).toEqual([720, 1200]);
       }
     },
   );
@@ -1072,14 +1073,15 @@ describe("one exact coverage preview", () => {
     const first = addArea(openDraft(null, size), { x: 50, y: 30 }, { x: 100, y: 60 });
     const both = editArea(addArea(first, { x: 80, y: 40 }, { x: 110, y: 70 }), { sometimes: true });
     const all = preview(both, size, true);
-    expect(all.boxes).toEqual([
+    expect(all.drawing?.veilRects).toEqual([
       expect.objectContaining({ x0: 50, x1: 100, y0: 30, y1: 60 }),
-      expect.objectContaining({ x0: 80, x1: 110, y0: 40, y1: 70 }),
     ]);
+    expect(all.drawing?.hatch).not.toBe("");
     expect(all.empty).toBe(false);
-    expect(preview(both, size, false).boxes).toHaveLength(1);
+    expect(preview(both, size, false).drawing?.hatch).toBe("");
     expect(preview(both, size, false).areas).toHaveLength(2);
-    expect(preview(editArea(both, { sometimes: false }), size, false).boxes).toHaveLength(2);
+    const always = preview(editArea(both, { sometimes: false }), size, false);
+    expect(always.drawing?.veilRects).toHaveLength(2);
   });
   it("never confuses bounding boxes with coverage or double-counts overlaps", () => {
     const left = { x0: 0, x1: 120, y0: 0, y1: 100 };
@@ -1097,14 +1099,14 @@ describe("one exact coverage preview", () => {
     expect(h.composition?.video).toEqual({ x: 55, y: 0, w: 90, h: 90 });
     expect(h.crop).toEqual({ x: 0, y: 0 });
     expect(h.areas).toEqual([{ id: "controls", x0: 150, x1: 180, y0: 0, y1: 20 }]);
-    expect(h.boxes).toEqual([]);
+    expect(h.drawing?.veilRects).toEqual([]);
     const w = preview({ ...d, set: { ...d.set, fit: "width" } }, video, true);
     expect(w.crop.y).toBeCloseTo(27.5);
     expect(w.composition?.screen).toEqual({ x: 0, y: 55, ...size });
-    expect(w.boxes).toContainEqual({ x0: 0, y0: 0, x1: 100, y1: 27.5 });
+    expect(w.drawing?.crop?.y[0]).toBeCloseTo(27.5);
     const cover = preview({ ...d, set: { ...d.set, fit: "cover" } }, { w: 300, h: 100 }, true);
     expect(cover.crop.x).toBeCloseTo(35 / 0.9);
-    expect(cover.boxes).toContainEqual({ x0: 0, y0: 0, x1: cover.crop.x, y1: 100 });
+    expect(cover.drawing?.crop?.x[0]).toBe(cover.crop.x);
   });
   it("keeps areas fully outside this screen editable through the list", () => {
     const hidden = editArea(openDraft(fixture, size), { h: { edge: "left", near: 500, far: 600 } });

@@ -575,7 +575,8 @@ export function powersOf(
               projectRevision: revisionOf(bytes),
               componentCode: inputsOf(loaded).code,
               clipErrors: r.clipErrors.length,
-              problems: r.problems.length,
+              // as many as the export's answer lists
+              problems: r.problems.filter((p) => p.severity !== "suggestion").length,
               full,
               loaded: { ...loaded, assetFiles: new Map() },
             });
