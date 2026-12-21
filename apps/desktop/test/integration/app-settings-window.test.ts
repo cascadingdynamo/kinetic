@@ -38,7 +38,7 @@ import {
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
-import { chooseMenuItem, MENU_ROW, menuTitles } from "./menu-bar.js";
+import { chooseMenuItem, FIRST_CONTROL, MENU_ROW, menuTitles } from "./menu-bar.js";
 import {
   NO_OVERFLOW,
   openSettingsOn,
@@ -106,8 +106,13 @@ it.each(MENU_ROW ? ["keyboard", "pointer"] : ["system menu"])(
     const title = ".k-menubar-btn--app";
     const item = `[...document.querySelectorAll('[role=menu] [role=menuitem]')]
       .find(b => b.querySelector('.k-menu-label')?.textContent === 'Settings')`;
+    // The system's menu bar never takes the page's focus (no in-page menu opens and closes), so
+    // focus starts on a control there, not the body, and must be on that control again after
+    const control = `document.querySelector(${JSON.stringify(FIRST_CONTROL)})`;
     if (via === "system menu") {
-      await app.ui("document.activeElement?.blur(); true");
+      expect(await app.ui(`(${control}.focus(), document.activeElement === ${control})`)).toBe(
+        true,
+      );
       await chooseMenuItem(app, (await menuTitles(app))[0] ?? "", "Settings…");
     } else if (via === "keyboard") {
       await tabInto(app, title);
@@ -131,6 +136,10 @@ it.each(MENU_ROW ? ["keyboard", "pointer"] : ["system menu"])(
     await app.waitFor(SETTINGS_CLOSED, { label: "Settings closed" });
     await app.settle();
     expect(await app.ui("!!document.querySelector('[role=menu]')")).toBe(false);
+    if (via === "system menu") {
+      expect(await app.ui(`document.activeElement === ${control}`)).toBe(true);
+      return;
+    }
     const target = via === "keyboard" ? title : "main.k-dock";
     expect(await app.ui(`document.activeElement?.matches('${target}')`)).toBe(true);
   },
