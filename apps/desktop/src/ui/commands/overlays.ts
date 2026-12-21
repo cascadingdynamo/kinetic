@@ -11,7 +11,7 @@ import type { Tab } from "../../shared/settings/types.js";
 import { closeHeld } from "../look/kit/close-guard.js";
 import type { Text } from "../look/kit/text.js";
 import { onWindowClosed, uiWindowKey } from "../window-scope.js";
-import { isOverlay, type OverlayId, subscribeOverlays } from "./overlay-registry.js";
+import { getOverlays, isOverlay, type OverlayId, subscribeOverlays } from "./overlay-registry.js";
 
 /** The open overlay's id, or null. The ids are those overlays declare (`OverlayIds`). */
 export type Overlay = OverlayId | null;
@@ -123,6 +123,11 @@ export function toggleOverlay(o: Exclude<Overlay, null>, opts?: { in?: string })
 /** A window's open overlay (the current window's unless named), outside React. */
 export function getOverlay(windowKey: string = uiWindowKey()): Overlay {
   return open.get(windowKey)?.overlay ?? null;
+}
+/** Whether the overlay open in a window lets no shortcut run there (`OverlayDef.noShortcuts`). */
+export function shortcutsOff(windowKey: string): boolean {
+  const id = getOverlay(windowKey);
+  return getOverlays().some((o) => o.id === id && o.noShortcuts);
 }
 /** The open overlay of the window `windowKey`. */
 export function useOverlay(windowKey: string): Overlay {

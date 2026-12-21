@@ -27,6 +27,7 @@ import {
 } from "../window-scope.js";
 import { canonicalShortcut, eventToShortcut, isCompositionKey } from "./keys.js";
 import { KEPT_BY_FIELD, LENDS_SHORTCUTS } from "./lends-shortcuts.js";
+import { shortcutsOff } from "./overlays.js";
 
 /**
  * A command's menu (and palette group): an id, never shown. Its name is a key (`menuName`,
@@ -943,7 +944,8 @@ const KEPT = new Set(KEPT_BY_FIELD.map(canonicalShortcut));
  *   (the Output log, a list) its Up, Down, Home, End and paging keys, and a select its
  *   type-ahead letters.
  * - A focused menu owns its keys. Only the menu, its fields and its menu bar can act on them.
- * - Inside an open dialog only Ctrl shortcuts and Esc still work.
+ * - Inside an open dialog only Ctrl shortcuts and Esc still work; while an overlay with
+ *   `noShortcuts` is open, none runs in its window.
  * - A held key repeats only commands with `repeat`.
  * - Nothing runs while an IME composition is open: its keys are the composition's.
  * - It is the window `windowKey`'s: a key runs what that window's scope binds (`windows`), and the
@@ -982,8 +984,11 @@ export function installKeyHandler(target: Window, windowKey: string): () => void
       if (!(plain && (e.key === "Enter" || e.key === " "))) e.preventDefault();
       return;
     }
+    const off = shortcutsOff(windowKey);
+    // the dialog closes itself on Escape: held here, it would stay open
+    if (off && e.key === "Escape") return;
     e.preventDefault();
-    if (e.repeat && !c.repeat) return;
+    if (off || (e.repeat && !c.repeat)) return;
     runInWindow(windowKey, () => void runCommand(c.id).catch(() => {}));
   };
   target.addEventListener("keydown", onKey);

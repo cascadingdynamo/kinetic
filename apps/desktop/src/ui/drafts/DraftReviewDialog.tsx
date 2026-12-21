@@ -34,6 +34,7 @@ export function registerDraftReviewOverlay(): () => void {
   return registerOverlay({
     id: "draftReview",
     component: DraftReview,
+    noShortcuts: true,
   });
 }
 
