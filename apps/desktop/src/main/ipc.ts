@@ -1460,7 +1460,10 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       return forDraft(async (dir) => {
         const turn = preview?.askDraft(shown);
         const io = services.io ?? {};
-        const p = await previewForCreator(dir, key, ask.revision, ask.choices, ctx, shown, io);
+        const p = await previewForCreator(dir, key, ask.revision, ask.choices, ctx, shown, {
+          io,
+          drawing: (doc) => session?.dir === dir && session.follow(doc),
+        });
         if (!preview || turn === undefined || !p.load) return p;
         const load = preview.prepareDraft(shown, turn, dir, p.load);
         return load ? { ...p, load } : { ...p, load, superseded: true as const };

@@ -100,6 +100,9 @@ export interface StoreState {
   /** What is selected (`ui/selection.ts` reads and sets it): never an id the shown document
       lacks. Every document change drops the ids it removed; open and close empty it. */
   selection: ProjectSelection;
+  /** How many answers main gave about the open project's files: a component's code or an asset can
+      be another one while project.json stays the same, or not build any more. */
+  reads: number;
   /** How many projects this window has opened (a payload with reason "open"; a reload doesn't
       count): a view keyed on it starts afresh with each, as the Timeline's zoom and extent do. */
   opens: number;
@@ -262,8 +265,10 @@ export const useStore = create<StoreState>()((set, get) => ({
   checksFilter: DEFAULT_CHECKS,
   selection: EMPTY_SELECTION,
   opens: 0,
+  reads: 0,
 
   applyPayload(p) {
+    set((s) => ({ reads: s.reads + 1 }));
     const load = p.load;
     const settings = load ? editorTiming(load) : null;
     if (load && settings) {

@@ -219,6 +219,8 @@ export class ProjectSession {
   private changed = new Set<string>();
   private running = false;
   private assets = new Set<string>();
+  /** Those of the draft whose picture was asked for last (`follow`). */
+  private followed = new Set<string>();
   private problems: Problem[] = [];
   /** The audio assets' files, by asset id, as the last readable project.json declared them
       (inside the folder: `loadProjectFolder` checked them). */
@@ -349,7 +351,18 @@ export class ProjectSession {
   }
 
   private matters(rel: string): boolean {
-    return rel === "project.json" || rel.startsWith("components/") || this.assets.has(rel);
+    return (
+      rel === "project.json" ||
+      rel.startsWith("components/") ||
+      this.assets.has(rel) ||
+      this.followed.has(rel)
+    );
+  }
+
+  /** A draft's document is drawn beside the project (#401): the files only it uses matter too,
+      until another one is followed. */
+  follow(json: unknown): void {
+    this.followed = new Set(assetPaths(json));
   }
 
   private schedule(): void {

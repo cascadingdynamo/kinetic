@@ -18,6 +18,7 @@ import { SegmentedControl } from "../look/kit/SegmentedControl.js";
 import { Tooltip } from "../look/kit/Tooltip.js";
 import { Announce } from "../look/kit/VisuallyHidden.js";
 import { appendOutput } from "../output/log.js";
+import { pageComponents, subscribePageComponents } from "../page-components.js";
 import { useStore } from "../store.js";
 import { MAIN_WINDOW } from "../window-scope.js";
 import { DraftPicture } from "./DraftPicture.js";
@@ -87,6 +88,8 @@ const close = () => setOverlay(null, { in: MAIN_WINDOW });
 
 function DraftReviewDialog() {
   const doc = useStore((s) => s.project?.load.project);
+  // it follows the document: only the Preview's worker knows what edited code declares
+  const table = useSyncExternalStore(subscribePageComponents, pageComponents);
   const [session] = useState(() => draftSession(window.kinetic.project));
   const state = useSyncExternalStore(session.subscribe, session.get);
   const { drafts, look, failed, busy } = state;
@@ -103,10 +106,10 @@ function DraftReviewDialog() {
     void session.open();
     return session.close;
   }, [session]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new project document needs a fresh review.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new project document or component table needs a fresh review.
   useEffect(() => {
     void session.projectChanged();
-  }, [session, doc]);
+  }, [session, doc, table]);
 
   const chosen = chosenOf(state);
   const draft = chosen && "revision" in chosen ? chosen : undefined;

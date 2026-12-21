@@ -49,6 +49,7 @@ export function DraftPicture({
   // where the Preview is as this opens
   const [start] = useState(() => useStore.getState());
   const project = useStore((s) => s.project);
+  const files = useStore((s) => s.reads);
   const [pictures] = useState(() =>
     draftPictures(draft, {
       undrawable: session.undrawable,
@@ -86,12 +87,13 @@ export function DraftPicture({
     if (look)
       pictures.show({
         review: look.review,
+        files,
         choices: look.choices,
         version,
         frame: at,
         draft: drawable,
       });
-  }, [pictures, look, version, at, drawable]);
+  }, [pictures, look, files, version, at, drawable]);
   // it can go while it has the keyboard (the draft ended elsewhere): the dialog keeps the focus
   useLayoutEffect(() => {
     const el = root.current;

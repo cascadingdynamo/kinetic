@@ -34,6 +34,8 @@ export interface PicturesState {
 }
 export interface Wanted {
   review: DraftReview;
+  /** Which read of the project's files (`reads` in the store): the review says nothing of them. */
+  files: number;
   choices: DraftChoice[];
   version: DraftVersion;
   frame: number;
@@ -245,7 +247,7 @@ export function draftPictures(
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** All a version is made of: the choices change only the draft. */
-const keyOf = (v: DraftVersion, { review, choices }: Wanted) =>
+const keyOf = (v: DraftVersion, { review, files, choices }: Wanted) =>
   v === "current"
-    ? `current/${madeOf(review)}`
-    : `draft/${madeOf(review)}/${JSON.stringify(choices)}`;
+    ? `current/${files}/${madeOf(review)}`
+    : `draft/${files}/${madeOf(review)}/${JSON.stringify(choices)}`;

@@ -126,7 +126,7 @@ export async function reviewForCreator(
 }
 
 /** What the review's picture draws: project.json as reviewed, or the document that accepting the
-    same review writes. Reads only. */
+    same review writes. Reads only. `drawing` gets the draft's document before its files are read. */
 export async function previewForCreator(
   dir: string,
   key: DraftKey,
@@ -134,10 +134,11 @@ export async function previewForCreator(
   choices: readonly DraftChoice[],
   ctx: OperationContext,
   version: DraftVersion,
-  io: Partial<FileIo> = {},
+  { io = {}, drawing }: { io?: Partial<FileIo>; drawing?: (doc: unknown) => void } = {},
 ): Promise<DraftPreview> {
   const r = await reviewDraft(dir, key, revision, ctx, { choices: choicesOf(choices), io });
   const bytes = version === "current" ? r.project : Buffer.from(JSON.stringify(r.doc));
+  if (version === "draft") drawing?.(r.doc);
   const loaded = await loadProjectFolder(dir, { bytes, io });
   const load = await buildEditorLoad(loaded);
   const problem = load ? undefined : loaded.problems.find((p) => p.severity === "error")?.message;

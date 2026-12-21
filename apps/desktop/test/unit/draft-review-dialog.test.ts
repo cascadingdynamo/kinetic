@@ -20,6 +20,7 @@ import { Dialog } from "../../src/ui/look/kit/Dialog.js";
 import { SectionList } from "../../src/ui/look/kit/SectionList.js";
 import { SegmentedControl } from "../../src/ui/look/kit/SegmentedControl.js";
 import { Announce } from "../../src/ui/look/kit/VisuallyHidden.js";
+import { setPageComponents } from "../../src/ui/page-components.js";
 import {
   acceptIn,
   declareCard,
@@ -251,6 +252,22 @@ it("sends main the choices on screen, and writes only those", async () => {
   await settled();
   expect(sent).toMatchObject([{ id: "a", choices: ["skip", null] }]);
   expect(valuesIn(dir)).toMatchObject({ text: "Hello", w: 340 });
+});
+
+it("reviews again when the Preview has the components of edited code", async () => {
+  await two();
+  await reopen();
+  const asks = vi.spyOn(window.kinetic.project, "reviewDraft");
+  screen();
+  expect(asks).not.toHaveBeenCalled();
+  setPageComponents(new Map());
+  try {
+    screen();
+    await settled();
+    expect(asks).toHaveBeenCalledTimes(1);
+  } finally {
+    setPageComponents(null);
+  }
 });
 
 it("starts over in a dialog opened again, and in another project with the same request", async () => {

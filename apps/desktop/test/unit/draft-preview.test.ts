@@ -19,6 +19,7 @@ import { realTempDir } from "../helpers/real-temp-dir.js";
 type Handler = (e: unknown, ...args: unknown[]) => unknown;
 const handlers = new Map<string, Handler>();
 const listeners = new Map<string, Handler>();
+const followed: unknown[] = [];
 vi.mock("electron", () => ({
   app: undefined,
   ipcMain: {
@@ -39,6 +40,7 @@ vi.mock("../../src/main/project-session.js", () => {
       send({ dir, name: "p", load: {}, problems: [], changed: [], reason: "open", writes: 0 });
       return new FakeSession(dir);
     }
+    follow = (doc: unknown) => followed.push(doc);
     close() {}
     async whenRead() {}
   }
@@ -146,6 +148,8 @@ it("draws an asset the draft adds, with its bytes, and leaves it out of Current"
   // left out: the clip that uses it can't go in either
   expect(await bytesOf(["skip"], "draft")).toBeUndefined();
   expect(files()).toEqual(before);
+  writeFileSync(join(dir, "images", "new.png"), "another");
+  expect(await bytesOf([], "draft")).toBe(Buffer.from("another").toString("base64"));
 });
 
 it("says why a version can't be drawn", async () => {
@@ -184,6 +188,11 @@ it("checks its caller and input as drafts:review does", async () => {
     expect(await call("drafts:preview", ...good)).toHaveProperty("refusal");
     await call("project:open", dir);
     expect(await call("drafts:preview", ...good)).toMatchObject({ revision, load: {} });
+    // a file only the draft uses is watched from here on, too
+    expect(followed).toHaveLength(1);
+    expect(JSON.stringify(followed)).toContain("Proposal");
+    await call("drafts:preview", ...good.slice(0, 4), "current");
+    expect(followed).toHaveLength(1);
     const subframe = { sender: wc, senderFrame: {} };
     await expect(from(subframe, "drafts:preview", ...good)).rejects.toThrow("only available");
     for (const [at, bad] of [

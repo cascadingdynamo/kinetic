@@ -109,7 +109,7 @@ beforeEach(() => {
   vi.stubGlobal("window", { kinetic: { project: bridge } });
   pictures = draftPictures({ agent: "Agent", id: "a" }, { undrawable, stale } as never);
   pictures.attach(canvas);
-  shownNow = { review: review(), choices: [], version: "draft", frame: 40, draft: true };
+  shownNow = { review: review(), files: 1, choices: [], version: "draft", frame: 40, draft: true };
 });
 afterEach(() => {
   pictures.end();
@@ -174,6 +174,17 @@ it("asks for both again for another project", async () => {
   await show({ review: review("p2") });
   await tick();
   expect(asked).toHaveLength(4);
+  expect(workers.map((w) => w.disposed)).toEqual([true, true, false, false]);
+});
+
+it("asks for both again when the project's files were read again, with the same project.json", async () => {
+  await show();
+  await workers[0]?.frames[0]?.answer();
+  await show({ files: 2 });
+  // an image or a component's code can be another one: what is on the canvas is the old picture
+  expect(on()?.key).not.toBe(pictures.get().draft?.key);
+  await tick();
+  expect(asked).toEqual(["draft", "current", "draft", "current"]);
   expect(workers.map((w) => w.disposed)).toEqual([true, true, false, false]);
 });
 
