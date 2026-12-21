@@ -28,6 +28,7 @@ import {
 } from "./app-harness.js";
 import { removeTestDir, runCli } from "./electron-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
+import { FIRST_CONTROL } from "./menu-bar.js";
 import {
   grownToMinimum,
   NO_OVERFLOW,
@@ -332,6 +333,7 @@ inWindow.each(SIZES)("Settings' window at %i×%i", (w, h) => {
       "preview",
       "agents",
       "output",
+      "updates",
       "appearance",
     ]) {
       await clickOn(s, `[data-settings] .k-seclist-item[data-value=${id}]`);
@@ -425,7 +427,16 @@ inWindow("Settings", () => {
     // Layout (presets only, managed from the Layout menu) has no section here
     expect(
       await s.ui("[...document.querySelectorAll('.k-seclist-item')].map(e => e.dataset.value)"),
-    ).toEqual(["appearance", "startup", "editing", "codeEditor", "preview", "agents", "output"]);
+    ).toEqual([
+      "appearance",
+      "startup",
+      "editing",
+      "codeEditor",
+      "preview",
+      "agents",
+      "output",
+      "updates",
+    ]);
     await clickOn(s, "[data-settings-more]");
     await until(s, "!!document.querySelector('[role=menu] [role=menuitem]')");
     expect(
@@ -443,7 +454,7 @@ inWindow("Settings", () => {
 
   it("opens on a setting with the keyboard in it; Escape closes and focus goes back", async () => {
     app = await launchApp({ size: [1280, 800] });
-    await app.ui("document.querySelector('.k-menubar-btn').focus()");
+    await app.ui(`document.querySelector(${JSON.stringify(FIRST_CONTROL)}).focus()`);
     const s = await openSettingsOn(app, EDITOR);
     await until(s, `document.activeElement === document.querySelector('${row(EDITOR)} input')`);
     expect(
@@ -452,7 +463,10 @@ inWindow("Settings", () => {
     press(s, "Escape");
     await until(app, SETTINGS_CLOSED);
     // main's keyboard is where it was
-    await until(app, "document.activeElement === document.querySelector('.k-menubar-btn')");
+    await until(
+      app,
+      `document.activeElement === document.querySelector(${JSON.stringify(FIRST_CONTROL)})`,
+    );
   });
 
   it("the keyboard in a row's control shows the row's description, as a hover does", async () => {

@@ -11,6 +11,7 @@ import { factsFromArgv } from "../shared/machine-facts.js";
 import type { Notice } from "../shared/notices.js";
 import type { RenderState } from "../shared/render-recovery.js";
 import { testHooksFromArgv } from "../shared/test-hooks-arg.js";
+import type { UpdateNotice } from "../shared/update-notice.js";
 import type { SavedPlace } from "../shared/windows.js";
 
 // The main process passes its version as `--kinetic-version=<x>` (additionalArguments).
@@ -43,6 +44,16 @@ const bridge: KineticBridge = {
   },
   help: {
     openSandboxGuide: () => ipcRenderer.invoke("help:openSandboxGuide"),
+  },
+  updates: {
+    notice: () => ipcRenderer.invoke("updates:notice"),
+    onNotice(cb) {
+      const on = (_e: unknown, notice: UpdateNotice | null) => cb(notice);
+      ipcRenderer.on("updates:notice", on);
+      return () => ipcRenderer.off("updates:notice", on);
+    },
+    check: () => ipcRenderer.invoke("updates:check"),
+    open: () => ipcRenderer.invoke("updates:open"),
   },
   settings: {
     all: () => ipcRenderer.invoke("settings:all"),
@@ -104,6 +115,14 @@ const bridge: KineticBridge = {
         cb(typeof key === "string" ? key : "main", question === true);
       ipcRenderer.on("window:closeBlocked", on);
       return () => ipcRenderer.off("window:closeBlocked", on);
+    },
+  },
+  menu: {
+    show: (menu) => ipcRenderer.invoke("menu:show", menu),
+    onRun(cb) {
+      const on = (_e: unknown, id: string) => cb(id);
+      ipcRenderer.on("menu:run", on);
+      return () => ipcRenderer.off("menu:run", on);
     },
   },
   windows: {

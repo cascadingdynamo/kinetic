@@ -40,6 +40,7 @@ import { app, BrowserWindow, powerMonitor, type Session, session } from "electro
 import { DIAGNOSTICS_CHANNEL, type Diagnostics, initDiagnostics } from "../diagnostics/index.js";
 import { RENDER_HOST_CSP } from "../host/csp.js";
 import { type ComponentTable, tableAfterLoad } from "../shared/component-table.js";
+import { meanDrift, PRINT_BYTES, unlikeFrames } from "../shared/frame-prints.js";
 import {
   clipRecovery,
   crashProblems,
@@ -62,6 +63,7 @@ import type {
 } from "../worker/protocol.js";
 import {
   CHUNK_CHANNEL,
+  decodesEvery,
   exportFrames,
   JOB_CHANNEL,
   REPLY_CHANNEL,
@@ -171,6 +173,12 @@ interface ExportStream {
 interface Comparison {
   comparison: Uint8Array | null;
   compareAgain?: boolean;
+}
+const TOO_LARGE = "The video is too large to decode every frame";
+
+/** The frames of the file unlike the drawn ones (`unlikeFrames`); null: not checked. */
+interface FrameCheck {
+  unlikeFrames: number[] | null;
 }
 
 interface Pending {
@@ -358,28 +366,41 @@ export class RenderHost {
       if (msg.type !== "heartbeat") this.lastReply = { type: String(msg.type), at: Date.now() };
       // Measure structured data before walking it. Pictures count their bytes, and video
       // chunks are only accepted on the positional write channel.
-      if (msg.type === "done" && msg.drawn instanceof Uint8Array) {
+      if (
+        msg.type === "done" &&
+        (msg.drawn instanceof Uint8Array || msg.prints instanceof Uint8Array)
+      ) {
         // Optional pixels may use the space left by the clip errors, never displace them.
-        const { drawn, ...done } = msg;
-        const used = jsonBytes(done, MAX_REPLY_BYTES);
-        if (used > MAX_REPLY_BYTES) this.tooLarge(done);
-        else if (drawn.byteLength <= MAX_REPLY_BYTES - used) this.onReply(msg);
-        else {
-          this.diag.log("warn", "export comparison: no room for the drawn frames", {
-            bytes: drawn.byteLength,
-            used,
-          });
-          this.onReply(done);
+        const { drawn, prints, ...done } = msg;
+        let used = jsonBytes(done, MAX_REPLY_BYTES);
+        if (used > MAX_REPLY_BYTES) {
+          this.tooLarge(done);
+          return;
         }
+        const kept: { drawn?: Uint8Array; prints?: Uint8Array } = {};
+        // the prints first: they are small, and check every frame
+        for (const [key, bytes, what] of [
+          ["prints", prints, "export frame check: no room for the prints"],
+          ["drawn", drawn, "export comparison: no room for the drawn frames"],
+        ] as const) {
+          if (!(bytes instanceof Uint8Array)) continue;
+          if (bytes.byteLength <= MAX_REPLY_BYTES - used) {
+            kept[key] = bytes;
+            used += bytes.byteLength;
+          } else this.diag.log("warn", what, { bytes: bytes.byteLength, used });
+        }
+        this.onReply({ ...done, ...kept });
         return;
       }
       const png =
         (msg.type === "frame" || msg.type === "strip") && msg.png instanceof Uint8Array
           ? msg.png
           : undefined;
-      const rest = png ? { ...msg, png: null } : msg;
-      if (jsonBytes(rest, MAX_REPLY_BYTES) + (png?.byteLength ?? 0) > MAX_REPLY_BYTES)
-        this.tooLarge(msg);
+      const prints =
+        msg.type === "strip" && msg.prints instanceof Uint8Array ? msg.prints : undefined;
+      const rest = png || prints ? { ...msg, png: null, prints: null } : msg;
+      const bytes = (png?.byteLength ?? 0) + (prints?.byteLength ?? 0);
+      if (jsonBytes(rest, MAX_REPLY_BYTES) + bytes > MAX_REPLY_BYTES) this.tooLarge(msg);
       else this.onReply(msg);
     });
     wc.ipc.handle(
@@ -964,46 +985,91 @@ export class RenderHost {
     return { comparison: null, compareAgain };
   }
 
-  /** No project code, write channel or paths accompany the read-only comparison job. */
+  /** Every frame is saved unchecked: the cause goes to the log, never to the agent. */
+  private noFrameCheck(error: string): FrameCheck {
+    this.diag.log("warn", "export frame check unavailable", { error });
+    return { unlikeFrames: null };
+  }
+
+  /** No project code, write channel or paths accompany the read-only comparison job. It decodes
+      every frame to check it against its print (`prints`), and draws the `pairs` asked for. */
   private async compareExport(
     p: LoadedProject,
     load: LoadPayload,
     stream: ExportStream,
-    pairs: ExportPairs,
-    drawn: Uint8Array,
+    asked: { pairs?: ExportPairs; drawn?: Uint8Array; prints?: Uint8Array },
     signal?: AbortSignal,
-  ): Promise<Comparison> {
-    if (!(drawn instanceof Uint8Array) || drawn.byteLength !== pairs.width * pairs.height * 4)
-      return this.noComparison("The drawn frames have the wrong size", false);
+  ): Promise<Partial<Comparison> & FrameCheck> {
     const { handle, bytes: size, spec: video } = stream;
+    const { pairs, drawn, prints } = asked;
+    let compared: Comparison | undefined;
+    let checked: FrameCheck | undefined;
+    if (pairs && !drawn) compared = this.noComparison("The drawn frames didn't arrive", true);
+    else if (
+      pairs &&
+      (!(drawn instanceof Uint8Array) || drawn.byteLength !== pairs.width * pairs.height * 4)
+    )
+      compared = this.noComparison("The drawn frames have the wrong size", false);
+    if (!decodesEvery(video.total, size)) checked = this.noFrameCheck(TOO_LARGE);
+    else if (!(prints instanceof Uint8Array) || prints.byteLength !== video.total * PRINT_BYTES)
+      checked = this.noFrameCheck("The prints of the drawn frames didn't arrive");
+    const draws = pairs && drawn && !compared ? { pairs, drawn } : {};
+    // nothing left to decode
+    if (checked && !draws.pairs) return { ...compared, ...checked };
     const reader = sampleReader(handle, size);
     const cancel = new AbortController();
-    const timer = setTimeout(() => cancel.abort(), this.limits.stallTimeoutMs);
+    const every = !checked;
+    // shortcut: a fixed allowance per decoded frame; measure real exports before tightening it
+    const allowed = this.limits.stallTimeoutMs + (every ? 20 * video.total : 0);
+    const timer = setTimeout(() => cancel.abort(), allowed);
     const stop = signal ? AbortSignal.any([signal, cancel.signal]) : cancel.signal;
     const { win } = this;
+    const started = Date.now();
     try {
       const { result } = await this.run(
         p,
         load,
-        (jobId) => ({ type: "compare", jobId, video, pairs, drawn, size }),
+        (jobId) => ({ type: "compare", jobId, every, video, size, ...draws }),
         stop,
         { reader },
       );
       const reply = await result;
-      if (reply.type === "strip" && validPng(reply.png, pairs))
-        return { comparison: new Uint8Array(reply.png) };
-      return this.noComparison("The comparison came back as an invalid picture", false);
+      if (reply.type !== "strip") throw new Error("render host sent an unexpected reply");
+      if (draws.pairs)
+        compared = validPng(reply.png, draws.pairs)
+          ? { comparison: new Uint8Array(reply.png as Uint8Array) }
+          : this.noComparison("The comparison came back as an invalid picture", false);
+      if (!checked && prints) {
+        const decoded = reply.prints;
+        const fits = decoded instanceof Uint8Array && decoded.byteLength === prints.byteLength;
+        checked = fits
+          ? { unlikeFrames: unlikeFrames(prints, decoded, video.total) }
+          : this.noFrameCheck("The prints of the decoded frames didn't arrive");
+        this.diag.log("info", "export frame check", {
+          frames: video.total,
+          ms: Date.now() - started,
+          unlike: checked.unlikeFrames?.length ?? null,
+          // how far this encoder is steadily off, in brightness levels
+          drift: fits ? Math.round(meanDrift(prints, decoded) * 100) / 100 : null,
+        });
+      }
     } catch (error) {
       // Failure to decode affects the comparison only. Closing or canceling stops publication.
       if (signal?.aborted || this.closed) throw error;
-      if (cancel.signal.aborted) return this.noComparison("The comparison took too long", true);
+      const why = cancel.signal.aborted
+        ? "The comparison took too long"
+        : error instanceof Error
+          ? error.message
+          : String(error);
       // a page that died was replaced, or is about to be; any other failure would come again
-      const died = this.win !== win || this.reopening.pending;
-      return this.noComparison(error instanceof Error ? error.message : String(error), died);
+      const again = cancel.signal.aborted || this.win !== win || this.reopening.pending;
+      if (draws.pairs) compared = this.noComparison(why, again);
+      checked ??= this.noFrameCheck(why);
     } finally {
       clearTimeout(timer);
       await reader.drain();
     }
+    return { ...compared, ...(checked ?? { unlikeFrames: null }) };
   }
 
   async exportMp4(
@@ -1015,7 +1081,14 @@ export class RenderHost {
         the second `whyNotWrite`: who gives it asks that in it. */
     beforeRename?: ClaimOptions["beforeRename"],
     compare?: readonly number[],
-  ): Promise<{ problems: Problem[]; clipErrors: ClipError[] } & Partial<Comparison>> {
+  ): Promise<
+    {
+      problems: Problem[];
+      clipErrors: ClipError[];
+      /** What checkMp4 found the file to be: `bytes` long, with one video track and no sound. */
+      video?: VideoSpec & { bytes: number };
+    } & Partial<Comparison & FrameCheck>
+  > {
     // A newer file has only a version header. Its timeline length is unknown.
     const header = newerProjectHeader(p.json);
     if (header) {
@@ -1105,22 +1178,34 @@ export class RenderHost {
           throw new Error("The video changed during export. Nothing was saved.");
         await checkMp4(claimed.handle, length, video);
       };
-      const drawn = r.drawn;
-      let compared =
-        pairs && !drawn ? this.noComparison("The drawn frames didn't arrive", true) : undefined;
-      const sample =
-        pairs && drawn
-          ? async (length: number) => {
-              await verify(length);
-              compared = await this.compareExport(p, load, stream, pairs, drawn, signal);
-            }
-          : undefined;
+      const decode = pairs !== undefined || r.prints !== undefined;
+      let compared: Partial<Comparison> & FrameCheck = decode
+        ? { unlikeFrames: null }
+        : this.noFrameCheck(
+            decodesEvery(video.total, stream.bytes)
+              ? "The prints of the drawn frames didn't arrive"
+              : TOO_LARGE,
+          );
+      const sample = decode
+        ? async (length: number) => {
+            await verify(length);
+            const asked = {
+              ...(pairs ? { pairs, ...(r.drawn ? { drawn: r.drawn } : {}) } : {}),
+              ...(r.prints ? { prints: r.prints } : {}),
+            };
+            compared = await this.compareExport(p, load, stream, asked, signal);
+          }
+        : undefined;
       const untouched = await claimed.finish(out, signal, verify, sample);
-      if (compared?.comparison && !untouched)
-        compared = this.noComparison("The video file was touched after its frames were read", true);
+      if (!untouched) {
+        const touched = "The video file was touched after its frames were read";
+        if (compared.comparison) compared = { ...compared, ...this.noComparison(touched, true) };
+        if (compared.unlikeFrames) compared = { ...compared, ...this.noFrameCheck(touched) };
+      }
       return {
         problems: found(p, started.problems),
         clipErrors: r.clipErrors,
+        video: { ...video, bytes: stream.bytes },
         ...compared,
       };
     } catch (e) {

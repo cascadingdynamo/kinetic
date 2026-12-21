@@ -24,6 +24,7 @@ const TITLES: Record<ProblemCode, () => UiText<"status">> = {
   "asset-kind-mismatch": () => t("checks.title.assetKindMismatch"),
   "asset-not-set": () => t("checks.title.assetNotSet"),
   "component-build": () => t("checks.title.componentBuild"),
+  "shadows-builtin": () => t("checks.title.shadowsBuiltin"),
   crashed: () => t("checks.title.crashed"),
   "unreadable-asset-file": () => t("checks.title.unreadableAssetFile"),
   "missing-asset-file": () => t("checks.title.missingAssetFile"),

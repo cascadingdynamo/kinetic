@@ -162,6 +162,13 @@ export async function runEvals(options: RunOptions) {
     saved.scores.push({ ...score, definition, ...(told ? { faults: told } : {}) });
     saved.cost_usd = round(saved.cost_usd + (score.cost_usd ?? 0));
     const { input, output, cache_read, cache_write } = score.tokens;
+    const sum = saved.tokens ?? { input: 0, output: 0, cache_read: 0, cache_write: 0 };
+    saved.tokens = {
+      input: sum.input + input,
+      output: sum.output + output,
+      cache_read: sum.cache_read + cache_read,
+      cache_write: sum.cache_write + cache_write,
+    };
     say(
       `${score.passed ? "pass" : "FAIL"}  ${name}: ${score.calls} calls, ${score.refusals} refused, ${input + output + cache_read + cache_write} tokens, $${score.cost_usd ?? "?"}`,
     );

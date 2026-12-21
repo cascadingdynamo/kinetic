@@ -30,7 +30,7 @@ type Interp = "number" | "int" | "color" | "discrete";
 
 /**
  * How a keyframed value in this place is resolved between keys, if known (the definition as the
- * value operations find it: built-ins first, then the table; modifier props from the registry).
+ * value operations find it, `registryOf`; modifier props from the registry).
  */
 function interpOf(clip: Obj, at: Place, ctx: OperationContext): Interp | undefined {
   const def = defAtPlace(clip, at, ctx);

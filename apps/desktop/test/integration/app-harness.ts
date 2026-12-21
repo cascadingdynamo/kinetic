@@ -393,6 +393,12 @@ export interface FrameStats {
   peakMainMb: number;
 }
 
+/** One menu of the Mac's menu bar: its commands' items. */
+export interface NativeMenu {
+  title: string;
+  items: { id: string; label: string; off: boolean; checked?: boolean }[];
+}
+
 export interface AppHarness {
   /**
    * How long the page took to draw its first frame, from the app's start (ms), or null for a
@@ -502,10 +508,22 @@ export interface AppHarness {
   /** The page's zoom factor (Interface Size). Input events take window coordinates: multiply a
       `getBoundingClientRect` point by it. */
   zoom(): Promise<number>;
+  /** Every native text field menu opened so far (text-menu.ts), recorded instead of shown: each
+      item's role and whether it is enabled. */
+  textMenus(): Promise<{ role: string; enabled: boolean }[][]>;
+  /** Runs an item of the last text menu as choosing it does; false when it is missing or greyed. */
+  textMenuRun(role: "paste" | "copy" | "cut" | "selectAll" | "undo"): Promise<boolean>;
+  /** Dismisses the open text menu (Escape or a click elsewhere); choosing an item closes it too. */
+  textMenuClose(): Promise<void>;
   /** The main window's minimum size (outer, as Electron's `getMinimumSize`). */
   minimumSize(): Promise<[number, number]>;
   /** True when Electron's own native menu bar exists or shows (it should not: the app draws its own). */
   nativeMenu(): Promise<boolean>;
+  /** Shows the window and puts the app in front, where the system's real keys go; its pid. */
+  toFront(): Promise<{ pid: number }>;
+  /** The menus in the Mac's menu bar, without macOS's own items; `choose` picks the command's item
+      first, as a click in the open menu does. Tests use menu-bar.ts. */
+  menuBar(choose?: string): Promise<NativeMenu[]>;
   /** The app's Linux desktop name (CHROME_DESKTOP in the main process), or null. */
   desktopName(): Promise<string | null>;
   /** How long the app's file steps wait first (its slow-disk mode, from KINETIC_SLOW_IO); 0 when off. */
@@ -561,9 +579,9 @@ export interface AppHarness {
   /** Closes the window with no question open, as its close button does, and waits for the app
       to quit by itself (the last window gone quits it). */
   closeToQuit(): Promise<void>;
-  /** Runs `js` in the page (an act that should end the app: a question's Quit button) and waits
-      for the app to exit by itself. */
-  endsBy(js: string): Promise<void>;
+  /** Runs `act`, page code or a function (an act that should end the app: a question's Quit
+      button), and waits for the app to exit by itself. */
+  endsBy(act: string | (() => Promise<unknown>)): Promise<void>;
   /** Kills the app without letting it quit (as a crash or a power cut would). */
   kill(): Promise<void>;
   /** One extra window, by key (ADR 0016). */
@@ -622,6 +640,9 @@ export async function launchApp(o: {
   settingsFile?: string;
   /** The project picker response in tests. An empty string cancels. */
   pickedProject?: string;
+  /** What every update check answers (a `CheckResult`) instead of asking GitHub (test hooks
+      only). */
+  updateCheck?: unknown;
   /** Reads of the safe zones library answer this much later (a slow disk): the first read waits
       the first value, each later one the next, the last repeating. "hold": that read waits until
       `releaseLibraryReads()`, however long the launch took. */
@@ -663,6 +684,7 @@ export async function launchApp(o: {
       ...(o.localesDir ? { KINETIC_TEST_LOCALES_DIR: o.localesDir } : {}),
       ...(o.pickedProject !== undefined ? { KINETIC_TEST_OPEN_FOLDER: o.pickedProject } : {}),
       ...(o.settingsFile ? { KINETIC_TEST_SETTINGS_FILE: o.settingsFile } : {}),
+      ...(o.updateCheck ? { KINETIC_TEST_UPDATE_CHECK: JSON.stringify(o.updateCheck) } : {}),
       ...(o.ignoreMountMs ? { KINETIC_TEST_IGNORE_MOUNT_MS: String(o.ignoreMountMs) } : {}),
       ...(o.libraryDelayMs ? { KINETIC_TEST_LIBRARY_DELAY_MS: o.libraryDelayMs.join(",") } : {}),
     },
@@ -789,6 +811,17 @@ export async function launchApp(o: {
     zoom: () => order.readOther(() => driver.call<number>({ cmd: "zoom" })),
     minimumSize: () => order.readOther(() => driver.call<[number, number]>({ cmd: "minimumSize" })),
     nativeMenu: () => order.readOther(() => driver.call<boolean>({ cmd: "nativeMenu" })),
+    toFront: () => order.readOther(() => driver.call<{ pid: number }>({ cmd: "toFront" })),
+    menuBar: (choose) =>
+      order.readOther(() =>
+        driver.call<NativeMenu[]>({ cmd: "menuBar", ...(choose !== undefined ? { choose } : {}) }),
+      ),
+    textMenus: () => order.readOther(() => driver.call({ cmd: "textMenus" })),
+    textMenuRun: (role) =>
+      order.readOther(() => driver.call<boolean>({ cmd: "textMenuRun", role })),
+    textMenuClose: async () => {
+      await order.readOther(() => driver.call({ cmd: "textMenuClose" }));
+    },
     async desktopName() {
       return await driver.call<string | null>({ cmd: "desktopName" });
     },
@@ -872,8 +905,8 @@ export async function launchApp(o: {
     async closeToQuit() {
       await driver.closeToQuit();
     },
-    async endsBy(js) {
-      await driver.endsBy(() => evalUi(js));
+    async endsBy(act) {
+      await driver.endsBy(typeof act === "string" ? () => evalUi(act) : act);
     },
     async kill() {
       await driver.kill();

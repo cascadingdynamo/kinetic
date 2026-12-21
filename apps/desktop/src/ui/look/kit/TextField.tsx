@@ -48,6 +48,8 @@ export interface TextFieldProps {
   onEnter?: () => void;
   /** Focus left the field. */
   onBlur?: () => void;
+  /** Esc: true when the field's owner used it (a draft dropped), so it goes no further. */
+  onEscape?: () => boolean;
   maxLength?: number;
   /**
    * Makes the field the input of a list of results below it (a command palette): `controls` is
@@ -99,6 +101,7 @@ export function TextField({
   disabled,
   onEnter,
   onBlur,
+  onEscape,
   maxLength,
   combobox,
   labelledBy,
@@ -176,6 +179,11 @@ export function TextField({
         // Keep composition keys out of the field's action and its parent menu.
         // The browser still needs the default action to update the composition.
         if (isCompositionKey(e.nativeEvent)) {
+          e.stopPropagation();
+          return;
+        }
+        if (e.key === "Escape" && onEscape?.()) {
+          e.preventDefault();
           e.stopPropagation();
           return;
         }

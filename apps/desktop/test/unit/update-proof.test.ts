@@ -17,6 +17,16 @@ const fixture = readFileSync(
   join(import.meta.dirname, "../fixtures/update-proof/verify-4.1.5.sigstore.json"),
 );
 const upstream = JSON.parse(fixture.toString());
+// https://github.com/cascadingdynamo/kinetic/releases/tag/v0.54.0
+const published = (name: string) =>
+  readFileSync(join(import.meta.dirname, "../fixtures/update-proof", name));
+const realManifest = published("Kinetic-release-0.54.0.json");
+const realProof = published("Kinetic-release-0.54.0.sigstore.json");
+const realRelease = {
+  role: "primary",
+  tag: "v0.54.0",
+  commit: "9b3a55a60882a9a43186cf68cca86c87c116ae93",
+} as const;
 const bytes = (value: unknown) => Buffer.from(`${JSON.stringify(value)}\n`);
 const release = { tag: "v1.2.3", commit: "a".repeat(40) };
 const primary = { ...release, role: "primary" } as const;
@@ -99,13 +109,20 @@ function bundle(value: unknown, payloadType = "application/vnd.in-toto+json") {
   });
 }
 
-function policy(repo: string, event: string) {
+function policy(repo: string, event: string, repositoryId: string, ownerId: string) {
   const claim = (id: number, text: string) => ({
     oid: { id: [1, 3, 6, 1, 4, 1, 57264, 1, id] },
     value: Buffer.from(text),
   });
   return {
-    oids: [claim(11, "github-hosted"), claim(12, repo), claim(14, ref), claim(20, event)],
+    oids: [
+      claim(11, "github-hosted"),
+      claim(12, repo),
+      claim(14, ref),
+      claim(15, repositoryId),
+      claim(17, ownerId),
+      claim(20, event),
+    ],
   };
 }
 
@@ -115,7 +132,7 @@ function verifyFixture() {
   );
   return verifier.verify(
     toSignedEntity(bundleFromJSON(upstream)),
-    policy(upstreamRepository, "push"),
+    policy(upstreamRepository, "push", "495574555", "71096353"),
   );
 }
 
@@ -193,15 +210,80 @@ it("checks real offline Sigstore provenance without authorizing another reposito
   });
 });
 
+it("accepts the proof of a published Kinetic release, for that release only", () => {
+  const verify = vi.spyOn(Verifier.prototype, "verify");
+  expect(verifyUpdateProof(realRelease, realManifest, realProof)).toEqual(
+    JSON.parse(realManifest.toString()),
+  );
+  // one entry each in the transparency and certificate logs, and one signed time
+  expect(verify.mock.contexts[0]).toMatchObject({
+    options: { tlogThreshold: 1, ctlogThreshold: 1, timestampThreshold: 1 },
+  });
+  const other = { ...realRelease, commit: "a".repeat(40) };
+  expect(verifyUpdateProof(other, realManifest, realProof)).toBeUndefined();
+  expect(verifyUpdateProof(realRelease, bytes(manifest), realProof)).toBeUndefined();
+});
+
+it("requires the numbers of Kinetic's repository and its owner, not only their names", () => {
+  for (const id of ["UPDATE_REPOSITORY_ID", "UPDATE_OWNER_ID"] as const) {
+    const verify = vi.spyOn(Verifier.prototype, "verify");
+    const changed = vi.spyOn(packages, id, "get").mockReturnValue("1" as never);
+    expect(verifyUpdateProof(realRelease, realManifest, realProof)).toBeUndefined();
+    expect(verify.mock.results[0]).toMatchObject({
+      type: "throw",
+      value: { code: "UNTRUSTED_SIGNER_ERROR" },
+    });
+    changed.mockRestore();
+    verify.mockRestore();
+  }
+});
+
+it("rejects a real proof without its log entry or signed time, or in an older format", () => {
+  const changed = (change: (proof: typeof upstream) => void) => {
+    const proof = JSON.parse(realProof.toString());
+    change(proof);
+    return verifyUpdateProof(realRelease, realManifest, bytes(proof));
+  };
+  expect(changed(() => {})).toBeDefined();
+  expect(
+    changed((p) => {
+      p.verificationMaterial.tlogEntries = [];
+    }),
+  ).toBeUndefined();
+  expect(
+    changed((p) => {
+      delete p.verificationMaterial.tlogEntries[0].inclusionPromise;
+    }),
+  ).toBeUndefined();
+  expect(
+    changed((p) => {
+      p.mediaType = "application/vnd.dev.sigstore.bundle+json;version=0.2";
+    }),
+  ).toBeUndefined();
+});
+
+it("takes only a proof signed with a certificate", () => {
+  const verify = verified();
+  const { certificate: _, ...material } = upstream.verificationMaterial;
+  const signed = JSON.parse(bundle(statement(raw)).toString());
+  const proof = { ...signed, verificationMaterial: { ...material, publicKey: { hint: "key" } } };
+  expect(verifyUpdateProof(primary, raw, bytes(proof))).toBeUndefined();
+  expect(verify).not.toHaveBeenCalled();
+});
+
 it("accepts only the corresponding primary and Mac proofs for the resolved release", () => {
   const apple = releaseManifest(release, "mac", [observed("mac", dmg), observed("macos", dmg)]);
   const data = bytes(apple);
   const proof = bundle(statement(data, true));
   const verify = verified();
   expect(verifyUpdateProof(primary, raw, bundle(statement(raw)))).toEqual(manifest);
-  expect(verify.mock.calls[0]?.[1]).toEqual(policy(repository, "workflow_run"));
+  expect(verify.mock.calls[0]?.[1]).toEqual(
+    policy(repository, "workflow_run", "1478635567", "94256104"),
+  );
   expect(verifyUpdateProof(mac, data, proof)).toBeUndefined();
-  expect(verify.mock.calls[1]?.[1]).toEqual(policy(repository, "workflow_dispatch"));
+  expect(verify.mock.calls[1]?.[1]).toEqual(
+    policy(repository, "workflow_dispatch", "1478635567", "94256104"),
+  );
   verify.mockRestore();
   verified(macSigner);
   expect(verifyUpdateProof(mac, data, proof)).toEqual(apple);

@@ -19,6 +19,7 @@ import {
   type MouseWheelInputEvent,
   type WebContents,
 } from "electron";
+import { APP_NAME } from "../../src/main/app-identity.js";
 import { SHELL_MOUNTED_CHANNEL } from "../../src/main/smoke.js";
 import { ProjectSnapshots } from "../../src/main/snapshots.js";
 import { StateStore } from "../../src/main/state.js";
@@ -28,10 +29,13 @@ import { startWindowApp } from "../../src/main/window-app.js";
 import { BARRIER_INPUT, barrierIds } from "../../src/ui/test-hooks.js";
 import { type AXNode, auditNames } from "../helpers/accessible-names.js";
 import { appPids, reportDriverStart } from "../helpers/driver-start.js";
-import type { EditCommand } from "./app-harness.js";
+import type { EditCommand, NativeMenu } from "./app-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
 import { snapshotWaits, trackMainWork, trackSnapshots, workTracker } from "./main-settled.js";
 import { rendererLoss } from "./renderer-loss.js";
+
+/** The text menu's items a test runs (text-menu.ts): what their roles run in the field. */
+type TextRole = "paste" | "copy" | "cut" | "selectAll" | "undo";
 
 type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
 
@@ -53,6 +57,11 @@ type Cmd =
   | { id: number; cmd: "clipboard" }
   | { id: number; cmd: "editCommand"; what: EditCommand }
   | { id: number; cmd: "nativeMenu" }
+  | { id: number; cmd: "toFront" }
+  | { id: number; cmd: "menuBar"; choose?: string }
+  | { id: number; cmd: "textMenus" }
+  | { id: number; cmd: "textMenuRun"; role: TextRole }
+  | { id: number; cmd: "textMenuClose" }
   | { id: number; cmd: "desktopName" }
   | { id: number; cmd: "slowIoMs" }
   | { id: number; cmd: "holdWrites"; on: boolean; file?: string }
@@ -246,6 +255,9 @@ const size = JSON.parse(process.env.KINETIC_WINDOW_SIZE ?? '{"width":1280,"heigh
   height: number;
 };
 const userDataDir = process.env.KINETIC_USER_DATA;
+// macOS's own menu items and the About panel take the app's name, as start.ts sets it (the profile
+// is the harness's own all the same)
+if (process.platform === "darwin") electronApp.setName(APP_NAME);
 const folder = process.env.KINETIC_FOLDER;
 // Test-only: hand the launch folder over this much later, as a slow first open (the project's
 // first bundle) would, so the harness's launch wait can be tested against a slow open.
@@ -276,6 +288,23 @@ const readJson = (file: string): unknown => {
   } catch (e) {
     return { unreadable: String(e) };
   }
+};
+
+/**
+ * Every native popup menu the app opened (the text field's, text-menu.ts), in order: each item's
+ * role (or label) and whether it is enabled. Recorded, never shown: a native menu would hold the
+ * test until it closes, and synthetic input never reaches it.
+ */
+const textMenus: { role: string; enabled: boolean }[][] = [];
+/** Closes the recorded menu that is "open" (its popup callback), as dismissing it does. */
+let closeTextMenu: (() => void) | undefined;
+Menu.prototype.popup = function (this: Menu, opts?: { callback?: () => void }) {
+  closeTextMenu = opts?.callback;
+  textMenus.push(
+    this.items
+      .filter((i) => i.type !== "separator")
+      .map((i) => ({ role: i.role ?? i.label, enabled: i.enabled })),
+  );
 };
 
 /**
@@ -421,6 +450,31 @@ trackMainWork(mainWork, ipcMain, StateStore);
 const snapshotWork = workTracker();
 trackSnapshots(snapshotWork, ProjectSnapshots);
 const letGoOfSnapshots = snapshotWaits(ProjectSnapshots);
+
+/** The Mac's menu bar as the app drew it (main/app-menu.ts): the commands' items, without macOS's
+    own (roles). `choose`: picks that command's item first, as a click in its open menu does. */
+function menuBar(choose?: string): NativeMenu[] {
+  const menu = Menu.getApplicationMenu();
+  if (choose !== undefined) {
+    const item = menu?.getMenuItemById(choose);
+    if (!menu || !item?.enabled || !item.visible)
+      throw new Error(`menuBar: can't choose ${choose}`);
+    menu.emit("menu-will-show");
+    item.click();
+    menu.emit("menu-will-close");
+  }
+  return (menu?.items ?? []).map((m) => ({
+    title: m.label.replaceAll("&&", "&"),
+    items: (m.submenu?.items ?? [])
+      .filter((i) => i.id && !i.role && i.type !== "separator")
+      .map((i) => ({
+        id: i.id,
+        label: i.label.replaceAll("&&", "&"),
+        off: !i.enabled,
+        ...(i.type === "checkbox" ? { checked: i.checked } : {}),
+      })),
+  }));
+}
 
 // Test-only: reads of the safe zones library answer later, as a slow disk would. A list of ms:
 // the first read waits the first value, each later read the next, the last value repeats (the
@@ -930,10 +984,34 @@ startWindowApp({
         return { open: !app.window.isDestroyed() };
       case "zoom":
         return app.window.webContents.getZoomFactor();
+      case "textMenus":
+        return textMenus;
+      case "textMenuRun": {
+        // what the last menu's item runs (its role's own webContents method), when it is enabled
+        const item = textMenus.at(-1)?.find((i) => i.role.toLowerCase() === c.role.toLowerCase());
+        if (!item?.enabled) return false;
+        app.window.webContents[c.role]();
+        closeTextMenu?.();
+        closeTextMenu = undefined;
+        return true;
+      }
+      case "textMenuClose":
+        closeTextMenu?.();
+        closeTextMenu = undefined;
+        return { ok: true };
       case "minimumSize":
         return app.window.getMinimumSize();
       case "nativeMenu":
         return Menu.getApplicationMenu() !== null || app.window.isMenuBarVisible();
+      case "toFront":
+        // real keys go to the app in front (app-mac-menu.test.ts)
+        app.window.show();
+        electronApp.focus({ steal: true });
+        app.window.focus();
+        wc.focus();
+        return { pid: process.pid };
+      case "menuBar":
+        return menuBar(c.choose);
       case "holdWrites":
         if (c.on && !writesHeld) {
           let release: () => void = () => {};

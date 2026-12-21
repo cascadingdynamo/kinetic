@@ -149,6 +149,7 @@ function ClipSection() {
           name={t("inspector.clip.name")}
           value={typeof only.clip.name === "string" ? only.clip.name : ""}
           findings={fieldFindings(ctx.problems, ids, ["name"])}
+          edits={{ ids, path: ["name"] }}
           callsFor={(name): OperationCall[] => [
             {
               type: "setClipMeta",
@@ -171,6 +172,7 @@ function ClipSection() {
         error={error}
         merge={mergeKey(ids, ["from"])}
         findings={fieldFindings(ctx.problems, ids, ["from"])}
+        edits={{ ids, path: ["from"] }}
         callsFor={(next) => startCalls(timed, next.map(time.frames))}
       />
       <NumberRow
@@ -186,6 +188,7 @@ function ClipSection() {
         error={error}
         merge={mergeKey(ids, ["duration"])}
         findings={fieldFindings(ctx.problems, ids, ["duration"])}
+        edits={{ ids, path: ["duration"] }}
         callsFor={(next) =>
           durationCalls(
             timed,
@@ -246,6 +249,7 @@ function TransformSection() {
             decimals={shownDecimals(shown, f.step)}
             merge={mergeKey(ids, ["transform", f.key])}
             findings={fieldFindings(ctx.problems, ids, ["transform", f.key])}
+            edits={{ ids, path: ["transform", f.key] }}
             keys={
               <KeyCell ctx={ctx} path={["transform", f.key]} interp="number" name={f.title()} />
             }
@@ -302,6 +306,7 @@ function AudioSection() {
         decimals={shownDecimals(volumes, 1)}
         merge={mergeKey(ids, ["volume"])}
         findings={fieldFindings(ctx.problems, ids, ["volume"])}
+        edits={{ ids, path: ["volume"] }}
         callsFor={(next) =>
           ids.map((clip, i) => ({
             type: "setAudioClip",

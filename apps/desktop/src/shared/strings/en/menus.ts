@@ -43,6 +43,82 @@ export const menus = {
     slot: "menu",
     note: "Menu bar menu with Keyboard Shortcuts and the guides.",
   },
+  // The Mac menu bar's own items (ui/shell/system-menu.ts): Electron has them in English only
+  "menu.mac.about": {
+    text: "About Kinetic",
+    slot: "menu",
+    note: "Kinetic menu item on a Mac: shows the system's About window with the version.",
+  },
+  "menu.mac.settings": {
+    text: "Settings…",
+    slot: "menu",
+    note: "Kinetic menu item on a Mac (Cmd+,): opens the Settings window. With an ellipsis, as Apple's own apps have it; elsewhere it is “Settings”.",
+  },
+  "menu.mac.services": {
+    text: "Services",
+    slot: "menu",
+    note: "Kinetic menu item on a Mac: the system's Services submenu. Use Apple's word in your language.",
+  },
+  "menu.mac.hide": {
+    text: "Hide Kinetic",
+    slot: "menu",
+    note: "Kinetic menu item on a Mac (Cmd+H): hides every Kinetic window.",
+  },
+  "menu.mac.hideOthers": {
+    text: "Hide Others",
+    slot: "menu",
+    note: "Kinetic menu item on a Mac: hides every other app's windows.",
+  },
+  "menu.mac.showAll": {
+    text: "Show All",
+    slot: "menu",
+    note: "Kinetic menu item on a Mac: shows the windows of every hidden app again.",
+  },
+  "menu.mac.quit": {
+    text: "Quit Kinetic",
+    slot: "menu",
+    note: "Kinetic menu item on a Mac (Cmd+Q): saves everything and ends Kinetic.",
+  },
+  "menu.mac.closeWindow": {
+    text: "Close Window",
+    slot: "menu",
+    note: "File menu item on a Mac (Cmd+W): closes the window in front.",
+  },
+  "menu.mac.cut": {
+    text: "Cut",
+    slot: "menu",
+    note: "Edit menu item on a Mac (Cmd+X), for text.",
+  },
+  "menu.mac.copy": {
+    text: "Copy",
+    slot: "menu",
+    note: "Edit menu item on a Mac (Cmd+C), for text.",
+  },
+  "menu.mac.paste": {
+    text: "Paste",
+    slot: "menu",
+    note: "Edit menu item on a Mac (Cmd+V), for text.",
+  },
+  "menu.mac.selectAll": {
+    text: "Select All",
+    slot: "menu",
+    note: "Edit menu item on a Mac (Cmd+A), for text.",
+  },
+  "menu.mac.minimize": {
+    text: "Minimize",
+    slot: "menu",
+    note: "Window menu item on a Mac (Cmd+M): puts the window in the Dock.",
+  },
+  "menu.mac.zoom": {
+    text: "Zoom",
+    slot: "menu",
+    note: "Window menu item on a Mac: makes the window larger, or its old size again. Apple's word for it, not the Preview's zoom.",
+  },
+  "menu.mac.front": {
+    text: "Bring All to Front",
+    slot: "menu",
+    note: "Window menu item on a Mac: puts every Kinetic window in front of other apps.",
+  },
   "command.group.settings": {
     text: "Settings",
     slot: "title",
@@ -73,6 +149,11 @@ export const menus = {
     text: "Restart Kinetic",
     slot: "menu",
     note: "Command in the palette's Settings group: saves everything, then closes Kinetic and starts it again with the same project and layout (settings that apply after a restart take effect).",
+  },
+  "command.app.checkUpdates": {
+    text: "Check for Updates",
+    slot: "menu",
+    note: "Kinetic menu item and command: looks for a newer verified release now and says what it found. Nothing is downloaded or installed. No ellipsis: it asks nothing first.",
   },
   "command.app.settings": {
     text: "Settings",

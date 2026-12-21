@@ -11,8 +11,15 @@ import { app, type BrowserWindow, dialog, ipcMain, Menu, powerMonitor, screen } 
 import { diagnosticsDir } from "../diagnostics/index.js";
 import type { LastSession } from "../shared/bridge.js";
 import { type Notice, restartFailure } from "../shared/notices.js";
-import { coreSetting, coreSettings, LANGUAGE_ID, START_WITH_ID } from "../shared/settings/core.js";
-import { appMenuTemplate } from "./app-menu.js";
+import {
+  AUTOMATIC_UPDATES_ID,
+  coreSetting,
+  coreSettings,
+  LANGUAGE_ID,
+  START_WITH_ID,
+} from "../shared/settings/core.js";
+import type { CheckResult, UpdateNotice } from "../shared/update-notice.js";
+import { appMenuTemplate, createSystemMenu } from "./app-menu.js";
 import { type FileIo, REAL_IO, slowIo, traceIo } from "./atomic-file.js";
 import {
   beginSystemQuit,
@@ -76,6 +83,7 @@ import { CreatesInFlight, endingCreates } from "./templates/creates-in-flight.js
 import { resourceRoot } from "./templates/resource-dir.js";
 import { sweepStaleBuilds } from "./templates/stale-builds.js";
 import { createUiWindow, PARTITION } from "./ui-window.js";
+import { createUpdateChecks } from "./update-checks.js";
 import {
   createWindowHost,
   type HostWindowLike,
@@ -202,7 +210,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   // Tests only: a Documents folder of their own, so New Project never touches the real one.
   const testDocuments = process.env.KINETIC_TEST_DOCUMENTS;
   if (o.testHooks === true && testDocuments) app.setPath("documents", testDocuments);
-  // The app draws its own menu bar; macOS still needs a native one for its system keys (app-menu.ts).
+  // None where the app draws its own menu bar; on a Mac, the one the page then fills (app-menu.ts).
   const menu = appMenuTemplate(process.platform);
   Menu.setApplicationMenu(menu && Menu.buildFromTemplate(menu));
   // The languages this build has decide which language settings are valid (main and page alike).
@@ -259,11 +267,39 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     notices.push({ key: "app.notice.notLogged", reason });
   }
   const stopWatch = watchSettings(userData, () => void settings.refresh());
+  // the version the window shows (pinned under the test hooks)
+  const appVersion = reportedAppVersion(
+    typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "0.0.0-dev",
+    process.env,
+    o.testHooks === true,
+    app.isPackaged,
+  );
+  // Update checks (#27): they only tell; the page shows the badge. Tests give the answer instead.
+  const testCheck = o.testHooks === true ? process.env.KINETIC_TEST_UPDATE_CHECK : undefined;
+  const notify = () => settings.value(AUTOMATIC_UPDATES) === "notify";
+  let updateNotice: UpdateNotice | undefined;
+  const { os, install } = machineFacts();
+  const updates = createUpdateChecks(
+    { os, install, arch: process.arch, version: appVersion },
+    {
+      automatic: notify(),
+      timing: stores.updateTiming,
+      save: (updateChecks) => settings.state.update({ updateChecks }),
+      publish: (notice) => {
+        updateNotice = notice;
+        const win = currentWindow;
+        if (win && !win.isDestroyed()) win.webContents.send("updates:notice", notice ?? null);
+      },
+      ...(testCheck ? { look: async () => JSON.parse(testCheck) as CheckResult } : {}),
+    },
+  );
+  settings.onChanged(() => updates.setAutomatic(notify()));
   app.on("will-quit", () => {
     // a locked settings file is no longer tried; its pending file waits for the next start
     // (the clean-exit mark is endRun's, held in before-quit)
     settings.stop();
     stopWatch();
+    updates.stop();
   });
   // The system asking us to end (logout, shutdown, Ctrl+C) is a normal quit, not a crash. On
   // Windows, logoff and shutdown come as the window's session-end instead (below).
@@ -332,6 +368,18 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   const snapshotMs = SNAPSHOT_STEPS * slowMs;
   const dialogs = jsonFileDialogs(o);
   handlers = registerBridgeHandlers({
+    ...(process.platform === "darwin"
+      ? {
+          showMenu: createSystemMenu({
+            build: (template) => Menu.buildFromTemplate(template),
+            set: (m) => Menu.setApplicationMenu(m),
+            run: (id) => {
+              if (currentWindow && !currentWindow.isDestroyed())
+                currentWindow.webContents.send("menu:run", id);
+            },
+          }),
+        }
+      : {}),
     creates,
     recovery: new RenderRecovery(userData, diagnostics),
     snapshotWaitMs: flushBoundMs(slowMs) + snapshotMs,
@@ -368,13 +416,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     localesDir,
     settingsFiles: dialogs,
     safeZoneFiles: dialogs,
-    // the version the window shows (pinned under the test hooks)
-    appVersion: reportedAppVersion(
-      typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "0.0.0-dev",
-      process.env,
-      o.testHooks === true,
-      app.isPackaged,
-    ),
+    appVersion,
+    updates: { check: () => updates.check(), notice: () => updateNotice },
     safeZonesDir: safeZonesDir(userData),
     documentsDir: app.getPath("documents"),
     resourceRoot: resourceRoot({
@@ -385,7 +428,10 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     packaged: app.isPackaged,
     // Tests never open a file manager (it could appear on the owner's desktop): the folder is
     // still made, so a test can see it.
-    ...(o.testHooks ? { openFolder: async () => "", testHooks: true } : {}),
+    // Nor a browser: the update badge's page is never opened.
+    ...(o.testHooks
+      ? { openFolder: async () => "", openExternal: async () => {}, testHooks: true }
+      : {}),
   });
   const bridge = handlers;
   // build folders a crash left in the folder New Project used last (older than an hour)
@@ -755,6 +801,7 @@ const RESTARTED: Notice = { key: "app.notice.restarted" };
 
 const UI_SCALE = coreSetting("kinetic.appearance.uiScale", "number");
 const START_WITH = coreSetting(START_WITH_ID, "enum");
+const AUTOMATIC_UPDATES = coreSetting(AUTOMATIC_UPDATES_ID, "enum");
 
 /**
  * The UI page's renderer died (killed, out of memory, a GPU fault). Its crash report is written by

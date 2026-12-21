@@ -1,4 +1,4 @@
-/* The layout's commands: presets, reset, Focus Mode (Ctrl+B), Move Tab Left / Right (Ctrl+Shift+Page Up /
+/* The layout's commands: presets, reset, Focus Mode (Ctrl+B), Close Others (also the tab menu's), Move Tab Left / Right (Ctrl+Shift+Page Up /
    Page Down: the focused group's shown tab one place; Ctrl+K only) and one "Show <panel>" per registered panel.
    They show in the Layout and Window menus and in Ctrl+K. Saved presets get a command each;
    the set is rebuilt whenever the saved presets change. The palette draws the Show commands
@@ -122,6 +122,20 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
       shortcut: "Ctrl+Shift+PageDown",
       when: () => layout.canMoveShownTab(1),
       run: () => layout.moveShownTab(1),
+    },
+    {
+      id: "layout.closeOthers",
+      get title() {
+        return t("command.layout.closeOthers");
+      },
+      get does() {
+        return t("command.layout.closeOthers.does");
+      },
+      category: "Layout",
+      windows: "main",
+      needsProject: true,
+      when: () => layout.canCloseOthers(),
+      run: () => layout.closeOthers(),
     },
     {
       id: "layout.reset",

@@ -52,6 +52,9 @@ vi.mock("../../src/ui/output/status.js", () => ({
 vi.mock("../../src/ui/settings/restart-status.js", () => ({
   registerRestartStatus: step("registerRestartStatus"),
 }));
+vi.mock("../../src/ui/updates/update-status.js", () => ({
+  registerUpdateStatus: step("registerUpdateStatus"),
+}));
 vi.mock("../../src/ui/solo-status.js", () => ({
   registerSoloStatus: step("registerSoloStatus"),
 }));
@@ -172,6 +175,7 @@ describe("core start (before any extension)", () => {
       "registerTimelineCommands",
       "registerOutputStatus",
       "registerRestartStatus",
+      "registerUpdateStatus",
       "registerSoloStatus",
       "registerBuiltInCheckSources",
     ]);
@@ -180,6 +184,7 @@ describe("core start (before any extension)", () => {
     expect(calls).toEqual([
       "off registerBuiltInCheckSources",
       "off registerSoloStatus",
+      "off registerUpdateStatus",
       "off registerRestartStatus",
       "off registerOutputStatus",
       "off registerTimelineCommands",

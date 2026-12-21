@@ -1,9 +1,9 @@
 /**
  * `api.project.clipSections` (M3 Task 30B): what the Inspector shows of a clip, as the extension
  * API's frozen plain data. The sections come from the engine (`clipContentSections`,
- * `clipModifierSections`, ADR 0015), over the components the operations know (`registryOf`: a
- * built-in wins a name both have, then the page's table from the Preview's worker), so a field is
- * exactly what an edit accepts. Every field's words come from the one words helper
+ * `clipModifierSections`, ADR 0015), over the components the operations know (`registryOf` over
+ * the page's table from the Preview's worker: a project component named like a built-in wins), so
+ * a field is exactly what an edit accepts. Every field's words come from the one words helper
  * (`ui/prop-words.ts`), the same as `api.words`.
  */
 import {
@@ -135,7 +135,7 @@ export function clipSectionsOf(
       1,
       // a component's name is words Kinetic vouches for only when it knows the component
       s.known ? { title: s.title } : { title: s.title, fallback: true },
-      (path) => propWords(component, path),
+      (path) => propWords(component, path, components),
       own,
     ),
   );

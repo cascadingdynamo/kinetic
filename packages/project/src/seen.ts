@@ -4,7 +4,16 @@
  * the conflict rule names them (`Touched`); these say what is in that list at the start, and what a
  * read that showed some values takes out of it.
  */
-import { clashOf, isObj, noValue, type Obj, upgraded, type Value, valueAt } from "./conflicts.js";
+import {
+  changesFrom,
+  clashOf,
+  isObj,
+  noValue,
+  type Obj,
+  upgraded,
+  type Value,
+  valueAt,
+} from "./conflicts.js";
 import type { Conflict } from "./operations/refusal.js";
 import type { ProjectDoc } from "./operations/types.js";
 import {
@@ -14,7 +23,7 @@ import {
   visualClipSchema,
   visualTrackSchema,
 } from "./schema.js";
-import { isKeyFrameLeaf, isShiftMarker, type Touched, touchedValues } from "./touched.js";
+import { isKeyFrameLeaf, isShiftMarker, type Touched } from "./touched.js";
 
 /** Shown: everything an item, or the project itself, has of its own: all of it but what is listed
     apart (a track's clips; the project's tracks and assets). */
@@ -129,9 +138,9 @@ const ORDERED = new Set([...LISTS, "clips", "modifiers", "keyframes"]);
 /** Every value that differs from `before` to `after`, whole-clip moves marked; null when the two
     can't be compared. `before` may be in an older format. */
 export function changedBetween(before: ProjectDoc, after: ProjectDoc): Touched[] | null {
-  const from = upgraded(before);
+  const from = upgraded(before, after);
   if (from === null || !comparable(from) || !comparable(after)) return null;
-  return touchedValues(from, after, Number.POSITIVE_INFINITY).filter(
+  return changesFrom(from, after).filter(
     (t) => "file" in t || t.path.at(-1) !== "#order" || ORDERED.has(t.path.at(-2) as string),
   );
 }

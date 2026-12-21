@@ -66,6 +66,12 @@ Applies: `live` takes effect at once, `restart` from the next launch. Row reset:
 | Include Output | `kinetic.output.reportIncludeOutput` | user | on or off | on | live |  | ask |
 | Include System Info | `kinetic.output.reportIncludeSystem` | user | on or off | on | live |  | ask |
 
+## Updates (App tab)
+
+| Setting | Id | Scope | Type | Default | Applies | Row reset | Agent |
+|---|---|---|---|---|---|---|---|
+| Automatic Update Checks | `kinetic.updates.automatic` | machine | one of: Notify (`notify`), Off (`off`) | Notify (`notify`) | live |  | blocked |
+
 ## Video (Project tab)
 
 No settings yet.

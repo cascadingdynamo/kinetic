@@ -43,14 +43,7 @@
 
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import {
-  BUILTIN_COMPONENTS,
-  BUILTIN_MODIFIERS,
-  pathText,
-  quoted,
-  type Sentence,
-  say,
-} from "@kinetic/engine";
+import { BUILTIN_MODIFIERS, pathText, quoted, type Sentence, say } from "@kinetic/engine";
 import {
   type ApplyBatchOptions,
   applyBatchToText,
@@ -66,6 +59,7 @@ import {
   prefCallOf,
   problemKey,
   type Refusal,
+  registryOf,
   sameDocument,
   type Touched,
   touchedValues,
@@ -294,12 +288,16 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /**
- * project.json's validation errors as main counts them. Main checks project.json alone: it doesn't
- * build the project's own components, so a clip naming one of them ("unknown-component") is left
- * to the render worker, which knows them.
+ * project.json's validation errors as main counts them, with the components the operation knows
+ * (`registryOf`: a project component named like a built-in wins; without a table, the built-ins).
+ * Main doesn't build the project's own components, so a clip naming one it doesn't know
+ * ("unknown-component") is left to the render worker, which knows them.
  */
-function errorsOf(json: unknown): Problem[] {
-  return validateProject(json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS).problems.filter(
+function errorsOf(
+  json: unknown,
+  ctx: Pick<OperationContext, "components"> = { components: null },
+): Problem[] {
+  return validateProject(json, registryOf(ctx), BUILTIN_MODIFIERS).problems.filter(
     (p) => p.severity === "error" && p.code !== "unknown-component",
   );
 }
@@ -311,13 +309,18 @@ function errorsOf(json: unknown): Problem[] {
  * after the file moved on may also add back the errors of the document it undoes to (`alsoHad`,
  * main's kept bytes of the entry's document from before; review r3 R-I2).
  */
-function addedError(before: unknown, after: unknown, alsoHad?: unknown): Problem | undefined {
+function addedError(
+  before: unknown,
+  after: unknown,
+  ctx: OperationContext,
+  alsoHad?: unknown,
+): Problem | undefined {
   const had = new Set(
     [before, ...(alsoHad === undefined ? [] : [alsoHad])].flatMap((d) =>
-      errorsOf(d).map((p) => problemKey(d, p)),
+      errorsOf(d, ctx).map((p) => problemKey(d, p)),
     ),
   );
-  return errorsOf(after).find((p) => !had.has(problemKey(after, p)));
+  return errorsOf(after, ctx).find((p) => !had.has(problemKey(after, p)));
 }
 
 /**
@@ -748,7 +751,7 @@ function changeOf(
   const added =
     exactBack || "problem" in was || "problem" in now
       ? undefined
-      : addedError(was.json, now.json, returnsTo === undefined ? judgedBy : undefined);
+      : addedError(was.json, now.json, ctx, returnsTo === undefined ? judgedBy : undefined);
   if (added) {
     const reason = say`This change adds an error to project.json: ${added.message} (at ${added.path.length > 0 ? pathText(added.path) : "the top"})`;
     return {

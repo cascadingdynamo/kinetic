@@ -113,6 +113,24 @@ describe("exact undo bytes (I2)", () => {
   });
 });
 
+describe("lastChangeAt (#663)", () => {
+  it("a change of yours asked before the draft began, written after it, isn't someone's write", async () => {
+    const at = [{ path: ["prefs", "test.prefs.flag"] }];
+    const pending = h.applyOp(set("test.prefs.flag", true), "you");
+    const since = h.historyClock();
+    const asked = Date.now();
+    await pending;
+    expect(h.lastChangeAt(at, since)).toEqual({ by: "you", undone: false });
+    expect(h.lastChangeAt(at, since, asked)).toBeUndefined();
+    // an undo of it after the draft began still counts
+    await h.undo();
+    expect(h.lastChangeAt(at, since, asked)).toEqual({ by: "you", undone: true });
+    // and so does a later write
+    await h.applyOp(set("test.prefs.flag", false), "agent:Helper");
+    expect(h.lastChangeAt(at, since, asked)).toEqual({ by: "agent:Helper", undone: false });
+  });
+});
+
 describe("history", () => {
   it("apply, undo, redo: a round trip", async () => {
     expect(h.canUndo()).toBe(false);

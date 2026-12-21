@@ -7,9 +7,11 @@ import { SIGSTORE_TRUSTED_ROOT } from "./sigstore-trusted-root.js";
 import {
   isUpdateCommit,
   PROOF_LIMITS,
+  UPDATE_OWNER_ID,
   UPDATE_PACKAGES,
   UPDATE_PROOFS,
   UPDATE_REPOSITORY,
+  UPDATE_REPOSITORY_ID,
   type UpdatePackage,
   versionRank,
 } from "./update-package.js";
@@ -86,6 +88,8 @@ export function verifyUpdateProof(expected: Release, manifest: Uint8Array, proof
         extension(11, runner),
         extension(12, repository),
         extension(14, ref),
+        extension(15, UPDATE_REPOSITORY_ID),
+        extension(17, UPDATE_OWNER_ID),
         extension(20, event),
       ],
     });

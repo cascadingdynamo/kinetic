@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { FACT_PROFILES } from "../../src/shared/machine-facts.js";
 import { menuName, registerCommand } from "../../src/ui/commands/registry.js";
 import type { MenuItemEntry } from "../../src/ui/look/kit/Menu.js";
-import { liveCategories, menuBarCategories, menuBarItems } from "../../src/ui/shell/MenuBar.js";
+import { menuBarItems } from "../../src/ui/shell/MenuBar.js";
+import { liveCategories, menuBarCategories } from "../../src/ui/shell/menu-model.js";
 import { useStore } from "../../src/ui/store.js";
 
 const offs: (() => void)[] = [];

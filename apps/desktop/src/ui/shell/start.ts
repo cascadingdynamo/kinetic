@@ -13,6 +13,7 @@ import type { UiText } from "../../shared/strings/index.js";
 import { installCommandErrorReporter } from "../command-errors.js";
 import { installKeyHandler } from "../commands/registry.js";
 import { mainWindow } from "../look/kit/host-window.js";
+import { machineFacts } from "../machine-facts.js";
 import { watchChecksForOutput, watchMainForOutput } from "../output/events.js";
 import { startPlayback } from "../panels/preview/playback.js";
 import { connectProject } from "../project.js";
@@ -21,6 +22,7 @@ import { restartSaysSaveFailure } from "../settings/restart.js";
 import { MAIN_WINDOW } from "../window-scope.js";
 import { startWindows } from "../windows/index.js";
 import { coreFailure } from "./core.js";
+import { startSystemMenu } from "./system-menu.js";
 
 /** Runs the setup, the project connection last; returns the cleanup for the effect. */
 export function startShell(toast: (text: UiText<"toast">, tone: "warn") => void): () => void {
@@ -35,6 +37,7 @@ export function startShell(toast: (text: UiText<"toast">, tone: "warn") => void)
   const offKeys = installKeyHandler(mainWindow(), MAIN_WINDOW);
   // the user's close of an extra window (its X, Alt+F4) asks its kind what it means
   const offWindows = startWindows();
+  const offMenu = machineFacts().os === "mac" ? startSystemMenu() : () => {};
   // What went wrong at start (a settings file reset, say): one toast per notice, each once. The
   // page's own language notice comes first.
   const language = takeLanguageNotice();
@@ -58,6 +61,7 @@ export function startShell(toast: (text: UiText<"toast">, tone: "warn") => void)
     offConnect();
     offNotice();
     offKeys();
+    offMenu();
     offWindows();
     offErrors();
     offOutputEvents();

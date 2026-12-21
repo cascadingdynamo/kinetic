@@ -14,6 +14,14 @@ import {
   press,
   typeText,
 } from "./app-harness.js";
+import {
+  chooseMenuItem,
+  closeMenu,
+  FIRST_CONTROL,
+  MENU_ROW,
+  menuTitles,
+  openMenu,
+} from "./menu-bar.js";
 
 let app: AppHarness | undefined;
 afterEach(async () => {
@@ -212,7 +220,7 @@ describe("commands", () => {
     expect(await a.ui(version)).toBe(before);
     expect(
       await a.ui(
-        "!!document.querySelector('[data-dock] .k-tab') && !!document.querySelector('.k-menubar')",
+        `!!document.querySelector('[data-dock] .k-tab') && !!document.querySelector(${JSON.stringify(FIRST_CONTROL)})`,
       ),
     ).toBe(true);
     // Other status items still update.
@@ -329,15 +337,24 @@ describe("commands", () => {
   });
 
   it("menu bar shows Kinetic first, then File, View, Playback, Layout, Window, Help", async () => {
-    // with no project open the menus whose items wait for one stay, greyed (#174)
+    // with no project open the menus whose items wait for one stay, greyed (#174); a Mac has Edit
+    // too, whose Copy and Paste serve every text field
     app = await launchApp({ size: [1280, 800] });
-    const labels = await app.ui(
-      "[...document.querySelectorAll('.k-menubar-btn')].map(b => b.textContent)",
-    );
-    expect(labels).toEqual(["Kinetic", "File", "View", "Playback", "Layout", "Window", "Help"]);
+    const edit = MENU_ROW ? [] : ["Edit"];
+    expect(await menuTitles(app)).toEqual([
+      "Kinetic",
+      "File",
+      ...edit,
+      "View",
+      "Playback",
+      "Layout",
+      "Window",
+      "Help",
+    ]);
   });
 
-  it("Command Palette moves to the top, above Settings.", async () => {
+  // a Mac has Settings… first (unit test: system-menu.test.ts)
+  it.skipIf(!MENU_ROW)("Command Palette moves to the top, above Settings.", async () => {
     app = await launchApp({ size: [1280, 800] });
     // keyboard: focus the Kinetic title, Enter opens its menu
     await app.ui("document.querySelector('.k-menubar-btn').focus()");
@@ -374,53 +391,41 @@ describe("commands", () => {
     // Owner (#174): "on open project screen, a lot of options under layout and window can
     // probably be disabled. i can click save layout currently for example without a project open"
     app = await launchApp({ size: [1280, 800] });
-    const itemJs = (label: string) =>
-      `[...document.querySelectorAll('[role=menu] [role^=menuitem]')].find((i) => i.querySelector('.k-menu-label')?.textContent === ${JSON.stringify(label)})`;
-    const open = async (menu: string) => {
-      await app?.ui(
-        `[...document.querySelectorAll('.k-menubar-btn')].find(b => b.textContent === ${JSON.stringify(menu)}).click()`,
-      );
-      await until(
-        app as AppHarness,
-        `!!document.querySelector('[role=menu][aria-label=${JSON.stringify(menu)}]')`,
-      );
-    };
-    await open("Layout");
-    expect(await app.ui(`${itemJs("Save Layout Preset…")}?.getAttribute('aria-disabled')`)).toBe(
-      "true",
-    );
+    const layout = await openMenu(app, "Layout");
+    expect(layout.find((i) => i.label === "Save Layout Preset…")?.off).toBe(true);
     // Owner (#174): "sandbox guide can probably be hidden on windows too"
     const facts = (await app.ui("window.kinetic.app.facts.sandbox")) as string;
-    press(app, "Escape");
-    await until(app, "!document.querySelector('[role=menu]')");
-    await open("Help");
-    expect(await app.ui(`!!${itemJs("Sandbox Guide")}`)).toBe(facts === "off");
+    await closeMenu(app);
+    const help = await openMenu(app, "Help");
+    expect(help.some((i) => i.label === "Sandbox Guide")).toBe(facts === "off");
   });
 
-  it("a second click on a menu's title closes it, and a click after Escape opens it (r3 I3)", async () => {
-    app = await launchApp({ size: [1280, 800] });
-    const file = {
-      js: "[...document.querySelectorAll('.k-menubar-btn')].find(b => b.textContent === 'File')",
-    };
-    const OPEN = "!!document.querySelector('[role=menu][aria-label=File]')";
-    const SHUT = "!document.querySelector('[role=menu]')";
-    await clickOn(app, file);
-    await until(app, OPEN);
-    await clickOn(app, file);
-    await until(app, SHUT);
-    await clickOn(app, file);
-    await until(app, OPEN);
-    press(app, "Escape");
-    await until(app, SHUT);
-    await clickOn(app, file);
-    await until(app, OPEN);
-  });
+  it.skipIf(!MENU_ROW)(
+    "a second click on a menu's title closes it, and a click after Escape opens it (r3 I3)",
+    async () => {
+      app = await launchApp({ size: [1280, 800] });
+      const file = {
+        js: "[...document.querySelectorAll('.k-menubar-btn')].find(b => b.textContent === 'File')",
+      };
+      const OPEN = "!!document.querySelector('[role=menu][aria-label=File]')";
+      const SHUT = "!document.querySelector('[role=menu]')";
+      await clickOn(app, file);
+      await until(app, OPEN);
+      await clickOn(app, file);
+      await until(app, SHUT);
+      await clickOn(app, file);
+      await until(app, OPEN);
+      press(app, "Escape");
+      await until(app, SHUT);
+      await clickOn(app, file);
+      await until(app, OPEN);
+    },
+  );
 
   it("a menu item runs its command", async () => {
     app = await launchApp({ size: [1280, 800] });
-    await app.ui("[...document.querySelectorAll('.k-menubar-btn')].at(-1).click()");
-    await until(app, "!!document.querySelector('[role=menu]')");
-    await app.ui("document.querySelector('[role=menuitem]').click()");
+    const [first] = await openMenu(app, "Help");
+    await chooseMenuItem(app, "Help", first?.label ?? "");
     await until(app, SHORTCUTS);
   });
 

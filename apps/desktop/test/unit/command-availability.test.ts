@@ -61,6 +61,7 @@ const TABLE: Readonly<Record<string, Row>> = {
   "app.fullscreen": free, // the window, start screen included
   "help.sandboxGuide": { project: "free", requires: ["sandbox:off"] },
   "app.settings": free,
+  "app.checkUpdates": free,
   "app.restart": free,
   "app.settings.export": free,
   "app.settings.import": free,
@@ -102,6 +103,7 @@ const TABLE: Readonly<Record<string, Row>> = {
   // the focused value's keys (editing/commands.ts, #52), with or without the Inspector
   "keyframe.previous": needs,
   "keyframe.next": needs,
+  "keyframe.stopAnimating": needs,
   "view.previewFullscreen": needs,
   "view.exitPreviewFullscreen": needs,
   "view.zoomFit": needs,
@@ -183,6 +185,7 @@ const TABLE: Readonly<Record<string, Row>> = {
   "layout.moveTabLeft": dock,
   "layout.moveTabRight": dock,
   "layout.reset": dock,
+  "layout.closeOthers": dock,
   "window.show.*": dock,
 };
 
@@ -456,5 +459,12 @@ describe("commands per window (plan Task 5)", () => {
     expect(inMain.run).not.toHaveBeenCalled();
     // a key nothing binds stays the browser's
     expect(press("y", "KeyY")).toBe(false);
+    // a Mac's page has no browser keys: the menu bar gets it (Cmd+W closes the window)
+    vi.stubGlobal("window", {
+      kinetic: { app: { facts: { ...FACT_PROFILES.windows, os: "mac" } } },
+    });
+    expect(press("l", "KeyL")).toBe(false);
+    expect(inMain.run).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
   });
 });

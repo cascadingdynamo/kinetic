@@ -43,6 +43,11 @@ export const appSettings = {
     slot: "title",
     note: "Settings window, App tab: section with how many log runs are kept and what a crash report includes.",
   },
+  "settings.section.updates": {
+    text: "Updates",
+    slot: "title",
+    note: "Settings window, App tab: section about checks for new releases of Kinetic.",
+  },
   "settings.section.video": {
     text: "Video",
     slot: "title",
@@ -345,6 +350,21 @@ export const appSettings = {
     text: "Include System Info",
     slot: "label",
     note: "Checkbox label in the crash report viewer and Settings: add the OS and graphics summary to a copied report.",
+  },
+  "settings.updates.automatic.title": {
+    text: "Automatic Update Checks",
+    slot: "label",
+    note: "Settings row label: whether Kinetic looks for new releases in the background on this computer.",
+  },
+  "settings.updates.automatic.notify": {
+    text: "Notify",
+    slot: "label",
+    note: "Choice of Automatic Update Checks: look once a day and show a badge when a newer release is available.",
+  },
+  "settings.updates.automatic.off": {
+    text: "Off",
+    slot: "label",
+    note: "Choice of Automatic Update Checks: never look for new releases in the background.",
   },
   "settings.preview.safeZones.showOptional.title": {
     text: "Show Optional Areas",
