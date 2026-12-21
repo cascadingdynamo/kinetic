@@ -1448,6 +1448,16 @@ textarea {
   white-space: nowrap;
   user-select: none;
 }
+/* In a row marked as lit (the Inspector's, a chosen keyframe's value): the band reaches out by its
+   padding, so nothing moves. The Inspector's own names do the same (inspector.css). */
+[data-lit] .k-inline-num-name {
+  box-sizing: content-box;
+  margin-inline: calc(-1 * var(--k-space-1));
+  padding-inline: var(--k-space-1);
+  border-radius: var(--k-radius-sm);
+  background: var(--k-press);
+  color: var(--k-text);
+}
 /* The name is the scrub handle: the resize cursor says it drags sideways. */
 .k-inline-num--scrub .k-inline-num-name {
   cursor: ew-resize;
@@ -2069,6 +2079,11 @@ textarea {
   height: calc(var(--k-tlclip-row-height) * var(--k-geom-px));
   background: var(--k-panel-2);
   box-shadow: var(--k-shadow-strip);
+}
+/* a value of the track's that this clip doesn't animate */
+.k-tlclip-row--none {
+  background: none;
+  box-shadow: none;
 }
 .k-tlclip-row .k-tlclip-key {
   top: calc((100% - var(--k-icon-xs)) / 2);

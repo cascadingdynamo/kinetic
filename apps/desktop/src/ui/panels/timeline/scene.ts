@@ -82,7 +82,8 @@ export interface DrawnClip {
   readonly nameX: number;
   /** Its clip row’s marks, one per drawn centre. */
   readonly keys: readonly DrawnKey[];
-  readonly keyRows: readonly (readonly DrawnKey[])[];
+  /** An open clip's marks by its track's rows: null where it doesn't animate the row's value. */
+  readonly keyRows: readonly (readonly DrawnKey[] | null)[];
 }
 
 export interface DrawnLane {
@@ -164,9 +165,11 @@ export function timelineScene(o: SceneInput): Scene {
       w = MIN_CLIP_PX;
     }
     const keys: DrawnKey[] = [];
-    const keyRows: DrawnKey[][] = layout.expanded.has(c.id) ? c.rows.map(() => []) : [];
+    const keyRows = layout.expanded.has(c.id)
+      ? c.rows.map((path): DrawnKey[] | null => (path ? [] : null))
+      : [];
     const schema = o.schema ?? builtins;
-    const discrete = c.rows.map((path) => schema(c.source, path) === "discrete");
+    const discrete = c.rows.map((path) => path && schema(c.source, path) === "discrete");
     for (const k of c.keys) {
       const kx = frameX(view, k.frame) - x;
       if (kx < 0 || kx > w) continue;
@@ -229,7 +232,7 @@ export function playheadKeyFrame(c: DrawnClip, frame: number): number | null {
   // Inset marks at different frames can coincide in the summary, yet
   // remain distinct on separate expanded rows.
   if (c.keys.some((k) => k.frame === frame)) return frame;
-  return c.keyRows.some((row) => row.some((k) => k.frame === frame)) ? frame : null;
+  return c.keyRows.some((row) => row?.some((k) => k.frame === frame)) ? frame : null;
 }
 
 /** The clips the pointer's clip `pointed` rings (owner pick, Task 37 step 0c): its group's other

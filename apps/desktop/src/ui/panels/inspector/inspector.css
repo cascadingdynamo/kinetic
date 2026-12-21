@@ -139,6 +139,16 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* a chosen keyframe's value: its name on a quiet band that reaches into the panel's padding, so the
+   words and the value stay where they are (a number's or a colour's name: kit.css) */
+.k-insp-row[data-lit] .k-insp-name {
+  box-sizing: content-box;
+  margin-inline: calc(-1 * var(--k-space-1));
+  padding-inline: var(--k-space-1);
+  border-radius: var(--k-radius-sm);
+  background: var(--k-press);
+  color: var(--k-text);
+}
 .k-insp-group {
   min-inline-size: 0;
   margin: 0;

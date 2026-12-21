@@ -267,6 +267,7 @@ export function NumberRow({
   findings,
   keys,
   bare = false,
+  lit = false,
   onFocus,
   callsFor,
   edits,
@@ -298,6 +299,8 @@ export function NumberRow({
   keys?: ReactNode;
   /** A member of an object or a list item (never keyframed on its own): no keyframe column. */
   bare?: boolean;
+  /** A chosen keyframe is this value's (`RowContext.lit`). */
+  lit?: boolean;
   /** The row took the focus. */
   onFocus?: () => void;
   /** The calls that give each clip its new shown value (`next`, in `values`' order). */
@@ -320,7 +323,7 @@ export function NumberRow({
       : t("inspector.number.fixOpen");
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: hears its own controls' focus (focusin), adds no interaction
-    <div className={rowClass(false, bare)} onFocus={onFocus}>
+    <div className={rowClass(false, bare)} data-lit={lit || undefined} onFocus={onFocus}>
       <InlineNumber
         className="k-insp-number"
         name={name}
@@ -653,6 +656,7 @@ export function ValueRows({
     <KeySlot />
   );
   const focus = () => ctx.focus(prop);
+  const lit = !bare && ctx.lit(prop);
 
   if (kindOf === "list")
     return (
@@ -710,6 +714,7 @@ export function ValueRows({
         findings={findings}
         keys={keys}
         bare={bare}
+        lit={lit}
         onFocus={focus}
         callsFor={(next) =>
           callsEach(next.map((n) => (def.kind === "int" ? Math.round(n / factor) : n / factor)))
@@ -737,14 +742,18 @@ export function ValueRows({
   // a colour field has its own name column
   return kindOf === "color" ? (
     // biome-ignore lint/a11y/noStaticElementInteractions: hears its own controls' focus (focusin), adds no interaction
-    <div className={rowClass(false, bare)} onFocus={focus}>
+    <div className={rowClass(false, bare)} data-lit={lit || undefined} onFocus={focus}>
       {body}
       {keys}
       <FindingSlot findings={findings} stale={colorStale} />
     </div>
   ) : (
     // biome-ignore lint/a11y/noStaticElementInteractions: hears its own controls' focus (focusin), adds no interaction
-    <div className={rowClass(true, bare, kindOf === "toggle")} onFocus={focus}>
+    <div
+      className={rowClass(true, bare, kindOf === "toggle")}
+      data-lit={lit || undefined}
+      onFocus={focus}
+    >
       <NameCell id={nameId} name={name} {...(tip ? { tip } : {})} />
       {body}
       {keys}
