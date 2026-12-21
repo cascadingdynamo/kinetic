@@ -43,6 +43,8 @@ const REFUSALS: Record<string, Record<string, object>> = {
     "look.badFrame": { frames: [900_000] },
     "look.badRange": { from_frame: 9, to_frame: 3 },
     "look.noChanges": { at: "changes", from_frame: 1, to_frame: 2 },
+    "look.noMotion": { at: "motion", from_frame: 1, to_frame: 2 },
+    "look.motionBefore": { at: "motion", before: "<before>" },
     "look.badCrop": { crop: { x: 0, y: 0, width: 5000, height: 5 } },
     "look.zoneNotForSize": { project: "wide", safe_zone: "reels" },
     "look.cantDraw": { project: "broken" },

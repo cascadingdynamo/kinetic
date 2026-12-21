@@ -34,7 +34,7 @@ const CODES = new Set(
   find.leftOut find.whichClip item.ambiguous item.notFound key.notFound learn.cursorGone
   learn.topicOrQuery learn.unknownTopic learn.unreadable look.badCrop look.badFrame look.badRange
   look.beforeGone look.cantDraw look.cantFollow look.comparisonAlone look.comparisonGone
-  look.noChanges look.noClip look.notAlike
+  look.motionBefore look.noChanges look.noClip look.noMotion look.notAlike
   look.notThere look.oneCrop look.oneList look.oneWay look.stalled look.tooMany look.zoneNotForSize
   modifier.notFound modifier.unknownType moveClips.beforeZero moveClips.indexes moveClips.noTrack
   moveClips.repeated moveClips.unreadableTrack operation.internal operation.unknown path.outside

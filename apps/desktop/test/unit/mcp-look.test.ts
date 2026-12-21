@@ -991,3 +991,93 @@ describe("showing and hiding clips", () => {
     expect(await refused({ hide_clips: [] })).toContain("arguments.badValue");
   });
 });
+
+describe('"motion": what changes in the picture', () => {
+  type OnChecked = (f: number, e: ClipError[], cost?: undefined, moved?: Box | null) => void;
+  type Range = { first: number; last: number; until: number; motion?: true };
+  const top: Box = { x: 0, y: 0, width: 60, height: 30 };
+  const corner: Box = { x: 900, y: 1800, width: 180, height: 120 };
+  /** A render window that says which part of each frame changed: `changes[f]`, none where it has
+      none; `upTo`: the last frame there was time for. */
+  const moving = (changes: Record<number, Box>, upTo = Number.POSITIVE_INFINITY) =>
+    host.checkFrames.mockImplementation(
+      async (_p: LoadedProject, range: Range, onChecked: OnChecked) => {
+        for (let f = range.first; f <= Math.min(range.last, upTo); f++)
+          onChecked(f, [], undefined, f === range.first ? undefined : (changes[f] ?? null));
+      },
+    );
+  beforeEach(() => {
+    host.checkFrames.mockReset();
+  });
+
+  it("shows where the picture starts and stops changing, where no clip or key does", async () => {
+    write(60, [{ id: "a" }]);
+    moving({ 20: top, 21: corner, 40: top });
+    const seen = (await told({ at: "motion" })) as Told & { moving: object[] };
+    expect(seen.frames.map((f) => f.at_frame)).toEqual([19, 20, 21, 22, 23, 39, 40, 41, 42]);
+    expect(seen.moving).toEqual([
+      { from_frame: 20, to_frame: 21, x: 0, y: 0, width: 1080, height: 1920 },
+      { from_frame: 40, to_frame: 40, ...top },
+    ]);
+    expect(seen.note).toContain("`moving`");
+    const [, range] = host.checkFrames.mock.calls[0] as [unknown, Range];
+    expect(range).toMatchObject({ first: 0, last: 59, motion: true });
+  });
+
+  it("compares the range's first frame with the one before it", async () => {
+    write(60, [{ id: "a" }]);
+    moving({ 40: top });
+    expect(await framesOf({ at: "motion", from_frame: 40 })).toEqual([39, 40, 41, 42]);
+    expect(host.checkFrames.mock.calls[0]?.[1]).toMatchObject({ first: 39, last: 59 });
+  });
+
+  it("looks inside the chosen clips alone", async () => {
+    write(60, [{ id: "a" }, { id: "b" }]);
+    moving({ 10: top });
+    await told({ at: "motion", only_clips: ["a"] });
+    const [loaded] = host.checkFrames.mock.calls[0] as [LoadedProject];
+    const clips = (loaded.json as { tracks: { clips: Clip[] }[] }).tracks.flatMap((t) => t.clips);
+    expect(clips.map((c) => [c.id, c.enabled])).toEqual([
+      ["a", undefined],
+      ["b", false],
+    ]);
+  });
+
+  it("says how far it compared when there was no time for more", async () => {
+    write(60, [{ id: "a" }]);
+    moving({ 20: top }, 30);
+    const seen = await told({ at: "motion" });
+    expect(seen.frames.map((f) => f.at_frame)).toEqual([19, 20, 21, 22]);
+    expect(seen.next_from_frame).toBe(31);
+    expect(seen.note).toContain("0 to 30");
+  });
+
+  it("fits the budget when the picture changes on every other frame", async () => {
+    write(400, [{ id: "a" }]);
+    moving(Object.fromEntries(Array.from({ length: 200 }, (_, i) => [2 * i + 1, corner])));
+    const answer = await call({ at: "motion" });
+    expect(textOf(answer).length).toBeLessThanOrEqual(MAX_ANSWER.concise);
+    expect(JSON.parse(textOf(answer)).left_out).toBeGreaterThan(0);
+  });
+
+  it("refuses a range where nothing changes, and with before", async () => {
+    write(60, [{ id: "a" }]);
+    moving({});
+    expect(await refused({ at: "motion" })).toContain("Refused (look.noMotion)");
+    const before = await readId();
+    host.checkFrames.mockClear();
+    expect(await refused({ at: "motion", before })).toContain("Refused (look.motionBefore)");
+    expect(await refused({ at: "motion", frames: [1] })).toContain("Refused (look.oneWay)");
+    expect(host.checkFrames).not.toHaveBeenCalled();
+    expect(host.renderFrame).not.toHaveBeenCalled();
+  });
+
+  it("can't compare a project that can't be drawn", async () => {
+    write(60, [{ id: "a" }]);
+    const problems = [{ severity: "error", code: "component-build", message: "Broken.", path: [] }];
+    host.checkFrames.mockRejectedValue(
+      Object.assign(new Error("blocked"), { name: "RenderBlockedError", problems }),
+    );
+    expect(await refused({ at: "motion" })).toContain("Refused (look.cantDraw)");
+  });
+});

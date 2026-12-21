@@ -448,12 +448,19 @@ class Run {
       job.type === "render"
         ? { type: "render", frame: job.frame, ...how }
         : job.type === "check"
-          ? { type: "check", first: this.next, last: job.last, ...how }
+          ? {
+              type: "check",
+              first: this.next,
+              last: job.last,
+              ...how,
+              ...(job.motion ? { motion: true as const } : {}),
+            }
           : { type: "bitmap", frame: this.next, measure: false, ...how },
     );
   }
 
-  private checked({ frame, clipErrors, cost }: Extract<FromWorker, { type: "checked" }>): void {
+  private checked(m: Extract<FromWorker, { type: "checked" }>): void {
+    const { frame, clipErrors, cost } = m;
     const { job } = this;
     if (job.type !== "check") return;
     this.stallGuard("drawing the next frame");
@@ -469,6 +476,7 @@ class Run {
       clipErrors: this.clipErrors(clipErrors),
       ended,
       ...(cost ? { cost } : {}),
+      ...("moved" in m ? { moved: m.moved } : {}),
     });
     // a clip stopped on this frame is one that stays disabled on the next
     this.watchdogErrors.length = 0;

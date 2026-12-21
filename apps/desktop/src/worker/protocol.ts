@@ -11,6 +11,7 @@ import {
   type Transform,
 } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
+import type { ChangedBox } from "../shared/picture-motion.js";
 import type { DrawNotice, RenderState } from "../shared/render-recovery.js";
 import type { ComponentInfo } from "./describe-components.js";
 
@@ -123,8 +124,16 @@ export type ToWorker =
   | { type: "render"; frame: number; skip: string[]; frameTimeoutMs: number }
   /** Preview and export: draw the frame and send the canvas as an ImageBitmap (no PNG encoding). */
   | { type: "bitmap"; frame: number; measure?: false; skip: string[]; frameTimeoutMs: number }
-  /** Draw these frames only to find their clip errors: no picture is made. */
-  | { type: "check"; first: number; last: number; skip: string[]; frameTimeoutMs: number };
+  /** Draw these frames only to find their clip errors: no picture is made. `motion`: also say which
+      part of each frame changed since the one before (shared/picture-motion.ts). */
+  | {
+      type: "check";
+      first: number;
+      last: number;
+      skip: string[];
+      frameTimeoutMs: number;
+      motion?: true;
+    };
 
 export type { DrawNotice };
 
@@ -153,8 +162,15 @@ export type FromWorker =
       clipErrors: WorkerClipError[];
       clips: ClipGeometry[];
     }
-  /** One frame of a `check` is done. */
-  | { type: "checked"; frame: number; clipErrors: WorkerClipError[]; cost?: DrawCost }
+  /** One frame of a `check` is done. `moved` (with `motion`): the part of the frame unlike the frame
+      before, null when none is; absent for the first frame the worker drew in the job. */
+  | {
+      type: "checked";
+      frame: number;
+      clipErrors: WorkerClipError[];
+      cost?: DrawCost;
+      moved?: ChangedBox | null;
+    }
   | { type: "fatal"; message: string }
   | { type: "diag"; msg: DiagMessage };
 
@@ -285,6 +301,7 @@ export type HostJob =
       first: number;
       last: number;
       until: number;
+      motion?: true;
     } & JobLimits)
   /** Load and validate only (no frame drawn); answered with `inspected`. */
   | ({ type: "inspect"; jobId: number; load: LoadPayload } & JobLimits)
@@ -330,6 +347,7 @@ export type HostReply =
       clipErrors: ClipError[];
       ended: boolean;
       cost?: DrawCost;
+      moved?: ChangedBox | null;
     }
   /** Optional RGBA bytes of the bounded strip, with its drawn cells filled in, and the prints of
       every drawn frame (shared/frame-prints.ts). */

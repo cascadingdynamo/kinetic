@@ -60,7 +60,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const start = (o: { first: number; last: number; until?: number; skip?: string[] }) => {
+const start = (o: {
+  first: number;
+  last: number;
+  until?: number;
+  skip?: string[];
+  motion?: true;
+}) => {
   const load = {
     project: {
       schemaVersion: 3,
@@ -221,4 +227,33 @@ it("passes on how long a frame took to draw", () => {
   worker().checked(1);
   expect(checked()[0]).toMatchObject({ cost });
   expect(checked()[1]).not.toHaveProperty("cost");
+});
+
+it("asks the worker for motion when the job does, and passes on what changed", () => {
+  start({ first: 0, last: 2, motion: true });
+  expect(worker().got[1]).toMatchObject({ type: "check", first: 0, last: 2, motion: true });
+  const box = { x: 0, y: 8, width: 16, height: 8 };
+  worker().checked(0);
+  worker().say({ type: "drew", frame: 1 });
+  worker().say({ type: "checked", frame: 1, clipErrors: [], moved: box });
+  worker().say({ type: "drew", frame: 2 });
+  worker().say({ type: "checked", frame: 2, clipErrors: [], moved: null });
+  expect(checked().map((r) => ("moved" in r ? r.moved : "none"))).toEqual(["none", box, null]);
+});
+
+it("refuses a changed part that lies outside the frame", () => {
+  start({ first: 0, last: 1, motion: true });
+  worker().say({ type: "drew", frame: 0 });
+  worker().say({
+    type: "checked",
+    frame: 0,
+    clipErrors: [],
+    moved: { x: 0, y: 0, width: 17, height: 16 },
+  });
+  expect(checked()).toEqual([]);
+});
+
+it("doesn't ask for motion when the job doesn't", () => {
+  start({ first: 0, last: 2 });
+  expect(worker().got[1]).not.toHaveProperty("motion");
 });

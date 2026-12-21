@@ -68,10 +68,10 @@ export const input = z.strictObject({
       `Show every n-th frame of the range; 1 shows each. Left out: up to ${MAX_CELLS}, spread evenly over it.`,
     ),
   at: z
-    .enum(["changes"])
+    .enum(["changes", "motion"])
     .optional()
     .describe(
-      '"changes" shows, for each cut and key in the range, the frame before it, its own and the one after.',
+      '"changes" shows, for each cut and key in the range, the frame before it, its own and the one after. "motion" the same where the picture starts and stops changing, drawn by code too.',
     ),
   crop: z
     .strictObject({
@@ -127,6 +127,18 @@ const side = {
 };
 const output = z.strictObject({
   frames: z.array(z.strictObject({ at_frame: z.int(), seconds: z.number() })),
+  moving: z
+    .array(
+      z.strictObject({
+        from_frame: z.int(),
+        to_frame: z.int(),
+        x: z.int(),
+        y: z.int(),
+        width: z.int(),
+        height: z.int(),
+      }),
+    )
+    .optional(),
   note: z.string(),
   next_from_frame: z.int().optional(),
   not_drawn_frames: z.array(z.int()).optional(),
@@ -208,6 +220,7 @@ function framesOf(
   given: Input,
   projects: readonly Project[],
   plays?: { first: number; last: number },
+  motion?: Motion,
 ): { frames: number[]; next?: number } | Refused {
   // a frame that only one of them has can't be compared
   const project = projects.reduce((a, b) => (projectLength(b) < projectLength(a) ? b : a));
@@ -267,9 +280,16 @@ function framesOf(
   const { first, last } = range;
 
   if (at) {
-    const changes = [...new Set(projects.flatMap((p) => changesIn(p, first, last)))].sort(
-      (a, b) => a - b,
-    );
+    const changes = motion
+      ? motion.moving.flatMap((m) => [m.from_frame, m.to_frame + 1]).filter((f) => f <= motion.last)
+      : [...new Set(projects.flatMap((p) => changesIn(p, first, last)))].sort((a, b) => a - b);
+    if (motion && changes.length === 0)
+      return {
+        code: "look.noMotion",
+        message: say`Nothing in the picture changes from frame ${Math.max(first - 1, 0)} to ${motion.last}${given.only_clips || given.hide_clips ? " with these clips" : ""}: use another range.`,
+        field: "at",
+        fix: say`Look at another range, or leave out \`at\` to see frames spread over this one.`,
+      };
     if (changes.length === 0)
       return {
         code: "look.noChanges",
@@ -549,6 +569,64 @@ function placesOf(
   };
 }
 
+/** Where the picture changes in a range: each run of frames unlike the frame before, with the part of
+    the frame that changes; `last`: the last frame compared, before the range's end when time ran out. */
+interface Motion {
+  moving: NonNullable<Told["moving"]>;
+  last: number;
+  next?: number;
+}
+/** Of the time a call has, what comparing every frame may take: drawing those shown comes after. */
+const MOTION_MS = 15_000;
+
+/** Draws every frame of `first` to `last` in one job, with no picture, and compares each with the
+    one before (shared/picture-motion.ts): exact, as drawing is. */
+async function motionOf(
+  { loaded }: Side,
+  { first, last }: { first: number; last: number },
+  host: Awaited<ReturnType<ToolContext["renderer"]>>,
+  signal: AbortSignal,
+): Promise<Motion | Refused> {
+  const moving: Motion["moving"] = [];
+  let done = first - 1;
+  // the first frame is compared with the one before it, which isn't shown
+  const from = Math.max(first - 1, 0);
+  const stop = AbortSignal.any([signal, AbortSignal.timeout(MOTION_MS + 5000)]);
+  try {
+    await host.checkFrames(
+      loaded,
+      { first: from, last, until: Date.now() + MOTION_MS, motion: true },
+      (frame, _errors, _cost, moved) => {
+        done = frame;
+        // undefined: the render window began again there and has nothing to compare it with
+        if (frame < first || !moved) return;
+        const run = moving.at(-1);
+        if (run?.to_frame !== frame - 1) {
+          moving.push({ from_frame: frame, to_frame: frame, ...moved });
+          return;
+        }
+        const [right, bottom] = [run.x + run.width, run.y + run.height];
+        run.to_frame = frame;
+        run.x = Math.min(run.x, moved.x);
+        run.y = Math.min(run.y, moved.y);
+        run.width = Math.max(right, moved.x + moved.width) - run.x;
+        run.height = Math.max(bottom, moved.y + moved.height) - run.y;
+      },
+      stop,
+      LOAD,
+    );
+  } catch (e) {
+    signal.throwIfAborted();
+    // by name: this file may not import the render window's
+    const { name, problems } = e as Error & { problems?: Problem[] };
+    if (name === "RenderBlockedError" && problems) return cantDraw(problems);
+    // a clip that froze or no time left: what was compared still holds
+    if (name !== "AbortError" && name !== "TimeoutError") throw e;
+  }
+  const compared = Math.max(done, first);
+  return { moving, last: compared, ...(compared < last ? { next: compared + 1 } : {}) };
+}
+
 /** Draws the frames one by one, as `render-frame` does, then puts them into one picture. `earlier`:
     the project of `before`, whose frames go beside them. */
 export async function lookAt(
@@ -596,6 +674,27 @@ export async function lookAt(
     plays &&
     !given.frames &&
     ((from_frame ?? 0) > plays.last || (to_frame ?? plays.last) < plays.first);
+  const host = await renderer();
+  const begun = Date.now();
+  let motion: Motion | undefined;
+  if (given.at === "motion" && plays !== null && !misses && !given.frames) {
+    if (before)
+      return {
+        code: "look.motionBefore",
+        message: say`\`at\` "motion" compares the frames of the project as it is now with each other: use it without \`before\`.`,
+        field: "before",
+        fix: say`Leave out \`before\`, or use \`at\` "changes" with it.`,
+      };
+    const range = rangeOf(
+      { from_frame: from_frame ?? plays?.first ?? 0, to_frame: to_frame ?? plays?.last },
+      project,
+    );
+    if (range && !("code" in range) && given.every_frames === undefined) {
+      const found = await motionOf(now, range, host, signal);
+      if (isRefusal(found)) return found;
+      motion = found;
+    }
+  }
   const planned =
     plays === null || misses
       ? { frames: [] }
@@ -603,8 +702,11 @@ export async function lookAt(
           given,
           sides.map((s) => s.project),
           plays,
+          motion,
         );
   if (isRefusal(planned)) return planned;
+  // comparing ended early: go on after the last frame compared
+  if (motion?.next !== undefined) planned.next = Math.min(planned.next ?? motion.next, motion.next);
   const off = planned.frames.filter((f) => plays && (f < plays.first || f > plays.last));
   const frames = planned.frames.filter((f) => !off.includes(f));
 
@@ -623,9 +725,8 @@ export async function lookAt(
     };
   }
   let frozen: Told["frozen_clips"] = [];
-  const host = await renderer();
   const late = new AbortController();
-  const timer = setTimeout(() => late.abort(), MAX_CALL_MS);
+  const timer = setTimeout(() => late.abort(), MAX_CALL_MS - (Date.now() - begun));
   const stop = AbortSignal.any([signal, late.signal]);
   // one side after the other: the render window forgets which clips froze when the project changes
   const drawnOf = new Map<Side, Frame[]>(sides.map((side) => [side, []]));
@@ -746,9 +847,14 @@ export async function lookAt(
       problemText(wrongWith(now, drawn), before && wrongWith(before, drawnBefore)),
       left.length > 0 &&
         say`Drawing took too long, so these frames aren't there: ${joined(left.map(keyName), ", ")}. ${frozenText(frozen)} Then ask for those frames alone.`,
+      motion &&
+        say`\`moving\` has each run of frames unlike the frame before, with the part of the frame that changes, to about a 32nd of it. Any change counts, even one too small to see, and so does motion written in a component's code.`,
+      motion?.next !== undefined &&
+        say`Every frame was compared from ${Math.max((from_frame ?? plays?.first ?? 0) - 1, 0)} to ${motion.last} only: there wasn't time for more.`,
       planned.next !== undefined &&
         say`There are more frames than fit: go on with \`from_frame\` ${planned.next}.`,
     ]),
+    ...(motion ? { moving: [] } : {}),
     ...(planned.next === undefined ? {} : { next_from_frame: planned.next }),
     ...(left.length > 0 ? { not_drawn_frames: left } : {}),
     ...(frozen.length > 0 ? { frozen_clips: frozen } : {}),
@@ -769,6 +875,7 @@ export async function lookAt(
   fill(told.clip_errors, after.clip_errors);
   fill(told.before?.clip_errors, was?.clip_errors);
   fill(told.outside_safe_zone, after.outside_safe_zone);
+  fill(told.moving, motion?.moving);
   fill(told.before?.outside_safe_zone, was?.outside_safe_zone);
   fill(told.clips, after.clips);
   fill(told.before?.clips, was?.clips);
@@ -807,6 +914,7 @@ export const look = defineTool({
     "- Frames spread over a long video show poses, not movement: to judge movement, look at neighbouring frames.",
     '- Motion: a short range, each frame: {"from_frame":40,"to_frame":52,"every_frames":1}.',
     '- Cuts and keys: {"at":"changes"}, with a range for part of the video. It shows the frame before each, its own and the one after.',
+    '- What moves, also inside a component\'s code: {"at":"motion"}, with `only_clips` for one clip. `moving` says on which frames the picture changes, and where.',
     '- Details: fewer frames, or `crop`. One frame alone is the largest: {"frames":[48]}. `note` says which text is too small to read at this size.',
     '- After an edit: `before` with the read_id you had, like {"frames":[12,48],"before":"rd_..."}. Each frame is there twice, Before beside After. Only project.json is as it was: code and assets are today\'s on both sides.',
     "- A clip that moves: `follow_clip`. Each cell shows the part around it, with the whole frame in a corner.",
