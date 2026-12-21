@@ -4,7 +4,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getOverlay, setOverlay } from "../../src/ui/commands/overlays.js";
 import { installKeyHandler, registerCommand } from "../../src/ui/commands/registry.js";
 import { registerDraftReviewOverlay } from "../../src/ui/drafts/DraftReviewDialog.js";
-import { MAIN_WINDOW } from "../../src/ui/window-scope.js";
+import { useStore } from "../../src/ui/store.js";
+import { MAIN_WINDOW, setWindowScope } from "../../src/ui/window-scope.js";
 
 const ran = vi.fn();
 const offs: (() => void)[] = [];
@@ -30,7 +31,7 @@ afterEach(() => {
 });
 
 /** Presses `key` on `target`; whether the browser's own meaning of it was held. */
-function press(key: string, mods: object, target: object) {
+function press(key: string, mods: object, target: object, at = page) {
   const e = Object.assign(new Event("keydown", { cancelable: true }), {
     key,
     ctrlKey: false,
@@ -41,7 +42,7 @@ function press(key: string, mods: object, target: object) {
     ...mods,
   });
   Object.defineProperty(e, "target", { value: target });
-  page.dispatchEvent(e);
+  at.dispatchEvent(e);
   return e.defaultPrevented;
 }
 const inDialog = (tagName: string) => ({
@@ -66,6 +67,32 @@ it.each([
   setOverlay(null, { in: MAIN_WINDOW });
   press(key, mods, body);
   expect(ran.mock.calls).toEqual([[id]]);
+});
+
+it("changes nothing from a pop-out either, whose other shortcuts stay", () => {
+  const popOut = new EventTarget();
+  const change = { title: "t", category: "Edit", shortcut: "Ctrl+J", needsProject: true };
+  offs.push(
+    setWindowScope({
+      current: () => MAIN_WINDOW,
+      kindOf: (key) => key,
+      documentOf: () => undefined,
+      drawsUi: () => true,
+      focus() {},
+    }),
+    registerCommand({ ...change, id: "t.change", run: () => ran("t.change") } as never),
+    installKeyHandler(popOut as never, "popout"),
+  );
+  useStore.setState({ project: { dir: "/p", load: {} } as never });
+  offs.push(() => useStore.setState({ project: null }));
+  expect(press("j", ctrl, body, popOut)).toBe(true);
+  expect(ran).not.toHaveBeenCalled();
+  press("Escape", {}, body, popOut);
+  press("k", ctrl, body, popOut);
+  expect(ran.mock.calls).toEqual([["t.escape"], ["t.palette"]]);
+  setOverlay(null, { in: MAIN_WINDOW });
+  press("j", ctrl, body, popOut);
+  expect(ran.mock.calls.at(-1)).toEqual(["t.change"]);
 });
 
 it("leaves Escape to the dialog, Undo to a field and plain keys to the controls", () => {

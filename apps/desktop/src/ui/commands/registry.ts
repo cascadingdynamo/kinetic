@@ -945,7 +945,7 @@ const KEPT = new Set(KEPT_BY_FIELD.map(canonicalShortcut));
  *   type-ahead letters.
  * - A focused menu owns its keys. Only the menu, its fields and its menu bar can act on them.
  * - Inside an open dialog only Ctrl shortcuts and Esc still work; while an overlay with
- *   `noShortcuts` is open, none runs in its window.
+ *   `noShortcuts` is open, none runs in its window, and none that needs the project in another.
  * - A held key repeats only commands with `repeat`.
  * - Nothing runs while an IME composition is open: its keys are the composition's.
  * - It is the window `windowKey`'s: a key runs what that window's scope binds (`windows`), and the
@@ -988,7 +988,7 @@ export function installKeyHandler(target: Window, windowKey: string): () => void
     // the dialog closes itself on Escape: held here, it would stay open
     if (off && e.key === "Escape") return;
     e.preventDefault();
-    if (off || (e.repeat && !c.repeat)) return;
+    if (off || (c.needsProject && shortcutsOff()) || (e.repeat && !c.repeat)) return;
     runInWindow(windowKey, () => void runCommand(c.id).catch(() => {}));
   };
   target.addEventListener("keydown", onKey);

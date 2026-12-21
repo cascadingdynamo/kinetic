@@ -124,10 +124,11 @@ export function toggleOverlay(o: Exclude<Overlay, null>, opts?: { in?: string })
 export function getOverlay(windowKey: string = uiWindowKey()): Overlay {
   return open.get(windowKey)?.overlay ?? null;
 }
-/** Whether the overlay open in a window lets no shortcut run there (`OverlayDef.noShortcuts`). */
-export function shortcutsOff(windowKey: string): boolean {
-  const id = getOverlay(windowKey);
-  return getOverlays().some((o) => o.id === id && o.noShortcuts);
+/** Whether an overlay open in any window, or in `windowKey`, lets no shortcut run
+    (`OverlayDef.noShortcuts`): every window acts on the same project. */
+export function shortcutsOff(windowKey?: string): boolean {
+  const shown = windowKey === undefined ? [...open.values()] : [open.get(windowKey)];
+  return getOverlays().some((o) => o.noShortcuts && shown.some((w) => w?.overlay === o.id));
 }
 /** The open overlay of the window `windowKey`. */
 export function useOverlay(windowKey: string): Overlay {
