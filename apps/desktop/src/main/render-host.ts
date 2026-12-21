@@ -41,6 +41,7 @@ import { DIAGNOSTICS_CHANNEL, type Diagnostics, initDiagnostics } from "../diagn
 import { RENDER_HOST_CSP } from "../host/csp.js";
 import { type ComponentTable, tableAfterLoad } from "../shared/component-table.js";
 import { meanDrift, PRINT_BYTES, unlikeFrames } from "../shared/frame-prints.js";
+import type { ChangedBox } from "../shared/picture-motion.js";
 import {
   clipRecovery,
   crashProblems,
@@ -66,6 +67,7 @@ import {
   decodesEvery,
   exportFrames,
   JOB_CHANNEL,
+  MAX_FULL_BYTES,
   REPLY_CHANNEL,
   SAMPLE_CHANNEL,
 } from "../worker/protocol.js";
@@ -81,7 +83,7 @@ import { HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { HeartbeatMonitor, ReopenTimer, RestartPolicy } from "./liveness.js";
 import { buildLoadPayload } from "./load-payload.js";
 import { checkMp4, sampleReader } from "./mp4-check.js";
-import { whyNotWrite } from "./output-guard.js";
+import { whyNotThrough, whyNotWrite } from "./output-guard.js";
 import type { LoadedProject } from "./project-folder.js";
 import { newerProjectHeader } from "./project-upgrade.js";
 import { RenderRecovery, recoveryFile, verifiedDraw } from "./render-recovery.js";
@@ -173,7 +175,82 @@ interface ExportStream {
 interface Comparison {
   comparison: Uint8Array | null;
   compareAgain?: boolean;
+  /** The same pairs at the video's own size, or why they weren't kept. */
+  full?: FullPairs | NoFullPairs;
 }
+
+/** Each compared frame at the video's own size, as PNG, in the order of the frames asked for. */
+export interface FullPairs {
+  width: number;
+  height: number;
+  pairs: { drawn: Uint8Array; decoded: Uint8Array }[];
+}
+
+/** Why the pairs aren't there at full size. `busy`: other exports used the room. `newer`: a later
+    comparison took their place. `again`: compared frames that another export can keep. */
+export interface NoFullPairs {
+  why: "large" | "busy" | "lost" | "newer";
+  again: number[];
+}
+
+/** Collects the pairs as the page sends them. `room` counts what all running exports hold: together
+    at most `MAX_FULL_BYTES`. */
+function fullPairs(
+  frames: readonly number[],
+  { width, height }: VideoSpec,
+  room: { bytes: number },
+) {
+  const sides = { drawn: new Map<number, Uint8Array>(), decoded: new Map<number, Uint8Array>() };
+  const sizes = { drawn: new Map<number, number>(), decoded: new Map<number, number>() };
+  let held = 0;
+  let refused = false;
+  const release = () => {
+    room.bytes -= held;
+    held = 0;
+    for (const kept of Object.values(sides)) kept.clear();
+  };
+  const keep = (side: keyof typeof sides) => (frame: number, png: Uint8Array | "tooLarge") => {
+    if (!frames.includes(frame)) return;
+    if (png !== "tooLarge" && !validPng(png, { width, height })) return;
+    const bytes = png === "tooLarge" ? Number.POSITIVE_INFINITY : png.byteLength;
+    // also after a refusal: `again` needs every size
+    sizes[side].set(frame, bytes);
+    if (refused) return;
+    if (png === "tooLarge" || room.bytes + bytes > MAX_FULL_BYTES) {
+      refused = true;
+      release();
+      return;
+    }
+    held += bytes;
+    room.bytes += bytes;
+    sides[side].set(frame, new Uint8Array(png));
+  };
+  return {
+    keep,
+    release,
+    /** All of them, or none. */
+    all(): FullPairs | NoFullPairs {
+      const pairs = frames.flatMap((frame) => {
+        const [drawn, decoded] = [sides.drawn.get(frame), sides.decoded.get(frame)];
+        return drawn && decoded ? [{ drawn, decoded }] : [];
+      });
+      if (pairs.length === frames.length) return { width, height, pairs };
+      const sizeOf = (frame: number, lost: number) =>
+        (sizes.drawn.get(frame) ?? lost) + (sizes.decoded.get(frame) ?? lost);
+      if (frames.reduce((sum, frame) => sum + sizeOf(frame, 0), 0) <= MAX_FULL_BYTES)
+        return { why: refused ? "busy" : "lost", again: [...frames] };
+      let left = MAX_FULL_BYTES;
+      const again = frames.filter((frame) => {
+        const bytes = sizeOf(frame, Number.POSITIVE_INFINITY);
+        if (bytes > left) return false;
+        left -= bytes;
+        return true;
+      });
+      return { why: "large", again };
+    },
+  };
+}
+type OnFull = ReturnType<ReturnType<typeof fullPairs>["keep"]>;
 const TOO_LARGE = "The video is too large to decode every frame";
 
 /** The frames of the file unlike the drawn ones (`unlikeFrames`); null: not checked. */
@@ -205,8 +282,15 @@ interface Pending {
   reject(e: Error): void;
   onProgress?: (done: number, total: number) => void;
   onChecked?: OnChecked;
+  onFull?: OnFull;
 }
-type OnChecked = (frame: number, clipErrors: ClipError[], cost?: DrawCost) => void;
+/** `moved`: as the check's reply gives it (worker/protocol.ts), with `motion` only. */
+type OnChecked = (
+  frame: number,
+  clipErrors: ClipError[],
+  cost?: DrawCost,
+  moved?: ChangedBox | null,
+) => void;
 type JobFailure = Error | ((pending: Pending) => Error);
 
 function drawRange(job: HostJob): Pending["draw"] {
@@ -272,6 +356,8 @@ export class RenderHost {
   private readonly tables = new Map<string, ComponentTable | null>();
   private readonly tableListeners = new Set<(dir: string, table: ComponentTable | null) => void>();
   private nextJob = 1;
+  /** The bytes of pictures at full size that the running exports hold. */
+  private readonly fullRoom = { bytes: 0 };
   private closed = false;
 
   private constructor(
@@ -393,15 +479,19 @@ export class RenderHost {
         return;
       }
       const png =
-        (msg.type === "frame" || msg.type === "strip") && msg.png instanceof Uint8Array
+        (msg.type === "frame" || msg.type === "strip" || msg.type === "full") &&
+        msg.png instanceof Uint8Array
           ? msg.png
           : undefined;
       const prints =
         msg.type === "strip" && msg.prints instanceof Uint8Array ? msg.prints : undefined;
       const rest = png || prints ? { ...msg, png: null, prints: null } : msg;
       const bytes = (png?.byteLength ?? 0) + (prints?.byteLength ?? 0);
-      if (jsonBytes(rest, MAX_REPLY_BYTES) + bytes > MAX_REPLY_BYTES) this.tooLarge(msg);
-      else this.onReply(msg);
+      if (jsonBytes(rest, MAX_REPLY_BYTES) + bytes > MAX_REPLY_BYTES) {
+        // a picture nothing depends on: never at the export's cost
+        if (msg.type === "full") this.pending.get(msg.jobId)?.onFull?.(msg.frame, "tooLarge");
+        else this.tooLarge(msg);
+      } else this.onReply(msg);
     });
     wc.ipc.handle(
       CHUNK_CHANNEL,
@@ -628,6 +718,10 @@ export class RenderHost {
     }
     const p = this.pending.get(msg.jobId);
     if (!p) return;
+    if (msg.type === "full") {
+      p.onFull?.(msg.frame, msg.png);
+      return;
+    }
     if (p.reader && msg.type !== "fatal" && (msg.type !== "strip" || !p.reader.complete())) {
       this.stop(msg.jobId, new Error("Incomplete export comparison"));
       return;
@@ -693,7 +787,12 @@ export class RenderHost {
         this.heartbeat.warm();
         if (p.draw) p.draw.frame++;
         p.stopped.length = 0; // they are in its clip errors
-        p.onChecked?.(msg.frame, withCrashes(msg.clipErrors, p.disabled, msg.frame), msg.cost);
+        p.onChecked?.(
+          msg.frame,
+          withCrashes(msg.clipErrors, p.disabled, msg.frame),
+          msg.cost,
+          msg.moved,
+        );
         if (!msg.ended) return;
         this.finish(msg.jobId);
         p.resolve(msg);
@@ -795,6 +894,7 @@ export class RenderHost {
       reader?: ReturnType<typeof sampleReader>;
       onProgress?: ((done: number, total: number) => void) | undefined;
       onChecked?: OnChecked;
+      onFull?: OnFull | undefined;
     } = {},
   ): Promise<{ result: Promise<Result>; problems: Problem[] }> {
     if (this.closed) throw new Error("render host is closed");
@@ -858,6 +958,7 @@ export class RenderHost {
         ...(o.reader ? { reader: o.reader } : {}),
         ...(o.onProgress ? { onProgress: o.onProgress } : {}),
         ...(o.onChecked ? { onChecked: o.onChecked } : {}),
+        ...(o.onFull ? { onFull: o.onFull } : {}),
       });
     });
     signal?.addEventListener("abort", stop, { once: true });
@@ -944,13 +1045,14 @@ export class RenderHost {
 
   /**
    * Draws the frames `first` to `last` in one job and makes no picture: `onChecked` gets each one's
-   * clip errors as it is done, and how long drawing it took. From `until` on
+   * clip errors as it is done, and how long drawing it took; with `motion` also which part of the
+   * frame changed since the one before. From `until` on
    * (as `Date.now()`) no new frame is started, but one is always drawn. Stopped by `signal`, it
    * rejects as `renderFrame` does, about the frame it was at.
    */
   async checkFrames(
     p: LoadedProject,
-    range: { first: number; last: number; until: number },
+    range: { first: number; last: number; until: number; motion?: true },
     onChecked: OnChecked,
     signal?: AbortSignal,
     o?: JobOptions,
@@ -999,6 +1101,7 @@ export class RenderHost {
     stream: ExportStream,
     asked: { pairs?: ExportPairs; drawn?: Uint8Array; prints?: Uint8Array },
     signal?: AbortSignal,
+    onFull?: OnFull,
   ): Promise<Partial<Comparison> & FrameCheck> {
     const { handle, bytes: size, spec: video } = stream;
     const { pairs, drawn, prints } = asked;
@@ -1020,7 +1123,11 @@ export class RenderHost {
     const cancel = new AbortController();
     const every = !checked;
     // shortcut: a fixed allowance per decoded frame; measure real exports before tightening it
-    const allowed = this.limits.stallTimeoutMs + (every ? 20 * video.total : 0);
+    const allowed =
+      this.limits.stallTimeoutMs +
+      (every ? 20 * video.total : 0) +
+      // each pair is also made a picture at full size
+      1000 * (draws.pairs?.frames.length ?? 0);
     const timer = setTimeout(() => cancel.abort(), allowed);
     const stop = signal ? AbortSignal.any([signal, cancel.signal]) : cancel.signal;
     const { win } = this;
@@ -1031,7 +1138,7 @@ export class RenderHost {
         load,
         (jobId) => ({ type: "compare", jobId, every, video, size, ...draws }),
         stop,
-        { reader },
+        { reader, onFull },
       );
       const reply = await result;
       if (reply.type !== "strip") throw new Error("render host sent an unexpected reply");
@@ -1109,15 +1216,12 @@ export class RenderHost {
     const video = { width, height, fps, total };
     const frames = compare === undefined ? undefined : exportFrames(compare, total);
     const pairs = frames ? { ...layoutOf(2 * frames.length, video, 2), frames } : undefined;
+    const full = frames && fullPairs(frames, video, this.fullRoom);
     const out = resolve(outPath);
     const partial = `${out}.partial`;
     const folder = dirname(out);
-    const spareProject = async () => {
-      const why = await whyNotWrite(out, p);
-      if (why) throw new CannotWriteError(why);
-      return "replace" as const;
-    };
-    await spareProject();
+    const asar = await whyNotThrough(out, p.dir);
+    if (asar) throw new CannotWriteError(asar);
     // Fail before rendering anything if the file cannot be written.
     try {
       if (!(await stat(folder)).isDirectory()) throw new Error("not a folder");
@@ -1128,6 +1232,12 @@ export class RenderHost {
         say`cannot write ${fileNamed(out)}: the folder ${fileNamed(folder)} is missing or not writable (${named(why)})`,
       );
     }
+    const spareProject = async () => {
+      const why = await whyNotWrite(out, p);
+      if (why) throw new CannotWriteError(why);
+      return "replace" as const;
+    };
+    await spareProject();
     // Removes the .partial a killed export left (only ours), or says why it can't start.
     let claimed: Awaited<ReturnType<typeof claimPartial>>;
     try {
@@ -1166,7 +1276,7 @@ export class RenderHost {
           ...(pairs ? { pairs } : {}),
         }),
         signal,
-        { onProgress, stream },
+        { onProgress, stream, onFull: full?.keep("drawn") },
       );
       const r = await started.result;
       if (r.type !== "done") throw new Error("render host sent an unexpected reply");
@@ -1193,7 +1303,14 @@ export class RenderHost {
               ...(pairs ? { pairs, ...(r.drawn ? { drawn: r.drawn } : {}) } : {}),
               ...(r.prints ? { prints: r.prints } : {}),
             };
-            compared = await this.compareExport(p, load, stream, asked, signal);
+            compared = await this.compareExport(
+              p,
+              load,
+              stream,
+              asked,
+              signal,
+              full?.keep("decoded"),
+            );
           }
         : undefined;
       const untouched = await claimed.finish(out, signal, verify, sample);
@@ -1202,17 +1319,23 @@ export class RenderHost {
         if (compared.comparison) compared = { ...compared, ...this.noComparison(touched, true) };
         if (compared.unlikeFrames) compared = { ...compared, ...this.noFrameCheck(touched) };
       }
+      const kept = compared.comparison ? full?.all() : undefined;
+      if (kept && "why" in kept)
+        this.diag.log("warn", "export comparison: not kept at full size", { ...kept });
       return {
         problems: found(p, started.problems),
         clipErrors: r.clipErrors,
         video: { ...video, bytes: stream.bytes },
         ...compared,
+        ...(kept ? { full: kept } : {}),
       };
     } catch (e) {
       // removes <out>.partial only if it is still our file
       await stream.writing?.catch(() => {});
       await claimed.discard();
       throw e;
+    } finally {
+      full?.release();
     }
   }
 

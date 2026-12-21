@@ -8,9 +8,12 @@ import type { Sentence } from "@kinetic/engine";
 import type { OperationCall, OperationContext, Refusal, Touched } from "@kinetic/project";
 import type { z } from "zod";
 import type { AgentAccessCategory } from "../../shared/agent-access.js";
+import type { DraftKey } from "../agent-drafts.js";
 import type { getSetting, listSettings, SettingChange, SettingWritten } from "../agent-settings.js";
+import type { WorkMode } from "../agent-work-mode.js";
 import type { ApplyResult, applyCalls, Unseen } from "../cli-apply.js";
-import type { RenderHost } from "../render-host.js";
+import type { LoadedProject } from "../project-folder.js";
+import type { FullPairs, NoFullPairs, RenderHost } from "../render-host.js";
 import type { Approval } from "./approval.js";
 import type { InputEvidence } from "./input-evidence.js";
 
@@ -51,6 +54,19 @@ export interface Asked {
   };
 }
 
+/** An edit a draft took in place of the project (#401). `revision`: the draft's version, null after
+    a dry run, which stages nothing. */
+export interface Drafted {
+  ok: true;
+  draft: {
+    revision: string | null;
+    /** False when the calls changed nothing in the draft, and always in a dry run. */
+    staged: boolean;
+    changed: { id: string; name: string }[];
+    created: { id: string; name: string }[];
+  };
+}
+
 /** What each category lets a tool do. Both look at the paths again, follow the links as they are
     now, ask again (`Asked`), and stop with the call (a write that has started ends whole). */
 export interface Powers extends Record<Exclude<AgentAccessCategory, "outsideFiles">, unknown> {
@@ -61,12 +77,12 @@ export interface Powers extends Record<Exclude<AgentAccessCategory, "outsideFile
     calls: readonly OperationCall[],
     operations: OperationContext,
     /** `readId`: the agent's newest, which says what it has seen. `request`: any text, the same
-        for every edit that History undoes as one. */
-    o: { readId: string | undefined } & Pick<
+        for every edit that History undoes as one. `mode`: what the agent asks for (#401). */
+    o: { readId: string | undefined; mode?: WorkMode } & Pick<
       NonNullable<Parameters<typeof applyCalls>[5]>,
       "label" | "dryRun" | "request"
     >,
-  ): Promise<ApplyResult>;
+  ): Promise<ApplyResult | Drafted>;
   /** Exports the project in `dir` to `outFile`: a new file, or with `overwrite` a video this server
       made, inside the project's folder unless the user also allows files outside it. */
   exporting(
@@ -79,10 +95,13 @@ export interface Powers extends Record<Exclude<AgentAccessCategory, "outsideFile
     },
   ): Promise<
     | Refusal
-    | ({ seconds: number; warnings: string[]; comparisonId?: string | null } & Omit<
-        Awaited<ReturnType<RenderHost["exportMp4"]>>,
-        "comparison"
-      >)
+    | ({
+        seconds: number;
+        warnings: string[];
+        comparisonId?: string | null;
+        /** Why `look` can't show parts of the comparison at full size. */
+        noFull?: NoFullPairs;
+      } & Omit<Awaited<ReturnType<RenderHost["exportMp4"]>>, "comparison" | "full">)
   >;
   /** Stores a setting's value, or removes it (null), as the setting's own level and, for one kept
       in project.json, the editing category allow. That one is an edit: after the edits before it,
@@ -131,6 +150,10 @@ export interface ExportComparison {
   componentCode: string | null;
   clipErrors: number;
   problems: number;
+  /** For parts at full size. Only the server's latest comparison that has them keeps them. */
+  full: FullPairs | NoFullPairs;
+  /** The project as exported, without its files: what a job of the render window is about. */
+  loaded: LoadedProject;
 }
 
 /** The record of what agents were shown of one project (seen.ts), for a tool that shows more. */
@@ -158,7 +181,15 @@ export interface Reads {
   /** New ids for the pages of one find on `chain`, which read `bytes`: each adds what its page
       showed to the last. */
   found(chain: Chain, bytes: Buffer, pages: readonly (readonly Touched[])[]): Promise<string[]>;
+  /** A new id for a find of `key`'s draft at `revision`, which counts for that draft alone. */
+  draftFound(key: DraftKey, revision: string): string;
 }
+
+/** What a read for one request looks at (#401): its draft once it has one, as the author sees it
+    (`bytes`, a project.json), else the project, where its draft would start. */
+export type ReadView =
+  | { draft: null }
+  | { draft: { key: DraftKey; revision: string; bytes: Buffer } };
 
 /** What a handler gets beside its input. */
 export interface ToolContext {
@@ -169,6 +200,12 @@ export interface ToolContext {
   isOutside(dir: string, file: string): Promise<boolean>;
   /** What agents have been shown of the project in `dir`. */
   reads(dir: string): Reads;
+  /** What a read for the agent's `request` in `dir` looks at; the project without one. Only the
+      server decides it (powers.ts). */
+  view?(
+    dir: string,
+    request: string | undefined,
+  ): Promise<ReadView | (Refusal & { fix?: Sentence })>;
   settings: SettingsReader;
   /** Who the client says it is: a label for History, never a permission. */
   agent: `agent:${string}`;

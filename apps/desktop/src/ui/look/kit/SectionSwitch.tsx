@@ -1,6 +1,6 @@
 /**
  * SectionSwitch: the on/off switch in a section header's `extra` slot (the Inspector's Clip
- * section and each modifier's header; design §7). The section's title names it (a hidden copy,
+ * section and each modifier's header; design §7), at the start of the value column. The section's title names it (a hidden copy,
  * so the switch shows only its track and the header's title isn't said twice), and its tooltip
  * says what on means ("Clip on: drawn and heard"), which a screen reader hears as its
  * description. `mixed`: several things, on and off (the kit Toggle's rule: a click turns them all

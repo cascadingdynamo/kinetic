@@ -4,6 +4,7 @@ import { checksView } from "./checks-view.js";
 import { code } from "./code.js";
 import { codeEditor } from "./code-editor.js";
 import { dock } from "./dock.js";
+import { drafts } from "./drafts.js";
 import { engineComponents } from "./engine-components.js";
 import { engineModifiers } from "./engine-modifiers.js";
 import { errorsAndWrites } from "./errors-and-writes.js";
@@ -46,6 +47,7 @@ export const areas = {
   "start-crash": startCrash,
   "recent-projects": recentProjects,
   snapshots,
+  drafts,
   dock: dock,
   preview: preview,
   "safe-zones": safeZones,
@@ -86,6 +88,7 @@ export const en = {
   ...startCrash,
   ...recentProjects,
   ...snapshots,
+  ...drafts,
   ...dock,
   ...preview,
   ...safeZones,

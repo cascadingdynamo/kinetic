@@ -312,7 +312,8 @@ describe("a project that won't open, with the start screen up", () => {
     await app.ui("window.__kineticTest.loadLanguage().then(() => 0)");
     await until(
       app,
-      `${removeName}?.includes(${JSON.stringify(dir)}) && !${removeName}.includes('Xx')`,
+      // the start only: the random folder name in `dir` can hold "Xx" itself
+      `${removeName}?.includes(${JSON.stringify(dir)}) && !${removeName}.startsWith('Xx')`,
     );
   });
 

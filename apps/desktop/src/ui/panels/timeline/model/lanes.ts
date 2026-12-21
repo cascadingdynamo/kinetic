@@ -1,7 +1,7 @@
 /**
  * The Timeline's lanes: one per track, top to bottom in the project's track order, each
  * `laneHeight` tall (the clip row, where every key's diamond sits) plus, when one of its clips is
- * expanded, a `rowHeight` row per animated value of the most-animated expanded clip. The heights
+ * expanded, a `rowHeight` row per value its expanded clips animate (`alignRows`). The heights
  * are parameters: the density pick (look T1) decides them, not this file.
  */
 import { firstAbove, type TimelineModel } from "./model.js";

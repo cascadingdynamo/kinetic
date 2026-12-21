@@ -147,9 +147,9 @@ describe("sections and rows", () => {
     ]);
     expect(app).not.toContain("layout");
   });
-  it("only Agents offers an action, the one that copies the AI app setup", () => {
+  it("only Agents offers actions: copy the AI app setup, review agents' drafts", () => {
     expect(CORE_SECTIONS.filter((s) => s.actions).map((s) => [s.id, s.actions])).toEqual([
-      ["agents", ["app.copyAiSetup"]],
+      ["agents", ["app.copyAiSetup", "edit.reviewDrafts"]],
     ]);
   });
   it("the Project tab always shows Video (read-only facts), then sections with rows", () => {
