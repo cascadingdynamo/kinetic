@@ -171,17 +171,23 @@ describe("ci.yml", () => {
     name?: string;
     if?: string;
     needs?: unknown;
-    strategy?: { matrix: { include: Record<string, unknown>[] } };
+    strategy?: unknown;
+    "continue-on-error"?: unknown;
     steps: Step[];
   }
   const yaml = createRequire(import.meta.url)("js-yaml") as { load(text: string): unknown };
-  const { jobs } = yaml.load(readFileSync(join(root, ".github/workflows/ci.yml"), "utf8")) as {
+  const { on, jobs } = yaml.load(readFileSync(join(root, ".github/workflows/ci.yml"), "utf8")) as {
+    on: unknown;
     jobs: Record<string, Job>;
   };
   const check = jobs.check as Job;
   const integration = jobs.integration as Job;
   const at = integration.steps.findIndex((s) => s.id === "scope");
   const scope = integration.steps[at] as Step;
+
+  it("starts for every PR and every push to main: a path filter would leave checks unreported", () => {
+    expect(on).toEqual({ push: { branches: ["main"] }, pull_request: null });
+  });
 
   it("keeps the required check names", () => {
     expect(Object.keys(jobs)).toEqual(["check", "integration"]);
@@ -190,22 +196,25 @@ describe("ci.yml", () => {
       "integration$" +
         "{{ matrix.slow_io && format(' (slow disk {0}/5)', matrix.shard) || matrix.editing && ' (editing, Ubuntu 22.04)' || '' }}",
     );
-    const include = integration.strategy?.matrix.include ?? [];
-    expect(include.map((e) => (e.editing ? "editing" : e.shard))).toEqual([
-      "",
-      "1",
-      "2",
-      "3",
-      "4",
-      "5",
-      "editing",
-    ]);
+    const shard = (n: string) => ({ slow_io: "400", shard: n });
+    expect(integration.strategy).toEqual({
+      "fail-fast": false,
+      matrix: {
+        include: [
+          { slow_io: "", shard: "" },
+          ...["1", "2", "3", "4", "5"].map(shard),
+          { editing: true, os: "ubuntu-22.04" },
+        ],
+      },
+    });
   });
 
   it("skips no job as a whole: GitHub counts a skipped required check as passed", () => {
     for (const job of [check, integration]) {
       expect(job.if).toBeUndefined();
       expect(job.needs).toBeUndefined();
+      // it would report a failed job as passed
+      expect(job["continue-on-error"]).toBeUndefined();
     }
   });
 
@@ -225,14 +234,18 @@ describe("ci.yml", () => {
   });
 
   it("runs every later step unless the answer is a clear yes", () => {
-    const later = integration.steps.slice(at + 1);
-    expect(later.length).toBeGreaterThan(5);
-    for (const step of later) {
-      expect(step.if, step.name ?? step.run ?? step.uses).toMatch(
-        /^(\$\{\{ .* && )?steps\.scope\.outputs\.docs_only != 'true'( \}\})?$/,
-      );
-      expect(step.if).not.toContain("||");
-    }
+    const full = "steps.scope.outputs.docs_only != 'true'";
+    const and = (first: string) => `$${"{{"} ${first} && ${full} }}`;
+    expect(integration.steps.slice(at + 1).map((s) => [s.name ?? s.run ?? s.uses, s.if])).toEqual([
+      ["actions/setup-node@v7", full],
+      ["Install a virtual display and Electron's system libraries", full],
+      ["Allow Electron's sandbox", and("!matrix.editing")],
+      ["npm ci", full],
+      ["Integration tests", full],
+      ["Check the shard's time against the job timeout", and("matrix.shard && !cancelled()")],
+      ["actions/upload-artifact@v7", and("matrix.shard && !cancelled()")],
+      ["actions/upload-artifact@v7", and("!matrix.editing && !cancelled()")],
+    ]);
     expect(integration.steps.slice(0, at).map((s) => s.uses ?? s.name)).toEqual([
       "Note the start time",
       expect.stringMatching(/^actions\/checkout@/),
