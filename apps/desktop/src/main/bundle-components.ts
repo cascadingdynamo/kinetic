@@ -313,16 +313,20 @@ function outsideCheck(projectDir: string, dependencyRoot: string, also: string) 
     pattern: async (root: string, from: string, pattern: string) => {
       const folders = [resolve(from, pattern.replace(/[^/\\]*\*.*$/s, "."))];
       const seen = new Set<string>();
+      const refusal = say`${quoted(pattern)} is outside the project folder, or a link in there leads outside`;
       for (const at of folders) {
-        if (at !== root && (await leaves(root, at)))
-          return say`${quoted(pattern)} is outside the project folder, or a link in there leads outside`;
+        if (at !== root && (await leaves(root, at))) return refusal;
         const folder = await real(at);
         if (folder === null || seen.has(folder)) continue;
         seen.add(folder);
         const why = await settings(folder, pattern);
         if (why) return why;
-        for (const e of await entries(at))
-          if (e.isDirectory() || e.isSymbolicLink()) folders.push(join(at, e.name));
+        for (const e of await entries(at)) {
+          if (!e.isDirectory() && !e.isSymbolicLink()) continue;
+          // maybe not its real name (`traceLinks`), and esbuild goes in by the real one
+          if (e.name.includes("\u{fffd}")) return refusal;
+          folders.push(join(at, e.name));
+        }
       }
       return null;
     },

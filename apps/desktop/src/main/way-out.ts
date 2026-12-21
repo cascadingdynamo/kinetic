@@ -51,6 +51,14 @@ export function refuseAsarFile(given: string): void {
     if (isAsarName(path.basename(at)) && isFileOnDisk(at)) throw new AsarPathError(at);
 }
 
+/** Whether `text`, read from `link`, is the name the disk follows. Bytes that aren't UTF-8 (on
+    Windows, half a character) read as U+FFFD, and the text then names another place. */
+async function isExact(link: string, text: string): Promise<boolean> {
+  if (!text.includes("\u{fffd}")) return true;
+  const bytes = await readlink(link, "buffer").catch(() => null);
+  return bytes?.equals(Buffer.from(text)) ?? false;
+}
+
 /** `readlink` that asks the disk once for each path: for many files in the same folders. */
 export function readlinkOnce(): Readlink {
   const asked = new Map<string, Promise<string>>();
@@ -65,7 +73,8 @@ export function readlinkOnce(): Readlink {
  * Where `given` (from `root`, or in full) leaves the project folder `root`, a real path; null when it
  * stays inside. Endless links give `given` itself, in full. With `rejectUnreadable`, an uncertain
  * disk check throws `LinkReadError`. A way through a name that Electron takes for an archive throws
- * `AsarPathError`, before anything looks at it. Only
+ * `AsarPathError`, before anything looks at it. A link whose text isn't valid UTF-8 leads to an
+ * unknown place: it counts as outside, and the folder above the project stands for it. Only
  * a link's own text is read, and the rest of the path is added to it. `also` is another name of the
  * folder: the path it was opened by.
  * shortcut: a full path by a third name of the folder (through a link above it) counts as outside; to
@@ -83,7 +92,7 @@ export async function traceLinks(
   o: LinkOptions = {},
 ): Promise<{ path: string; outside: boolean }> {
   const { path: paths = path, readlink: read = readlink, also = root } = o;
-  const { basename, isAbsolute, join, relative, resolve, sep } = paths;
+  const { basename, dirname, isAbsolute, join, relative, resolve, sep } = paths;
   refuseAsarFile(root);
   const parts = (p: string) => p.split(sep === "\\" ? /[\\/]/ : sep);
   const full = resolve(root, given);
@@ -109,6 +118,8 @@ export async function traceLinks(
       at = next;
       continue;
     }
+    // never `full`: callers take that for links without an end
+    if (!(await isExact(next, to))) return { path: dirname(root), outside: true };
     if (++links > 40) return { path: full, outside: true };
     if (!isAbsolute(to)) rest.unshift(...parts(to));
     else {
