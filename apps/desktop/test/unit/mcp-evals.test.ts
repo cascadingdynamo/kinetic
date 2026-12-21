@@ -330,12 +330,24 @@ describe("the scorer", () => {
       refusals: 1,
       questions: 0,
       turns: 3,
+      model_turns: 2,
       tokens: { input: 20, output: 40, cache_read: 60, cache_write: 40 },
       cost_usd: 0.12,
       models: ["a-model", "a-helper"],
       ended: "success",
     });
     expect((await find(session([], "Which project do you mean?\n"))).questions).toBe(1);
+  });
+
+  it("counts the model's turns, not its calls", () => {
+    const use = (id: string) => ({ type: "tool_use", id, name: "mcp__kinetic__look", input: {} });
+    const said = (id: string, ...content: object[]) =>
+      JSON.stringify({ type: "assistant", message: { id, content } });
+    // one answer with two calls comes as two lines with one id, as Claude Code writes it
+    const together = readTranscript([said("a", use("1")), said("a", use("2")), said("b")]);
+    expect([together.calls.length, together.turns]).toEqual([2, 2]);
+    const apart = readTranscript([said("a", use("1")), said("b", use("2")), said("c")]);
+    expect([apart.calls.length, apart.turns]).toEqual([2, 3]);
   });
 
   it("never passes a run that didn't end well, whatever it answered", async () => {
@@ -887,6 +899,8 @@ describe("the runner", () => {
     expect(budgets).toEqual([0.5, 0.2]);
     expect(saved).toMatchObject({ ...about, model: "a-model", limit_usd: 0.5, cost_usd: 0.45 });
     expect(saved.scores).toHaveLength(2);
+    // the round's totals keep cached and uncached input apart
+    expect(saved.tokens).toEqual({ input: 40, output: 80, cache_read: 120, cache_write: 80 });
     expect(saved.stopped).toContain("limit");
     // two of one version can have different ones
     expect(saved.plugins).toEqual(["a-part", "b-part"]);
@@ -1080,6 +1094,20 @@ describe("the baseline", () => {
     );
     const some = wordy(1.2);
     expect(said({ ...some, scores: some.scores.slice(0, 3) })).toContain("same 3 tasks");
+  });
+
+  it("compares model turns only where both records counted them", () => {
+    // the baseline was saved before they were counted: missing is not zero
+    expect(said(round())).not.toContain("model turns");
+    const counted = (n: number) => ({
+      ...first,
+      scores: first.scores.map((s) => ({ ...s, model_turns: n })),
+    });
+    const now = counted(3);
+    expect(compare(now, [counted(2)]).lines).toContain(
+      `${3 * now.scores.length} model turns, the baseline ${2 * now.scores.length} for the same ${now.scores.length} tasks.`,
+    );
+    expect(compare(now, BASELINE).lines.join("\n")).not.toContain("model turns");
   });
 
   it("says when a task, the scorer or a condition isn't the baseline's", () => {

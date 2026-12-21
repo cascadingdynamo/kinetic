@@ -451,14 +451,18 @@ export const indexProblem = (index: number, t: Track, length: number): Sentence 
   say`index ${index} is past the end of track ${quoted(trackName(t))} (${length} clips)`;
 
 /**
- * The components validation knows: the table when there is one, then the built-ins, which win a
- * name both have (main checks project.json against the built-ins alone, so a project component
- * named like one must not let a change through that main would refuse to write).
+ * Which component a name means: the one lookup every caller uses (edits, checks, the Inspector,
+ * History's names, main's write check). The built-ins, then the table, so a project component
+ * named like a built-in wins, as the render draws it (owner, #254; Live Checks warns of it).
+ * shortcut: without a table (a component build error) or when the table can't describe it, a
+ * hidden built-in's name still means the built-in here; track it on #254 if edits there matter.
  */
-export function registryOf(ctx: OperationContext): Map<string, { props: Record<string, PropDef> }> {
+export function registryOf(
+  ctx: Pick<OperationContext, "components">,
+): Map<string, { props: Record<string, PropDef> }> {
   return new Map<string, { props: Record<string, PropDef> }>([
-    ...(ctx.components ?? []),
     ...BUILTIN_COMPONENTS,
+    ...(ctx.components ?? []),
   ]);
 }
 

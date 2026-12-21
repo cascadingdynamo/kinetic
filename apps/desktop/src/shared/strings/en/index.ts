@@ -28,6 +28,7 @@ import { timeline } from "./timeline.js";
 import { timelineClips } from "./timeline-clips.js";
 import { timelineKeys } from "./timeline-keys.js";
 import { transferExtensions } from "./transfer-extensions.js";
+import { updates } from "./updates.js";
 import { videoSettings } from "./video-settings.js";
 import { zoneEditor } from "./zone-editor.js";
 
@@ -69,6 +70,7 @@ export const areas = {
   "timeline-keys": timelineKeys,
   "history-conflict": historyConflict,
   "history-rewind": historyRewind,
+  updates,
 } as const;
 
 /**
@@ -109,4 +111,5 @@ export const en = {
   ...timelineKeys,
   ...historyConflict,
   ...historyRewind,
+  ...updates,
 } as const;

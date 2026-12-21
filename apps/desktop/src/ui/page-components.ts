@@ -6,8 +6,8 @@
  * API's `project.clipSections`).
  *
  * Which definition a component name has is the operations' rule (`registryOf` in the project
- * package): a built-in wins a name both have, since main checks project.json against the built-ins
- * alone. So a built-in's name never waits for the worker.
+ * package): a project component named like a built-in wins, as the render draws it (#254); until
+ * the table arrives a built-in's name means the built-in.
  */
 import type { ComponentTable } from "../shared/component-table.js";
 import { notifyAll } from "./listeners.js";

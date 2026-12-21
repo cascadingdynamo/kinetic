@@ -1043,6 +1043,12 @@ describe("main hands out the undo calls (#205)", () => {
     expect(writes).toHaveLength(2);
   });
 
+  it.each(["undo", "redo"])("passes the %s step to the project writer", async (step) => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    await write([set(1), set(2)], { by: "you", step });
+    expect(options.at(-1)).toMatchObject({ step, flip: true });
+  });
+
   it("an undo is given the outside saves the page hadn't heard of when it asked (heard)", async () => {
     expect(await call("project:open", project)).toEqual({ ok: true });
     answers.push({
@@ -1069,7 +1075,7 @@ describe("main hands out the undo calls (#205)", () => {
     tellOutside({ inverse: [], touched }); // write 1
     answers.push({ problem: { key: "project.write.changedOutside" }, reason: "theirs" });
     await write([set(1)], { by: "you", step: "change", retry: true, heard: 0 });
-    expect(options.at(-1)).toMatchObject({ flip: true, unheard: touched });
+    expect(options.at(-1)).toMatchObject({ step: "change", flip: true, unheard: touched });
     // an ordinary change is never refused so
     await write([set(2)], { by: "you", step: "change", heard: 0 });
     expect(options.at(-1)).toMatchObject({ flip: false });

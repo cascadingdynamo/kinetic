@@ -3,10 +3,16 @@
  * the focused value's next or previous key, over the selected clips; with no focused value, to
  * any keyed value of theirs. Shift+J and Shift+K (J/K are the shuttle; ←/→ stay frame step).
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { getCommands, runCommand } from "../../src/ui/commands/registry.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getCommands, isAvailable, runCommand } from "../../src/ui/commands/registry.js";
 import { registerKeyframeCommands } from "../../src/ui/editing/commands.js";
+import { applyBatch } from "../../src/ui/history.js";
 import { useStore } from "../../src/ui/store.js";
+
+vi.mock("../../src/ui/history.js", async (load) => ({
+  ...(await load<typeof import("../../src/ui/history.js")>()),
+  applyBatch: vi.fn(async () => true),
+}));
 
 const keyed = (...frames: number[]) => ({
   keyframes: frames.map((frame, i) => ({ id: `k${frame}_${i}`, frame, value: i })),
@@ -145,5 +151,42 @@ describe("keyframe commands (#52)", () => {
     await runCommand("keyframe.next");
     expect(useStore.getState().playback.playing).toBe(false);
     expect(playhead()).toBe(10);
+  });
+});
+
+describe("Stop Animating (the Inspector key diamond's menu runs it)", () => {
+  const stop = () => getCommands().find((c) => c.id === "keyframe.stopAnimating");
+  beforeEach(() => vi.mocked(applyBatch).mockClear());
+
+  it("is an Edit command for the palette, shown only while the focused value is animated", () => {
+    expect(stop()).toMatchObject({ title: "Stop Animating", category: "Edit", needsProject: true });
+    const c = stop();
+    if (!c) throw Error("not registered");
+    select(["a"]);
+    expect(isAvailable(c)).toBe(false); // no focused value
+    select(["a"], { clip: "a", path: ["props", "h"] });
+    expect(isAvailable(c)).toBe(false); // not animated
+    select(["a"], { clip: "a", path: ["props", "w"] });
+    expect(isAvailable(c)).toBe(true);
+  });
+
+  it("makes the focused value static on every selected clip that animates it, at the playhead, as one change of yours", async () => {
+    select(["a", "b"], { clip: "b", path: ["props", "w"] });
+    at(40);
+    await runCommand("keyframe.stopAnimating");
+    expect(applyBatch).toHaveBeenCalledTimes(1);
+    expect(applyBatch).toHaveBeenCalledWith(
+      [
+        {
+          type: "setAnimated",
+          payload: { clip: "a", path: ["props", "w"], animated: false, frame: 40 },
+        },
+        {
+          type: "setAnimated",
+          payload: { clip: "b", path: ["props", "w"], animated: false, frame: 40 },
+        },
+      ],
+      { by: "you" },
+    );
   });
 });

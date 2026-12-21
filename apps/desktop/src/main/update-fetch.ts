@@ -6,13 +6,15 @@ import {
   PROOF_LIMITS,
   UPDATE_PROOFS,
   UPDATE_REPOSITORY,
+  UPDATE_REPOSITORY_ID,
   versionRank,
 } from "./update-package.js";
 
 const api = `https://api.github.com/repos/${UPDATE_REPOSITORY}`;
 // GitHub's signed release redirect identifies this repository by numeric ID.
-const cdn =
-  /^https:\/\/release-assets\.githubusercontent\.com\/github-production-release-asset\/1478635567\/[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}\?[^#\s]+$/;
+const cdn = new RegExp(
+  String.raw`^https://release-assets\.githubusercontent\.com/github-production-release-asset/${UPDATE_REPOSITORY_ID}/[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}\?[^#\s]+$`,
+);
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 const unavailable = () => new Error("Update source unavailable");
 

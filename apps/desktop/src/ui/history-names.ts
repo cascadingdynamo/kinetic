@@ -7,8 +7,8 @@
  * key or id only when no definition says more. Pure: what to read names from (`NameSource`) is
  * passed in.
  */
-import { BUILTIN_COMPONENTS, getModifier, type PropDef } from "@kinetic/engine";
-import type { OperationCall, Touched } from "@kinetic/project";
+import { getModifier, type PropDef } from "@kinetic/engine";
+import { type OperationCall, registryOf, type Touched } from "@kinetic/project";
 import type { ProjectChangeBy as ChangeBy } from "../shared/bridge.js";
 import { agentOf, DEFAULT_AGENT } from "../shared/change-by.js";
 import { clipName as shownClipName } from "../shared/clip-name.js";
@@ -169,7 +169,7 @@ export function valueName(
     const def =
       component === undefined
         ? undefined
-        : (BUILTIN_COMPONENTS.get(component) ?? src.components?.get(component));
+        : registryOf({ components: src.components ?? null }).get(component);
     return titleIn(def?.props as Record<string, PropDef> | undefined, a) ?? userText(a);
   }
   if (where === "modifiers" && a !== undefined && b !== undefined) {

@@ -109,10 +109,10 @@ export const layout = {
     slot: "menu",
     note: "Tab menu item: closes the panel (Delete).",
   },
-  "layout.tab.closeOthers": {
+  "command.layout.closeOthers": {
     text: "Close Others",
     slot: "menu",
-    note: "Tab menu item: closes the other tabs of the same group.",
+    note: "Command, Layout menu item and tab menu item: closes the other tabs of the active panel's group (in the tab menu, of that tab's group).",
   },
   "layout.tab.doubleClick": {
     text: "Double-Click",

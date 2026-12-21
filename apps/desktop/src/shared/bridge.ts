@@ -31,6 +31,7 @@ import type {
 } from "./settings-transfer.js";
 import type { AppState } from "./state-schema.js";
 import type { CreateResult, NewProjectRequest, TemplateDef } from "./templates/index.js";
+import type { CheckResult, UpdateNotice } from "./update-notice.js";
 import type { SavedPlace, WindowDisplay, WindowSpec } from "./windows.js";
 
 /** What main sends the UI when a project opens, reloads or disappears. */
@@ -293,6 +294,17 @@ export interface KineticBridge {
   help: {
     /** Opens the packaging guide's Ubuntu-based section (a fixed URL) in the browser. */
     openSandboxGuide(): Promise<void>;
+  };
+  /** Newer releases of Kinetic (#27). Main checks; nothing is downloaded or installed. */
+  updates: {
+    /** The verified newer release main found last, or null: the status bar's badge. */
+    notice(): Promise<UpdateNotice | null>;
+    /** Hears each change of `notice`. Returns the removal. */
+    onNotice(cb: (notice: UpdateNotice | null) => void): () => void;
+    /** Checks now, whatever Automatic Update Checks says. */
+    check(): Promise<CheckResult>;
+    /** Checks now and, when that verifies a newer release, opens its page in the browser. */
+    open(): Promise<CheckResult>;
   };
   /**
    * Settings of user and machine scope (settings.json, machine.json), keyed by setting id

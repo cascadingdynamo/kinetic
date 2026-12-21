@@ -10,7 +10,7 @@
  * A project newer than this app (`readOnlyOf`) opens read-only: the writer refuses every change.
  */
 import { createHash } from "node:crypto";
-import { CURRENT_SCHEMA_VERSION, migrate, type Problem } from "@kinetic/project";
+import { CURRENT_SCHEMA_VERSION, migrate, type Problem, versionProblem } from "@kinetic/project";
 
 /**
  * A stored draft can outlive the process that upgraded its base. Both migration paths
@@ -47,18 +47,16 @@ export function isOlderVersion(json: unknown): boolean {
   return typeof v === "number" && Number.isInteger(v) && v >= 1 && v < CURRENT_SCHEMA_VERSION;
 }
 
+/** "newer-version" when the content is from a newer Kinetic (the project is read-only), else undefined. */
+export function readOnlyOf(json: unknown): "newer-version" | undefined {
+  return versionProblem(json)?.code === "newer-version" ? "newer-version" : undefined;
+}
+
 /** The only field we can interpret in a newer project. Keep its version so validation
     still explains why this Kinetic can't read it. */
 export function newerProjectHeader(json: unknown): { schemaVersion: number } | undefined {
   const v = versionOf(json);
-  return typeof v === "number" && Number.isInteger(v) && v > CURRENT_SCHEMA_VERSION
-    ? { schemaVersion: v }
-    : undefined;
-}
-
-/** "newer-version" when the content is from a newer Kinetic (the project is read-only), else undefined. */
-export function readOnlyOf(json: unknown): "newer-version" | undefined {
-  return newerProjectHeader(json) ? "newer-version" : undefined;
+  return typeof v === "number" && readOnlyOf(json) ? { schemaVersion: v } : undefined;
 }
 
 /**

@@ -103,3 +103,24 @@ describe("Move tab left / Move tab right (#87)", () => {
     expect(matchShortcut(key("PageDown"))).toBeUndefined();
   });
 });
+
+describe("Close Others (the tab menu runs it)", () => {
+  it("is a Layout command of the main window, run on the active panel when its group has other tabs", async () => {
+    useStore.setState({ project: { load: { project: {} } } as never });
+    offs.push(() => useStore.setState({ project: null }));
+    layoutCommands();
+    const c = getCommands().find((x) => x.id === "layout.closeOthers");
+    expect(c).toMatchObject({ title: "Close Others", category: "Layout", windows: "main" });
+    const can = vi.spyOn(layout, "canCloseOthers").mockReturnValue(false);
+    const close = vi.spyOn(layout, "closeOthers").mockImplementation(() => {});
+    await runCommand("layout.closeOthers");
+    expect(close).not.toHaveBeenCalled();
+    can.mockReturnValue(true);
+    await runCommand("layout.closeOthers");
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("is off with no dock (nothing to close)", () => {
+    expect(layout.canCloseOthers()).toBe(false);
+  });
+});

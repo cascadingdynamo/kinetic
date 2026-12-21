@@ -560,18 +560,20 @@ describe("the firm half of the AI-uses-props rule (§13)", () => {
     });
   });
 
-  it("checks a built-in's props against the built-in, whatever the table says", () => {
+  it("checks a project component named like a built-in against its own props (#254)", () => {
     const Rect = defineComponent<unknown>({
       name: "Rect",
       props: { glow: p.number() },
       draw: () => {},
     });
-    const r = applyOperation(
-      doc(),
-      { type: "setProp", payload: { clip: "r1", path: ["props", "glow"], value: 1 } },
-      testContext(new Map([...registry, ["Rect", Rect]])),
-    );
-    expect(r).toHaveProperty("problem", expect.stringMatching(/"Rect" has no prop "glow"/));
+    const set = (name: string) =>
+      applyOperation(
+        doc(),
+        { type: "setProp", payload: { clip: "r1", path: ["props", name], value: 1 } },
+        testContext(new Map([...registry, ["Rect", Rect]])),
+      );
+    expect(set("glow")).not.toHaveProperty("problem");
+    expect(set("h")).toHaveProperty("problem", expect.stringMatching(/"Rect" has no prop "h"/));
   });
 });
 

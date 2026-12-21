@@ -584,6 +584,8 @@ export function powersOf(
           warnings: exportWarnings(json as Parameters<typeof exportWarnings>[0]),
           problems: r.problems,
           clipErrors: r.clipErrors,
+          ...(r.video ? { video: r.video } : {}),
+          ...(r.unlikeFrames !== undefined ? { unlikeFrames: r.unlikeFrames } : {}),
           ...(frames ? { comparisonId, compareAgain: r.compareAgain ?? false } : {}),
         };
       } catch (error) {

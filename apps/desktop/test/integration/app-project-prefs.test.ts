@@ -78,39 +78,12 @@ describe("project prefs, Undo and Redo", () => {
     await a.waitFor("!!document.querySelector('[role=menu]')", { label: "the Edit menu opened" });
     const items = (await a.ui(menuItems)) as [string, boolean][];
     // your track, then agents' and other programs' (plan Task 18), which has nothing yet; then
-    // the Timeline's edits of the selected clips (none selected: off)
-    expect(items.map(([label]) => label)).toEqual([
-      "Undo",
-      "Redo",
-      "Undo Agent Change",
-      "Redo Agent Change",
-      "Split Clips at Playhead",
-      "Delete Clips",
-      "Trim Start to Playhead",
-      "Trim End to Playhead",
-      "Delete and Close Gap",
-      "Ripple Trim Start",
-      "Ripple Trim End",
-      "Turn Clips Off",
-      "Group Clips",
-      "Ungroup Clips",
-    ]);
-    expect(items.map(([, off]) => off)).toEqual([
-      false,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-      true,
-    ]);
+    // the menu's other edits (Timeline edits of the selected clips, Stop Animating), each greyed
+    // with nothing selected: only Undo can run
+    const labels = items.map(([label]) => label);
+    expect(labels.slice(0, 4)).toEqual(["Undo", "Redo", "Undo Agent Change", "Redo Agent Change"]);
+    expect(labels).toEqual(expect.arrayContaining(["Split Clips at Playhead", "Stop Animating"]));
+    expect(items.map(([, off]) => off)).toEqual(labels.map((l) => l !== "Undo"));
     press(a, "Escape");
     await a.waitFor("!document.querySelector('[role=menu]')", { label: "the menu closed" });
     await a.settle();

@@ -34,9 +34,23 @@ const input = z.strictObject({
     ),
 });
 
+/** The most frames `frames_unlike_drawn` lists. */
+const UNLIKE_LISTED = 20;
+
 const output = z.strictObject({
   file: z.string(),
   seconds: z.number(),
+  video: z
+    .strictObject({
+      bytes: z.int(),
+      width: z.int(),
+      height: z.int(),
+      fps: z.int(),
+      frames: z.int(),
+      sound_track: z.boolean(),
+      frames_unlike_drawn: z.array(z.int()).nullable(),
+    })
+    .optional(),
   comparison_id: z.string().nullable().optional(),
   note: z.string().optional(),
   warnings: z.array(z.string()),
@@ -45,7 +59,11 @@ const output = z.strictObject({
     z.strictObject({ clip: z.string(), at_frame: z.int(), message: z.string() }),
   ),
   left_out: z
-    .strictObject({ problems: z.int().optional(), clip_errors: z.int().optional() })
+    .strictObject({
+      problems: z.int().optional(),
+      clip_errors: z.int().optional(),
+      frames_unlike_drawn: z.int().optional(),
+    })
     .optional(),
 });
 
@@ -83,6 +101,7 @@ export const exportTool = defineTool({
     "- With `compare_frames`, use the returned `comparison_id` in look to see those frames as drawn and as decoded from this MP4. A null id means the video was saved but the comparison is unavailable.",
     "- Kinetic never replaces a file of the user's, nor one the project uses. If the name is taken, the refusal may suggest another.",
     "- The user decides in Kinetic's settings whether agents export through it, and apart from that whether such a video may lie outside the project's folder.",
+    "- `video` is read back from the saved file. `frames_unlike_drawn`: frames whose decoded picture isn't the one drawn for them (missing, doubled or broken), checked at low resolution; null if unchecked.",
     "- The answer: `file` is the video, `seconds` its length. `clip_errors` are clips that couldn't be drawn: the video is there, with a red box in their place, so fix them and export again, or tell the user. `problems` is what else Kinetic found. `left_out` counts what was too long to list.",
   ].join("\n"),
   input,
@@ -101,9 +120,27 @@ export const exportTool = defineTool({
       ...(context.progress ? { onProgress: context.progress } : {}),
     });
     if (isRefusal(r)) return r;
+    const { video: v, unlikeFrames: unlike } = r;
     return short({
       file: out_file,
       seconds: Math.round(r.seconds * 100) / 100,
+      ...(v
+        ? {
+            video: {
+              bytes: v.bytes,
+              width: v.width,
+              height: v.height,
+              fps: v.fps,
+              frames: v.total,
+              // checkMp4 accepts no track besides the video
+              sound_track: false,
+              frames_unlike_drawn: unlike ? unlike.slice(0, UNLIKE_LISTED) : null,
+            },
+          }
+        : {}),
+      ...(unlike && unlike.length > UNLIKE_LISTED
+        ? { left_out: { frames_unlike_drawn: unlike.length - UNLIKE_LISTED } }
+        : {}),
       ...(compare_frames
         ? {
             comparison_id: r.comparisonId ?? null,

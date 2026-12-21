@@ -136,6 +136,7 @@ it("offers the exact signed package for each install without fetching an install
       tag,
       commit,
       ...expected,
+      url: url(expected.name),
     });
     const files = system === mac ? [...primary, ...apple] : primary;
     expect(request.mock.calls.map(([address]) => address)).toEqual([
@@ -147,6 +148,14 @@ it("offers the exact signed package for each install without fetching an install
       (system === mac ? ["primary", "mac"] : ["primary"]).map((role) => ({ role, tag, commit })),
     );
   }
+});
+
+it("offers nothing when the signed package has another name", async () => {
+  github();
+  const verify = verified();
+  const packages = [{ ...win, name: "Kinetic-0.10.0-other.exe" }, linux, deb];
+  verify.mockReturnValue({ tag, commit, packages } as ReturnType<typeof proof.verifyUpdateProof>);
+  expect(await createUpdateCheck(installed)()).toEqual({ kind: "unavailable" });
 });
 
 it("requires a direct commit for the exact release tag", async () => {
