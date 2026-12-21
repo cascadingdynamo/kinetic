@@ -6,7 +6,15 @@
  * can take it back. The project session and the file write are faked; the handlers are real.
  */
 
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { say } from "@kinetic/engine";
@@ -837,6 +845,21 @@ describe("project:applyBatch and the open project", () => {
     expect(await second).toEqual({ problem: { key: "project.write.noProject" } });
   });
 });
+
+it.skipIf(process.platform === "win32")(
+  "an agent's draft isn't accepted through a name ending in .asar: the write never starts",
+  async () => {
+    await call("project:open", project);
+    rmSync(join(project, "project.json"), { force: true });
+    symlinkSync("x.asar/project.json", join(project, "project.json"));
+    const hash = "a".repeat(64);
+    const draft = { agent: "Agent", id: "r1", revision: hash, project: hash, choices: [] };
+    expect(await call("project:applyBatch", [set(1)], { by: "agent:Agent", draft })).toMatchObject({
+      refusal: { code: "project.asar", item: "x.asar", message: expect.stringContaining("Rename") },
+    });
+    expect(writes).toEqual([]);
+  },
+);
 
 describe("app:restart and the writes around it", () => {
   it("an edit sent while the restart saves lands before the exit; settings writes are refused", async () => {

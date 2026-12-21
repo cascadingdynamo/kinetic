@@ -1863,8 +1863,9 @@ describe("what agents may do (Settings > Agents, #103)", () => {
           ["Ask First", id === OUTSIDE],
           ["Blocked", false],
         ]);
+      // and Agent Work (#401), Edit Directly or Prepare Draft
       expect(await s.ui("document.querySelectorAll('[data-settings] [data-setting]').length")).toBe(
-        3,
+        4,
       );
       expect(await agent()).toBe("ran");
 
@@ -2052,12 +2053,13 @@ inWindow("the Agents section", () => {
     const s = await openSettingsOn(app, "kinetic.agents.editing");
     await sizeSettings(s, w, h);
     expect(await s.ui(NO_OVERFLOW)).toBe("ok");
-    // the section's own choices (App | Project in the header row is not one of them)
+    // the section's own choices (App | Project in the header row is not one of them): three
+    // rows of three, and Agent Work's two (#401)
     expect(
       await s.ui(
         `document.querySelectorAll('[data-settings] .k-settings-pane [role=radio]').length`,
       ),
-    ).toBe(9);
+    ).toBe(11);
     await shot(s, `agents-${w}`, "103");
   });
 });

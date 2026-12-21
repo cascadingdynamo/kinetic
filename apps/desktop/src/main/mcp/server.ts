@@ -200,6 +200,7 @@ export async function serveMcp(o: ServeOptions): Promise<NodeJS.Signals | Error 
               typeof (await wayOut(dir, file).catch(asarRefused("out_file"))) === "string",
             // heard here, before `runTool` can refuse the call
             reads: seen.hear(input, projects),
+            view: (dir, request) => powers.view(agent, dir, request),
             settings,
             agent,
             signal,

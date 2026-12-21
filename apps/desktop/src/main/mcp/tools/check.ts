@@ -12,6 +12,7 @@ import {
 } from "@kinetic/engine";
 import {
   hasErrors,
+  isRefusal,
   lastFrame,
   type Problem,
   type Project,
@@ -27,6 +28,7 @@ import { cut } from "../items.js";
 import { cutSentence } from "../quote.js";
 import { defineTool, type ToolContext } from "../tool.js";
 import { WRITE_COMPONENT } from "../topics.js";
+import { IN_DRAFT, REQUEST_ID, viewOf } from "./find.js";
 
 /** How long one call takes, loading included: an MCP client gives a call up after 60 s by default. */
 export const MAX_CALL_MS = 30_000;
@@ -59,8 +61,9 @@ const input = z.strictObject({
     .boolean()
     .optional()
     .describe(
-      "true: the rest of the last check, when its answer had `problems_left`. Give only `project` when several are open.",
+      "true: the rest of the last check, when its answer had `problems_left`. Give only `project` when several are open, and that check's `request_id`.",
     ),
+  request_id: REQUEST_ID,
 });
 
 export const problem = z.strictObject({
@@ -559,7 +562,9 @@ export const check = defineTool({
   async run(given, context) {
     const dir = await context.project(given.project);
     if (typeof dir !== "string") return dir;
-    const last = lastOf.get(dir);
+    // a draft's checks are told apart from the project's
+    const at = JSON.stringify([dir, given.request_id ?? null]);
+    const last = lastOf.get(at);
     if (given.more && last && last.left.length > 0)
       return nextAnswer(last, "The rest of the last check: the project wasn't looked at again. ");
     const over = new AbortController();
@@ -569,7 +574,10 @@ export const check = defineTool({
       until: Date.now() + MAX_DRAW_MS,
     };
     try {
-      const loaded = await loadProjectFolder(dir);
+      const view = await viewOf(dir, given.request_id, context);
+      if (isRefusal(view)) return view;
+      const { draft } = view;
+      const loaded = await loadProjectFolder(dir, draft ? { bytes: draft.bytes } : {});
       const looked = await inspected(loaded, context, limit);
       const range = looked.blocked ? null : rangeOf(given, loaded.json);
       if (range && "code" in range) return range;
@@ -580,7 +588,8 @@ export const check = defineTool({
         told: last?.told ?? new Set(),
         all: given.all === true,
       });
-      lastOf.set(dir, result);
+      if (draft) result.head.note += ` ${IN_DRAFT}`;
+      lastOf.set(at, result);
       return nextAnswer(
         result,
         given.more ? "Nothing was left of the last check, so this is a new one. " : "",

@@ -26,6 +26,7 @@ import { agentAccess } from "../shared/agent-access.js";
 import { agentAccessOf, resolveValue, schemaOf } from "../shared/settings/define.js";
 import type { AgentAccess, AnySettingDef, Scope } from "../shared/settings/types.js";
 import { storedUserSettings } from "./agent-access.js";
+import { SETTING_NOT_IN_DRAFT, workModeOf } from "./agent-work-mode.js";
 import { type ApplyResult, applyCalls, type SeenCheck } from "./cli-apply.js";
 import { type FileIo, ioOf, KeyedFile, reasonOf } from "./keyed-file.js";
 import type { Approval } from "./mcp/approval.js";
@@ -504,8 +505,13 @@ async function levels(
   if (own && isBlocked(def)) return { no: own };
   // a project setting is kept in project.json: writing it is an edit of the project
   if (def.scope === "project") {
-    const editing = agentAccess("editing", await storedUserSettings(o.userDataDir, ioOf(o.io)));
+    const stored = await storedUserSettings(o.userDataDir, ioOf(o.io));
+    const editing = agentAccess("editing", stored);
     if (editing.access === "blocked") return { no: editing.refusal };
+    // a request on a Prepare Draft default is a draft, which holds no setting (#401)
+    const mode = workModeOf({ stored });
+    if ("code" in mode) return { no: mode };
+    if (mode.mode === "draft") return { no: SETTING_NOT_IN_DRAFT };
     if (editing.access === "ask") return { asks: own ?? editing.refusal };
   }
   return own ? { asks: own } : {};

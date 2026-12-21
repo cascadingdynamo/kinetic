@@ -1,6 +1,6 @@
 /** A proposal's author works on its recorded base. Review alone replays it on the latest project. */
-import { join } from "node:path";
 import {
+  createOperationContext,
   draftObservations,
   isWritableJson,
   type OperationCall,
@@ -14,6 +14,7 @@ import {
 import {
   DraftError,
   type DraftKey,
+  projectFileOf,
   readDraft,
   saveDraft,
   validateDraftRecord,
@@ -23,7 +24,8 @@ import { writeDocumentOf } from "./project-write.js";
 import { hashOf } from "./revision-of.js";
 import { singleFile } from "./staged-file.js";
 
-type Choice = Parameters<typeof replayDraft>[2][number]["choice"];
+type Step = Parameters<typeof replayDraft>[2][number];
+type Choice = Step["choice"];
 /** One touchedValues result per live edit, so a later key edit stays distinct from a move. */
 type Observations = readonly (readonly Touched[])[];
 
@@ -31,7 +33,7 @@ async function load(dir: string, key: DraftKey, revision: string | null, io: Fil
   const saved = await readDraft(dir, key, io);
   if (!saved && revision !== null) throw new DraftError("missing");
   if (saved && saved.revision !== revision) throw new DraftError("changed");
-  const file = join(dir, "project.json");
+  const file = await projectFileOf(dir, io);
   const source = await singleFile(io, file);
   const project = await io.readFile(file, source.entry.size);
   await source.check(file);
@@ -112,7 +114,56 @@ export async function readDraftView(
   };
 }
 
-/** Choices belong to this review only. Keep the exact project bytes for the acceptance check. */
+/** What a read for `key` looks at (#401): its draft as the author sees it, once there is one; null
+    for the project, where its draft would start. Throws `DraftError` as `readDraftView` does. */
+export async function readViewOf(dir: string, key: DraftKey, part: Partial<FileIo> = {}) {
+  const saved = await readDraft(dir, key, ioOf(part));
+  if (!saved) return null;
+  const { doc } = await readDraftView(dir, key, saved.revision, createOperationContext(), part);
+  return { revision: saved.revision, bytes: Buffer.from(JSON.stringify(doc)) };
+}
+
+/** shortcut: looking for what a blocked change needs stops after this long (and the replay it is
+    in), so in a very long draft a change may name nothing; replay only from the change put back if
+    that matters. */
+const LOOK_MS = 200;
+
+/** For each blocked change, the one left out before it (skipped, or a conflict that keeps the
+    current value) that alone keeps it out: with that one in, replay takes it or offers it. One that
+    needs several, that the project keeps out, or that time ran out for has none. Main's other work
+    runs between two replays. */
+async function neededChanges(
+  proposed: readonly Step[],
+  steps: readonly Step[],
+  changes: ReturnType<typeof changesOf>,
+  replayed: (steps: readonly Step[]) => ReturnType<typeof changesOf>,
+  now: () => number,
+): Promise<Map<number, number>> {
+  const needs = new Map<number, number>();
+  const blocked = changes.flatMap((c, i) => (c.status === "blocked" ? [i] : []));
+  const until = now() + LOOK_MS;
+  for (let at = changes.length - 1; at >= 0; at--) {
+    const change = changes[at];
+    if (change?.status !== "skipped" && change?.status !== "conflict") continue;
+    const open = blocked.filter((i) => i > at && !needs.has(i));
+    const last = open.at(-1);
+    if (last === undefined) continue;
+    if (now() >= until) break;
+    await new Promise((next) => setImmediate(next));
+    const back = change.status === "conflict" ? { choice: change.field } : {};
+    const tried = steps.slice(0, last + 1);
+    tried[at] = { ...(proposed[at] as Step), ...back };
+    const after = replayed(tried);
+    for (const i of open)
+      if (["selected", "conflict"].includes(after[i]?.status ?? "")) needs.set(i, at);
+  }
+  return needs;
+}
+
+const changesOf = (r: ReturnType<typeof replayDraft>) => ("problem" in r ? [] : r.changes);
+
+/** Choices belong to this review only. Keep the exact project bytes for the acceptance check.
+    `needed` looks for what each blocked change needs: for the creator's eyes, never at Accept. */
 export async function reviewDraft(
   dir: string,
   key: DraftKey,
@@ -136,5 +187,14 @@ export async function reviewDraft(
   const seen = draftObservations(base, current, observed, since);
   const result = replayDraft(base, current, selected, ctx, seen);
   if ("problem" in result) throw new DraftError("invalid");
-  return { ...result, revision, project, interrupted: saved.interrupted };
+  const needed = (now = () => performance.now()) =>
+    neededChanges(
+      steps,
+      selected,
+      result.changes,
+      (tried) => changesOf(replayDraft(base, current, tried, ctx, seen)),
+      now,
+    );
+  const proposed = steps.map((s) => s.call);
+  return { ...result, steps: proposed, needed, revision, project, interrupted: saved.interrupted };
 }

@@ -32,6 +32,7 @@ import {
   hasErrors,
   isRefusal,
   markMuted,
+  type OperationCall,
   type Problem,
   type Project,
   type Refusal,
@@ -51,6 +52,8 @@ import { ipcMessage } from "../shared/project-error.js";
 import { coreSettings } from "../shared/settings/core.js";
 import { propInfoLine } from "../worker/describe-components.js";
 import { storedUserSettings } from "./agent-access.js";
+import { DraftError, draftRefusal, readDraft } from "./agent-drafts.js";
+import { NO_REQUEST, workModeOf } from "./agent-work-mode.js";
 import {
   type ApplyRefusal,
   type ApplyResult,
@@ -68,6 +71,7 @@ import {
   usageText,
 } from "./cli-commands.js";
 import { runSettings } from "./cli-settings.js";
+import { readDraftView, readViewOf } from "./draft-view.js";
 import { CannotWriteError } from "./export-partial.js";
 import { KeptHost } from "./kept-host.js";
 import { userPath } from "./launch-args.js";
@@ -283,6 +287,26 @@ async function accessRefusal(
   return answer.access === "allowed" ? null : answer.refusal;
 }
 
+/** A refusal in the shape `apply` prints. */
+const asApply = (r: Pick<ApplyRefusal, "code" | "message" | "fix">): ApplyRefusal => ({
+  index: null,
+  type: null,
+  at: "",
+  ...r,
+});
+
+/** The draft of `key` in `dir` (#401), null when it has none; a refusal when it can't be read,
+    which is never taken for none. */
+async function draftOf(dir: string, key: { agent: string; id: string } | undefined) {
+  if (!key) return null;
+  try {
+    return await readDraft(dir, key);
+  } catch (e) {
+    if (e instanceof DraftError) return asApply(draftRefusal(e.code));
+    throw e;
+  }
+}
+
 class Cli {
   private readonly host = new KeptHost(() => RenderHost.start({ diagnostics: this.diag }));
 
@@ -296,9 +320,10 @@ class Cli {
     await this.host.close();
   }
 
-  /** Loads the folder and validates it in the render host. Blocked projects skip the host. */
-  private async inspectProject(dir: string) {
-    const loaded = await loadProjectFolder(userPath(dir));
+  /** Loads the folder and validates it in the render host. Blocked projects skip the host.
+      `bytes`: a project.json in place of the folder's, such as a draft's. */
+  private async inspectProject(dir: string, bytes?: Buffer) {
+    const loaded = await loadProjectFolder(userPath(dir), bytes ? { bytes } : {});
     if (loaded.json === null || loaded.componentCode === null) {
       // the agents' list, as the render host gives it: a muted problem marked with its reason
       return { loaded, problems: markMuted(loaded.problems, loaded.json), components: {} };
@@ -422,7 +447,22 @@ class Cli {
     const alone = ["frames", "from", "to", "every"].find((n) => o[n] !== undefined);
     if (alone) throw new UsageError(say`--${named(alone)} needs --clip`);
     const readAt = Date.now();
-    const { loaded, problems, components } = await this.inspectProject(dir);
+    const request = typeof o.request === "string" ? o.request : undefined;
+    if (request !== undefined && !AGENT_NAME.test(request))
+      throw new UsageError(say`--request must be ${AGENT_NAME_RULE}`);
+    const agent = typeof o.as === "string" ? o.as : DEFAULT_AGENT;
+    if (agentBy(agent) === null) throw new UsageError(say`--as must be ${AGENT_NAME_RULE}`);
+    // a request's draft once it has one (#401), with the draft's own version as its revision
+    let draft: Awaited<ReturnType<typeof readViewOf>> = null;
+    try {
+      draft =
+        request === undefined ? null : await readViewOf(userPath(dir), { agent, id: request });
+    } catch (e) {
+      if (!(e instanceof DraftError)) throw e;
+      const { message, fix } = draftRefusal(e.code);
+      throw new CommandError(say`${message} ${fix}`);
+    }
+    const { loaded, problems, components } = await this.inspectProject(dir, draft?.bytes);
     const project = structure(loaded);
     const fps = project?.settings.fps ?? 30;
     const sec = (f: number) => Math.round((f / fps) * 1000) / 1000;
@@ -452,9 +492,11 @@ class Cli {
     // With an id of this read's own: another read of the same bytes is another read (#399),
     // begun before the bytes were read
     const bytes = loaded.bytes;
-    const revision = bytes
-      ? newReadId(await keepRevision(loaded.dir, bytes).catch(() => revisionOf(bytes)), readAt)
-      : null;
+    const revision = draft
+      ? draft.revision
+      : bytes
+        ? newReadId(await keepRevision(loaded.dir, bytes).catch(() => revisionOf(bytes)), readAt)
+        : null;
     if (o.json) {
       await outJson({
         ok: code === EXIT.ok,
@@ -689,6 +731,65 @@ class Cli {
     return code;
   }
 
+  /** Stages `calls` in `key`'s draft at `revision`: the project stays as it is. `base`, when
+      given, must be that draft's version. A stage is one atomic save, so a signal never cuts it. */
+  private async stage(
+    dir: string,
+    key: { agent: string; id: string },
+    revision: string | null,
+    calls: readonly OperationCall[],
+    o: {
+      dryRun: boolean;
+      base: string | undefined;
+      json: boolean;
+      refused: (r: ApplyRefusal) => Promise<number>;
+    },
+  ): Promise<number> {
+    if (o.base !== undefined && revision !== null && o.base !== revision)
+      return o.refused(
+        asApply({
+          code: "read.draftChanged",
+          message: say`This request's draft changed after the read that gave --base.`,
+          fix: say`Read it again with kinetic inspect --request, and give its revision as --base.`,
+        }),
+      );
+    const { loaded } = await this.inspectProject(dir);
+    const ctx = createOperationContext(this.host.host?.componentTable(loaded.dir) ?? null);
+    let r: Awaited<ReturnType<Awaited<ReturnType<typeof readDraftView>>["stage"]>>;
+    try {
+      r = await (await readDraftView(dir, key, revision, ctx)).stage(calls, {
+        dryRun: o.dryRun,
+        // the user's settings as they are when the draft is saved
+        allowed: async () =>
+          agentAccess(["editing"], await storedUserSettings(app.getPath("userData"))).access ===
+          "allowed",
+      });
+    } catch (e) {
+      if (e instanceof DraftError) return o.refused(asApply(draftRefusal(e.code)));
+      throw e;
+    }
+    if ("problem" in r) return o.refused(asApply(r.refusal));
+    const draft = o.dryRun ? null : r.revision;
+    const note = o.dryRun
+      ? say`Nothing was staged: this was a dry run.`
+      : r.staged
+        ? say`The project is unchanged: the batch is in this request's draft, which the user reviews in Kinetic: Edit > Review Agent Drafts.`
+        : say`Nothing was staged: the draft already is as the batch asks.`;
+    if (o.json)
+      await outJson({
+        ok: true,
+        problems: [],
+        clipErrors: [],
+        written: false,
+        ...(o.dryRun ? { dryRun: true } : {}),
+        staged: r.staged,
+        draft,
+        note,
+      });
+    else await out(draft ? say`${note}\nDraft: ${quoted(draft)}` : note);
+    return EXIT.ok;
+  }
+
   async apply(pos: Record<string, string>, o: Options): Promise<number> {
     const agent = typeof o.as === "string" ? o.as : DEFAULT_AGENT;
     if (agentBy(agent) === null) throw new UsageError(say`--as must be ${AGENT_NAME_RULE}`);
@@ -697,7 +798,28 @@ class Cli {
     const request = typeof o.request === "string" ? o.request : undefined;
     if (request !== undefined && !AGENT_NAME.test(request))
       throw new UsageError(say`--request must be ${AGENT_NAME_RULE}`);
+    if (o.draft === true && request === undefined)
+      throw new UsageError(say`--draft needs --request`);
     const base = { problems: [], clipErrors: [] };
+    let total = 0;
+    const refused = async (refusal: ApplyRefusal) => {
+      if (o.json) await outJson(refusedLine(refusal));
+      else await err(formatRefusal(refusal, total));
+      return EXIT.problems;
+    };
+    // how the request runs (#401): a draft asked for or already started, or the user's default;
+    // decided before the batch is read
+    const dir = userPath(pos.dir as string);
+    const key = request === undefined ? undefined : { agent, id: request };
+    const saved = await draftOf(dir, key);
+    if (saved && "code" in saved) return refused(saved);
+    const decided = workModeOf({
+      ...(o.draft === true ? { asked: "draft" as const } : {}),
+      stored: await storedUserSettings(app.getPath("userData")),
+      ...(saved ? { bound: "draft" as const } : {}),
+    });
+    if ("code" in decided) return refused(asApply(decided));
+    if (decided.mode === "draft" && !key) return refused(asApply(NO_REQUEST));
     const batchFile = userPath(pos.batch as string);
     let text: string;
     try {
@@ -708,13 +830,15 @@ class Cli {
       );
     }
     const read = readBatch(text);
-    const total = "calls" in read ? read.calls.length : read.total;
-    const refused = async (refusal: ApplyRefusal) => {
-      if (o.json) await outJson(refusedLine(refusal));
-      else await err(formatRefusal(refusal, total));
-      return EXIT.problems;
-    };
+    total = "calls" in read ? read.calls.length : read.total;
     if ("refusal" in read) return refused(read.refusal);
+    if (decided.mode === "draft" && key)
+      return this.stage(dir, key, saved?.revision ?? null, read.calls, {
+        dryRun,
+        base: revision,
+        json: o.json === true,
+        refused,
+      });
     // Ctrl+C, a kill or a closed terminal: never half a write. Before the write starts (also while
     // it waits for another Kinetic's) nothing is written; once it has, it ends (it is one atomic
     // rename, a moment), then the command stops

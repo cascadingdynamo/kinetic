@@ -18,7 +18,7 @@ export const CORE_SECTIONS: SectionDef[] = [
     title: "settings.section.agents",
     tab: "app",
     order: 37,
-    actions: ["app.copyAiSetup"],
+    actions: ["app.copyAiSetup", "edit.reviewDrafts"],
   },
   { id: "output", title: "settings.section.output", tab: "app", order: 40 },
   { id: "updates", title: "settings.section.updates", tab: "app", order: 50 },
@@ -60,6 +60,9 @@ export const START_WITH_ID = "kinetic.startup.startWith";
 
 /** Show Time Ruler: the scrub bar above the Preview's transport (user, off by default). */
 export const SCRUB_BAR_ID = "kinetic.preview.scrubBar.show";
+
+/** How an agent's request runs when neither the creator nor the agent chose (#401, user). */
+export const WORK_MODE_ID = "kinetic.agents.workMode";
 
 /** The error line a check returns, as a `message:` value so the key-usage check sees the key. */
 const FILE_MISSING = { message: "settings.editing.editorCommand.fileMissing" } as const;
@@ -355,6 +358,26 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     since: SINCE,
   }),
   ...Object.values(AGENT_ACCESS_SETTINGS),
+  defineSetting({
+    id: WORK_MODE_ID,
+    section: AGENTS_SECTION,
+    scope: "user",
+    kind: {
+      type: "enum",
+      options: [
+        { value: "direct", title: "settings.agents.workMode.direct" },
+        { value: "draft", title: "settings.agents.workMode.draft" },
+      ],
+    },
+    default: "direct",
+    title: "settings.agents.workMode.title",
+    description: "settings.agents.workMode.description",
+    keywords: ["ai", "draft", "review"],
+    applies: "live",
+    // the creator's choice: an agent can't turn it into permission to edit directly
+    agent: "blocked",
+    since: "0.55.0",
+  }),
   defineSetting({
     id: AUTOMATIC_UPDATES_ID,
     section: "updates",
