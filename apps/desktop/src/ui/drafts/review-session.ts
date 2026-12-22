@@ -84,6 +84,8 @@ export function draftSession(api: Pick<KineticBridge["project"], "drafts" | "rev
   };
   // the newest event: an answer to an earlier one is dropped
   let turn = 0;
+  // the turn of the list on its way
+  let listing = 0;
   function set(part: Partial<Omit<ReviewState, "look">>) {
     state = { ...state, ...part };
     state.look = looks.get(state.picked);
@@ -92,9 +94,11 @@ export function draftSession(api: Pick<KineticBridge["project"], "drafts" | "rev
 
   async function list(relists = RELISTS) {
     const mine = ++turn;
+    listing = mine;
     set({ asking: true, failed: "" });
     const drafts = await api.drafts().catch(() => null);
     if (mine !== turn) return;
+    listing = 0;
     if (!drafts) return set({ asking: false, failed: "drafts.unloaded", version: "current" });
     const picked = state.drafts ? state.picked : drafts[0] ? rowOf(drafts[0]) : "";
     const gone = picked !== "" && !drafts.some((d) => rowOf(d) === picked);
@@ -199,9 +203,9 @@ export function draftSession(api: Pick<KineticBridge["project"], "drafts" | "rev
       set({ refused: "" });
     },
     /** The project is another document now. The first list, or the end of Accept or Discard, asks
-        for a review of it anyway. */
+        for a review of it anyway. A later list on its way is asked for again, not dropped. */
     async projectChanged() {
-      if (state.drafts && !state.busy) await review();
+      if (state.drafts && !state.busy) await (listing === turn ? list() : review());
     },
     /** Runs Accept or Discard, which answers the code it was refused with, or "" once done. Then the
         draft is over, and no other one takes its place under the creator's pointer. */

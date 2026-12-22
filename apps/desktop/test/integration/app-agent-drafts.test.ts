@@ -33,6 +33,32 @@ const entries = "window.__kineticTest.history.entries()";
 const run = (app: AppHarness, id: string) =>
   app.ui(`window.__kineticTest.api.runCommand(${JSON.stringify(id)}).then(()=>0)`);
 
+/** Waits for the review's two rows; a timeout says what the page and main had instead. */
+const twoRows = (a: AppHarness) =>
+  a
+    .waitFor(`document.querySelectorAll('${rows}').length===2`, { label: "two rows" })
+    .catch(async (e: Error): Promise<never> => {
+      const page = await a
+        .ui(`(() => {
+          const d = document.querySelector('[data-drafts]');
+          window.__draftsNow = undefined;
+          window.kinetic.project.drafts().catch(String).then((r) => { window.__draftsNow = r; });
+          return JSON.stringify({
+            dialog: !!d,
+            text: d?.innerText,
+            error: document.querySelector('[data-draft-error]')?.dataset.draftError,
+            tabs: d && [...d.querySelectorAll('[role=tab]')].map((x) => x.innerText),
+          });
+        })()`)
+        .catch(String);
+      // main may be what doesn't answer: the page's part is said anyway
+      const main = await a
+        .waitFor("window.__draftsNow !== undefined", { label: "main's drafts:list" })
+        .then(() => a.ui("JSON.stringify(window.__draftsNow)"))
+        .catch(String);
+      throw new Error(`${e.message}\npage: ${page}\nmain: ${main}`, { cause: e });
+    });
+
 /** The project's size as two changes. It must differ from the project's: a draft with nothing to
     change isn't stored. */
 const sized = (width: number, height: number): OperationCall[] => [
@@ -94,7 +120,7 @@ it("accepts a draft as one agent entry, and Undo Agent Change takes it back whol
     const a = app;
     await a.whenSettled();
     await run(a, "edit.reviewDrafts");
-    await a.waitFor(`document.querySelectorAll('${rows}').length===2`);
+    await twoRows(a);
     expect(settings(dir)).toEqual(before);
     expect(await a.ui(`[...document.querySelectorAll('${rows} input')].every(i=>i.checked)`)).toBe(
       true,
@@ -127,7 +153,7 @@ it("accepts only the changes left on, after asking, and discards another draft u
     const a = app;
     await a.whenSettled();
     await run(a, "edit.reviewDrafts");
-    await a.waitFor(`document.querySelectorAll('${rows}').length===2`);
+    await twoRows(a);
     // the size's second change off: the first goes in alone (a later settings change can't be
     // taken once an earlier one is off, draft-review.test.ts)
     await clickOn(a, `${rows}:last-child input`);
@@ -149,7 +175,7 @@ it("accepts only the changes left on, after asking, and discards another draft u
     await staged(dir, "r2", sized(800, 450));
     const now = settings(dir);
     await run(a, "edit.reviewDrafts");
-    await a.waitFor(`document.querySelectorAll('${rows}').length===2`);
+    await twoRows(a);
     await clickOn(a, "[data-draft-discard]");
     await a.waitFor("!!document.querySelector('[data-confirm-ok]')");
     await clickOn(a, "[data-confirm-ok]");

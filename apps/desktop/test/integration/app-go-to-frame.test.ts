@@ -578,12 +578,33 @@ describe("tooltips: what a screen reader hears", () => {
 const setWidth = (a: AppHarness, n: number) =>
   a.ui(`document.querySelector('[data-transport-bar]').style.width = "${n}px"`);
 
+/** For the page: the transport row, the names of what it shows, and the wait until these stay the
+    same. The row refits some frames after its width changes, later on a busy machine (#407). */
+const ROW = `
+    const row = document.querySelector('.k-transport-row');
+    const frame = () => new Promise(requestAnimationFrame);
+    const shown = () => [...row.querySelectorAll('button, [data-timecode]')].filter(e=>e.checkVisibility({visibilityProperty:true})).map(e=>e.getAttribute("aria-label")).join();
+    const settled = async () => {
+      for (let same = 0, last = shown(), n = 0; same < 10 && n < 300; n++) {
+        await frame();
+        const now = shown();
+        same = now === last ? same + 1 : 0;
+        last = now;
+      }
+    };`;
+const rowSettled = (a: AppHarness) =>
+  a.ui(`(async () => {${ROW}
+    await settled();
+    return 0;
+  })()`);
+
 describe("go to frame: a narrow Preview", () => {
   it("hides the frame number; G opens the editor over the timecode without moving anything", async () => {
     const a = await open();
     await a.whenSettled();
     // The window minimum and dock layout can leave the transport too wide to fold.
     await setWidth(a, 330);
+    await rowSettled(a);
     // The readout can hide while the dock is resizing and when the clock also disappears.
     const { x, y, width, height } = await layoutSettled(
       a,
@@ -646,19 +667,8 @@ it("keeps Preview hit targets clear in both resize directions (#375)", async () 
   const widths = [60, 120, 220, 330, 460, 461, 520, 600, 640, 720];
   const sweep = () =>
     a.ui(`(async () => {
-    const row = document.querySelector('.k-transport-row');
+    ${ROW}
     const hit = ${hitAreas};
-    const frame = () => new Promise(requestAnimationFrame);
-    const shown = () => [...row.querySelectorAll('button, [data-timecode]')].filter(e=>e.checkVisibility({visibilityProperty:true})).map(e=>e.getAttribute("aria-label")).join();
-    // the row refits some frames after its width changes, later on a busy machine (#407)
-    const settled = async () => {
-      for (let same = 0, last = shown(), n = 0; same < 10 && n < 300; n++) {
-        await frame();
-        const now = shown();
-        same = now === last ? same + 1 : 0;
-        last = now;
-      }
-    };
     const seen = new Map();
     for (const w of ${JSON.stringify([...widths].reverse().concat(widths))}) {
       row.parentElement.style.width = w + "px";
@@ -711,6 +721,8 @@ it("keeps folded controls reachable and follows keyboard focus through resize (#
   await a.waitFor(`document.querySelector('${more}')?.checkVisibility({visibilityProperty:true})`, {
     label: "the jumps moved to More",
   });
+  // a refit closes More, so it is opened only once the row is still
+  await rowSettled(a);
   expect(await a.ui(focused("[data-transport=loop]"))).toBe(true);
   // #407: did the key arrive, and did the menu open and close again (a refit, a blur)?
   await a.ui(`(() => {
@@ -755,6 +767,7 @@ it("keeps folded controls reachable and follows keyboard focus through resize (#
   await a.ui("document.querySelector('[data-transport=loop]').focus()");
   await setWidth(a, 60);
   await a.waitFor(focused(more), { label: "Loop folded into More" });
+  await rowSettled(a);
   press(a, "Enter");
   await a.waitFor(`!!document.querySelector('${menu}')`, { label: "More is open" });
   expect(
@@ -794,6 +807,7 @@ it("keeps folded controls reachable and follows keyboard focus through resize (#
   await a.waitFor("!!document.querySelector('.k-transport-row[data-tiny]')", {
     label: "folded again",
   });
+  await rowSettled(a);
   await tabInto(a, more);
   press(a, "Enter");
   await a.waitFor(`!!document.querySelector('${menu}')`, { label: "More reopened from keyboard" });
@@ -805,6 +819,7 @@ it("keeps folded controls reachable and follows keyboard focus through resize (#
   await a.waitFor("!!document.querySelector('.k-transport-row[data-tiny]')", {
     label: "tiny again",
   });
+  await rowSettled(a);
   await clickOn(a, more);
   await a.waitFor(`!!document.querySelector('${menu}')`, { label: "More opens on click" });
   await clickOn(a, `${menu} .k-menu-item`);
