@@ -121,6 +121,7 @@ const bridge: KineticBridge = {
       ipcRenderer.on("window:closeBlocked", on);
       return () => ipcRenderer.off("window:closeBlocked", on);
     },
+    close: () => ipcRenderer.invoke("window:close"),
   },
   menu: {
     show: (menu) => ipcRenderer.invoke("menu:show", menu),

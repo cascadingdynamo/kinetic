@@ -477,6 +477,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       throw new Error("window:setCloseHeld: question must be true or false");
     setCloseHeld(e.sender, held, unsaved ?? 0, question);
   });
+  // the main window's: its close event makes this the quit (close-hold.ts)
+  handle("window:close", (e) => {
+    requireUi(e, "window:close");
+    BrowserWindow.fromWebContents(e.sender)?.close();
+  });
   handle("window:setFullScreen", (e, on: unknown) => {
     if (typeof on !== "boolean") throw new Error("window:setFullScreen expects true or false");
     BrowserWindow.fromWebContents(e.sender)?.setFullScreen(on);
