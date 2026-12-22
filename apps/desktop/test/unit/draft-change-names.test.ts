@@ -6,9 +6,11 @@ import {
   publicOperationTypes,
 } from "@kinetic/project";
 import { describe, expect, it } from "vitest";
+import { clipName } from "../../src/shared/clip-name.js";
 import { keyBefore } from "../../src/shared/names-before.js";
 import { registerCheckSource } from "../../src/ui/checks/registry.js";
 import { changeName } from "../../src/ui/drafts/change-names.js";
+import { touchedName } from "../../src/ui/history-names.js";
 import { pageNames } from "../../src/ui/page-names.js";
 
 const doc = exampleProject();
@@ -238,6 +240,24 @@ describe("a change's name", () => {
     // in no document: never its id
     expect(say("setProp", { clip: "box", path, value: 12 })).toBe("Change");
   });
+
+  it.each([
+    ["Kinetic's Rect", new Map(), "Rectangle"],
+    ["the project's own Rect", new Map([["Rect", { props: {} }]]), "Rect"],
+  ])(
+    "names a clip of %s alike in every row, also one only the draft has",
+    (_, components, name) => {
+      const added = { id: "new", component: "Rect", from: 90, duration: 9 };
+      const names = { doc, components, earlier: [{ tracks: [{ clips: [added] }] }] };
+      const row = (type: string, payload: object) => say(type, payload, { names });
+      expect(row("addClip", { track: "main", clip: added })).toBe(`Add ${name} at 3.00s on Main`);
+      expect(row("moveClip", { clip: "new", from: 60 })).toBe(`Move ${name} to 2.00s`);
+      expect(row("removeClip", { clip: "box" })).toBe(`Remove ${name}`);
+      // as the History and the Timeline say it
+      expect(touchedName({ clip: "new", path: [] }, names)).toBe(`Clip “${name}”`);
+      expect(clipName(added, components)).toBe(name);
+    },
+  );
 
   it("cuts a very long value", () => {
     const words = say("setProp", { clip, path: ["props", "text"], value: "word ".repeat(200) });

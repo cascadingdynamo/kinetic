@@ -196,7 +196,7 @@ const PARTS: Record<string, Parts> = {
   addClip: (p, src) => {
     const { id: _, ...clip } = isObj(p.clip) ? p.clip : {};
     if ([clip.name, clip.component, clip.asset].every((v) => !str(v))) return undefined;
-    const said = { name: clipName(clip), time: timeOf(clip.from, src) };
+    const said = { name: clipName(clip, src.names.components), time: timeOf(clip.from, src) };
     const track = trackOf(p, src);
     const added =
       track === undefined
