@@ -243,8 +243,9 @@ describe("the CI wiring and the checked-in list", () => {
   const ci = readFileSync(join(root, ".github", "workflows", "ci.yml"), "utf8");
 
   it("the guard's timeout is the job's timeout", () => {
-    const job = /timeout-minutes: (\d+)/.exec(ci)?.[1];
-    expect(/TIMEOUT_MIN: "(\d+)"/.exec(ci)?.[1]).toBe(job);
+    const job = /^ {4}timeout-minutes: (.+matrix\.timeout.+)$/m.exec(ci)?.[1];
+    expect(job).toBeDefined();
+    expect(/TIMEOUT_MIN: (\$\{\{.+?\}\})/.exec(ci)?.[1]).toBe(job);
   });
 
   it("the matrix has as many shards as the runner is told to split into", () => {
