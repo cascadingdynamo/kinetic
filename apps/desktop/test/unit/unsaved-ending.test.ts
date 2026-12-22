@@ -271,6 +271,33 @@ describe("a running export at the end", () => {
     expect(held.at(-1)).toBe(true);
   });
 
+  it("Stop and Quit alone doesn't give up unsaved typing: its own question does", async () => {
+    await exporting();
+    const discard = vi.fn(() => () => {});
+    const off = ending.registerUnsavedSource({
+      files: () => (discard.mock.calls.length ? [] : ["components/Title.ts"]),
+      subscribe: () => () => {},
+      discard,
+    });
+    const { confirm } = await import("../../src/ui/look/kit/confirm.js");
+    vi.mocked(confirm).mockResolvedValueOnce(true);
+    await ending.closeBlocked();
+    expect([closed, discard.mock.calls.length]).toEqual([0, 0]);
+    answer = true;
+    await ending.closeBlocked();
+    expect([closed, discard.mock.calls.length]).toEqual([1, 1]);
+    off();
+  });
+
+  it("holds the close again when the quit is turned back while the export still runs", async () => {
+    await exporting();
+    answer = true;
+    await ending.closeBlocked();
+    expect(held.at(-1)).toBe(false);
+    for (const fn of resumed) fn();
+    expect(held.at(-1)).toBe(true);
+  });
+
   it("doesn't touch closing the project, and refuses to start with changes unsaved", async () => {
     const job = await exporting();
     expect(await ending.confirmLoseUnsaved("close")).toBe(true);
@@ -474,6 +501,7 @@ describe("Code Editor transitions with real tab state (#345)", () => {
     const release = Promise.withResolvers<void>();
     const start = Promise.withResolvers<void>();
     const writes: string[] = [];
+    let full = refuse;
     const session = createEditorSession({
       read: async (file) => ({ file, text: "old", hash: "h" }),
       say: vi.fn(),
@@ -483,7 +511,7 @@ describe("Code Editor transitions with real tab state (#345)", () => {
         writes.push(change.text);
         start.resolve();
         await release.promise;
-        return refuse
+        return full
           ? { refusal: { code: "code.diskFull", message: say`full` } }
           : {
               undo: { ...change, text: "old" },
@@ -503,6 +531,10 @@ describe("Code Editor transitions with real tab state (#345)", () => {
       file,
       release,
       start,
+      /** The disk takes writes from now on. */
+      accept() {
+        full = false;
+      },
       cleanup() {
         off();
         stop();
@@ -531,51 +563,173 @@ describe("Code Editor transitions with real tab state (#345)", () => {
       d.cleanup();
     }
   });
-  it("Quit Without Saving survives a final refused write in main's ending", async () => {
-    const { holdQuitForWrites, makeEndRun } = await import("../../src/main/end-run.js");
+  /** Main's real close hold, quit and ending around this page, as window-app.ts joins them. */
+  async function mainAround() {
+    const endRun = await import("../../src/main/end-run.js");
+    const hold = await import("../../src/main/close-hold.js");
+    const { endingPage, savePage } = await import("../../src/main/page-ending.js");
+    const { onEnding, saveForEnding } = await import("../../src/ui/shell/app-ending.js");
+    onEnding(h.saveUnsavedForEnding);
+    type Listener = (event: { preventDefault(): void }) => void;
+    const on: Record<string, Listener> = {};
+    const answers = new Set<(e: { sender: unknown }, ...args: unknown[]) => void>();
+    const over = Promise.withResolvers<string>();
+    let gone = false;
+    let quitting = false;
+    let saved: boolean | undefined;
+    const wc = {
+      on: vi.fn(),
+      once: vi.fn(),
+      off: vi.fn(),
+      isDestroyed: () => gone,
+      isCrashed: () => false,
+      isLoadingMainFrame: () => false,
+      send(channel: string, ...args: unknown[]) {
+        if (channel === "window:closeBlocked") void ending.closeBlocked(...(args as [string]));
+        if (channel === "app:ending")
+          void saveForEnding().then((ok) => {
+            for (const fn of answers) fn({ sender: wc }, args[0], ok);
+          });
+      },
+    };
+    const win = {
+      webContents: wc,
+      isDestroyed: () => gone,
+      isMinimized: () => false,
+      show: vi.fn(),
+      focus: vi.fn(),
+      on: (event: string, fn: Listener) => {
+        on[event] = fn;
+      },
+    };
+    const fire = (event: string) => {
+      const e = { preventDefault: vi.fn() };
+      on[event]?.(e);
+      return e.preventDefault.mock.calls.length === 0;
+    };
+    const app = {
+      on: (event: string, fn: Listener) => {
+        on[event] = fn;
+      },
+      quit() {
+        if (fire("before-quit") && (gone || fire("close"))) over.resolve("quit");
+      },
+    };
+    endRun.holdQuitForWrites(
+      app,
+      endRun.makeEndRun({
+        boundMs: 10_000,
+        stopAgents: async () => {},
+        savePage: async (boundMs) => {
+          const page = endingPage(win as never, {
+            on: (_channel, fn) => answers.add(fn),
+            off: (_channel, fn) => answers.delete(fn),
+          });
+          saved = await savePage(page, { boundMs, log: () => {} });
+          return saved;
+        },
+        finishWrites: async () => true,
+        flushLog: async () => {},
+        markClean: () => {},
+      }),
+      {
+        closeHeld: () => hold.closeHeld(win as never),
+        lettingGo: () => {
+          quitting = true;
+        },
+        resumed: () => {
+          for (const fn of [...resumed]) fn();
+          over.resolve("runs on");
+        },
+      },
+    );
+    hold.holdWindowClose(win as never, {
+      quitFirst: { quitting: () => quitting, quit: () => app.quit() },
+    });
+    vi.mocked(window.kinetic.window.setCloseHeld).mockImplementation(async (...args) =>
+      hold.setCloseHeld(wc as never, ...args),
+    );
+    window.kinetic.window.close = async () => void fire("close");
+    // the page's own close: no close event, and no page left for the ending
+    window.close = () => {
+      gone = true;
+      app.quit();
+    };
+    return {
+      quit: () => app.quit(),
+      x: () => fire("close"),
+      over: over.promise,
+      saved: () => saved,
+    };
+  }
+
+  it.each(["x", "quit"] as const)(
+    "after Quit Without Saving (%s) the ending writes nothing, though the disk takes it again",
+    async (way) => {
+      const main = await mainAround();
+      const d = await setup(true);
+      try {
+        d.release.resolve();
+        await d.session.settled();
+        await keepOne();
+        const { applyBatch } = window.kinetic.project;
+        const { confirm } = await import("../../src/ui/look/kit/confirm.js");
+        let asks = 0;
+        vi.mocked(confirm).mockImplementationOnce(async () => {
+          asks++;
+          // the disk works again while the question is open
+          d.accept();
+          d.writes.length = 0;
+          vi.mocked(applyBatch).mockClear();
+          return true;
+        });
+        main[way]();
+        expect(await main.over).toBe("quit");
+        expect(d.writes).toEqual([]);
+        // the code view's own blur or pause saves this way too, and so does another program's save
+        await d.session.save(d.file, "first");
+        await d.session.reload();
+        expect(asks).toBe(1);
+        expect(d.writes).toEqual([]);
+        expect(applyBatch).not.toHaveBeenCalled();
+        // text the user gave up is no failed save
+        expect(main.saved()).not.toBe(false);
+      } finally {
+        d.cleanup();
+      }
+    },
+  );
+
+  it("a quit the user didn't answer for (logout) still tries refused typing once more", async () => {
+    const { saveForEnding } = await import("../../src/ui/shell/app-ending.js");
     const d = await setup(true);
     try {
-      const done = Promise.withResolvers<string>();
-      let before: ((event: { preventDefault(): void }) => void) | undefined;
-      const app = {
-        on(_event: "before-quit", handler: (event: { preventDefault(): void }) => void) {
-          before = handler;
-        },
-        quit() {
-          let prevented = false;
-          before?.({
-            preventDefault: () => {
-              prevented = true;
-            },
-          });
-          if (!prevented) done.resolve("quit");
-        },
-      };
-      // The page's retried close becomes app.quit(). Main checks the hold again
-      // after the page tries to save its drafts once more, even on a failed save.
-      window.kinetic.window.close = async () => app.quit();
-      holdQuitForWrites(
-        app,
-        makeEndRun({
-          boundMs: 10_000,
-          stopAgents: async () => {},
-          savePage: () => d.session.settled(),
-          finishWrites: async () => true,
-          flushLog: async () => {},
-          markClean: () => {},
-        }),
-        {
-          closeHeld: () => held.at(-1) === true,
-          resumed: () => done.resolve("resumed"),
-        },
-      );
-      answer = true;
       d.release.resolve();
-      await ending.closeBlocked("main", false);
-      expect(await done.promise).toBe("quit");
-      expect(asked).toHaveLength(1);
-      expect(d.writes).toEqual(["first", "first"]);
-      expect(held.at(-1)).toBe(false);
+      await d.session.settled();
+      expect(await saveForEnding()).toBe(false);
+      d.accept();
+      expect(await saveForEnding()).toBe(true);
+      expect(d.writes).toEqual(["first", "first", "first"]);
+    } finally {
+      d.cleanup();
+    }
+  });
+
+  it("forgets the answer when a question stops the quit after it: the typing is saved again", async () => {
+    const d = await setup(true);
+    try {
+      d.release.resolve();
+      answer = true;
+      await ending.closeBlocked();
+      expect(closed).toBe(1);
+      expect(d.session.unsavedFiles()).toEqual([]);
+      d.accept();
+      await d.session.save(d.file, "first");
+      expect(d.writes).toEqual(["first"]);
+      // a question opened before that close reached main, which held it for the question
+      await ending.closeBlocked("main", true);
+      await vi.waitFor(() => expect(d.writes).toEqual(["first", "first"]));
+      expect(d.session.unsavedFiles()).toEqual([]);
     } finally {
       d.cleanup();
     }

@@ -16,8 +16,8 @@
  *   against the last saved text. A failed reconciliation leaves the draft for manual resolution.
  * - **Typing a save can't keep**: closing its tab or deleting its file answers `{ unsaved }` and
  *   changes nothing, unless asked with `drop` (the window asks the user first). `unsavedFiles`
- *   lists all pending or failed writes for the quit's question (Task 20's held close); `acceptLoss` stops counting
- *   them once the user chose to quit without them.
+ *   lists all pending or failed writes for the quit's question (Task 20's held close); once the user
+ *   chose to quit without them, `acceptLoss` stops counting them and nothing writes them.
  * - **What the history changes** (Undo, Redo of a code entry: `onApplied`): a file a tab shows is
  *   read again and its text put there in place (`onShown`: the view keeps the cursor); a file
  *   gone marks its tab `gone`, a rename moves the tab to the new name. The editor's own saves are
@@ -100,8 +100,8 @@ export interface EditorSession {
   settled(): Promise<boolean>;
   /** Pending or refused writes hold quit until saved or explicitly discarded. */
   unsavedFiles(): string[];
-  /** The user chose to go on without that typing (the quit's question): it no longer counts
-      during the final retry. Return the release in case the app runs on. */
+  /** The user chose to go on without that typing (the quit's question): it no longer counts, and
+      no save, retry or merge writes it. Return the release in case the app runs on. */
   acceptLoss(): () => void;
   /** Another program changed the file: writes the tab's text over what the disk holds now. */
   keepMine(file: string): Promise<Done>;
@@ -181,6 +181,8 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
     };
     for (const fn of [...listeners]) fn();
   };
+  /** Nothing of this tab is written for now: a composition is open, or the user gave its typing up. */
+  const paused = (tab: Held) => tab.composing || tab.accepted !== undefined;
   const tabOf = (file: string) => tabs.find((t) => t.file === file);
   const apply = (change: CodeChange, current?: () => boolean) => {
     mine.add(change);
@@ -227,7 +229,7 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
       tabOf(file) === tab &&
       tab.hash === hash &&
       tab.revision === revision &&
-      !tab.composing &&
+      !paused(tab) &&
       !tab.reload;
     const stale = () => {
       if (current()) return false;
@@ -300,7 +302,7 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
       }
       recovered(file, result.text);
       if (merged === null) {
-        recoveries.add({ file, text, ...(tab.accepted ? { accepted: tab.accepted } : {}) });
+        recoveries.add({ file, text });
       }
       delete tab.next;
       tab.text = result.text;
@@ -321,7 +323,7 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
 
   /** Writes the tab's latest asked text, one write at a time. */
   async function drain(tab: Held, mark: number): Promise<void> {
-    while (mark === epoch && tabs.includes(tab) && !tab.composing) {
+    while (mark === epoch && tabs.includes(tab) && !paused(tab)) {
       if (tab.reload) {
         delete tab.reload;
         await reconcile(tab);
@@ -340,8 +342,6 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
         changed();
         continue;
       }
-      // Only a retry started after explicit discard can retain that decision.
-      const retryAfterDiscard = tab.accepted;
       tab.save = "saving";
       changed();
       const { file, hash } = tab;
@@ -349,7 +349,8 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
       const r = await apply({ kind: "write", file, text, expect: hash }, current);
       if (tabOf(file) !== tab || tab.hash !== hash) return;
       if ("refusal" in r) {
-        if (!retryAfterDiscard) delete tab.accepted;
+        // This write began before the user gave the typing up: its refusal is asked about again.
+        delete tab.accepted;
         if (
           r.refusal.code === "code.changed" &&
           deps.merge &&
@@ -371,7 +372,7 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
 
   function run(tab: Held): Promise<void> {
     if (tab.inflight) return tab.inflight;
-    if (tab.composing || !tabs.includes(tab)) return Promise.resolve();
+    if (paused(tab) || !tabs.includes(tab)) return Promise.resolve();
     // A subscriber can request a reload synchronously as a save starts.
     // Install the queue before either the subscriber or the writer runs.
     const work = Promise.withResolvers<void>();
@@ -385,7 +386,7 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
         } while (
           mark === epoch &&
           tabs.includes(tab) &&
-          !tab.composing &&
+          !paused(tab) &&
           (tab.reload || tab.next !== undefined)
         );
         work.resolve();
@@ -502,12 +503,12 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
       flight), then waits for them. */
   async function saveNow(of: () => Held[]): Promise<void> {
     flusher?.();
-    for (const t of of()) if (t.dirty && !t.inflight) void save(t.file, t.text);
+    for (const t of of()) if (t.dirty && !t.inflight && !t.accepted) void save(t.file, t.text);
     // New typing can arrive while a write is pending. Drain it too, without
     // retrying a refused write in a loop. The next explicit save can retry it.
     for (;;) {
       await idle(of);
-      const pending = of().filter((t) => !t.composing && t.dirty && t.save === "saved");
+      const pending = of().filter((t) => !paused(t) && t.dirty && t.save === "saved");
       if (!pending.length) return;
       for (const t of pending) void save(t.file, t.text);
     }
@@ -679,8 +680,7 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
       return [...files];
     },
     acceptLoss() {
-      // A final retry can turn a draft into a recovery. Follow only this
-      // quit's decision across that transition if the app carries on.
+      // The release undoes only this quit's decision.
       const decision = Symbol();
       for (const t of tabs.filter(holdsQuit)) t.accepted = decision;
       for (const r of recoveries) if (!r.accepted) r.accepted = decision;
@@ -688,6 +688,8 @@ export function createEditorSession(deps: SessionDeps): EditorSession {
       return () => {
         for (const t of [...tabs, ...recoveries]) if (t.accepted === decision) delete t.accepted;
         changed();
+        // what was asked meanwhile, now that the typing is kept
+        for (const t of tabs) if (t.reload || t.next !== undefined) void run(t);
       };
     },
     async keepMine(file) {

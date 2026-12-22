@@ -1,7 +1,9 @@
 /** One save boundary for project changes and user quits. Both drain pending
     typing first, then the app asks its one question about outstanding writes. */
 import { focusModality, type Modality, restoreFocus } from "../look/kit/focus-modality.js";
+import { appendOutput } from "../output/log.js";
 import { isSwitchingProject, onProjectLeaving, subscribeProjectSwitch } from "../project.js";
+import { onEnding } from "../shell/app-ending.js";
 import { registerUnsavedSource } from "../shell/unsaved-ending.js";
 import type { EditorSession } from "./session.js";
 
@@ -19,9 +21,27 @@ export function registerEditorSaves(editor: EditorSession): () => void {
     subscribe: editor.subscribe,
     discard: editor.acceptLoss,
   });
+  const ending = onEnding(async () => {
+    if (await editor.settled()) return;
+    // typing the user chose to quit without is no failed save
+    const held = editor.unsavedFiles();
+    if (held.length === 0) return;
+    const files = editor
+      .get()
+      .tabs.filter((tab) => tab.dirty && held.includes(tab.file))
+      .map((tab) => tab.file);
+    for (const file of files)
+      appendOutput({
+        level: "error",
+        source: "Code",
+        text: `Typing in ${file} not saved: the app ended while its save was refused`,
+      });
+    throw new Error(`typing in the Code Editor not saved: ${files.join(", ")}`);
+  });
   return () => {
     leave();
     unsaved();
+    ending();
   };
 }
 

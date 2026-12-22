@@ -3,10 +3,12 @@
  * hidden, and a quit that turns back shows the window again. The harness's windows are never
  * shown, so `mode: "shown"` marks this one shown (it still draws off-screen) for the hide to act.
  */
-import { readFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { flushBoundMs } from "../../src/main/store-flush.js";
+import { copyExample } from "../helpers/example.js";
 import {
   ANIMATIONS_DONE,
   type AppHarness,
@@ -27,6 +29,8 @@ afterEach(async () => {
 
 const L = "window.__kineticLayout";
 const ASKING = "!!document.querySelector('[data-confirm-ok]')";
+/** chmod does not stop root, and Windows has no POSIX modes for folders. */
+const noChmod = process.platform === "win32" || process.getuid?.() === 0;
 
 describe("the ending's hidden window", () => {
   it("a layout change only the ending can write lands on disk, saved by a page already hidden", async () => {
@@ -70,6 +74,54 @@ describe("the ending's hidden window", () => {
     await app.ui("document.querySelector('[data-confirm-cancel]').click()");
     await app.waitFor(`!${ASKING}`, { label: "the question closed" });
   });
+
+  it.skipIf(noChmod)(
+    "Quit Without Saving writes neither the typing nor the project change, though the disk takes them again",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "kinetic-ending-"));
+      dirs.push(dir);
+      const proj = join(dir, "hello-short");
+      copyExample(proj);
+      const components = join(proj, "components");
+      const project = join(proj, "project.json");
+      const a = await launchApp({ size: [1280, 800], mode: "shown", folder: proj });
+      app = a;
+      await a.waitFor("!!window.__kineticPreview.store.getState().project", { label: "opened" });
+      await a.ui(
+        `(window.__kineticPreview.store.setState({ selection: { clips: ["title"], keyframes: [] } }), 0)`,
+      );
+      await a.ui(`window.__kineticTest.api.runCommand("code.edit").then(() => 0)`);
+      const view = `document.querySelector("[data-code-editor] .cm-content")?.cmTile?.root?.view`;
+      const editor = a.win("code-editor");
+      await editor.waitFor(`(${view}?.state.doc.length ?? 0) > 0`, { label: "the code shown" });
+      await a.whenSettled();
+      const files = [project, join(components, "TitleSlam.ts")];
+      const before = files.map((f) => readFileSync(f, "utf8"));
+      try {
+        chmodSync(components, 0o555);
+        chmodSync(project, 0o444);
+        // the view's own change, as typing makes it: this window may have no size, so no real keys
+        await editor.ui(`(${view}.dispatch({ changes: { from: 0, insert: "// typed" } }), 0)`);
+        await editor.waitFor(
+          `document.querySelector("[data-code-editor] [data-save]")?.dataset.save === "failed"`,
+          { label: "the typing refused" },
+        );
+        await a.ui(
+          `window.__kineticTest.history.applyBatch([{ type: "setProjectPref", payload: { id: "test.ending.n", value: 7 } }], { by: "you" }).then(() => 0)`,
+        );
+        expect(await a.ui("window.__kineticTest.history.unsavedCount()")).toBe(1);
+        expect(await a.closeWindow()).toBe(true);
+        await a.waitFor(ASKING, { label: "the quit asks" });
+      } finally {
+        // the disk takes writes again before the answer
+        chmodSync(components, 0o755);
+        chmodSync(project, 0o644);
+      }
+      await a.endsBy("(document.querySelector('[data-confirm-ok]').click(), 0)");
+      app = undefined;
+      expect(files.map((f) => readFileSync(f, "utf8"))).toEqual(before);
+    },
+  );
 
   it("a launch during a quit's hidden wait turns the quit back: the window comes back with its folder open (#147)", async () => {
     const dir = newProfileDir();
