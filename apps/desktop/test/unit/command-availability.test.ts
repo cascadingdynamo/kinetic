@@ -112,6 +112,13 @@ const TABLE: Readonly<Record<string, Row>> = {
   "view.zoomFit": needs,
   "view.zoom100": needs,
   "clip.addText": needs,
+  "clip.addCaption": needs,
+  "clip.addRect": needs,
+  "clip.addGradient": needs,
+  "clip.addComponent.*": needs, // the project's own components
+  "timeline.addMenu": { project: "needs", panel: "timeline" },
+  "track.addVisual": needs,
+  "track.addAudio": needs,
   "clip.split": { project: "needs" },
   "clip.delete": { project: "needs" },
   "clip.nudgeLeft": { project: "needs" },

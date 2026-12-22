@@ -1,5 +1,5 @@
 /**
- * Add Text (`panels/timeline/add-text.ts`): one batch, so one Undo, puts a text clip at the
+ * Adding to the Timeline (`panels/timeline/add-clip.ts`, `AddMenu.tsx`). Add Text: one batch, so one Undo, puts a text clip at the
  * playhead with its starting values, on the track `landingTrack` picks or a new one, with a font
  * copied first when the project has none; then it is the selection, and the Inspector's Text
  * field is asked for the keyboard when the Inspector is on screen. The calls run through the real
@@ -30,6 +30,7 @@ vi.mock("../../src/ui/history.js", () => ({
   onOperationApplied: () => () => {},
 }));
 
+import { p } from "@kinetic/engine";
 import { EMPTY_SELECTION } from "../../src/shared/selection.js";
 import {
   getCommands,
@@ -37,10 +38,16 @@ import {
   runCommand,
   searchCommands,
 } from "../../src/ui/commands/registry.js";
+import type { MenuEntry } from "../../src/ui/look/kit/Menu.js";
+import { setPageComponents } from "../../src/ui/page-components.js";
 import { takeTextFocus } from "../../src/ui/panels/inspector/text-focus.js";
 import { setOnScreenQuery } from "../../src/ui/panels/on-screen.js";
+import { addMenuItems } from "../../src/ui/panels/timeline/AddMenu.js";
+import { addComponent } from "../../src/ui/panels/timeline/add-clip.js";
 import { clipAdded } from "../../src/ui/panels/timeline/clip-added.js";
 import { registerTimelineCommands } from "../../src/ui/panels/timeline/commands.js";
+import { currentTimelineModel } from "../../src/ui/panels/timeline/use-model.js";
+import { setTimelineViewport } from "../../src/ui/panels/timeline/viewport-handle.js";
 import { useStore } from "../../src/ui/store.js";
 
 const FONT = { id: "own", type: "font", path: "own.ttf" };
@@ -85,6 +92,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   for (const off of offs) off();
+  setPageComponents(null);
   useStore.setState({ project: null, toasts: [] });
   vi.unstubAllGlobals();
 });
@@ -94,7 +102,13 @@ describe("Add Text", () => {
   it("is T, the Add menu's, and found by “text” and “add”", () => {
     const c = getCommands().find((x) => x.id === "clip.addText");
     expect(c).toMatchObject({ title: "Add Text", shortcut: "T", needsProject: true });
-    expect(menuCommands("Add").map((x) => x.id)).toEqual(["clip.addText"]);
+    expect(menuCommands("Add").map((x) => x.id)).toEqual([
+      "clip.addText",
+      "clip.addCaption",
+      "timeline.addMenu",
+      "track.addVisual",
+      "track.addAudio",
+    ]);
     for (const q of ["text", "add"])
       expect(
         searchCommands(q).map((x) => x.id),
@@ -224,5 +238,145 @@ describe("Add Text", () => {
     expect(batches).toHaveLength(1);
     expect(useStore.getState().selection.clips).toEqual([]);
     expect(clipAdded().n).toBe(said);
+  });
+});
+
+const TABLE = new Map([
+  ["BarChart", { props: { title: p.text(), font: p.asset({ kind: "font" }), rows: p.int() } }],
+  ["Badge", { props: { picture: p.asset({ kind: "image" }) } }],
+]);
+const lastClip = () => shown().tracks.at(-1)?.clips.at(-1);
+const labels = (items: MenuEntry[]) =>
+  items.map((x) => ("label" in x ? `${x.disabled ? "-" : ""}${x.label}` : "separator"));
+const laneOf = (id: string) => currentTimelineModel().tracks.find((x) => x.id === id);
+
+describe("Add a component", () => {
+  it.each([
+    [
+      "clip.addCaption",
+      { component: "Caption", props: { text: "Caption", font: "own", size: 90, y: 576 } },
+    ],
+    ["clip.addRect", { component: "Rect", props: { w: 400, h: 400, fill: "#ffffff", radius: 0 } }],
+    [
+      "clip.addGradient",
+      { component: "Gradient", props: { from: "#000000", to: "#ffffff", angle: 180 } },
+    ],
+  ])("%s writes its starting values into the clip, as one named entry", async (id, clip) => {
+    await runCommand(id);
+    expect(lastClip()).toEqual({ id: expect.any(String), from: 12, duration: 150, ...clip });
+    expect(batches).toMatchObject([{ label: `command.${id}` }]);
+  });
+
+  it("copies no font for what shows no words", async () => {
+    show(doc({ assets: [] }));
+    await runCommand("clip.addRect");
+    expect(copyStarterFont).not.toHaveBeenCalled();
+    await runCommand("clip.addCaption");
+    expect(copyStarterFont).toHaveBeenCalledTimes(1);
+  });
+
+  it("a project's component keeps its author's defaults and gets the project's files", async () => {
+    show(doc({ assets: [{ id: "pic", type: "image", path: "a.png" }] }));
+    setPageComponents(TABLE);
+    await runCommand("clip.addComponent.BarChart");
+    expect(batches[0]?.calls.map((c) => c.type)).toEqual(["addAsset", "addClip"]);
+    expect(lastClip()?.props).toEqual({ font: shown().assets[1]?.id });
+    await runCommand("clip.addComponent.Badge");
+    expect(lastClip()?.props).toEqual({ picture: "pic" });
+  });
+
+  it("follows the project's components: a command each, found by name", () => {
+    const own = () => getCommands().filter((c) => c.id.startsWith("clip.addComponent."));
+    expect(own()).toEqual([]);
+    setPageComponents(TABLE);
+    expect(own().map((c) => c.title)).toEqual(["Add Badge", "Add BarChart"]);
+    expect(searchCommands("barchart").map((c) => c.id)).toContain("clip.addComponent.BarChart");
+    setPageComponents(null);
+    expect(own()).toEqual([]);
+  });
+
+  it("a project's own Text takes Kinetic's place, with its own values", async () => {
+    setPageComponents(new Map([["Text", { props: { words: p.text() } }]]));
+    expect(labels(addMenuItems())).toEqual([
+      "Text",
+      "Caption",
+      "Rectangle",
+      "Gradient",
+      "separator",
+      "Visual Track",
+      "Audio Track",
+    ]);
+    await add();
+    expect(lastClip()?.props).toEqual({});
+  });
+
+  it("gives the keyboard to the first words, else to the clip", async () => {
+    setPageComponents(TABLE);
+    inspector = true;
+    const reveal = vi.fn();
+    offs.push(setTimelineViewport({ zoomBy() {}, stepBy() {}, fit() {}, reveal }));
+    await runCommand("clip.addComponent.BarChart");
+    const [chart] = useStore.getState().selection.clips;
+    expect(takeTextFocus([chart as string], ["props", "title"])).toBeTypeOf("function");
+    expect(reveal).toHaveBeenLastCalledWith("main", undefined);
+    await runCommand("clip.addRect");
+    const [rect] = useStore.getState().selection.clips;
+    expect(reveal).toHaveBeenLastCalledWith(shown().tracks.at(-1)?.id, rect);
+  });
+});
+
+describe("Add a track", () => {
+  it.each([
+    ["track.addVisual", "visual"],
+    ["track.addAudio", "audio"],
+  ])("%s puts an empty one on top, with the focus", async (id, kind) => {
+    await runCommand(id);
+    const added = shown().tracks.at(-1);
+    expect(added).toMatchObject({ name: "Track 2", kind, clips: [] });
+    expect(useStore.getState().selection.track).toBe(added?.id);
+    expect(clipAdded().text).toBe("Added Track 2");
+    expect(batches).toMatchObject([{ label: `command.${id}` }]);
+  });
+
+  it("a refused one is not announced", async () => {
+    refuse = true;
+    const said = clipAdded().n;
+    await runCommand("track.addVisual");
+    expect(clipAdded().n).toBe(said);
+  });
+});
+
+describe("the Add menu", () => {
+  const OWN = ["Text", "Caption", "Rectangle", "Gradient"];
+  const TRACKS = ["separator", "Visual Track", "Audio Track"];
+
+  it("lists Kinetic's components, the project's by name, then both kinds of track", () => {
+    expect(labels(addMenuItems())).toEqual([...OWN, ...TRACKS]);
+    setPageComponents(TABLE);
+    expect(labels(addMenuItems())).toEqual([...OWN, "separator", "Badge", "BarChart", ...TRACKS]);
+  });
+
+  it("at a pointer puts the clip on that lane and frame", async () => {
+    show(
+      doc({
+        tracks: [doc().tracks[0], { id: "up", name: "Up", kind: "visual", clips: [] }] as never,
+      }),
+    );
+    const place = { track: "main", frame: 77 };
+    const [, , rect] = addMenuItems(place, laneOf("main"));
+    if (rect && "onSelect" in rect) rect.onSelect();
+    expect(shown().tracks[0]?.clips).toMatchObject([{ component: "Rect", from: 77 }]);
+    await addComponent("Rect", { track: null, frame: 5 });
+    expect(shown().tracks[2]?.clips).toMatchObject([{ from: 5 }]);
+  });
+
+  it.each([
+    [{ locked: true }, "“Main” is locked"],
+    [{ kind: "audio" }, "“Main” holds only sound"],
+  ])("greys the clips and says why on a lane that can't take them: %j", (extra, why) => {
+    show(doc({ tracks: [{ ...doc().tracks[0], ...extra } as never] }));
+    const items = addMenuItems({ track: "main", frame: 0 }, laneOf("main"));
+    expect(labels(items)).toEqual([...OWN.map((x) => `-${x}`), ...TRACKS]);
+    expect(items[0]).toMatchObject({ hint: why });
   });
 });

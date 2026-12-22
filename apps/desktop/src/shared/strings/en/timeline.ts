@@ -12,56 +12,6 @@ export const timeline = {
     slot: "emptyTitle",
     note: "Timeline panel while the open project has no clips, also when it has empty tracks. The Add Text button is under it; no hint follows.",
   },
-  "timeline.clipAdded": {
-    text: "Added {clip} to {track}",
-    slot: "status",
-    note: "Said by a screen reader when a clip was added; not shown. {clip} is the clip's name, {track} its track's name.",
-  },
-  "timeline.track.new": {
-    text: "Track {n}",
-    slot: "label",
-    note: "Name given to a track made for a new clip, saved in the project; the user can't miss it in the track's header. {n} is a number that no other track's name has.",
-  },
-  "timeline.text.start": {
-    text: "Text",
-    slot: "label",
-    note: "The words a new text clip starts with, drawn in the video and selected for typing over.",
-  },
-  "timeline.font.what": {
-    text: "Couldn't copy the font into the project.",
-    slot: "errorWhat",
-    note: "Error toast, first sentence: Add Text needs a font, the project has none, and Kinetic's own font couldn't be copied into its folder, so no text was added. The next sentence says what to do.",
-  },
-  "timeline.font.diskFull.fix": {
-    text: "Free some disk space, then try again.",
-    slot: "errorFix",
-    note: "Follows “Couldn't copy the font into the project.”: the disk is full.",
-  },
-  "timeline.font.readOnly.fix": {
-    text: "Make the project folder writable, then try again.",
-    slot: "errorFix",
-    note: "Follows “Couldn't copy the font into the project.”: the folder or its disk is read-only.",
-  },
-  "timeline.font.notFolder.fix": {
-    text: "Make “assets/fonts” a normal folder, then try again.",
-    slot: "errorFix",
-    note: "Follows “Couldn't copy the font into the project.”: assets, or fonts in it, is a file or a link to another place. “assets/fonts” is a path in the project folder: keep it as is.",
-  },
-  "timeline.font.failed.fix": {
-    text: "Check the project folder, then try again.",
-    slot: "errorFix",
-    note: "Follows “Couldn't copy the font into the project.”: any other cause, such as a disk pulled out. The cause is in the log.",
-  },
-  "command.clip.addText": {
-    text: "Add Text",
-    slot: "menu",
-    note: "Command and menu item (T), the Timeline's + button, the button in its empty state and the History row: puts a text clip at the playhead.",
-  },
-  "command.clip.addText.does": {
-    text: "Adds a text clip at the playhead",
-    slot: "description",
-    note: "The line under the command palette's list: what Enter does on Add Text.",
-  },
   "timeline.playhead": {
     text: "Timeline Playhead",
     slot: "aria",

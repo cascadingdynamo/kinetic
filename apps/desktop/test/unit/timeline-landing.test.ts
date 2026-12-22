@@ -4,7 +4,7 @@
  * it only when it is the right kind, unlocked, shown and free for the clip's whole length.
  */
 import { describe, expect, it } from "vitest";
-import { landingTrack } from "../../src/ui/panels/timeline/model/landing.js";
+import { landing, landingTrack, laneRefuses } from "../../src/ui/panels/timeline/model/landing.js";
 import { updateTimeline } from "../../src/ui/panels/timeline/model/model.js";
 import { timelineDoc } from "./helpers/timeline-doc.js";
 
@@ -74,5 +74,43 @@ describe("landingTrack", () => {
 
   it("needs a new track in a project with none", () => {
     expect(land([])).toBeNull();
+  });
+});
+
+describe("landing where the pointer asked", () => {
+  const at = (tracks: Track[], track: string | null, frame: number) =>
+    landing(
+      model(tracks),
+      { kind: "visual", from: 0, length: 60, focused: "top" },
+      { track, frame },
+    );
+
+  it("takes the lane under the pointer, whatever has the focus", () => {
+    expect(at([visual("low"), visual("top")], "low", 40)).toEqual({ track: "low", from: 40 });
+  });
+
+  it("at the nearest free start: nothing there moves", () => {
+    expect(at([visual("a", [rect("r", 50, 100)])], "a", 40)).toEqual({ track: "a", from: 150 });
+    expect(at([visual("a", [rect("r", 70, 100)])], "a", 40)).toEqual({ track: "a", from: 10 });
+  });
+
+  it("below the lanes, or on one gone or locked meanwhile: a new track at that frame", () => {
+    for (const [tracks, track] of [
+      [[visual("a")], null],
+      [[visual("a")], "gone"],
+      [[visual("a", [], { locked: true })], "a"],
+      [[visual("a", [], { kind: "audio" })], "a"],
+    ] as const)
+      expect(at([...tracks], track, 40)).toEqual({ track: null, from: 40 });
+  });
+
+  it("says why a lane can't take it; a hidden one can", () => {
+    const why = (extra: Track) => {
+      const [lane] = model([visual("a", [], extra)]).tracks;
+      return lane && laneRefuses(lane, "visual");
+    };
+    expect(why({ kind: "audio" })).toBe("kind");
+    expect(why({ locked: true })).toBe("locked");
+    expect(why({ hidden: true })).toBeUndefined();
   });
 });
