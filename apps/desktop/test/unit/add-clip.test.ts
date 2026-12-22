@@ -275,12 +275,12 @@ describe("Add a component", () => {
     expect(copyStarterFont).toHaveBeenCalledTimes(1);
   });
 
-  it("a project's component keeps its author's defaults and gets the project's files", async () => {
+  it("a project's component starts with its defaults written down and the project's files", async () => {
     show(doc({ assets: [{ id: "pic", type: "image", path: "a.png" }] }));
     setPageComponents(TABLE);
     await runCommand("clip.addComponent.BarChart");
     expect(batches[0]?.calls.map((c) => c.type)).toEqual(["addAsset", "addClip"]);
-    expect(lastClip()?.props).toEqual({ font: shown().assets[1]?.id });
+    expect(lastClip()?.props).toEqual({ title: "", rows: 0, font: shown().assets[1]?.id });
     await runCommand("clip.addComponent.Badge");
     expect(lastClip()?.props).toEqual({ picture: "pic" });
   });
@@ -307,7 +307,7 @@ describe("Add a component", () => {
       "Audio Track",
     ]);
     await add();
-    expect(lastClip()?.props).toEqual({});
+    expect(lastClip()?.props).toEqual({ words: "" });
   });
 
   it("gives the keyboard to the first words, else to the clip", async () => {

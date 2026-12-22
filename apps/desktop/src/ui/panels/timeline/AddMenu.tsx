@@ -53,12 +53,15 @@ export function addMenuItems(place?: PointerPlace, lane?: TrackBox): MenuEntry[]
 
 export function AddMenu({
   at,
+  above,
   place,
   lane,
   opener,
   onClose,
 }: {
   at: { x: number; y: number };
+  /** Its bottom edge goes at `at.y`, not its top. */
+  above: boolean;
   place?: PointerPlace;
   lane?: TrackBox | undefined;
   opener?: HTMLElement | null;
@@ -68,7 +71,11 @@ export function AddMenu({
   useSyncExternalStore(subscribePageComponents, pageComponents);
   return (
     <Menu
+      // a filtered menu is placed once: placed again when the project's components come or go
+      key={JSON.stringify(projectComponents())}
       at={at}
+      placement={above ? "above" : "below"}
+      fixedSide={!place}
       label={t("timeline.add")}
       filter={{
         label: t("timeline.add.findLabel"),

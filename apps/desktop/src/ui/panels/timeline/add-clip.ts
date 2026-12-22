@@ -126,21 +126,24 @@ type Props = Readonly<Record<string, PropDef>>;
 const propsOf = (component: string): Props =>
   (pageComponents()?.get(component) ?? BUILTIN_COMPONENTS.get(component))?.props ?? {};
 
-/** What a clip of Kinetic's own component starts with; a project's keeps its author's defaults. */
+/** What a new clip starts with: Kinetic's Text and Caption are sized for the video, anything else
+    gets its defaults (its files come from the project). */
 function startingValues(component: string, doc: unknown): Record<string, unknown> {
   const own = pageComponents()?.get(component);
-  if (own && own !== BUILTIN_COMPONENTS.get(component)) return {};
   const { width, height } = videoSizeOf(doc);
   const size = Math.max(1, Math.round(Math.min(width, height) / 12));
-  switch (component) {
-    case "Text":
+  if (!own || own === BUILTIN_COMPONENTS.get(component)) {
+    if (component === "Text")
       return { text: t("timeline.text.start"), size, maxWidth: Math.round(width * 0.8) };
-    case "Caption":
-      // the lower third: four fifths of the way down
+    // the lower third: four fifths of the way down
+    if (component === "Caption")
       return { text: t("timeline.caption.start"), size, y: Math.round(height * 0.3) };
-    default:
-      return Object.fromEntries(Object.entries(propsOf(component)).map(([k, d]) => [k, d.default]));
   }
+  return Object.fromEntries(
+    Object.entries(propsOf(component))
+      .filter(([, d]) => d.kind !== "asset" && d.default !== undefined)
+      .map(([k, d]) => [k, d.default]),
+  );
 }
 
 /** Puts a clip of `component` on the Timeline: where the pointer asked (`place`), else at the

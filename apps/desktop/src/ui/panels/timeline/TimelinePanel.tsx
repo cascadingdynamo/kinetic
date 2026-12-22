@@ -357,13 +357,17 @@ function TimelineBody() {
     },
     [doc, model, layout, view, expanded, schema],
   );
-  // the Add menu: under the + for the playhead, or where the pointer asked
+  // the Add menu: at the + for the playhead, or where the pointer asked
   const plus = useRef<HTMLSpanElement>(null);
-  const [add, setAdd] = useState<{ at: Point; place?: PointerPlace } | null>(null);
+  const [add, setAdd] = useState<{ at: Point; above?: boolean; place?: PointerPlace } | null>(null);
   const closeAdd = useCallback(() => setAdd(null), []);
   const openAdd = useCallback(() => {
-    const r = plus.current?.getBoundingClientRect();
-    if (r && !gestureInProgress()) setAdd({ at: { x: r.left, y: r.bottom } });
+    const el = plus.current;
+    if (!el || gestureInProgress()) return;
+    // on the side with more room, so it never covers the + (the Timeline is often at the bottom)
+    const r = el.getBoundingClientRect();
+    const above = r.top > hostWindow(el).innerHeight - r.bottom;
+    setAdd({ at: { x: r.left, y: above ? r.top : r.bottom }, above });
   }, []);
   // the last drawn lanes, for a reveal a frame after the change
   const layoutRef = useRef(layout);
@@ -580,6 +584,7 @@ function TimelineBody() {
       {add && (
         <AddMenu
           at={add.at}
+          above={add.above ?? false}
           lane={askedLane}
           {...(add.place ? { place: add.place } : { opener: plus.current })}
           onClose={closeAdd}

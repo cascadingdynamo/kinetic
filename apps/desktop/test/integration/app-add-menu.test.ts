@@ -208,8 +208,8 @@ describe("a component from the menu, changed as a person would (#438)", () => {
       const CONTENT = '[data-inspector-section="inspector.content"]';
       const field = (item: number, name: string) =>
         `[...document.querySelectorAll('${CONTENT} .k-insp-item')[${item}]
-          .querySelectorAll(".k-insp-row--named")].find((x) =>
-            x.querySelector(".k-insp-name")?.textContent === "${name}")
+          .querySelectorAll(".k-insp-row")].find((x) =>
+            x.querySelector(".k-insp-name, .k-inline-num-name")?.textContent === "${name}")
           ?.querySelector(".k-inline-num-box, input")`;
       const type = async (item: number, name: string, text: string) => {
         await clickOn(a, { js: field(item, name) });
