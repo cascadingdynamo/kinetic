@@ -142,7 +142,7 @@ it("says what went into the sound, and names what broke", () => {
   const sound = { clips: 2, cut: 1, broken, heard: { silent: false, unlike: [] } };
   expect(soundFacts(sound)).toEqual({ clips: 2, cut_samples: 1, silent: false, unlike_mix: [] });
   expect(soundLine(soundFacts(sound))).toBe(
-    "It has the sound of 2 audio clips. 1 sample was too loud and cut off at full level. Read back from the file, it is as mixed.",
+    "It has the sound of 2 audio clips. 1 sample was too loud and cut off at full level. Read back from the file, nothing unlike the mix was found.",
   );
   expect(soundLine(soundFacts({ ...sound, clips: 1, cut: 0, heard: null }))).toBe(
     "It has the sound of 1 audio clip.",

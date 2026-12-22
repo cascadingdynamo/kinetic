@@ -1564,12 +1564,12 @@ it("names an export's missing folder before the project's, and before both a nam
   await expect(host.exportMp4(project, through)).rejects.toThrow("without “.asar”");
 });
 
-/** `scene` with a sound on its one frame. */
-const sounding = () => {
-  const clip = { id: "c", asset: "s", from: 0, duration: 1 };
+/** `scene` with a sound on all its frames. */
+const sounding = (settings: object = { durationFrames: 1 }) => {
+  const clip = { id: "c", asset: "s", from: 0, duration: 3 };
   const json = {
     ...scene.json,
-    settings: { ...scene.json.settings, durationFrames: 1 },
+    settings: { ...scene.json.settings, ...settings },
     assets: [{ id: "s", type: "audio", path: "s.wav" }],
     tracks: [{ id: "a", name: "A", kind: "audio", clips: [clip] }],
   };
@@ -1636,8 +1636,10 @@ it("reads the saved sound back once, by the project's frames", async () => {
     page.says({ type: "heard", jobId: job.jobId, silent: false, unlike: [0] });
   });
   const out = join(page.profile, "out.mp4");
-  const { sound } = await host.exportMp4(sounding(), out);
-  expect(sound).toMatchObject({ heard: { silent: false, unlike: [{ first: 0, last: 0 }] } });
+  const range = { first: 2, last: 2 };
+  const none = undefined;
+  const { sound } = await host.exportMp4(sounding({}), out, none, none, none, none, range);
+  expect(sound).toMatchObject({ heard: { silent: false, unlike: [{ first: 2, last: 2 }] } });
   expect(jobs).toEqual([
     {
       type: "listen",
@@ -1650,12 +1652,15 @@ it("reads the saved sound back once, by the project's frames", async () => {
   expect(readFileSync(out, "utf8")).toBe("video");
 });
 
-it.each(["decoder error", "no read", "touched"])(
+it.each(["decoder error", "no read", "touched", "too slow"])(
   "saves a video whose sound can't be read back: %s",
   async (fault) => {
     const out = join(page.profile, "out.mp4");
+    const late = new AbortController();
+    const limit = vi.spyOn(AbortSignal, "timeout").mockReturnValue(late.signal);
     listeningPage(async ({ jobId }) => {
       if (fault !== "no read") await page.sample(jobId, 0, 5);
+      if (fault === "too slow") late.abort();
       if (fault === "touched") utimesSync(`${out}.partial`, 1, 1);
       page.says(
         fault === "decoder error"
@@ -1667,11 +1672,36 @@ it.each(["decoder error", "no read", "touched"])(
     expect(r.sound).toMatchObject({ clips: 1, heard: null });
     expect(checkWarnings(r)).toEqual([expect.stringContaining("couldn't be read back")]);
     expect(diagLog).toHaveBeenCalledWith("warn", "export sound check unavailable", {
-      error: expect.any(String),
+      error: fault === "too slow" ? "It took too long" : expect.any(String),
     });
+    // 50 ms for each second of sound, here 1/30 s
+    expect(limit).toHaveBeenCalledWith(30_002);
     expect(readFileSync(out, "utf8")).toBe("video");
   },
 );
+
+it("lets a long sound take more reads and bytes than a job may, but not without end", async () => {
+  const limits = { ...EXPORT_READS };
+  Object.assign(EXPORT_READS, { bytes: 1, reads: 1 });
+  try {
+    // a second of sound: 4 reads, and twice the file's 5 bytes
+    const project = sounding({ fps: 1, durationFrames: 1 });
+    const heardAfter = async (...lengths: number[]) => {
+      listeningPage(async ({ jobId }) => {
+        for (const length of lengths) await page.sample(jobId, 0, length);
+        page.says({ type: "heard", jobId, silent: false, unlike: [] });
+      });
+      return (await host.exportMp4(project, join(page.profile, "out.mp4"))).sound?.heard;
+    };
+    const heard = { silent: false, unlike: [] };
+    expect(await heardAfter(5, 5)).toEqual(heard);
+    expect(await heardAfter(5, 5, 1)).toBeNull();
+    expect(await heardAfter(1, 1, 1, 1)).toEqual(heard);
+    expect(await heardAfter(1, 1, 1, 1, 1)).toBeNull();
+  } finally {
+    Object.assign(EXPORT_READS, limits);
+  }
+});
 
 it("cancels while the sound is read back, and leaves no file", async () => {
   const ac = new AbortController();

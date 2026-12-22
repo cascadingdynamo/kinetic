@@ -109,7 +109,9 @@ export function soundLine(sound: ReturnType<typeof soundFacts>): Sentence {
     : "";
   // what is wrong is a warning (`checkWarnings`)
   const right =
-    unlike?.length === 0 && !silent ? say` Read back from the file, it is as mixed.` : "";
+    unlike?.length === 0 && !silent
+      ? say` Read back from the file, nothing unlike the mix was found.`
+      : "";
   return say`It has the sound of ${clips} audio clip${clips === 1 ? "" : "s"}.${loud}${right}`;
 }
 

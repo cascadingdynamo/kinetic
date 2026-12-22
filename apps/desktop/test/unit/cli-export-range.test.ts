@@ -108,7 +108,7 @@ it("says what went into the sound, in text and in --json, and warns where a clip
   expect(printed).toContain("\nIt has the sound of 3 audio clips. 12 samples were too loud");
   expect(printed).toMatch(/\nwarning: Audio clip "c" is silent .* frame 7 on/);
   expect(printed).toMatch(/\nwarning: The video's sound isn't what was mixed .* frame 5/);
-  expect(printed).not.toContain("it is as mixed");
+  expect(printed).not.toContain("nothing unlike");
   expect(await run(["--json"])).toBe(0);
   expect(JSON.parse(printed.trim())).toMatchObject({
     ok: true,
