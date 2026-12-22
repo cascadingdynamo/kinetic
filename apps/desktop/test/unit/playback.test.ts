@@ -63,6 +63,7 @@ const {
   startPlayback,
   retryPreview,
   canRetryPreview,
+  redrawPreview,
 } = await import("../../src/ui/panels/preview/playback.js");
 
 const transfer = vi.fn();
@@ -462,6 +463,32 @@ describe("preview playback engine", () => {
     expect(getPreviewGeometry()).toBeNull();
     await answer();
     expect(getPreviewGeometry()?.frame).toBe(0);
+  });
+
+  it("redraws the frame on screen when its canvas lost it, and keeps the grips meanwhile", async () => {
+    const shown = getPreviewGeometry();
+    redrawPreview();
+    expect(getPreviewGeometry()).toBe(shown);
+    expect(pending.map((p) => p.frame)).toEqual([0]);
+    await answer();
+    expect(transfer).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks again for a frame that was drawn, or failed, while the canvas was lost", async () => {
+    st().setFrame(3);
+    redrawPreview();
+    pending.shift()?.resolve();
+    await flush();
+    expect(transfer).not.toHaveBeenCalled();
+    expect(pending.map((p) => p.frame)).toEqual([3]);
+    pending.shift()?.reject(new Error("no canvas"));
+    await flush();
+    expect(pending).toEqual([]);
+    redrawPreview();
+    expect(pending.map((p) => p.frame)).toEqual([3]);
+    await answer();
+    expect(transfer).toHaveBeenCalledTimes(1);
+    expect(getPreviewUi().error).toBeNull();
   });
 
   it("leaves an unusable canvas empty and draws again on a working canvas", async () => {

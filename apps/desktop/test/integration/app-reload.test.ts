@@ -250,8 +250,9 @@ describe("pictures over edits", () => {
     expect(await a.ui(told("decoded"))).toBe(2);
   });
 
-  // Chromium decodes a file into ordinary memory, not the GPU's: the kept picture must outlast it
-  it("a picture decoded before the GPU process ended is still drawn once it is back", {
+  // Chromium decodes a file into ordinary memory, not the GPU's: the kept picture outlasts it. The
+  // frame on the canvas doesn't, so the Preview draws it again (gpu-back.ts).
+  it("the Preview draws its frame again once an ended GPU process is back, with the kept picture", {
     timeout: INTEGRATION_TIMEOUT_MS + slowWritesMs(1, slow),
   }, async () => {
     // above Counts, whose error placeholder fills the frame
@@ -281,20 +282,12 @@ describe("pictures over edits", () => {
       },
       { timeout: OPEN_WAIT_MS },
     );
-    await a.waitFor(seen, { label: "the picture still on screen, with nothing asked for" });
+    await a.waitFor(seen, { label: "the picture back on screen, with nothing asked for" });
 
-    // The worker's canvas comes back a moment after the process, and a frame that failed is not
-    // asked for again: move on until one is drawn.
-    let frame = 0;
-    await vi.waitFor(
-      async () => {
-        await a.ui(`${STORE}.setFrame(${++frame})`);
-        await a.whenSettled();
-        expect(await a.ui(`${previewCanvas}.dataset.shown`)).toBe(String(frame));
-        expect(await a.ui(seen), "the picture in a new frame, before any edit").toBe(true);
-      },
-      { timeout: OPEN_WAIT_MS },
-    );
+    await a.ui(`${STORE}.setFrame(1)`);
+    await a.whenSettled();
+    expect(await a.ui(`${previewCanvas}.dataset.shown`)).toBe("1");
+    expect(await a.ui(seen), "the picture in a new frame, before any edit").toBe(true);
     expect(await a.ui(told("load"))).toBe(loads);
 
     await edit(a, 1, 0);

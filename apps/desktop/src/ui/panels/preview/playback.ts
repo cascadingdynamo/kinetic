@@ -162,6 +162,14 @@ export function attachCanvas(c: HTMLCanvasElement): () => void {
   };
 }
 
+/** Draws the current frame again: the canvas lost it (gpu-back.ts). The grips stay meanwhile. */
+export function redrawPreview(): void {
+  if (inFlight) inFlight = "before-retry"; // it may have been drawn before the loss
+  failedFrame = null;
+  shownView = undefined;
+  pump();
+}
+
 /** Starts the engine (once); returns a function that stops it and stops the worker. */
 export function startPlayback(): () => void {
   if (running) return () => {};
