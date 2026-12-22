@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto";
 import { open, stat } from "node:fs/promises";
 import { dirname } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 import type { WaveformKey } from "../shared/bridge.js";
 import type { SoundPiece } from "../shared/sound-piece.js";
 import { MAX_WAVEFORM_MB } from "../shared/waveform-limits.js";
@@ -21,6 +22,11 @@ import {
 const MAX_BYTES = MAX_WAVEFORM_MB * 1_000_000;
 /** Bytes of a waveform's file read in one turn. */
 const CHUNK = 1_048_576;
+/** Longer than one step of the clock that files get their times from: 15.6 ms on Windows, up to 10 on
+    Linux. Two writes within a step leave the same times, so a version counts once it is this old. */
+const CLOCK_STEP_MS = 20;
+/** Looks at a file that is written to all the time, before its version is taken as it is. */
+const MOST_LOOKS = 5;
 /** Every step on the disk is one of the sounds' turns. */
 const inTurn = <T>(disk: string, read: () => Promise<T>) => diskTurn(disk, true, read);
 
@@ -49,20 +55,32 @@ export class WaveformFiles {
     }
     // loadProjectFolder has just noted which disk each is on
     const on = ([, file]: [string, string]) => diskOf(file, dirname(file));
-    await lookInTurn(plain, on, true, async ([id, file]) => {
-      if (this.closed) return;
-      const token = await stat(file, { bigint: true }).then(
-        (s) => {
-          const [token, disk] = [identity(file, s), String(s.dev)];
-          disks.set(token, disk);
-          noteDisk(file, disk);
-          return token;
-        },
-        () => createHash("sha256").update(file).digest("hex"),
-      );
-      paths.set(token, file);
-      sources.set(id, token);
-    });
+    let look = plain;
+    for (let looks = 1; look.length > 0; looks++) {
+      const young: typeof plain = [];
+      await lookInTurn(look, on, true, async ([id, file]) => {
+        if (this.closed) return;
+        const token = await stat(file, { bigint: true }).then(
+          (s) => {
+            const [token, disk] = [identity(file, s), String(s.dev)];
+            disks.set(token, disk);
+            noteDisk(file, disk);
+            const isYoung = [s.mtimeNs, s.ctimeNs].some(
+              (ns) => Date.now() - Number(ns / 1_000_000n) <= CLOCK_STEP_MS,
+            );
+            // the same after a wait is as good, even with a time in the future
+            if (isYoung && sources.get(id) !== token) young.push([id, file]);
+            return token;
+          },
+          () => createHash("sha256").update(file).digest("hex"),
+        );
+        sources.set(id, token);
+      });
+      if (this.closed || looks === MOST_LOOKS) break;
+      look = young;
+      if (look.length > 0) await pause(CLOCK_STEP_MS);
+    }
+    for (const [id, file] of plain) paths.set(sources.get(id) as string, file);
     if (this.closed) return {};
     this.files = paths;
     this.disks = disks;

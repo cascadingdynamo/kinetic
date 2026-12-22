@@ -14,7 +14,7 @@ import { z } from "zod";
 import { ALLOW_ONCE, Approvals, DONT_ALLOW, type Reply } from "../../src/main/mcp/approval.js";
 import { EditQueue } from "../../src/main/mcp/edit-queue.js";
 import { type PowerHost, powersOf, settingsReader } from "../../src/main/mcp/powers.js";
-import { quote, quotePath } from "../../src/main/mcp/quote.js";
+import { exactly, pathToGive, quote, quotePath, shownWhole } from "../../src/main/mcp/quote.js";
 import { type CallContext, runTool, type ToolAnswer } from "../../src/main/mcp/run-tool.js";
 import { SeenProjects } from "../../src/main/mcp/seen.js";
 import { type Asked, defineTool, type Tool } from "../../src/main/mcp/tool.js";
@@ -331,7 +331,7 @@ describe("what is asked", () => {
   });
 
   it("is nothing where another project would read the same in it", async () => {
-    const [first, twin] = ["x\"'y", 'x"\u2019y'].map((n) => join(project, "..", n));
+    const [first, twin] = ["x'\u2019y", "x\u2019\u2019y"].map((n) => join(project, "..", n));
     for (const p of [first, twin] as string[]) cpSync(OK, p, { recursive: true });
     project = first as string;
     server = serving([project, twin as string]);
@@ -672,6 +672,24 @@ describe("what is asked", () => {
   ])("quotes %j on one line, with no way out of the quotes", (given, shown) => {
     expect(quote(given)).toBe(`"${shown}"`);
     expect(quotePath(given)).toBe(`"${shown}"`);
+  });
+
+  it.each([
+    "C:\\Users\\sam\\My Pictures\\photo.png",
+    "\\\\server\\share\\photo.png",
+    "C:\\Users\\RUNNER~1\\photo.png",
+    "C:\\Pictures\\photo.png.",
+    "C:\\Pictures\\photo.png ",
+  ])("shows the Windows path %j as it is", (path) => {
+    expect(shownWhole(path)).toBe(`"${path}"`);
+    expect(pathToGive(path)).toBe(`"${path}"`);
+  });
+
+  // Windows has no such names, so without a disk
+  it("can't tell every two names with a double quote apart, nor show one or a line break", () => {
+    expect(exactly("x\"'y")).toBe(exactly('x"\u2019y'));
+    for (const c of '"\n\t') expect(shownWhole(`/a/pho${c}to.png`)).toBeNull();
+    expect(pathToGive('/a"b.png')).toBe('"/a\\"b.png" (as JSON)');
   });
 
   it("shortens text that isn't Kinetic's", () => {

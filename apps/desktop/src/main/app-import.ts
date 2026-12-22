@@ -157,7 +157,9 @@ export function registerAppImport(h: AppImportHost): {
         converting: (before, total) => progress(before, total, "converting"),
         ...(h.io ? { io: h.io } : {}),
         write: (calls, came) => {
-          if (left.aborted || page.isDestroyed()) return Promise.resolve(CLOSED);
+          // a closing project takes no change, though `end` comes only after its last saves
+          if (left.aborted || page.isDestroyed() || h.folderOf(sessionId) === undefined)
+            return Promise.resolve(CLOSED);
           const id = ++last;
           return new Promise((settle) => {
             asked.set(id, settle);
