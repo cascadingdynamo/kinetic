@@ -765,6 +765,40 @@ describe("the project's sound", () => {
     expect(setSound.mock.calls).toHaveLength(times);
   });
 
+  it("checks each sound a clip uses, heard or not, and none that is on no clip", async () => {
+    const other = (id: string, asset: string) => ({
+      ...audio(id),
+      clips: [{ ...clip(id), asset }],
+    });
+    useStore.setState((s) => ({
+      project: s.project && {
+        ...s.project,
+        waveSources: { s: "file-s", quiet: "file-q", spare: "file-x" },
+      },
+    }));
+    const { setSound } = await withSound(audio("a"), { ...other("b", "quiet"), muted: true });
+    const names = () => Object.values(setSound.mock.calls.at(-1)?.[0].sources ?? {});
+    expect(names()).toEqual(["file-s", "file-q"]);
+    const tell = (sound.player as unknown as { tell: (f: unknown, no: boolean) => void }).tell;
+    tell(
+      new Map([
+        ["file-x", { problem: "unreadable" }],
+        ["file-q", { problem: "slow" }],
+      ]),
+      false,
+    );
+    const doc = st().project?.load.project as object;
+    const assets = ["s", "quiet", "spare"].map((id) => ({ id, path: `${id}.wav`, type: "audio" }));
+    const wrong = () => st().soundProblems.map((p) => p.path[1]);
+    st().showDocument({ ...doc, assets });
+    expect(wrong()).toEqual([1]);
+    // on a clip from now on: what is known of it counts
+    st().showDocument({ ...doc, assets, tracks: [audio("a"), other("b", "spare")] });
+    expect(wrong()).toEqual([2]);
+    st().showDocument({ ...doc, assets, tracks: [] });
+    expect(wrong()).toEqual([]);
+  });
+
   it("starts anew where it is when the frame rate changes while it plays", async () => {
     const { anchor } = await withSound(audio("a"));
     st().play();

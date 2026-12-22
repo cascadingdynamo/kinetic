@@ -6,6 +6,12 @@
  * which position 0 is heard. Everything given to the output is kept until it was heard, so where
  * the sound breaks off (a jump, an edit, a sound that comes late) the step to what follows is known
  * and fades out over 5 ms. Blocks that follow each other differ by no step, so nothing is added.
+ *
+ * What holds, whatever comes and however often, since the last Play or seek:
+ * - The next block never leaves a hole after what was given, and an edit never moves it later.
+ * - Each turn of the timer gives all that is due before `LATEST`, with the sounds that are there.
+ * So the sounds that are there have no gap while the timer comes within `LATEST` - `SOONEST`
+ * (95 ms), and an edit, or a newer one, is heard `JOIN` after it at the latest.
  */
 import {
   mixSound,
@@ -29,18 +35,19 @@ const AHEAD = samples(500);
 const PLANNED = 10;
 /** The output needs a block this long before it is heard. */
 const SOONEST = samples(30);
-/** Now or never: a block goes out with the sounds that are there. Well over a `PUMP_MS` before
-    `SOONEST`, so a timer that comes late doesn't miss it. */
-const LATEST = samples(75);
-/** Where a sound joins playback that goes on already: time to read what was decoded before. */
-const JOIN = samples(125);
+/** A block due before this goes out with the sounds that are there. A `PUMP_MS` and 70 ms more
+    before `SOONEST`, for a timer that comes late. */
+const LATEST = samples(125);
+/** Where an edit replaces what was given: 50 ms before it is due, to read what it needs. */
+const JOIN = samples(175);
 /** With this much given ahead, one more block is mixed at each turn of the timer, not all that are
     due: an edit mixes everything ahead anew, and a drag does so many times a second. */
 const ENOUGH = samples(150);
 const FADE = samples(5);
 const PUMP_MS = 25;
-/** A new output that nothing is heard from after this long is opened again. */
-const REOPEN_MS = 2000;
+/** A new output that nothing is heard from after this long is reported and opened again: a
+    Bluetooth one may take seconds to wake. */
+const REOPEN_MS = 5000;
 /** The output rests this long after the last sound. */
 const REST_MS = 1000;
 /** A sound that has given nothing for this long is reported; reading goes on. */
@@ -91,7 +98,7 @@ export class SoundPlayer {
   private readonly failures = new Map<string, SoundFailure>();
   /** Sounds not asked for again before the next anchor. */
   private readonly given = new Set<string>();
-  /** Sounds looked at once already, whether or not they are heard. */
+  /** Sounds looked at once already, whether or not they are heard now. */
   private readonly checked = new Set<string>();
   private inTurn = takeTurns(2);
 
@@ -123,7 +130,8 @@ export class SoundPlayer {
   private readonly heardTime = new HeardTime();
 
   constructor(
-    private readonly open: () => SoundOutput,
+    /** The output calls `changed` when a device came or went. */
+    private readonly open: (changed: () => void) => SoundOutput,
     private readonly now: () => number,
     /** Called when the failures, by source name, or whether there is no output have changed. */
     private readonly tell: (failures: ReadonlyMap<string, SoundFailure>, noOutput: boolean) => void,
@@ -145,13 +153,8 @@ export class SoundPlayer {
   /** What there is to hear from now on; `played` while it plays, as the length can have changed. */
   setSound(sounding: Sounding, played: Played | null): void {
     this.sounding = sounding;
-    const names = new Set(Object.values(sounding.sources));
-    let gone = false;
-    for (const name of this.failures.keys())
-      if (!names.has(name)) gone = this.failures.delete(name) || gone;
-    if (gone) this.report();
     // the ones not heard now too (muted, or by solo): an export may need them
-    for (const name of names)
+    for (const name of new Set(Object.values(sounding.sources)))
       if (!this.checked.has(name)) {
         this.checked.add(name);
         void this.inTurn(() => this.factsOf(name));
@@ -224,7 +227,7 @@ export class SoundPlayer {
     this.quiet = 0;
     this.timer ??= setInterval(() => {
       this.turn = true;
-      this.pump();
+      this.pump(true);
     }, PUMP_MS);
     this.pump();
   }
@@ -238,7 +241,9 @@ export class SoundPlayer {
     this.safe = Number.POSITIVE_INFINITY;
     this.sent = [];
     try {
-      this.output = this.open();
+      this.output = this.open(() => {
+        if (this.output) void this.lookFor(this.output);
+      });
       this.output.wake();
       void this.lookFor(this.output);
     } catch {
@@ -248,9 +253,21 @@ export class SoundPlayer {
 
   private async lookFor(output: SoundOutput): Promise<void> {
     const there = await output.device();
-    if (output !== this.output) return;
+    // one that goes while nothing plays is looked for again at the next Play
+    if (output !== this.output || (!there && this.resting)) return;
+    const back = there && this.noDevice;
     this.noDevice = !there;
     this.tellMissing();
+    if (!back) return;
+    // what was opened without a device may never find one
+    if (this.resting) {
+      output.close();
+      this.output = undefined;
+    } else {
+      this.held = true;
+      this.stale = true;
+      this.reopen();
+    }
   }
 
   private tellMissing(): void {
@@ -323,7 +340,7 @@ export class SoundPlayer {
     return faded;
   }
 
-  private pump(): void {
+  private pump(onTimer = false): void {
     const { run } = this;
     const now = this.now();
     if (!run || this.sounding.items.length === 0) {
@@ -357,15 +374,19 @@ export class SoundPlayer {
     const time = output.time();
     // it stood still for a moment and the picture went on without it: it joins again
     const stood = heard !== null && this.base !== undefined && !this.clock.followsSound;
+    // the output's sample for the next block: after what was given, or where an edit waits to go
+    const waits = this.plans[0]?.pos ?? this.planned;
+    const follows = Math.min(this.end(), (this.base ?? Number.POSITIVE_INFINITY) + waits);
+    const from = Math.min(Math.max(follows, time + SOONEST), time + JOIN);
     if (stood) this.base = undefined;
     if (stood || time > this.safe) this.held = true;
     // an edit, or the page was held up for longer than what was planned
     const [next] = this.plans;
     const behind = this.base !== undefined && next && this.base + next.pos + BLOCK < time;
-    const anew = this.stale || behind || stood;
+    let anew = this.stale || behind || stood;
     if (anew) {
       this.dropPlans();
-      this.planned = this.base === undefined ? 0 : Math.max(0, time + JOIN - this.base);
+      this.planned = this.base === undefined ? 0 : Math.max(0, from - this.base);
     }
     if (heard !== null && this.base === undefined) {
       if (this.clock.waits) {
@@ -376,7 +397,8 @@ export class SoundPlayer {
       } else {
         this.base = Math.round(samples(heard - elapsed));
         this.dropPlans();
-        this.planned = Math.max(0, time + JOIN - this.base);
+        this.planned = Math.max(0, from - this.base);
+        anew = true;
       }
       this.clock.followSound((this.base * 1000) / SOUND_RATE);
     }
@@ -385,7 +407,8 @@ export class SoundPlayer {
     // it may end sooner now
     const end = this.base + playedLength(run);
     if (anew && this.end() > end) this.fadeOut(Math.max(time + SOONEST, end));
-    this.hand(output, run, this.base);
+    // not at once: even what was read before takes a moment
+    if (!anew) this.hand(output, run, this.base, onTimer);
     this.safe = Math.max(this.end(), time + LATEST) - SOONEST;
     this.sent = this.sent.filter((b) => b.at + b.left.length > time - SOUND_RATE);
     if (this.ending && this.base + playedLength(run) + FADE < time) this.stop();
@@ -398,13 +421,13 @@ export class SoundPlayer {
     this.stale = false;
   }
 
-  /** Gives the output the blocks that are due. */
-  private hand(output: SoundOutput, run: Played, base: number): void {
+  /** Gives the output the blocks that are ready, and at a turn of the timer those that are due: when
+      one sound has just been read, the others may be halfway. */
+  private hand(output: SoundOutput, run: Played, base: number, onTimer: boolean): void {
     for (let block = this.plans[0]; block; block = this.plans[0]) {
       const time = output.time();
-      const due = Math.max(base + block.pos, this.end());
       if (base + block.pos > time + AHEAD) return;
-      if (!block.ready && due > time + LATEST) return;
+      if (!block.ready && !(onTimer && base + block.pos <= time + LATEST)) return;
       // the page was held up, or an edit's block took its time: it begins later, in step
       let skip = Math.max(0, time + SOONEST - (base + block.pos));
       if (skip < block.length) {

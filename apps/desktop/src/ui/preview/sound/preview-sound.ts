@@ -40,22 +40,31 @@ function itemsOf(doc: unknown, fps: number): SoundItem[] {
   return resolveSound({ settings: { ...settings, fps }, tracks });
 }
 
+/** The names of the sounds that clips use, heard or not. */
+function sourcesOf(doc: unknown, names: Readonly<Record<string, string>>): Record<string, string> {
+  const used = new Set(
+    listOf(doc, "tracks").flatMap((t) => audioTrack(t)?.clips.map((c) => c.asset) ?? []),
+  );
+  return Object.fromEntries(Object.entries(names).filter(([asset]) => used.has(asset)));
+}
+
 const NONE = { items: [], sources: {} };
 
 export function createPreviewSound() {
   let failures: ReadonlyMap<string, SoundFailure> = new Map();
   let noOutput = false;
+  let sources: Record<string, string> = {};
   const report = () => {
     const { project, problems, setSoundProblems } = useStore.getState();
     const assets = listOf(project?.load.project, "assets").map((a) => ({
       id: isObj(a) ? String(a.id) : "",
       path: isObj(a) ? String(a.path) : "",
     }));
-    const files = soundProblems(assets, project?.waveSources ?? {}, failures, problems);
+    const files = soundProblems(assets, sources, failures, problems);
     setSoundProblems(noOutput && sounds ? [...files, noOutputProblem()] : files);
   };
   const player = new SoundPlayer(
-    () => openSoundOutput(window.kinetic.app.testHooks === true),
+    (changed) => openSoundOutput(window.kinetic.app.testHooks === true, changed),
     () => performance.now(),
     (next, missing) => {
       failures = next;
@@ -70,6 +79,7 @@ export function createPreviewSound() {
   const forget = () => {
     session = undefined;
     failures = new Map();
+    sources = {};
     last = { key: JSON.stringify(NONE), doc: undefined, project: null };
   };
   return {
@@ -95,7 +105,7 @@ export function createPreviewSound() {
         );
       }
       if (last.doc === doc && last.project === project) return;
-      const sources = project.waveSources ?? {};
+      sources = sourcesOf(doc, project.waveSources ?? {});
       const sounding = { items: itemsOf(doc, project.fps), sources };
       // most edits change nothing that is heard; the length matters while it plays
       const key = JSON.stringify([sounding, project.length]);

@@ -56,14 +56,16 @@ export function blocksTo(context: BaseAudioContext) {
   };
 }
 
-/** The computer's current output. `silent`: processed the same way, for nobody to hear (tests). */
-export function openSoundOutput(silent: boolean): SoundOutput {
+/** The computer's current output. `silent`: processed the same way, for nobody to hear (tests).
+    `changed` is called when a device comes or goes. */
+export function openSoundOutput(silent: boolean, changed: () => void): SoundOutput {
   const options: AudioContextOptions & { sinkId?: { type: "none" } } = {
     sampleRate: SOUND_RATE,
     latencyHint: "playback",
     ...(silent ? { sinkId: { type: "none" } } : {}),
   };
   const context = new AudioContext(options);
+  navigator.mediaDevices.addEventListener("devicechange", changed);
   return {
     ...blocksTo(context),
     // it renders a whole buffer at once, `baseLatency` long
@@ -76,7 +78,10 @@ export function openSoundOutput(silent: boolean): SoundOutput {
     // a refusal shows as an output that stands still
     rest: () => void context.suspend().catch(() => {}),
     wake: () => void context.resume().catch(() => {}),
-    close: () => void context.close().catch(() => {}),
+    close() {
+      navigator.mediaDevices.removeEventListener("devicechange", changed);
+      void context.close().catch(() => {});
+    },
     async device() {
       // without one the browser may go on as if it were heard, so the clock doesn't tell
       if (silent) return true;

@@ -90,11 +90,17 @@ describe("what is played", () => {
 
 const RATE = 48_000;
 /** A loud sound with a different value at each sample and side. */
-const wave = (name: string, side: number) => (i: number) =>
-  Math.fround(
-    (0.4 - side * 0.15) * Math.sin(i * (name === "a" ? 0.031 : 0.0173)) + 0.1 * Math.sin(i * 0.7),
-  );
 const LENGTH = RATE * 20;
+const waves = new Map(
+  [0.031, 0.0173].map((pitch, i) => [
+    i === 0 ? "a" : "b",
+    [0, 1].map((side) =>
+      new Float32Array(LENGTH).map(
+        (_, i) => (0.4 - side * 0.15) * Math.sin(i * pitch) + 0.1 * Math.sin(i * 0.7),
+      ),
+    ),
+  ]),
+);
 
 type Clip = { asset: string; from: number; duration: number; volume?: number };
 type Track = { muted?: boolean; clips: Clip[] };
@@ -127,6 +133,8 @@ describe("the player", () => {
     /** The clock's time that its sample 0 belongs to. */
     began: number;
     resting: boolean;
+    /** The first sample that isn't rendered yet. */
+    time: () => number;
     /** What a loudspeaker plays of it in all, if nothing more happens. */
     line: () => [left: Float32Array, right: Float32Array];
     /** The same, had `cut` and `play` done exactly what they say. */
@@ -137,18 +145,23 @@ describe("the player", () => {
   let reports: Map<string, SoundFailure>[] = [];
   let missing: boolean[] = [];
   let device = true;
+  /** Stands in for the browser's `devicechange`. */
+  let plugged = () => {};
   let ask: (name: string) => Promise<unknown> | undefined = () => undefined;
   let player: SoundPlayer;
+  let slowMix = false;
   /** What is played later than it is rendered. */
   const LATENCY = 40;
 
-  const open = (): SoundOutput => {
+  const open = (changed: () => void): SoundOutput => {
+    plugged = changed;
     const context = new FakeWebAudio(LENGTH);
     const blocks = blocksTo(context as unknown as BaseAudioContext);
     const o: Out = {
       moves: true,
       began: now,
       resting: true,
+      time: () => Math.ceil(time() * 48),
       line: () => context.line(),
       meant: [new Float32Array(LENGTH), new Float32Array(LENGTH)],
     };
@@ -166,8 +179,9 @@ describe("the player", () => {
       time: () => Math.ceil(time() * 48),
       heard: () => (o.resting ? null : { at: Math.max(0, time() - LATENCY), when: now }),
       play(at, left, right) {
-        // too late to be heard at its sample would be wrong
-        expect(at).toBeGreaterThanOrEqual(time() * 48);
+        // too late to be heard at its sample would be wrong, and 30 ms are kept for the output,
+        // less only when the mix itself took long
+        expect(at).toBeGreaterThanOrEqual(time() * 48 + (slowMix ? 0 : 30 * 48));
         o.meant[0].set(left, at);
         o.meant[1].set(right, at);
         blocks.play(at, left, right);
@@ -203,12 +217,7 @@ describe("the player", () => {
   };
   const reader = (name: string): SoundReader => ({
     rate: RATE,
-    read: (a, b) =>
-      [0, 1].map((side) =>
-        Float32Array.from({ length: Math.max(0, Math.min(b, LENGTH) - a) }, (_, i) =>
-          wave(name, side)(a + i),
-        ),
-      ),
+    read: (a, b) => (waves.get(name) ?? []).map((side) => side.subarray(a, Math.max(a, b))),
   });
   const READERS = new Map([
     ["a", reader("a")],
@@ -259,6 +268,7 @@ describe("the player", () => {
     missing = [];
     device = true;
     mixing.took = () => {};
+    slowMix = false;
     ask = () => undefined;
     player = new SoundPlayer(
       open,
@@ -515,7 +525,9 @@ describe("the player", () => {
     const began = (sent[0]?.at ?? 0) - (sent[0]?.pos ?? 0);
     now += 2000;
     sent = [];
+    const back = outputs[0]?.time() ?? 0;
     await run(500);
+    expect((sent[0]?.at ?? 0) - back).toBeLessThan(400 * 48);
     expect(player.elapsed()).toBeCloseTo(before + 2500, 0);
     expect(sent[0]?.at).toBe((sent[0]?.pos ?? 0) + began);
     for (const b of sent) expect(b.mix).toEqual(mixOf(items, b.pos, b.mix.left.length));
@@ -578,8 +590,147 @@ describe("the player", () => {
     expect(sent.some((b) => b.held)).toBe(false);
   });
 
+  it("a volume dragged while a file never answers leaves no gap in the others", async () => {
+    ask = (name) => (name === "file-b" ? new Promise(() => {}) : undefined);
+    const volume = (v: number) =>
+      soundingOf([{ clips: [{ asset: "a", from: 0, duration: 300, volume: v }] }, TWO[1] as Track]);
+    player.setSound(volume(1), null);
+    player.anchor(from(40));
+    await run(1000);
+    for (const every of [5, 15, 45, 60]) {
+      sent = [];
+      for (let i = 1; i <= 2000 / every; i++) {
+        player.setSound(volume(1 - (i % 50) / 100), from(40));
+        await run(every);
+      }
+      expect(sent.length).toBeGreaterThan(10);
+      for (const [i, b] of sent.entries()) {
+        const before = sent[i - 1];
+        if (before) expect(b.at).toBeLessThanOrEqual(before.at + before.left.length);
+      }
+    }
+  });
+
+  /**
+   * What must hold, whatever comes and however often, once the sound is heard:
+   * - each block is the mix of the project as it was when it went out, without a sound that hadn't
+   *   answered, and only one block is heard at a time (`expectAsMeant`), in step with the picture;
+   * - with the timer up to 60 ms late, the sounds that are there have no gap at all;
+   * - an edit, or a newer one, is what the output plays 175 ms after it;
+   * - an output that stood still sounds again within 0.4 s of going on.
+   */
+  it("edits, late files, late timers, loops and stalls together: no gap, and each edit in time", async () => {
+    let seed = 47_517;
+    const random = (n: number) => {
+      seed = (seed * 48_271) % 2_147_483_647;
+      return seed % n;
+    };
+    for (let round = 0; round < 12; round++) {
+      const stalls = round % 4 === 3;
+      let come = () => {};
+      const there = new Promise<void>((go) => {
+        come = go;
+      });
+      const slow = round % 3 === 2;
+      ask = (name) => {
+        if (name !== "file-b") return undefined;
+        return slow ? new Promise((go) => setTimeout(go, 20 + random(200))) : there;
+      };
+      let played = from(20, { lo: 20, hi: 60, loop: true });
+      const edit = () => {
+        const clips = [
+          { asset: "a", from: 0, duration: 300, volume: 0.2 + random(80) / 100 },
+          { asset: "b", from: random(30), duration: 250, volume: random(100) / 100 },
+        ];
+        if (random(8) === 0) played = { ...played, hi: 25 + random(200) };
+        return soundingOf(clips.map((c, i) => ({ clips: [c], muted: i === 1 && random(4) === 0 })));
+      };
+      let sounding = edit();
+      const edits = [now];
+      const wrong: number[] = [];
+      const given: { b: Sent; edition: number; output: Out | undefined }[] = [];
+      player.watch = (b) => {
+        given.push({ b, edition: edits.length - 1, output: outputs.at(-1) });
+        const parts = partsAt(played, b.pos, b.mix.left.length);
+        const mixes = [sounding.items, sounding.items.filter((i) => i.asset === "a")].map((items) =>
+          parts.flatMap((p) => [...mixOf(items, p.start, p.length).left]),
+        );
+        // where a loop begins anew, the sound may have answered for one of the two places only
+        const [all = [], alone = []] = mixes;
+        const at = b.mix.left.findIndex((x, i) => x !== all[i] && !(b.late && x === alone[i]));
+        if (at >= 0) wrong.push(b.pos + at);
+      };
+      player.setSound(sounding, null);
+      player.anchor(played);
+      let [next, late, ticks, still, went] = [now + 300, 0, 0, 0, now];
+      let began = false;
+      for (let t = 0; t < 4000; t += 5) {
+        now += 5;
+        if (late > 0) late -= 5;
+        await vi.advanceTimersByTimeAsync(late > 0 ? 0 : 5);
+        if (late <= 0 && ++ticks % 5 === 0 && random(3) === 0) late = 5 + random(13) * 5;
+        if (t === 2500 && round % 3 === 1) come();
+        const elapsed = player.elapsed();
+        const output = outputs.at(-1);
+        if (!output) continue;
+        const time = output.time();
+        // what is rendered now; a block ends where the next begins
+        const last = given.findLast((g) => g.output === output && g.b.at <= time);
+        const heard = last && time < last.b.at + last.b.left.length ? last : undefined;
+        began ||= heard !== undefined;
+        if (!output.moves) went = now;
+        if (began && !heard) expect(now - went, `round ${round}, ${t} ms`).toBeLessThan(400);
+        if (began && !stalls) {
+          expect(heard, `round ${round}, a gap at ${t} ms`).toBeDefined();
+          if (!heard) continue;
+          const { b, edition } = heard;
+          const missed = edits[edition + 1];
+          if (missed !== undefined) expect(now - missed).toBeLessThanOrEqual(180);
+          if (elapsed > 0)
+            expect(Math.abs((b.pos + time - b.at) / 48 - LATENCY - elapsed)).toBeLessThan(1);
+        }
+        if (stalls && still <= 0 && random(150) === 0) still = 5 + random(120) * 5;
+        output.moves = still <= 0;
+        still -= 5;
+        if (now >= next) {
+          next = now + 5 + random(20) * 5;
+          sounding = edit();
+          edits.push(now);
+          player.setSound(sounding, played);
+        }
+      }
+      expect(began).toBe(true);
+      expect(wrong).toEqual([]);
+      expectAsMeant();
+      player.close();
+      outputs = [];
+      player.setFiles(FILES);
+    }
+  });
+
+  it("made shorter while it plays, nothing is heard past the new end", async () => {
+    player.setSound(soundingOf(ONE), null);
+    player.anchor(from(0));
+    await run(1000);
+    const base = (sent[0]?.at ?? 0) - (sent[0]?.pos ?? 0);
+    // to 0.15 s from now: three times that was given
+    const played = from(0, { hi: 31 });
+    player.setSound(soundingOf(ONE, 30, 32), played);
+    const end = base + playedLength(played);
+    expect(outputs[0]?.time()).toBeLessThan(end - 1440);
+    const [left, right] = outputs[0]?.line() ?? [];
+    for (const side of [left, right])
+      expect(side?.subarray(end + 240).every((x) => x === 0)).toBe(true);
+    // and longer again at once: no gap
+    player.setSound(soundingOf(ONE), from(0));
+    sent = [];
+    await run(500);
+    expect(sent[0]?.at).toBeLessThanOrEqual(end + 240);
+  });
+
   it("a mix that takes long begins later in step, never on top of the next block", async () => {
     const { items, sources } = soundingOf(ONE);
+    slowMix = true;
     mixing.took = () => {
       now += 40;
     };
@@ -685,15 +836,64 @@ describe("the player", () => {
     expect(missing).toEqual([true, false]);
     // one that stands still is lost, and told when the next one does too
     player.watch = null;
-    for (let i = 0; i < 3000; i += 5) {
+    for (let i = 0; i < 6000; i += 5) {
       for (const o of outputs) o.moves = false;
       await run(5);
     }
     expect(missing).toEqual([true, false, true]);
     await run(200);
     expect(missing).toEqual([true, false, true]);
-    await run(2500);
+    await run(5500);
     expect(missing).toEqual([true, false, true, false]);
+  });
+
+  it("plugged in or out while it plays, or just after: told and taken back at once", async () => {
+    device = false;
+    player.setSound(soundingOf(ONE), null);
+    player.anchor(from(0));
+    await run(500);
+    expect(missing).toEqual([true]);
+    device = true;
+    plugged();
+    await run(500);
+    expect(missing).toEqual([true, false]);
+    // on an output opened anew, in step
+    expect(outputs).toHaveLength(2);
+    const last = sent.at(-1);
+    const heard = (now - (outputs[1]?.began ?? 0) - LATENCY) * 48;
+    expect(((last?.pos ?? 0) + heard - (last?.at ?? 0)) / 48).toBeCloseTo(player.elapsed(), 0);
+    device = false;
+    plugged();
+    await run(100);
+    expect(missing).toEqual([true, false, true]);
+    // paused, and Play within the second before the output rests
+    player.stop();
+    device = true;
+    plugged();
+    await run(100);
+    expect(missing).toEqual([true, false, true, false]);
+    player.anchor(from(0));
+    await run(500);
+    expect(player.elapsed()).toBeGreaterThan(200);
+    // while nothing plays, a missing output is nobody's problem
+    player.stop();
+    await run(1500);
+    device = false;
+    plugged();
+    await run(100);
+    expect(missing).toEqual([true, false, true, false]);
+  });
+
+  it("an output that takes 4 seconds to wake is waited for, without a warning", async () => {
+    player.setSound(soundingOf(ONE), null);
+    player.anchor(from(0));
+    if (outputs[0]) outputs[0].moves = false;
+    await run(4000);
+    if (outputs[0]) outputs[0].moves = true;
+    await run(1000);
+    expect(outputs).toHaveLength(1);
+    expect(sent.length).toBeGreaterThan(5);
+    expect(missing).toEqual([]);
   });
 
   it("paused, or at another speed, nothing sounds", async () => {
