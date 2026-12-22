@@ -61,9 +61,11 @@ beforeEach(async () => {
           held.push(on);
           counts.push(count);
         }),
+        close: async () => void closed++,
       },
     },
-    close: () => void closed++,
+    // the page's own close would skip main's close event, and with it the quit
+    close: () => expect.unreachable(),
   });
   vi.resetModules();
   h = await import("../../src/ui/history.js");
@@ -551,7 +553,7 @@ describe("Code Editor transitions with real tab state (#345)", () => {
       };
       // The page's retried close becomes app.quit(). Main checks the hold again
       // after the page tries to save its drafts once more, even on a failed save.
-      window.close = app.quit;
+      window.kinetic.window.close = async () => app.quit();
       holdQuitForWrites(
         app,
         makeEndRun({

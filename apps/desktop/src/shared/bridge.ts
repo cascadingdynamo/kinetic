@@ -460,6 +460,9 @@ export interface KineticBridge {
     /** Calls `cb` with the blocked window's key and whether a question held
         the main window's close. Returns the unsubscribe function. */
     onCloseBlocked(cb: (key: string, forQuestion: boolean) => void): () => void;
+    /** Closes the main window as its X does, which quits the app. The page's own `window.close()`
+        skips main's close event, and the app would live on while a hidden window is open. */
+    close(): Promise<void>;
   };
   /** The Mac's menu bar (ui/shell/system-menu.ts); nothing calls it on another system. */
   menu: {

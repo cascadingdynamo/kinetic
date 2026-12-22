@@ -24,7 +24,6 @@ import {
 } from "../history.js";
 import { closeHeld } from "../look/kit/close-guard.js";
 import { confirm } from "../look/kit/confirm.js";
-import { mainWindow } from "../look/kit/host-window.js";
 import { useStore } from "../store.js";
 import { MAIN_WINDOW } from "../window-scope.js";
 import { requestCloseWindow } from "../windows/index.js";
@@ -215,7 +214,8 @@ export async function closeBlocked(key: string = MAIN_WINDOW, forQuestion = fals
     // main must know before the close comes back: the window's close then quits the app
     await report();
     if (!question && unsavedTotal() === 0 && !showBlockingInput()) {
-      mainWindow().close();
+      // no answer comes once the window has gone
+      void window.kinetic.window.close().catch(() => {});
       requested = true;
     }
   } finally {
