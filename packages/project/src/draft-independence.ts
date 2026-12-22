@@ -45,30 +45,46 @@ export interface Ran {
   inverse: OperationCall[];
 }
 
-/** What a change can't be told independent of. `at`: the value that differs. */
-export type Dependence =
-  /** It writes that value, or its undo puts it back. */
-  | { why: "written"; at: Touched }
-  /** It names what that value is about. */
-  | { why: "named"; at: Touched }
-  /** That value may give what it writes another meaning. */
-  | { why: "measured"; at: Touched }
-  /** It would write something else than was proposed, or its undo would. */
-  | { why: "effect"; at?: Touched }
-  /** Its operation refuses it here, such as at a place that is taken. */
-  | { why: "refused"; at?: Touched }
-  /** Kinetic can't tell what it depends on: a new operation, or a value it doesn't know. */
-  | { why: "unknown"; at?: Touched };
+/** What a change can't be told independent of. */
+export interface Dependence {
+  /**
+   * - `written`: it writes the value at `at`, or its undo puts it back.
+   * - `named`: it names what that value is about.
+   * - `measured`: that value may give what it writes another meaning.
+   * - `effect`: it would write something else than was proposed, or its undo would.
+   * - `refused`: its operation refuses it here, such as at a place that is taken.
+   * - `unknown`: Kinetic can't tell what it depends on: a new operation, or a value it doesn't know.
+   */
+  why: "written" | "named" | "measured" | "effect" | "refused" | "unknown";
+  /** The value that differs. */
+  at?: Touched;
+}
 
-/** Why a change is held back, and whose doing it is: `leftOut`, `edited` or both. Without an `at`
-    these are all that differs, and Kinetic can't tell which of it is the reason. A clip that was
-    trimmed or split has its "duration" at `at`, one that only moved its "from". */
-export type HeldBack = Dependence & {
-  /** The changes of the draft that are out and wrote the value at `at`, by index. */
+/** `about`: the reason took all of these values together, not `at` by itself. None: it can't be told
+    whose doing it is. */
+export type Reason = Dependence & { about?: readonly Touched[] };
+
+/**
+ * Why a change is held back, for the review to word. It names only what would hold the change back
+ * by itself, so it may name less than there is, never something that doesn't matter. For a text the
+ * draft sets on the clip "title":
+ *
+ * - The creator trimmed the clip: `{ why: "measured", at: { clip: "title", path: ["duration"] },
+ *   leftOut: [], edited: true }`.
+ * - The draft's own trim, its change 0, is left out: the same with `leftOut: [0], edited: false`.
+ * - Both, each of which is enough: `leftOut: [0], edited: true`.
+ * - It can't be told: no `at`, `leftOut: [], edited: false`. Say only that something it depends on
+ *   is different, never whose doing it is.
+ *
+ * Without an `at` but with a cause, only which value it is can't be told. A clip that was trimmed or
+ * split has its "duration" at `at`, one that only moved its "from".
+ */
+export interface HeldBack extends Dependence {
+  /** The changes of the draft that are out and hold it back, by index. */
   leftOut: number[];
-  /** The project's value at `at` was edited since the draft was made. */
+  /** What the creator edited since the draft was made holds it back. */
   edited: boolean;
-};
+}
 
 /**
  * The operations whose effect, names and undo show all they read. A new one is held back whenever
@@ -207,6 +223,7 @@ export const FREE: Readonly<Record<Kind, { own: ReadonlySet<Kind>; others: Reado
   start: free([...LOOKS, "flag"], ANY, "length"),
   extent: free([...LOOKS, "flag"], ANY, "length"),
   content: free(SAME_CLIP, ANY, "size"),
+  // also with another image file under the same id: a width is the clip's box, not its picture
   pixels: free(SAME_CLIP, ANY, "size"),
   sound: free(SAME_CLIP, ANY),
   look: free(SAME_CLIP, ANY),
@@ -525,7 +542,7 @@ export function dependence(
   now: Ran,
   ctx: OperationContext,
   chosen?: Value,
-): Dependence | null {
+): Reason | null {
   if (!changed.length && !omitted.length) return null;
   // a component's code or another file may change what anything looks like
   const file = [...changed, ...omitted].find((t) => !isValue(t));
@@ -555,7 +572,14 @@ export function dependence(
   const met = [...clashOf(changed, planned), ...left].filter((t) => !isChosen(t));
   // the rate first: it is why the frames beside it differ
   const written = met.find(isRate) ?? met[0];
-  if (written) return { why: "written", at: written };
+  if (written) {
+    // `clashOf` gives a length it writes for a clip that only moved: the start is what differs
+    const differs = [...changed, ...omitted].some((t) => keyOf(t) === keyOf(written));
+    const at = differs ? written : { ...written, path: ["from"] };
+    // an undo that puts it back only here may do so for something else that differs
+    const own = withFrameRate([...wrote, ...undoReach(proposed.inverse)], docs, ctx);
+    return { why: "written", at, ...(touchesOverlap([written], own) ? {} : { about: [] }) };
+  }
 
   // a whole move the creator made is followed; one that was left out is not
   const leftOut = new Set(omitted.map(keyOf));
@@ -576,9 +600,21 @@ export function dependence(
     names,
   );
   let clear = true;
-  for (const w of values) for (const d of docs) if (!namesAt(d, w, ctx, names)) clear = false;
-  const named = differs.find((t) => namesIn(t, docs).some((id) => names.has(id)));
+  const seen = [before, after];
+  const collect = (from: readonly ProjectDoc[]) => {
+    for (const w of values) for (const d of from) if (!namesAt(d, w, ctx, names)) clear = false;
+  };
+  const meets = (t: Value, from: readonly ProjectDoc[]) =>
+    namesIn(t, from).some((id) => names.has(id));
+  collect(seen);
+  const named = differs.find((t) => meets(t, seen));
   if (named) return { why: "named", at: named };
+  const joined = differs.find((t) => t.path[0] === "group" && meets(t, docs));
+  if (joined) return { why: "named", at: joined, about: [joined] };
+  // named only by what is here: another difference may have made it so
+  collect(docs);
+  const here = differs.find((t) => meets(t, docs));
+  if (here) return { why: "named", at: here, about: [] };
 
   const framed = planned.length > reach.length;
   const parts = values.map((w) => {
@@ -606,8 +642,8 @@ export function dependence(
       ),
     ]);
     const kept = retimed(proposed.before, now.before, new Set([...clips, ...about]));
-    const cut = [...about].find((clip) => !kept(clip));
-    if (cut !== undefined) return { why: "measured", at: { clip: cut, path: ["duration"] } };
+    // the new rate, a trim or both: it can't be told which
+    if ([...about].some((clip) => !kept(clip))) return { why: "measured" };
     differs = differs.filter(
       (t) => t.clip === undefined || !EXTENT.includes(String(t.path[0])) || !kept(t.clip),
     );
@@ -665,5 +701,5 @@ export function dependence(
     );
   if (same) return null;
   const only = onlyOne(differs);
-  return { why: "effect", ...(only ? { at: only } : {}) };
+  return { why: "effect", ...(only ? { at: only, about: [only] } : {}) };
 }

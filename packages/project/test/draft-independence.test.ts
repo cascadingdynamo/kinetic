@@ -660,6 +660,36 @@ describe("says what holds a change back, and whose doing it is", () => {
       { why: "measured", at: at("box", "duration"), ...mine },
     ],
     [
+      "a value of a clip that is gone, another one left out",
+      [fill, settings({ durationFrames: 90 })],
+      [call("removeClip", { clip: "box" })],
+      { why: "measured", at: at("box"), ...mine },
+    ],
+    [
+      "a name of a clip that is gone, a value of it left out",
+      [fill, nameClip("box", "A")],
+      [call("removeClip", { clip: "box" })],
+      { why: "refused", at: at("box"), ...mine },
+    ],
+    [
+      "the place of a clip whose removal is left out, recoloured since",
+      [call("removeClip", { clip: "box" }), rect(130)],
+      [fill],
+      { why: "refused", at: at("box"), ...out },
+    ],
+    [
+      "a rate after a move of a clip at 0, a name left out",
+      [nameClip("bg", "A"), settings({ fps: 60 })],
+      [move("title", 10)],
+      { why: "written", at: at("title", "from"), ...mine },
+    ],
+    [
+      "a move left out after a rate that is left out",
+      [settings({ fps: 60 }), move("box", 300)],
+      [],
+      { why: "written", at: { path: ["settings", "fps"] }, ...out },
+    ],
+    [
       "a move at another rate",
       [move("box", 200)],
       [settings({ fps: 60 })],
@@ -711,6 +741,22 @@ describe("says what holds a change back, and whose doing it is", () => {
       { why: "refused", at: at("box"), ...mine },
     ],
   ];
+  // which of two moved or trimmed it into the way can't be told: no `at`, nobody
+  it("nobody, when a clip in the way was moved by one and trimmed by another", () => {
+    const calls = [move("box", 220), rect(120)];
+    const { changes } = review(calls, { off: [0], mine: [trim("box", 170)] });
+    expect(changes[1]).toMatchObject({ status: "blocked" });
+    expect(changes[1]).toHaveProperty("held", { why: "refused", leftOut: [], edited: false });
+  });
+
+  it("not a change that is only out because of the same edit", () => {
+    const mine = [call("removeClip", { clip: "box" })];
+    const { changes } = review([fill, nameClip("box", "A")], { mine });
+    expect(changes).toMatchObject(
+      [0, 1].map(() => ({ held: { at: at("box"), leftOut: [], edited: true } })),
+    );
+  });
+
   it.each(cases)("%s", (_, calls, edits, held) => {
     const off = calls.length > 1 ? [calls.length - 2] : [];
     const change = review(calls, { off, mine: edits }).changes.at(-1);
@@ -722,13 +768,15 @@ describe("each kind that holds a change back does so by itself", () => {
   const base = exampleProject() as Loose;
   const box = base.tracks[1].clips[1];
   box.modifiers = ["m1", "m2"].map((id) => ({ id, type: "Shadow", props: {} }));
-  box.transform = { y: 0 };
+  const at120 = { keyframes: [{ id: "k1", frame: 120, value: 0 }] };
+  box.transform = { y: 0, opacity: at120 };
   base.assets.push({ id: "snd2", type: "audio", path: "2.mp3" });
   base.tracks[3].clips[0].duration = 100;
-  base.tracks.push({ id: "empty", name: "Empty", kind: "visual", clips: [] });
+  for (const id of ["empty", "empty2"])
+    base.tracks.push({ id, name: id, kind: "visual", clips: [] });
   const meta = (clip: string, x: object) => call("setClipMeta", { clip, ...x });
   const order = call("reorderTracks", {
-    order: ["main", "background", "locked", "audio", "empty"],
+    order: ["main", "background", "locked", "audio", "empty", "empty2"],
   });
 
   /** Calls that write a value of each kind, which are also what may differ. */
@@ -753,10 +801,18 @@ describe("each kind that holds a change back does so by itself", () => {
     switch: [meta("box", { enabled: false }), meta("song", { enabled: false })],
     volume: [volume],
     group: ["box", "song"].map((id) => call("setClipGroup", { clips: [id], group: "g" })),
+    frames: [
+      call("setKeyframe", { clip: "box", path: ["transform", "opacity"], frame: 140, value: 1 }),
+    ],
     modifierOrder: [call("moveModifier", { clip: "box", modifier: "m2", index: 0 })],
   };
   const reseed = (d: Loose) => {
     for (const clip of [d.tracks[1].clips[1], d.tracks[3].clips[0]]) clip.seed = "s";
+  };
+
+  // a start alone, with the clip's keys where they were: no move to follow
+  const restart = (d: Loose) => {
+    d.tracks[1].clips[1].from += 2;
   };
 
   /** What holds each kind back, in the same clip or track and elsewhere: all `FREE` leaves out. */
@@ -773,6 +829,7 @@ describe("each kind that holds a change back does so by itself", () => {
       "volume: flag extent content sound",
       "group: extent content sound",
       "modifierOrder: extent content",
+      "frames: start",
     ],
     others: [
       "checks: background flag size length asset layer layerOrder start extent content pixels sound look switch volume group modifierOrder",
@@ -783,6 +840,7 @@ describe("each kind that holds a change back does so by itself", () => {
       "extent: length",
       "content: size",
       "pixels: size",
+      "layer: layer",
     ],
   };
   /** The rest, which another rule holds back as well. */
@@ -791,7 +849,7 @@ describe("each kind that holds a change back does so by itself", () => {
       // a start or a length is a frame too, and a key is what its value is too: two rows hold
       "start: extent content sound",
       "extent: content sound",
-      "frames: start extent content sound",
+      "frames: extent content sound",
       // the same value: written
       "start: place start",
       "extent: start extent",
@@ -815,7 +873,7 @@ describe("each kind that holds a change back does so by itself", () => {
       "rate: length lane start extent",
       "frames: rate",
       // it wouldn't do the same, or with another undo
-      "layer: layer layerOrder",
+      "layer: layerOrder",
       "layerOrder: layer layerOrder",
       // a clip that comes to a track or leaves it has a place there and is in its list: two hold
       "checks: lane place",
@@ -858,12 +916,17 @@ describe("each kind that holds a change back does so by itself", () => {
 
   it.each(entries(holds))("%s", (entry) => {
     const [side, kind, d] = entry.split(" ") as ["own" | "others", keyof typeof FREE, never];
-    const pairs = (by[kind] ?? []).flatMap((write) => [
-      ...(d === "content" ? [{ write, byHand: reseed }] : []),
-      ...(by[d] ?? []).map((edit) => ({ write, mine: [edit] })),
+    type Pair = { calls: OperationCall[] } & Omit<Parameters<typeof review>[1], "base">;
+    const pairs: Pair[] = (by[kind] ?? []).flatMap((write): Pair[] => [
+      ...(d === "content" ? [{ calls: [write], byHand: reseed }] : []),
+      ...(d === "start" ? [{ calls: [write], byHand: restart }] : []),
+      ...(by[d] ?? []).map((edit) => ({ calls: [write], mine: [edit] })),
     ]);
-    const status = ({ write, ...edits }: (typeof pairs)[number]) =>
-      review([write], { base, ...edits }).statuses[0];
+    // the creator took out the same layer as the change that is out: the lists are alike
+    const [one, other] = ["empty", "empty2"].map((id) => call("removeTrack", { track: id }));
+    if (one && other && kind === "layer" && d === "layer")
+      pairs.push({ calls: [one, other], off: [0], mine: [one] });
+    const status = ({ calls, ...edits }: Pair) => review(calls, { base, ...edits }).statuses.at(-1);
     const held = pairs.filter((p) => status(p) === "blocked");
     const row = FREE[kind][side] as Set<string>;
     row.add(d);

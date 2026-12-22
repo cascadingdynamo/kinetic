@@ -182,7 +182,8 @@ export function unfollowed(changed: readonly Touched[]): Touched[] {
   return changed.map((t) => (isShiftMarker(t) && !isUnfollowable(t) ? { ...t, path: [] } : t));
 }
 
-const isUnfollowable = (t: Touched): boolean => isShiftMarker(t) && isValue(t) && t.path[1] === "?";
+export const isUnfollowable = (t: Touched): boolean =>
+  isShiftMarker(t) && isValue(t) && t.path[1] === "?";
 
 /** The frame members of project.json outside its clips, and those of a clip itself. */
 const PROJECT_FRAMES = FRAME_FIELD_PATHS.map((f) => f.split(".")).filter((p) => p[0] !== "tracks");
@@ -193,10 +194,11 @@ const CLIP_FRAMES = new Set(
 );
 
 /** Whether `t` is one frame: the project's length, a clip's start, length or offset, a key's. */
-const isFrame = (t: Value): boolean =>
-  t.clip === undefined
+export const isFrame = (t: Touched): boolean =>
+  isValue(t) &&
+  (t.clip === undefined
     ? t.path.length > 0 && PROJECT_FRAMES.some((p) => p.join(".") === t.path.join("."))
-    : (t.path.length === 1 && CLIP_FRAMES.has(t.path[0] as string)) || isKeyFrameLeaf(t.path);
+    : (t.path.length === 1 && CLIP_FRAMES.has(t.path[0] as string)) || isKeyFrameLeaf(t.path));
 
 /** Whether a value has keys in it (a loop, never recursion: a value may be very deep). */
 function hasKeys(value: unknown): boolean {

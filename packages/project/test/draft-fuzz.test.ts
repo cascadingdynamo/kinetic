@@ -2,14 +2,17 @@
  * What the reviewer saw against what is written (#401), for every public operation: random drafts
  * with changes left out and edits of the creator's. Each change that goes in must give the same
  * values, for the same part of the same clips, meaning the same. Written apart from the rule it
- * checks (`draft-independence.ts`): it compares the two projects, never asks the rule.
+ * checks (`draft-independence.ts`): it compares the two projects, never asks the rule. What `held`
+ * blames for a change that stays out is replayed by itself: it must really matter.
  *
  * Draft 1, 2, 3... are the same every time, and a failure names its number: `KINETIC_FUZZ_FROM=<it>`
- * runs from there. `KINETIC_FUZZ_SEEDS=5` runs all 1500 (300 here), any other number that many times
- * 300, with as much more time.
+ * runs from there. `KINETIC_FUZZ_SEEDS=10` runs 1500 (150 here), any other number that many times
+ * 150, with as much more time.
  */
 import { env } from "node:process";
 import { expect, it } from "vitest";
+import { valueAt } from "../src/conflicts.js";
+import type { HeldBack } from "../src/draft-independence.js";
 import { draftObservations, replayDraft, stageDraft } from "../src/draft-replay.js";
 import {
   applyBatch,
@@ -321,12 +324,33 @@ function unlike(seen: [Doc, Doc], written: [Doc, Doc]): string[] {
 const times = Number(env.KINETIC_FUZZ_SEEDS ?? 1);
 const first = Number(env.KINETIC_FUZZ_FROM ?? 1);
 
+/** What `held` of change `k` blames though it doesn't matter by itself: with only that the change
+    goes in, and without it the change is still held back. */
+function wronglyBlamed(
+  k: number,
+  held: HeldBack,
+  steps: readonly Step[],
+  replayed: (steps: readonly Step[], edits: boolean) => readonly { status: string }[],
+): string[] {
+  const goesIn = (own: readonly Step[], edits: boolean) =>
+    !["blocked", "conflict"].includes(replayed(own, edits)[k]?.status ?? "");
+  const only = (i?: number) =>
+    steps.map(({ choice: _, ...s }, at) => (at === i ? { ...s, choice: "skip" as const } : s));
+  const without = (i: number) => steps.map((s, at) => (at === i ? (only()[i] as Step) : s));
+  return [
+    ...held.leftOut
+      .filter((i) => goesIn(only(i), false) && !goesIn(without(i), true))
+      .map((i) => `change ${i}`),
+    ...(held.edited && goesIn(only(), true) && !goesIn(steps, false) ? ["the edit"] : []),
+  ];
+}
+
 it("each change that goes in is what the reviewer saw, for every public operation", {
   timeout: 5000 * Math.max(1, times),
 }, () => {
   const took = new Set<string>();
   const wrong: string[] = [];
-  for (let seed = first; seed < first + 300 * times; seed++) {
+  for (let seed = first; seed < first + 150 * times; seed++) {
     const rnd = seeded(seed);
     const base = start();
     let n = 0;
@@ -357,6 +381,30 @@ it("each change that goes in is what the reviewer saw, for every public operatio
     }
     const r = replayDraft(base, current, steps, noNewIds(), draftObservations(base, current, []));
     if ("problem" in r) throw new Error(`seed ${seed}: ${r.problem}`);
+    const replayed = (own: readonly Step[], edits: boolean) => {
+      const now = edits ? current : base;
+      const x = replayDraft(base, now, own, noNewIds(), draftObservations(base, now, []));
+      return "problem" in x ? [] : x.changes;
+    };
+    for (const [k, change] of r.changes.entries())
+      if (change.status === "blocked" && change.held) {
+        const { held } = change;
+        // each it names changed the value it gives
+        const { at } = held;
+        if (at && "path" in at && !at.path.some((x) => x.startsWith("#")))
+          for (const [who, a, b] of [
+            ...held.leftOut.map((i) => [i, views[i], views[i + 1]] as const),
+            ...(held.edited ? [["edit", base, current] as const] : []),
+          ])
+            if (sameDocument(valueAt(a as ProjectDoc, at), valueAt(b as ProjectDoc, at)))
+              wrong.push(
+                `seed ${seed}, ${JSON.stringify(steps)}, ${k}: ${who} kept ${JSON.stringify(held)}`,
+              );
+        for (const x of wronglyBlamed(k, held, steps, replayed))
+          wrong.push(
+            `seed ${seed}, ${JSON.stringify(steps)}, ${k} blames ${x}: ${JSON.stringify(held)}`,
+          );
+      }
     const back = applyBatch(r.doc, r.inverse, noNewIds());
     expect("doc" in back && sameDocument(back.doc, current), `seed ${seed}: undo`).toBe(true);
 
@@ -381,7 +429,7 @@ it("each change that goes in is what the reviewer saw, for every public operatio
     }
   }
   expect(wrong.slice(0, 20)).toEqual([]);
-  if (first !== 1 || times < 5) return;
+  if (first !== 1 || times < 10) return;
   // over the long run each kind of change went into a project that differs from the draft's
   expect([...took].sort()).toEqual(
     publicOperationTypes()

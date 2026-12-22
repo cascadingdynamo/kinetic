@@ -3,19 +3,15 @@ import { type Sentence, say } from "@kinetic/engine";
 import {
   changedSince,
   followMoves,
+  isFrame,
+  isUnfollowable,
   membersIfNew,
   staleCalls,
   unfollowed,
   type Value,
   valueAt,
 } from "./conflicts.js";
-import {
-  type Dependence,
-  dependence,
-  type HeldBack,
-  onlyOne,
-  type Ran,
-} from "./draft-independence.js";
+import { dependence, type HeldBack, onlyOne, type Ran, type Reason } from "./draft-independence.js";
 import {
   applyBatch,
   type OperationCall,
@@ -35,12 +31,16 @@ import { mentions } from "./shift.js";
 import {
   clashing,
   FPS,
+  isKeyFrameLeaf,
   isShiftMarker,
   mergeTouched,
   type Touched,
+  touchesCover,
   touchesOverlap,
   undoReach,
 } from "./touched.js";
+
+const RATE = JSON.stringify(FPS);
 
 type Field = Value & { current: unknown; proposed: unknown };
 interface RecordedStep {
@@ -60,7 +60,7 @@ type Selected = { status: "selected"; field?: Field };
 type Change = Omitted | Selected;
 /** A step before the draft's index and doer of what holds it back are known. */
 type Judged = Exclude<Omitted, { status: "blocked" }> | Blocked;
-type Blocked = { status: "blocked"; reason: Sentence; held?: Dependence };
+type Blocked = { status: "blocked"; reason: Sentence; held?: Reason };
 
 function problem(message: Sentence): OperationProblem {
   return { problem: message, refusal: { code: "arguments.badValue", message } };
@@ -94,63 +94,98 @@ function run(
 function timingChanged(call: OperationCall, changed: readonly Touched[]): Blocked {
   const stale = staleCalls([call], changed);
   const at = stale.find((t) => touchesOverlap([t], [FPS])) ?? stale[0];
+  const reason = say`The timing changed.`;
+  if (!at) return { status: "blocked", reason, held: { why: "unknown" } };
+  // moved and trimmed in a way no frame follows: one may have moved it and another trimmed it
+  const lost = changed.some((t) => "clip" in t && t.clip === at.clip && isUnfollowable(t));
   return {
     status: "blocked",
-    reason: say`The timing changed.`,
-    held: at ? { why: "measured", at } : { why: "unknown" },
+    reason,
+    held: { why: "measured", at, ...(lost ? { about: [] } : {}) },
   };
 }
 
 /** Which of `differs` made the operation refuse a call the draft's own project took: where the clip
-    in the way, or the moved one, is now; the lock; or a whole item the call names. None when that
+    in the way and the moved one are now; the lock; or a whole item the call names. None when that
     can't be told. */
 function refusedFor(
   { refusal }: OperationProblem,
   { payload }: OperationCall,
   differs: readonly Touched[],
-): Dependence {
+): Reason {
   const values = differs.filter((t): t is Value => !("file" in t) && !isShiftMarker(t));
   const { overlap, track } = refusal ?? {};
-  const placed = (clip: string) =>
-    values.find(
-      (t) => t.clip === clip && ["", "duration", "from", "#place"].includes(t.path[0] ?? ""),
-    );
+  if (overlap) {
+    const clips = [overlap.other, overlap.moved];
+    const places = ["from", "duration", "#place"];
+    const at = clips
+      .flatMap((clip) => values.filter((t) => t.clip === clip))
+      .find((t) => t.path.length === 0 || places.includes(t.path[0] ?? ""));
+    // a new rate moves every clip
+    const about = [FPS, ...clips.flatMap((clip) => places.map((p) => ({ clip, path: [p] })))];
+    return { why: "refused", ...(at ? { at, about } : {}) };
+  }
   const at =
-    (overlap && (placed(overlap.other) ?? placed(overlap.moved))) ??
     values.find((t) => track !== undefined && sameDocument(t.path, ["tracks", track, "locked"])) ??
     values.find((t) => {
-      const item = t.clip === undefined ? t.path.length === 2 && t.path[1] : !t.path[0] && t.clip;
-      return !overlap && typeof item === "string" && mentions(payload, item);
+      const [a, b] = t.path;
+      const listed = t.path.length === 2 && (a === "tracks" || a === "assets");
+      const item = t.clip === undefined ? listed && b : !a && t.clip;
+      return typeof item === "string" && mentions(payload, item);
     }) ??
     onlyOne(values);
-  return { why: "refused", ...(at ? { at } : {}) };
+  return { why: "refused", ...(at ? { at, about: [at] } : {}) };
 }
 
-/** `held` with who changed the value at `at`: `out`, the changes of the draft that are out with what
-    they wrote, or the creator (`since`). A start that changed with the length is a trim. */
+/**
+ * `held` with whose doing it is, naming only what would hold the change back by itself. A rule
+ * holds a change back for the value at `at` alone, so whoever wrote that very value, or all of
+ * what it is in, does so alone; one who wrote something inside it doesn't. What an operation
+ * refuses or does differently may take several values, so there one alone must have written them
+ * all. Else it is certain only when nothing else differs: `roots`, the changes that are out for
+ * no other reason, or the creator's edits (`since`). `out`: the changes that are out.
+ */
 function withCause(
-  held: Dependence,
+  { about, ...held }: Reason,
   out: readonly { index: number; writes: readonly Touched[] }[],
+  roots: readonly number[],
   since: readonly Touched[],
 ): HeldBack {
-  const { at } = held;
-  const by = at ? out.filter((o) => touchesOverlap([at], o.writes)) : [];
-  const edited = at !== undefined && ("file" in at || touchesOverlap([at], since));
-  // it can't be told: all that differs
-  if (!edited && !by.length)
-    return { ...held, leftOut: out.map((o) => o.index), edited: since.length > 0 };
-  const cause = { leftOut: by.map((o) => o.index), edited };
-  if (at && "clip" in at && sameDocument(at.path, ["from"])) {
-    const cut = { ...at, path: ["duration"] };
-    const both = [...by.map((o) => o.writes), ...(edited ? [since] : [])];
-    if (both.every((w) => w.some((t) => sameDocument(t, cut))))
-      return { ...held, at: cut, ...cause };
+  const { at, ...rest } = held;
+  const values = about ?? (at ? [at] : []);
+  const wrote = (writes: readonly Touched[]) => values.some((t) => touchesCover(writes, [t]));
+  const by = out.filter((o) => wrote(o.writes));
+  // a clip the creator moved whole is followed: then it is the move that is out
+  const followed =
+    !about &&
+    by.length > 0 &&
+    at &&
+    "clip" in at &&
+    (at.path[0] === "from" || isKeyFrameLeaf(at.path)) &&
+    since.some((t) => isShiftMarker(t) && "clip" in t && t.clip === at.clip);
+  const all = by.map((o) => ({ index: [o.index], writes: o.writes }));
+  if (!followed && wrote(since)) all.push({ index: [], writes: [...since] });
+  if (!at || !all.length || (about && all.length > 1)) {
+    const alone = roots.length + Number(since.length > 0) === 1;
+    return { ...rest, leftOut: alone ? [...roots] : [], edited: alone && !roots.length };
   }
-  return { ...held, ...cause };
+  const has = (t: Touched) => (w: (typeof all)[number]) => w.writes.some((x) => sameDocument(x, t));
+  // one who took out the whole clip did something else than one who wrote this value of it
+  const exact = all.filter(has(at));
+  const named = exact.length ? exact : all;
+  const cut = { ...at, path: ["duration"] };
+  // a start that changed with the length is a trim
+  const trimmed = "clip" in at && sameDocument(at.path, ["from"]) && named.every(has(cut));
+  return {
+    ...held,
+    ...(trimmed ? { at: cut } : {}),
+    leftOut: named.flatMap((w) => w.index),
+    edited: named.some((w) => !w.index.length),
+  };
 }
 
 /** Why a change is held back, in words. */
-function heldBack(why: Dependence): Sentence {
+function heldBack(why: Reason): Sentence {
   const at = why.at && "path" in why.at ? why.at : undefined;
   if (at?.clip === undefined && at?.path[0] === "assets")
     return say`A referenced asset changed or was omitted.`;
@@ -301,6 +336,7 @@ function replay(
   // each value once, however many changes that are out wrote it
   const omitted = new Map<string, Touched>();
   const out: { index: number; writes: Touched[] }[] = [];
+  const roots: number[] = [];
   let since: Touched[] | undefined;
   let original = base;
   let candidate = current;
@@ -331,6 +367,7 @@ function replay(
     );
     const needed = [...omitted.values()].find((t) => touchesOverlap([t], writes));
     let change: ReturnType<typeof plan>;
+    let edits = false;
     if (step.choice === "skip") change = { status: "skipped" };
     else if (!writes.length) change = { status: "unchanged" };
     else if (unlocks) change = { status: "blocked", reason: say`A draft cannot unlock a track.` };
@@ -338,12 +375,14 @@ function replay(
       change = {
         status: "blocked",
         reason: say`A required change was omitted.`,
-        held: { why: "written", at: needed },
+        // a rate that is out wrote every frame: it is the reason
+        held: { why: "written", at: omitted.has(RATE) && isFrame(needed) ? FPS : needed },
       };
     // A move back to the original frame still invalidates a placement (#393).
-    else if (hasMoves && staleCalls([step.call], seen).length)
+    else if (hasMoves && staleCalls([step.call], seen).length) {
       change = timingChanged(step.call, seen);
-    else {
+      edits = true;
+    } else {
       // a container the draft made and the candidate lacks (a clip's first transform value) differs
       // by its members, as one made since does
       const changed = draftObservations(original, candidate, intervening).flatMap((t) =>
@@ -373,8 +412,8 @@ function replay(
       let held: HeldBack | undefined;
       if (change.status === "blocked" && change.held) {
         since ??= draftObservations(base, current, observed);
-        held = withCause(change.held, out, since);
-      }
+        held = withCause(change.held, edits ? [] : out, edits ? [] : roots, since);
+      } else if (change.status === "skipped" || change.status === "blocked") roots.push(index);
       for (const t of writes) omitted.set(JSON.stringify(t), t);
       // one the project has already isn't missing
       if (change.status !== "unchanged") out.push({ index, writes });

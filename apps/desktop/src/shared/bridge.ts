@@ -103,7 +103,8 @@ export type DraftChange =
   | { status: "unchanged" | "skipped" }
   /** `needs`: the change left out before it that alone keeps it out. Absent when there is none
       such, or when the time to look for it ran out. `held`: the clip and value it depends on, and
-      whether a change left out, by index, or an edit made since changed it. */
+      the changes left out, by index, or the creator's edits that hold it back by themselves; none
+      when that can't be told. `HeldBack` has an example of each. */
   | { status: "blocked"; reason: string; needs?: number; held?: HeldBack }
   | { status: "conflict"; field: DraftField };
 /** `item`, with the code "project.asar": the file or folder to rename. */
