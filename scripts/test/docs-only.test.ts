@@ -201,7 +201,7 @@ describe("ci.yml", () => {
       "fail-fast": false,
       matrix: {
         include: [
-          { slow_io: "", shard: "" },
+          { slow_io: "", shard: "", timeout: 45 },
           ...["1", "2", "3", "4", "5", "6"].map(shard),
           { editing: true, os: "ubuntu-22.04" },
         ],
@@ -242,7 +242,7 @@ describe("ci.yml", () => {
       ["Allow Electron's sandbox", and("!matrix.editing")],
       ["npm ci", full],
       ["Integration tests", full],
-      ["Check the shard's time against the job timeout", and("matrix.shard && !cancelled()")],
+      ["Check the job's time against the job timeout", and("!matrix.editing && !cancelled()")],
       ["actions/upload-artifact@v7", and("matrix.shard && !cancelled()")],
       ["actions/upload-artifact@v7", and("!matrix.editing && !cancelled()")],
     ]);

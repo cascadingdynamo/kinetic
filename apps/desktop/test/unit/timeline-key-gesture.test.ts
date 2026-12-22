@@ -323,6 +323,18 @@ describe("Timeline key gestures", () => {
       expect(writes).toBe(0);
     },
   );
+  it.each([false, true])(
+    "goes on over a reload that changes nothing, as after a save (already previewing: %s)",
+    async (moving) => {
+      const g = press();
+      if (moving) g.move(50);
+      load("reload", JSON.parse(start));
+      g.move(80);
+      await g.release();
+      expect(writes).toBe(1);
+      expect(frames()?.[0]).toEqual(["k1", 68]);
+    },
+  );
   it("settling back on the starting frame writes nothing", async () => {
     const g = press();
     g.move(50);

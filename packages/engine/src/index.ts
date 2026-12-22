@@ -125,6 +125,16 @@ export {
 } from "./resolve.js";
 export { ImpureCallError, withSandbox } from "./sandbox.js";
 export {
+  type MixedSound,
+  mixSound,
+  type SoundNeed,
+  type SoundReader,
+  type SoundReaders,
+  soundNeeds,
+} from "./sound/mix.js";
+export { MAX_SOURCE_RATE, MIN_SOURCE_RATE } from "./sound/resample.js";
+export { resolveSound, SOUND_RATE, type SoundItem, sampleAtFrame } from "./sound/resolve.js";
+export {
   applyTransform,
   defaultTransform,
   inverseTransformMatrix,
