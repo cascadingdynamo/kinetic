@@ -252,7 +252,8 @@ describe("the CI wiring and the checked-in list", () => {
     const slow = entries.filter((n) => n > 0);
     expect(slow).toEqual(slow.map((_, i) => i + 1));
     expect(ci).toContain(`--balanced-shard={0}/${slow.length}`);
-    expect(ci).toContain(`(slow disk {0}/${slow.length})`);
+    // GitHub's ruleset requires these jobs by name: a total in it would rename them all each time
+    expect(ci).toContain("(slow disk {0})");
   });
 
   it("Windows covers every integration file on isolated desktops", () => {

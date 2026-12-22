@@ -192,7 +192,7 @@ describe("frame-ceiling tests run alone (#297)", () => {
 
   it("each balanced shard's passes cover its files exactly once, alone files after the rest", async () => {
     const durations = shards.readDurations();
-    for (const count of [1, 2, 3, 4, 5]) {
+    for (const count of [1, 2, 3, 4, 5, 6]) {
       const all: string[] = [];
       for (let i = 1; i <= count; i++) {
         const args = shards.expandBalancedShard(
