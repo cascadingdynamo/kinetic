@@ -101,11 +101,11 @@ export const FRAME_ROOM_PX = 64;
 
 /**
  * The main window's minimum size at 100%, as an extra window's `size.min`, scaled by
- * Interface Size the same way: the shell's own width (the menu bar and the status bar, whose
- * items never shrink, about 780 px with the built-in items) and room for the built-in layouts'
- * floors. Below it the shell would be wider than the window and cut off what is past its edge.
- * shortcut: a fixed number, not measured; extension status items wider than its spare room still
- * push past it; measure the shell's natural width in the page when extensions can add many.
+ * Interface Size the same way: the menu bar's own width and room for the built-in layouts' floors.
+ * The bars never widen the page (shell.css, `.k-app`); in a full status bar the project's name and
+ * the video's size give way (StatusItem `cutTip`).
+ * shortcut: a fixed number, not measured; status items wider than what those two can give (about
+ * 200 px) run into each other; measure the bar in the page when extensions can add many.
  */
 export const MAIN_MIN = { width: 840, height: 480 } as const;
 const MAIN_SPEC = { min: MAIN_MIN };

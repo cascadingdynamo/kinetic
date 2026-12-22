@@ -112,7 +112,9 @@ export function App({ menuBar, children }: AppProps) {
               <KitStatus />
             ) : (
               <>
-                <StatusItem>{project ? project.name : t("app.noProject")}</StatusItem>
+                <StatusItem cutTip={project ? userText(project.name) : t("app.noProject")}>
+                  {project ? project.name : t("app.noProject")}
+                </StatusItem>
                 <VideoSizeStatus />
                 <PlaybackStatus />
               </>

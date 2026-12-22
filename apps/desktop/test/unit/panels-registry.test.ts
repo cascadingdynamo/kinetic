@@ -1,7 +1,13 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { createElement as h } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { MAIN_MIN } from "../../src/main/window-host.js";
+import { userText } from "../../src/shared/strings/index.js";
 import { floorsFor, groupMin, layoutRects, leavesOf } from "../../src/ui/layout/dock-tree.js";
 import { BUILT_IN_PRESETS, presetTree } from "../../src/ui/layout/presets.js";
+import { StatusItem, type StatusItemProps } from "../../src/ui/look/kit/StatusItem.js";
 import { registerBuiltInPanels } from "../../src/ui/panels/builtins.js";
 import {
   DEFAULT_PANEL_MIN,
@@ -12,7 +18,7 @@ import {
   registerPanel,
   subscribePanels,
 } from "../../src/ui/panels/registry.js";
-import { tokenPx } from "./look-scan.js";
+import { tokenPx, UI_DIR } from "./look-scan.js";
 
 describe("panel registry", () => {
   it("the built-in panels appear in the registry with their default places", () => {
@@ -112,6 +118,22 @@ describe("panel registry: minimum sizes", () => {
 });
 
 describe("the main window's minimum (#78)", () => {
+  // no layout here: that the items fit is app-window-min.test.ts's to say
+  it("the window sets the page's width, never what a bar holds", () => {
+    const css = readFileSync(join(UI_DIR, "shell/shell.css"), "utf8");
+    expect(/\n\.k-app \{[^}]*\}/.exec(css)?.[0]).toContain(
+      "grid-template-columns: minmax(0, 1fr);",
+    );
+  });
+
+  it("in a full status bar the project's name and the video's size give way, and no item without cutTip", () => {
+    const item = (props: StatusItemProps) => renderToStaticMarkup(h(StatusItem, props));
+    expect(item({ children: "hello-short", cutTip: userText("hello-short") })).toMatch(
+      /k-tip-anchor.*k-status-item--shrink.*k-status-item-text">hello-short</,
+    );
+    expect(item({ children: "Frame 0" })).not.toContain("--shrink");
+  });
+
   it("holds every built-in layout's floor, with the shell's bars and the dock's gutter", () => {
     registerBuiltInPanels();
     const known = getPanels().map((p) => p.id);
