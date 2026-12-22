@@ -7,6 +7,7 @@
  * packets are made up.
  */
 import {
+  chmodSync,
   existsSync,
   linkSync,
   mkdirSync,
@@ -148,6 +149,8 @@ let limits: Parameters<typeof RenderHost.start>[0];
 let drawing: () => Promise<void> | void;
 let drawn: () => Promise<void> | void;
 const log = vi.fn();
+const show = vi.fn();
+const play = vi.fn(async (_file: string) => "");
 
 const call = (channel: string, ...args: unknown[]) =>
   handlers.get(channel)?.({ sender: {} }, ...args);
@@ -190,7 +193,7 @@ function register(o: Partial<AppExportHost> = {}) {
       awake++;
       return () => void awake--;
     },
-    log,
+    ...{ log, show, play },
     ...o,
   }));
 }
@@ -226,6 +229,8 @@ beforeEach(() => {
   disk.before = async () => {};
   disk.free = undefined;
   showOpenDialog.mockReset();
+  show.mockClear();
+  play.mockClear();
   host.run = async (job: Extract<HostJob, { type: "export" }>) => {
     const { jobId, video: spec } = job;
     host.says({ type: "loaded", jobId, components: {}, problems: [] });
@@ -724,5 +729,53 @@ describe("after a crash", () => {
     };
     await exported();
     expect(noted).toEqual({ out: out(), pid: process.pid });
+  });
+});
+
+describe("opening the finished video", () => {
+  const opened = (id: unknown) =>
+    Promise.all([call("exports:show", id), call("exports:play", id)]) as Promise<string[]>;
+  beforeEach(() => place());
+
+  it("shows and plays the file it made, by the export's number", async () => {
+    const { id } = await exported();
+    expect(await opened(id)).toEqual(["ok", "ok"]);
+    expect(show.mock.calls).toEqual([[out()]]);
+    expect(play.mock.calls).toEqual([[out()]]);
+    // a player notes on the file that it was opened: it is still that video
+    chmodSync(out(), 0o600);
+    expect(await opened(id)).toEqual(["ok", "ok"]);
+  });
+
+  it("opens nothing for a path, another number, or an export that made no video", async () => {
+    expect(await opened(1)).toEqual(["gone", "gone"]);
+    const first = await exported();
+    for (const id of [out(), first.id + 1, undefined])
+      expect(await opened(id)).toEqual(["gone", "gone"]);
+    host.run = () => host.gone();
+    const failed = await exported({ name: "b" });
+    expect(failed.state).toBe("failed");
+    expect(await opened(failed.id)).toEqual(["gone", "gone"]);
+    expect(show).not.toHaveBeenCalled();
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it("opens no file that took the video's place, and says so", async () => {
+    const { id } = await exported();
+    renameSync(out(), join(dir, "moved.mp4"));
+    expect(await opened(id)).toEqual(["gone", "gone"]);
+    writeFileSync(out(), "another video");
+    expect(await opened(id)).toEqual(["gone", "gone"]);
+    rmSync(out());
+    symlinkSync(join(dir, "moved.mp4"), out());
+    expect(await opened(id)).toEqual(["gone", "gone"]);
+    expect(show).not.toHaveBeenCalled();
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it("says when no app plays it", async () => {
+    const { id } = await exported();
+    play.mockResolvedValueOnce("no application");
+    expect(await call("exports:play", id)).toBe("noApp");
   });
 });

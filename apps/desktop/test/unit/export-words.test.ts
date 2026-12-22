@@ -2,7 +2,12 @@
 import { afterEach, expect, it } from "vitest";
 import { unavailableReason } from "../../src/ui/commands/registry.js";
 import { exportCommand } from "../../src/ui/exporting/export-command.js";
-import { problemWords, videoTime } from "../../src/ui/exporting/export-words.js";
+import {
+  failureWords,
+  problemWords,
+  videoBytes,
+  videoTime,
+} from "../../src/ui/exporting/export-words.js";
 import { useStore } from "../../src/ui/store.js";
 
 afterEach(() => useStore.setState({ project: null }));
@@ -33,4 +38,22 @@ it("can't run in a project without clips, and says so", () => {
   expect(unavailableReason(exportCommand())).toBe("No clips to export");
   useStore.setState({ project: { length: 1, fps: 30 } as never });
   expect(unavailableReason(exportCommand())).toBeUndefined();
+});
+
+it("says a file's size in the unit that fits, never as nothing", () => {
+  expect(videoBytes(7_640_000)).toBe("7.6 MB");
+  expect(videoBytes(900)).toBe("0.1 MB");
+  expect(videoBytes(999_960_000)).toBe("1 GB");
+  expect(videoBytes(1.84e9)).toBe("1.8 GB");
+});
+
+it("has its own words for an export that had started, and points at Output for the rest", () => {
+  const all = ["noSpace", "cannotWrite", "noEncoder", "blocked", "new"];
+  expect(all.map((c) => failureWords(`export.${c}`).what)).toEqual([
+    "The drive is full.",
+    "Kinetic couldn't write to the folder.",
+    "This computer can't make a video of this size.",
+    "The project has errors.",
+    "The export stopped.",
+  ]);
 });

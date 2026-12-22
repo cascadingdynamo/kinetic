@@ -198,6 +198,10 @@ describe("unsaved changes at the end", () => {
 
 describe("a running export at the end", () => {
   let tell: (state: string) => void;
+  const EXPORT = {
+    ...{ id: 1, name: "a.mp4", project: "a", step: "drawing", done: 0, total: 9 },
+    ...{ warnings: [], failedClips: 0, unlikeFrames: null, by: "ending" },
+  };
   const start = vi.fn(async () => ({ ok: true, id: 1 }));
   /** The page connected to an export that runs. */
   async function exporting(before: unknown = null) {
@@ -212,7 +216,9 @@ describe("a running export at the end", () => {
         start,
       },
     });
-    tell = (state) => hear({ id: 1, state });
+    // no control has the keyboard: nothing to follow when the status bar's export goes
+    vi.stubGlobal("document", { activeElement: null, body: null });
+    tell = (state) => hear({ ...EXPORT, state });
     const job = await import("../../src/ui/export-job.js");
     job.connectExports();
     ending.holdCloseWhileUnsaved();
@@ -248,7 +254,7 @@ describe("a running export at the end", () => {
   });
 
   it("holds it for a page that was reloaded meanwhile", async () => {
-    await exporting({ id: 1, state: "running" });
+    await exporting({ ...EXPORT, state: "running" });
     expect(held.at(-1)).toBe(true);
   });
 

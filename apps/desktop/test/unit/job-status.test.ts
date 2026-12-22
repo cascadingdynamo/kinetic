@@ -1,12 +1,27 @@
-/** The status bar's imports under way (`ui/shell/JobStatus.tsx`): one percent for all of them, one
-    Cancel for all, and a slot that is there with nothing in it. */
-import { isValidElement, type ReactElement, type ReactNode } from "react";
+/** The status bar's work under way (`ui/shell/JobStatus.tsx`): one percent for all imports, one
+    Cancel for all, the export's states and its popover, and a slot that is there with nothing in
+    it. */
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ExportState } from "../../src/shared/exports.js";
 import type { ShownJob } from "../../src/shared/imports.js";
 
+let run: ExportState | null = null;
+let open = false;
+let left: number | null = null;
+vi.mock("../../src/ui/export-job.js", () => ({
+  exportMinutesLeft: () => left,
+  exportOpen: () => open,
+  exportRunning: () => run?.state === "running",
+  exportSaid: () => "",
+  openExport: () => {},
+  shownExport: () => run,
+  subscribeExport: () => () => {},
+}));
 let jobs: ShownJob[] = [];
-vi.mock("../../src/ui/import-files.js", () => ({
+vi.mock("../../src/ui/import-files.js", async (original) => ({
+  ...(await original<typeof import("../../src/ui/import-files.js")>()),
   shownJobs: () => jobs,
   subscribeJobs: () => () => {},
 }));
@@ -15,16 +30,11 @@ vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
   useSyncExternalStore: (_subscribe: unknown, get: () => unknown) => get(),
 }));
-const { IconButton } = await import("../../src/ui/look/kit/IconButton.js");
+const { cancelImports } = await import("../../src/ui/import-files.js");
 const { JobStatus } = await import("../../src/ui/shell/JobStatus.js");
 
 const job = (id: number, done: number, total: number) => ({ id, done, total });
-const html = () => renderToStaticMarkup(JobStatus({ children: "Kinetic 1.0" }));
-function find(node: ReactNode, type: unknown): ReactElement<{ onClick(): void }> | undefined {
-  if (Array.isArray(node)) return node.map((n) => find(n, type)).find(Boolean);
-  if (!isValidElement<{ children?: ReactNode; onClick(): void }>(node)) return undefined;
-  return node.type === type ? node : find(node.props.children, type);
-}
+const html = () => renderToStaticMarkup(createElement(JobStatus, null, "Kinetic 1.0"));
 afterEach(() => vi.unstubAllGlobals());
 
 it("keeps its slot with no import, and offers nothing to cancel", () => {
@@ -53,7 +63,82 @@ it("says how far all of them are together, also before a size is known", () => {
 it("cancels every one of them", () => {
   const cancel = vi.fn();
   vi.stubGlobal("window", { kinetic: { imports: { cancel } } });
-  jobs = [job(3, 1, 2), job(5, 1, 2)];
-  find(JobStatus({ children: null }), IconButton)?.props.onClick();
+  cancelImports([job(3, 1, 2), job(5, 1, 2)]);
   expect(cancel.mock.calls).toEqual([[3], [5]]);
+});
+
+describe("an export", () => {
+  const of = { id: 1, name: "teaser.mp4", project: "p" };
+  const running = (done: number, step: "drawing" | "checking" = "drawing"): ExportState => ({
+    ...of,
+    ...{ state: "running", step, done, total: 200 },
+  });
+  const done = (o: object = {}): ExportState => ({
+    ...of,
+    ...{ state: "done", frames: 300, fps: 30, width: 2, height: 2, bytes: 7.6e6 },
+    ...{ warnings: [], failedClips: 0, unlikeFrames: null },
+    ...o,
+  });
+  beforeEach(() => {
+    jobs = [];
+    open = true;
+    left = null;
+  });
+  /** The popover alone; without one, the button. */
+  const shown = (state: ExportState) => {
+    run = state;
+    return html()
+      .replace(/<[^>]*>/g, "|")
+      .replace(/\|+/g, "|");
+  };
+
+  it("shows a bar and percent in the status bar, and nothing else until it is opened", () => {
+    run = running(85);
+    open = false;
+    expect(html()).toContain('aria-label="Exporting teaser.mp4: 42%"');
+    expect(html()).toContain('aria-expanded="false"');
+    expect(html()).not.toContain('role="dialog"');
+    open = true;
+    expect(html()).toContain('role="dialog" aria-label="Exporting teaser.mp4"');
+    expect(html()).toMatch(/role="progressbar"[^>]*aria-valuenow="42"/);
+  });
+
+  it("says how long it still takes once that is known, then that it is checked", () => {
+    expect(shown(running(85))).not.toContain("min left");
+    left = 3;
+    expect(shown(running(85))).toContain("About 3 min left|Cancel Export");
+    left = 1;
+    expect(shown(running(199))).toContain("Less than 1 min left");
+    expect(shown(running(200, "checking"))).toContain("Checking");
+  });
+
+  it("offers the finished video, and says what isn't as asked", () => {
+    expect(shown(done())).toContain("Exported, 10 s, 7.6 MB|Show in Folder|Play Video|");
+    const odd = shown(
+      done({ asked: "a.mp4", failedClips: 1, unlikeFrames: 2, warnings: ["No sound"] }),
+    );
+    expect(odd).toContain("The name a.mp4 was taken");
+    expect(odd).toContain("1 clip is missing: its code failed");
+    expect(odd).toContain("2 frames don't match the project".replace("'", "&#x27;"));
+    expect(odd).toContain("More about this video is in Output");
+  });
+
+  it("says why it failed and what to do, never main's own words", () => {
+    const words = shown({
+      ...of,
+      ...{ state: "failed", problem: { code: "export.noSpace", message: "`out_file` is full" } },
+    });
+    expect(words).toContain("The drive is full. Free up space, then export again.");
+    expect(words).toContain("Export Again…");
+    expect(words).not.toContain("out_file");
+  });
+
+  it("gives its place to an import, and the popover has both with a Cancel each", () => {
+    jobs = [job(1, 1, 2)];
+    const words = shown(running(85));
+    expect(words).toContain("Importing 50%|Cancel Import|");
+    expect(words).toContain("teaser.mp4");
+    expect(words).toContain("Cancel Export");
+    expect(html()).not.toContain('aria-label="Exporting teaser.mp4: 42%"');
+  });
 });

@@ -1,15 +1,30 @@
 /**
  * The page's side of an export (main/app-export.ts does the work): what runs or ran last, how one
- * is asked for, and the question before a quit stops it (shell/unsaved-ending.ts).
+ * is asked for, what is said when it ends, and the question before a quit stops it
+ * (shell/unsaved-ending.ts). What the status bar shows of it (exporting/ExportStatus.tsx) is here
+ * too: a finished or failed export stays there until it was opened, or the next one starts.
  */
 import type { ExportAsk, ExportStart, ExportState } from "../shared/exports.js";
-import { t } from "../shared/strings/index.js";
+import { t, userText } from "../shared/strings/index.js";
 import { commandStatesChanged } from "./commands/registry.js";
+import { failureWords } from "./exporting/export-words.js";
 import { changesAnsweredInTime, unsavedCount } from "./history.js";
 import { notifyAll } from "./listeners.js";
 import { confirm } from "./look/kit/confirm.js";
+import { keepFocusAcross } from "./look/kit/focus-modality.js";
+import { appendOutput } from "./output/log.js";
+import { useStore } from "./store.js";
 
 let current: ExportState | null = null;
+/** The ended export whose popover was closed: the status bar shows it no more. */
+let seen: number | undefined;
+/** The status bar's popover is open. */
+let open = false;
+/** What a screen reader hears of the export; a toast says its end while the popover is shut. */
+let said = "";
+/** Since when, and from which frame, the running export draws. */
+let pace: { id: number; at: number; done: number } | undefined;
+let left: number | null = null;
 const listeners = new Set<() => void>();
 
 export const exportState = (): ExportState | null => current;
@@ -19,14 +34,106 @@ export function subscribeExport(fn: () => void): () => void {
   return () => listeners.delete(fn);
 }
 
+/** What the status bar shows. */
+export const shownExport = (): Exclude<ExportState, { state: "cancelled" }> | null =>
+  current && current.state !== "cancelled" && current.id !== seen ? current : null;
+export const exportOpen = (): boolean => open;
+export const exportSaid = (): string => said;
+/** The minutes a running export still takes, rounded up; null until its speed is known. */
+export const exportMinutesLeft = (): number | null => left;
+
+/** Opens or shuts the status bar's popover. One that told how an export ended was read then. */
+export function openExport(on: boolean): void {
+  if (on === open) return;
+  const read = !on && !exportRunning();
+  const tell = () => {
+    open = on;
+    if (read) said = "";
+    if (read) seen = current?.id;
+    notifyAll(listeners, "export listener");
+  };
+  // the button it was opened with goes too: the keyboard mustn't
+  if (read) keepFocusAcross(tell);
+  else tell();
+}
+
+/** An export is measured this long before its time left is told. */
+const MEASURE_MS = 3000;
+/** The minutes left at the speed since `from`, rounded up; null while that says too little. */
+export function minutesLeft(
+  from: { at: number; done: number },
+  now: number,
+  done: number,
+  total: number,
+): number | null {
+  const ms = now - from.at;
+  if (ms < MEASURE_MS || done <= from.done) return null;
+  return Math.ceil(((ms / (done - from.done)) * (total - done)) / 60_000);
+}
+
+function measure(state: ExportState | null): void {
+  if (state?.state !== "running" || state.step !== "drawing") {
+    left = null;
+    return;
+  }
+  const { id, done, total } = state;
+  const now = performance.now();
+  if (pace?.id !== id) pace = { id, at: now, done };
+  left = minutesLeft(pace, now, done, total);
+}
+
+/** Says once how an export ended: a toast, or the open popover's own words; the rest in Output. */
+function sayEnd(state: ExportState): void {
+  const { toast } = useStore.getState();
+  const name = userText(state.name);
+  if (state.state === "cancelled") {
+    if (state.by === "user") toast(t("export.canceled"));
+    else toast(t("export.stopped"), "warn");
+  } else if (state.state === "failed") {
+    const { code, message } = state.problem;
+    appendOutput({ level: "error", source: "Export", text: message });
+    const what = t("export.failed", { name });
+    const words = t("app.error.toast", { what, fix: failureWords(code).fix });
+    if (open) said = words;
+    else toast(words, "bad");
+  } else if (state.state === "done") {
+    for (const text of state.warnings) appendOutput({ level: "warn", source: "Export", text });
+    const { asked } = state;
+    const words =
+      asked === undefined
+        ? t("export.done", { name })
+        : t("export.done.beside", { name, asked: userText(asked) });
+    if (open) said = words;
+    else toast(words, asked !== undefined || flaws(state) ? "warn" : "ok");
+  }
+}
+/** Whether the finished video isn't all it should be. */
+const flaws = (s: Extract<ExportState, { state: "done" }>) =>
+  s.failedClips > 0 || (s.unlikeFrames ?? 0) > 0 || s.warnings.length > 0;
+
 /** Connects the page to main's export, also one that a page before this one started. */
 export function connectExports(): () => void {
   const { exports } = window.kinetic;
   let heard = false;
   const take = (state: ExportState | null) => {
     const was = exportRunning();
+    const shown = shownExport() !== null;
     current = state;
-    notifyAll(listeners, "export listener");
+    measure(state);
+    if (state?.state === "running") {
+      // not at "starting": the dialog is still open then, and silences the page behind it
+      said = state.step === "starting" ? "" : t("export.now", { name: userText(state.name) });
+    } else {
+      said = "";
+      if (was && state) sayEnd(state);
+    }
+    const tell = () => {
+      if (!shownExport()) open = false;
+      notifyAll(listeners, "export listener");
+    };
+    // its button goes with it: the keyboard mustn't
+    if (shown && !shownExport()) keepFocusAcross(tell);
+    else tell();
     // Export Video… can't run meanwhile
     if (was !== exportRunning()) commandStatesChanged();
   };

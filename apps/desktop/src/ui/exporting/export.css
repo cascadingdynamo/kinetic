@@ -16,3 +16,36 @@
 .k-export-warning {
   min-height: calc(2lh);
 }
+
+/* The status bar's export and its popover (exporting/ExportStatus.tsx) */
+.k-export-percent {
+  min-width: 4ch; /* "100%" */
+  text-align: end;
+}
+.k-export-line,
+.k-export-bar,
+.k-export-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-2);
+}
+.k-export-file {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--k-weight-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* the last row, at the popover's end whatever is above it, and always in sight */
+.k-export-actions {
+  position: sticky;
+  bottom: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-top: auto;
+  background: var(--k-raised);
+}
+.k-export-left {
+  flex: 1;
+}

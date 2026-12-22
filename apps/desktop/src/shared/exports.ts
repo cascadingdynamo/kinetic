@@ -72,3 +72,7 @@ export type ExportState = { id: number; name: string; project: string } & (
   /** By the user, or because the app was ending: when it runs on after all, it says so. */
   | { state: "cancelled"; by: "user" | "ending" }
 );
+
+/** What asking for the finished video came to. "gone": it was moved, replaced or deleted since, so
+    nothing was opened. "noApp": the system has no app that plays it. */
+export type ExportOpened = "ok" | "gone" | "noApp";

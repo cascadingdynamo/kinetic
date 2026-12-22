@@ -258,6 +258,9 @@
   --k-menu-max-w: 360px; /* a longer label ends in an ellipsis */
   /* a menu item's leading padding, in every menu: room for a chosen item's check before its label */
   --k-menu-item-pad: calc(var(--k-space-1) * 2 + var(--k-icon-sm));
+  --k-popover-w: 320px; /* the status bar's popover: one width, as high as its text */
+  --k-popover-min-h: 104px;
+  --k-progress-h: 4px;
   --k-dialog-w: 480px;
   --k-dialog-w-wide: 720px; /* a dialog made for reading (the crash report) */
   --k-dialog-settings-w: 760px; /* the Settings dialog: one fixed size whatever it shows */

@@ -303,11 +303,13 @@ describe("restartKinetic", () => {
     const { connectExports } = await import("../../src/ui/export-job.js");
     const { restartKinetic } = await import("../../src/ui/settings/restart.js");
     connectExports();
-    hear({ id: 1, state: "running" });
+    const of = { id: 1, name: "a.mp4", project: "a" };
+    hear({ ...of, state: "running", step: "drawing", done: 0, total: 9 });
     await expect(restartKinetic()).resolves.toBe("cancelled");
     expect(restart).not.toHaveBeenCalled();
     expect(toasts.splice(0).map(([text]) => text)).toEqual(["Restart once the export is done"]);
-    hear({ id: 1, state: "done" });
+    hear({ ...of, state: "done", warnings: [], failedClips: 0, unlikeFrames: null });
+    expect(toasts.splice(0).map(([text]) => text)).toEqual(["Exported a.mp4"]);
     await restartKinetic();
     expect(restart).toHaveBeenCalledOnce();
   });

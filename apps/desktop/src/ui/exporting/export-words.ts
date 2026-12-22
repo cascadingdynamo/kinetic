@@ -1,7 +1,7 @@
-/** Exporting in words: why one didn't start, by its code (main's own message can hold words meant
-    for agents), and how long a video is. */
+/** Exporting in words: why one didn't start or failed, by its code (main's own message can hold
+    words meant for agents), how long a video is, and how large. */
 import { roomToFree } from "../../shared/disk-room.js";
-import { currentLocale, t } from "../../shared/strings/index.js";
+import { currentLocale, t, type UiText, userText } from "../../shared/strings/index.js";
 import type { NoticeError } from "../look/kit/Notice.js";
 
 /** What went wrong and what to do. `missing`: the bytes to free, where they are known. */
@@ -41,6 +41,38 @@ function spaceFix(missing: number | undefined) {
   return "gb" in room
     ? t("export.problem.space.fixGB", room)
     : t("export.problem.space.fixMB", room);
+}
+
+/** Why an export that had started failed, and what to do. */
+export function failureWords(code: string): NoticeError & { fix: UiText<"errorFix"> } {
+  switch (code) {
+    case "export.noSpace":
+      return { what: t("export.failed.space"), fix: t("export.failed.space.fix") };
+    case "export.cannotWrite":
+      return { what: t("export.failed.write"), fix: t("export.failed.write.fix") };
+    case "export.noEncoder":
+      return { what: t("export.failed.encoder"), fix: t("export.failed.encoder.fix") };
+    case "export.blocked":
+      return { what: t("export.problem.blocked"), fix: t("export.problem.blocked.fix") };
+    default:
+      return { what: t("export.failed.other"), fix: t("export.failed.other.fix") };
+  }
+}
+
+/** "42%", as the language writes it. */
+export const percentText = (percent: number) =>
+  userText(new Intl.NumberFormat(currentLocale(), { style: "percent" }).format(percent / 100));
+
+/** A file's size, in tenths: "7.6 MB", "1.8 GB"; never "0 MB". */
+export function videoBytes(bytes: number) {
+  const tenths = (unit: number) =>
+    new Intl.NumberFormat(currentLocale(), { maximumFractionDigits: 1 }).format(
+      Math.max(0.1, bytes / unit),
+    );
+  // from what would round to 1,000 MB on
+  return bytes >= 999.95e6
+    ? t("export.size.gb", { gb: tenths(1e9) })
+    : t("export.size.mb", { mb: tenths(1e6) });
 }
 
 /** How long `frames` last: "4 s", "9.97 s", "2 min 5 s". */

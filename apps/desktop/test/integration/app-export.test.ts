@@ -2,16 +2,18 @@
  * Exporting in the real window (design 2026-12-21): a real render host beside the open project
  * draws and encodes the project as it was when the export began, quitting asks before it stops
  * one, and the Export Video dialog makes a video with the keyboard alone, asks before it replaces
- * one, and exports a marked range. The system's folder dialog isn't opened here.
+ * one, and exports a marked range. The status bar shows how far it is, offers to cancel it, and
+ * says how it ended, also at 200% Interface Size. The system's folder dialog isn't opened here, nor
+ * a file manager or a player (`videoFiles`, main/window-app.ts, does nothing under the test hooks).
  */
-import { existsSync, readdirSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, rmSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { checkMp4 } from "../../src/main/mp4-check.js";
 import type { ExportStart, ExportState } from "../../src/shared/exports.js";
 import { INTEGRATION_TIMEOUT_MS } from "../helpers/test-timeouts.js";
-import { type AppHarness, clickOn, FRAMES_WAIT_MS, press } from "./app-harness.js";
+import { type AppHarness, clickOn, FRAMES_WAIT_MS, press, typeText } from "./app-harness.js";
 import { timelineProject } from "./timeline-project.js";
 import { STORE, timelineWindows } from "./timeline-window.js";
 
@@ -163,4 +165,134 @@ describe("the Export Video dialog", () => {
     press(a, "Escape");
     await a.waitFor(`${DIALOG} === null`);
   });
+});
+
+describe("the export in the status bar", () => {
+  const SLOT = "document.querySelector('.k-job')";
+  const PLACE = ".k-job button.k-status-item";
+  const SHEET = "document.querySelector('.k-popover')";
+  const state = (is: string) => `${SLOT}.querySelector('[data-export-state=${is}]') !== null`;
+  const words = `(${SHEET}?.textContent ?? "")`;
+  const toasted = (text: string) =>
+    `window.__kineticTest.toasts().includes(${JSON.stringify(text)})`;
+  const button = (name: string) => ({
+    js: `[...${SHEET}.querySelectorAll("button")].find((b) => b.textContent === ${JSON.stringify(name)})`,
+  });
+  /** What of the open popover is past the window, or past the popover itself, by its words. */
+  const OUTSIDE = `(() => {
+    const p = ${SHEET}.getBoundingClientRect();
+    const out = [];
+    if (p.left < 0 || p.top < 0 || p.right > innerWidth || p.bottom > innerHeight) out.push("popover");
+    for (const b of ${SHEET}.querySelectorAll("button")) {
+      const r = b.getBoundingClientRect();
+      if (r.left < p.left || r.top < p.top || r.right > p.right || r.bottom > p.bottom)
+        out.push(b.textContent);
+    }
+    if (${SHEET}.scrollWidth > ${SHEET}.clientWidth) out.push("scrolls sideways");
+    return out;
+  })()`;
+  /** Opens the dialog, types `name` over the one it suggests, and exports. */
+  const exportAs = async (a: AppHarness, name: string) => {
+    press(a, "e", ["control"]);
+    await a.waitFor(`${QUESTION} === "Export Video"`);
+    typeText(a, name);
+    await a.waitFor(`document.activeElement.value === ${JSON.stringify(name)}`);
+    press(a, "Enter");
+    await a.waitFor(`${DIALOG} === null`);
+  };
+
+  it("shows how far it is in a place that never changes its size, and cancels it by keyboard", {
+    timeout: INTEGRATION_TIMEOUT_MS + 2 * FRAMES_WAIT_MS,
+  }, async () => {
+    const dir = film(18_000);
+    const a = await openTimeline(dir);
+    await a.emulateViewport(840, 480);
+    await a.whenSettled();
+    const width = `${SLOT}.getBoundingClientRect().width`;
+    const idle = await a.ui(width);
+    await listen(a);
+    await exportAs(a, "teaser");
+    await a.waitFor("window.__export?.done > 0", waits);
+    await a.waitFor(state("running"));
+    expect(await a.ui(width)).toBe(idle);
+    expect(
+      await a.ui(`(() => { const r = document.querySelector('${PLACE}').getBoundingClientRect();
+        const s = ${SLOT}.getBoundingClientRect(); return r.left >= s.left && r.right <= s.right; })()`),
+    ).toBe(true);
+
+    await a.ui(`(document.querySelector('${PLACE}').focus(), 0)`);
+    press(a, "Enter");
+    await a.waitFor(`document.activeElement === ${SHEET} && ${SHEET} !== null`);
+    expect(await a.ui(`${SHEET}.getAttribute("aria-label")`)).toBe("Exporting teaser.mp4");
+    expect(await a.ui(OUTSIDE)).toEqual([]);
+    press(a, "Escape");
+    await a.waitFor(`${SHEET} === null`);
+    expect(await a.ui(`document.activeElement === document.querySelector('${PLACE}')`)).toBe(true);
+    press(a, "Enter");
+    await a.waitFor(`document.activeElement === ${SHEET} && ${SHEET} !== null`);
+    press(a, "Tab");
+    await a.waitFor(`document.activeElement.textContent === "Cancel Export"`);
+    press(a, "Enter");
+    await a.waitFor(toasted("Export canceled"), waits);
+    await a.waitFor(`${SHEET} === null && !${SLOT}.hasAttribute("data-job")`);
+    // the button it was opened with is gone: the keyboard is not left on the page itself
+    await a.waitFor("document.activeElement !== document.body");
+    expect(await a.ui(width)).toBe(idle);
+    expect(readdirSync(dir).filter((f) => f.startsWith("teaser"))).toEqual([]);
+  });
+
+  it("offers the finished video until it was looked at, and says when the file is gone", {
+    timeout: INTEGRATION_TIMEOUT_MS + FRAMES_WAIT_MS,
+  }, async () => {
+    const dir = film(30);
+    const a = await openTimeline(dir);
+    await exportAs(a, "teaser");
+    await a.waitFor(state("done"), waits);
+    expect(await a.ui(toasted("Exported teaser.mp4"))).toBe(true);
+    await clickOn(a, PLACE);
+    await a.waitFor(`${words}.includes("Exported, 1 s, ")`);
+    await clickOn(a, button("Show in Folder"));
+    await clickOn(a, button("Play Video"));
+    await a.settle();
+    expect(await a.ui(`${SHEET}.querySelector("[role=alert]")`)).toBe(null);
+
+    rmSync(join(dir, "teaser.mp4"));
+    await clickOn(a, button("Play Video"));
+    await a.waitFor(`${words}.includes("The video was moved, changed or deleted.")`);
+    expect(await a.ui(OUTSIDE)).toEqual([]);
+    press(a, "Escape");
+    await a.waitFor(`${SHEET} === null && !${SLOT}.hasAttribute("data-job")`);
+  });
+
+  // Windows folders don't refuse a new name by their mode
+  it.skipIf(process.platform === "win32")(
+    "says why it failed, with a long name at 200%, and Export Again opens the dialog",
+    { timeout: INTEGRATION_TIMEOUT_MS + 2 * FRAMES_WAIT_MS },
+    async () => {
+      const dir = film(600);
+      const a = await openTimeline(dir);
+      await listen(a);
+      const name = "A very long name for a video ".repeat(4).trim();
+      await exportAs(a, name);
+      await a.waitFor("window.__export?.done > 0", waits);
+      try {
+        chmodSync(dir, 0o500);
+        await a.waitFor(state("failed"), waits);
+      } finally {
+        chmodSync(dir, 0o700);
+      }
+      await a.ui(
+        `window.__kineticTest.settings.setValue("kinetic.appearance.uiScale", 2).then(() => 0)`,
+      );
+      await a.waitFor("innerWidth === 640");
+      await a.whenSettled();
+      await clickOn(a, PLACE);
+      await a.waitFor(`${words}.includes("Check the drive, then export again.")`);
+      expect(await a.ui(OUTSIDE)).toEqual([]);
+      await clickOn(a, button("Export Again…"));
+      await a.waitFor(`${QUESTION} === "Export Video"`);
+      expect(await a.ui("document.activeElement.value")).toBe(name);
+      expect(await a.ui(`${SLOT}.hasAttribute("data-job")`)).toBe(false);
+    },
+  );
 });

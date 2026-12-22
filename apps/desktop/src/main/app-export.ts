@@ -19,6 +19,7 @@ import {
 import { isRefusal, type Project, validateProject } from "@kinetic/project";
 import { BrowserWindow, dialog, type IpcMainInvokeEvent, type WebContents } from "electron";
 import type {
+  ExportOpened,
   ExportPlace,
   ExportProblem,
   ExportRoom,
@@ -66,6 +67,10 @@ export interface AppExportHost {
   startHost(): Promise<ExportRenderer>;
   /** Keeps the computer from sleeping until the answer is called. */
   keepAwake(): () => void;
+  /** Shows a file in the system's file manager. */
+  show(file: string): void;
+  /** Opens a file in the system's app for it; answers why it couldn't, or "". */
+  play(file: string): Promise<string>;
   log(message: string, data: Record<string, unknown>): void;
 }
 
@@ -111,6 +116,10 @@ const at = (path: string) =>
     if (isAbsent(e)) return null;
     throw e;
   });
+/** Whether `b` is still the video `a`. Not by its changed time: a player notes on the file that it
+    was opened. */
+const sameVideo = (a: BigIntStats, b: BigIntStats) =>
+  (["dev", "ino", "size", "mtimeNs", "birthtimeNs"] as const).every((k) => a[k] === b[k]);
 const isFolder = (path: string) =>
   stat(path).then(
     (s) => s.isDirectory(),
@@ -152,6 +161,9 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
     shown && shown.sessionId === sessionId ? shown.folder : undefined;
   /** The file the user was last asked about replacing, as it was. */
   let asked: { file: string; there: BigIntStats } | undefined;
+
+  /** The video the last export made, as it was then: the only file the page can have opened. */
+  let made: { id: number; file: string; there: BigIntStats } | undefined;
 
   const tell = (next: ExportState) => {
     const step = (s: ExportState | null) => (s?.state === "running" ? s.step : s?.state);
@@ -247,6 +259,17 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
     h.requireUi(e, "exports:cancel");
     if (cancel?.id === id) cancel?.by.abort();
   });
+
+  const opens = (channel: string, open: (file: string) => unknown) =>
+    h.handle(channel, async (e, id): Promise<ExportOpened> => {
+      h.requireUi(e, channel);
+      const video = made?.id === id ? made : undefined;
+      const now = video && (await at(video.file).catch(() => null));
+      if (!video || !now || !sameVideo(video.there, now)) return "gone";
+      return (await open(video.file)) ? "noApp" : "ok";
+    });
+  opens("exports:show", h.show);
+  opens("exports:play", h.play);
 
   /** The checks that need no render host, then the job, which goes on by itself. */
   async function start(
@@ -405,10 +428,13 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
     };
 
     tell({ ...about, name, state: "running", step: "starting", done: 0, total });
+    made = undefined;
     let end: ExportState;
     try {
       const r = await h.jobs.run("export", work);
       const { fps, width, height } = o.shape.settings;
+      const there = await at(savedAs).catch(() => null);
+      if (there) made = { id: o.id, file: savedAs, there };
       end = {
         ...about,
         name: basename(savedAs),
