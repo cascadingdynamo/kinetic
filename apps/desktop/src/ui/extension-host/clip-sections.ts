@@ -14,6 +14,7 @@ import {
   type PropDef,
 } from "@kinetic/engine";
 import { createOperationContext, registryOf } from "@kinetic/project";
+import { componentName } from "../../shared/clip-name.js";
 import { LIST_ITEM } from "../../shared/strings/engine-words.js";
 import type {
   ApiClipSections,
@@ -134,7 +135,7 @@ export function clipSectionsOf(
       s,
       1,
       // a component's name is words Kinetic vouches for only when it knows the component
-      s.known ? { title: s.title } : { title: s.title, fallback: true },
+      s.known ? { title: componentName(s.title) } : { title: s.title, fallback: true },
       (path) => propWords(component, path, components),
       own,
     ),

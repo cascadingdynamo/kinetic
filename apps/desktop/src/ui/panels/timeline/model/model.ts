@@ -50,7 +50,7 @@ export interface ClipBox {
   /** Immutable source for schema lookups when the component table changes. */
   readonly source: Readonly<Obj>;
   readonly id: string;
-  /** What its label shows: its own name, else its component (an audio clip: its asset's id). */
+  /** What its label shows: its own name, else its component's (an audio clip: its asset's id). */
   readonly name: string;
   /** Its colour label, when it has one from the list (any other value is Live Checks'). */
   readonly label?: ClipLabel;

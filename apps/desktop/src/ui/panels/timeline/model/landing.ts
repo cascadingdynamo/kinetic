@@ -36,8 +36,8 @@ export interface PointerPlace {
   frame: number;
 }
 
-/** Why a lane the pointer is on can't take a clip of this kind; undefined when it can. A hidden
-    one can, as a drag may go there. */
+/** Why a lane the pointer is on can't take a clip of this kind, a new one or a dragged one;
+    undefined when it can. A hidden one can. */
 export function laneRefuses(t: TrackBox, kind: NewClip["kind"]): "kind" | "locked" | undefined {
   if (t.kind !== kind) return "kind";
   return t.locked ? "locked" : undefined;

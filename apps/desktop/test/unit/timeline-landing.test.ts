@@ -94,6 +94,13 @@ describe("landing where the pointer asked", () => {
     expect(at([visual("a", [rect("r", 70, 100)])], "a", 40)).toEqual({ track: "a", from: 10 });
   });
 
+  it("beside a clip the Timeline can't read", () => {
+    expect(at([visual("a", [{ from: 50, duration: 100 }])], "a", 40)).toEqual({
+      track: "a",
+      from: 150,
+    });
+  });
+
   it("below the lanes, or on one gone or locked meanwhile: a new track at that frame", () => {
     for (const [tracks, track] of [
       [[visual("a")], null],

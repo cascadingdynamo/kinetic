@@ -94,7 +94,7 @@ describe("api.project.clipSections", () => {
     expect(more).toEqual([]);
     expect(content?.id).toBe("component");
     expect(content?.known).toBe(true);
-    expect(content?.words.title).toBe("Rect");
+    expect(content?.words.title).toBe("Rectangle");
     const w = fieldOf(content, "w");
     expect(w?.path).toEqual(["props", "w"]);
     expect(w).toMatchObject({

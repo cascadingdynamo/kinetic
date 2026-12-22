@@ -4,12 +4,13 @@
  * lane that can't take what is seen, those items are greyed and say why; a track can still be added.
  */
 import { useSyncExternalStore } from "react";
+import { componentName } from "../../../shared/clip-name.js";
 import { t } from "../../../shared/strings/index.js";
 import { formatShortcut } from "../../commands/keys.js";
 import { getCommands, runCommand, shortcutIn } from "../../commands/registry.js";
 import { Menu, type MenuEntry, type MenuItemEntry } from "../../look/kit/Menu.js";
 import { pageComponents, subscribePageComponents } from "../../page-components.js";
-import { ADDABLE, addCommandId, addComponent, addName, projectComponents } from "./add-clip.js";
+import { ADDABLE, addCommandId, addComponent, projectComponents } from "./add-clip.js";
 import { laneRefuses, type PointerPlace } from "./model/landing.js";
 import type { TrackBox } from "./model/model.js";
 
@@ -27,7 +28,7 @@ export function addMenuItems(place?: PointerPlace, lane?: TrackBox): MenuEntry[]
     const key = !place && command ? shortcutIn(command).shortcut : undefined;
     return {
       id,
-      label: addName(name),
+      label: componentName(name),
       ...(key ? { shortcut: formatShortcut(key) } : {}),
       ...(hint ? { disabled: true, hint } : {}),
       onSelect: () => void (place ? addComponent(name, place) : runCommand(id)),

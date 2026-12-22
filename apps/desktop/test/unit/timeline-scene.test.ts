@@ -41,7 +41,7 @@ describe("the Timeline's scene", () => {
   it("puts each clip at its frames' x and width for the scale, on its lane", () => {
     const s = sceneOf(timelineDoc(), { view: view(4, 10), width: 2000, height: 600 });
     const b = s.clips.find((c) => c.id === "b");
-    expect(b).toMatchObject({ x: 250, w: 120, top: 0, name: "Rect", selected: false });
+    expect(b).toMatchObject({ x: 250, w: 120, top: 0, name: "Rectangle", selected: false });
     const d = s.clips.find((c) => c.id === "d");
     expect(d).toMatchObject({ x: 170, w: 40, top: TIMELINE_DIMS.laneHeight });
     // a lane per track, stacked at the lane height

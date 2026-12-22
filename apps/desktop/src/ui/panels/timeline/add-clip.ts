@@ -1,16 +1,22 @@
 /**
  * Adding to the Timeline, for every way in (T, the Add menus, the palette, the empty state):
- * `addComponent` puts a clip of a component where `landing` says, as one entry, and `addTrack` an
- * empty track on top. A clip's starting values are written into it, so a later default never
- * changes an old project. A project without a font gets the starter font first
- * (`project.copyStarterFont`) when the component wants one; Undo takes back the clip and what came
- * with it but leaves that file, which the next one uses again. Afterwards the clip is the
- * selection: with the Inspector on screen its words are ready to type over, and a clip without
- * words has the keyboard itself.
+ * `addComponent` puts a clip of a component where `landing` says, as one entry, and `addTrack`
+ * an empty track on top. A clip's starting values are written into it, so a later default never
+ * changes an old project (a default its own component refuses is left out). A project without a
+ * font gets the starter font first (`project.copyStarterFont`) when the component wants one;
+ * Undo takes back the clip and what came with it but leaves that file, which the next one uses
+ * again. Afterwards the clip is the selection: with the Inspector on screen its words are ready
+ * to type over, and a clip without words has the keyboard itself.
  */
 import { BUILTIN_COMPONENTS, type PropDef } from "@kinetic/engine";
-import { createOperationContext, type OperationCall } from "@kinetic/project";
+import {
+  createOperationContext,
+  type OperationCall,
+  type ProjectDoc,
+  applyBatch as tryBatch,
+} from "@kinetic/project";
 import type { StarterFontAnswer } from "../../../shared/bridge.js";
+import { componentName } from "../../../shared/clip-name.js";
 import { replaceSelection } from "../../../shared/selection.js";
 import { type StringKey, t, userText } from "../../../shared/strings/index.js";
 import { type Command, registerCommand } from "../../commands/registry.js";
@@ -58,22 +64,6 @@ const COMMANDS = {
 } as const satisfies Record<Addable, { id: string; label: StringKey; title: () => Text<"menu"> }>;
 export const addCommandId = (name: string): string =>
   isAddable(name) ? COMMANDS[name].id : `clip.addComponent.${name}`;
-
-/** Its name in the Add menu: a project component's is its author's. */
-export function addName(name: string): Text<"menu"> {
-  switch (name) {
-    case "Text":
-      return t("timeline.add.text");
-    case "Caption":
-      return t("timeline.add.caption");
-    case "Rect":
-      return t("timeline.add.rect");
-    case "Gradient":
-      return t("timeline.add.gradient");
-    default:
-      return userText(name);
-  }
-}
 
 /** The project's own components by name, without one that takes the place of an `ADDABLE`. */
 export function projectComponents(): string[] {
@@ -126,33 +116,44 @@ type Props = Readonly<Record<string, PropDef>>;
 const propsOf = (component: string): Props =>
   (pageComponents()?.get(component) ?? BUILTIN_COMPONENTS.get(component))?.props ?? {};
 
-/** What a new clip starts with: Kinetic's Text and Caption are sized for the video, anything else
-    gets its defaults (its files come from the project). */
+/** What a new clip starts with: all its defaults, with Kinetic's Text and Caption sized for the
+    video (its files come from the project). */
 function startingValues(component: string, doc: unknown): Record<string, unknown> {
   const own = pageComponents()?.get(component);
   const { width, height } = videoSizeOf(doc);
   const size = Math.max(1, Math.round(Math.min(width, height) / 12));
-  if (!own || own === BUILTIN_COMPONENTS.get(component)) {
-    if (component === "Text")
-      return { text: t("timeline.text.start"), size, maxWidth: Math.round(width * 0.8) };
-    // the lower third: four fifths of the way down
-    if (component === "Caption")
-      return { text: t("timeline.caption.start"), size, y: Math.round(height * 0.3) };
-  }
-  return Object.fromEntries(
+  const values: Record<string, unknown> = Object.fromEntries(
     Object.entries(propsOf(component))
       .filter(([, d]) => d.kind !== "asset" && d.default !== undefined)
       .map(([k, d]) => [k, d.default]),
   );
+  if (own && own !== BUILTIN_COMPONENTS.get(component)) return values;
+  if (component === "Text")
+    return { ...values, text: t("timeline.text.start"), size, maxWidth: Math.round(width * 0.8) };
+  // the lower third: four fifths of the way down
+  if (component === "Caption")
+    return { ...values, text: t("timeline.caption.start"), size, y: Math.round(height * 0.3) };
+  return values;
+}
+
+/** `props` without the values the operation refuses: a project component's default may break its
+    own rules, and the clip is still added with that one unset. */
+function acceptedProps(
+  doc: ProjectDoc,
+  props: Record<string, unknown>,
+  callsWith: (props: Record<string, unknown>) => OperationCall[],
+): Record<string, unknown> {
+  const ctx = createOperationContext(pageComponents());
+  const refused = (some: Record<string, unknown>) =>
+    "problem" in tryBatch(doc, callsWith(some), ctx);
+  // refused without any value: it isn't about them, and the change itself says why
+  if (!refused(props) || refused({})) return props;
+  return Object.fromEntries(Object.entries(props).filter(([k, v]) => !refused({ [k]: v })));
 }
 
 /** Puts a clip of `component` on the Timeline: where the pointer asked (`place`), else at the
-    playhead. */
-export async function addComponent(
-  component: string,
-  place?: PointerPlace,
-  label?: StringKey,
-): Promise<void> {
+    playhead. The History entry is named after it, whoever asked. */
+export async function addComponent(component: string, place?: PointerPlace): Promise<void> {
   endGestureFirst();
   const asked = useStore.getState();
   const opened = asked.project;
@@ -211,12 +212,20 @@ export async function addComponent(
     const asset = kind === "font" ? font : firstAsset(project.load.project, kind);
     for (const [name] of wants(kind)) if (asset !== undefined) props[name] = asset;
   }
-  calls.push({
-    type: "addClip",
-    payload: { track, clip: { id, component, from: at.from, duration, props } },
+  const callsWith = (some: Record<string, unknown>): OperationCall[] => [
+    ...calls,
+    {
+      type: "addClip",
+      payload: { track, clip: { id, component, from: at.from, duration, props: some } },
+    },
+  ];
+  const kept = acceptedProps(project.load.project as ProjectDoc, props, callsWith);
+  const written = applyBatch(callsWith(kept), {
+    by: "you",
+    ...(isAddable(component)
+      ? { label: COMMANDS[component].label }
+      : { labelText: t("command.clip.addComponent", { name: component }) }),
   });
-
-  const written = applyBatch(calls, { by: "you", ...(label ? { label } : {}) });
   // shown at once, except behind an Undo still being saved: then once it is written
   if (!currentTimelineModel().clips.has(id)) await written;
   const after = currentTimelineModel();
@@ -247,7 +256,7 @@ export async function addTrack(kind: "visual" | "audio", label: StringKey): Prom
 /** Add Text and Add Caption are in the menu bar; the rest is under Add Component… there, and by
     name in the palette. */
 function builtInCommand(name: Addable): Command {
-  const { id, label, title } = COMMANDS[name];
+  const { id, title } = COMMANDS[name];
   return {
     id,
     get title() {
@@ -256,13 +265,13 @@ function builtInCommand(name: Addable): Command {
     get does() {
       return name === "Text"
         ? t("command.clip.addText.does")
-        : t("command.clip.addComponent.does", { name: addName(name) });
+        : t("command.clip.addComponent.does", { name: componentName(name) });
     },
     category: "Add",
     ...(name === "Text" ? { shortcut: "T" } : {}),
     ...(name === "Text" || name === "Caption" ? {} : { menu: false as const }),
     needsProject: true,
-    run: () => addComponent(name, undefined, label),
+    run: () => addComponent(name),
   };
 }
 

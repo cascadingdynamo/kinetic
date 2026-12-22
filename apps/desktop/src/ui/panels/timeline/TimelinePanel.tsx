@@ -71,6 +71,7 @@ import { Button } from "../../look/kit/Button.js";
 import { EmptyState } from "../../look/kit/EmptyState.js";
 import { hostWindow } from "../../look/kit/host-window.js";
 import { IconButton } from "../../look/kit/IconButton.js";
+import { endHeldKeystrokes } from "../../look/kit/keystroke.js";
 import { Scrubber } from "../../look/kit/Scrubber.js";
 import { TimelineClip } from "../../look/kit/TimelineClip.js";
 import { TimelineLane } from "../../look/kit/TimelineLane.js";
@@ -364,6 +365,8 @@ function TimelineBody() {
   const openAdd = useCallback(() => {
     const el = plus.current;
     if (!el || gestureInProgress()) return;
+    // a held A's repeats type nothing into the filter, a held Enter's on the + add nothing
+    endHeldKeystrokes();
     // on the side with more room, so it never covers the + (the Timeline is often at the bottom)
     const r = el.getBoundingClientRect();
     const above = r.top > hostWindow(el).innerHeight - r.bottom;

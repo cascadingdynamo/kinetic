@@ -40,22 +40,22 @@ export const timelineAdd = {
   "timeline.add.text": {
     text: "Text",
     slot: "menu",
-    note: "Add menu item: puts a text clip on the Timeline.",
+    note: "The Text component's name: the Add menu item, a clip without a name of its own, and its section in the Inspector. Puts a text clip on the Timeline.",
   },
   "timeline.add.caption": {
     text: "Caption",
     slot: "menu",
-    note: "Add menu item: puts a caption (words on a box, low in the picture) on the Timeline.",
+    note: "The Caption component's name: the Add menu item, a clip without a name of its own, and its section in the Inspector. Puts a caption (words on a box, low in the picture) on the Timeline.",
   },
   "timeline.add.rect": {
     text: "Rectangle",
     slot: "menu",
-    note: "Add menu item: puts a rectangle on the Timeline.",
+    note: "The Rect component's name: the Add menu item, a clip without a name of its own, and its section in the Inspector. Puts a rectangle on the Timeline.",
   },
   "timeline.add.gradient": {
     text: "Gradient",
     slot: "menu",
-    note: "Add menu item: puts a color gradient that fills the picture on the Timeline.",
+    note: "The Gradient component's name: the Add menu item, a clip without a name of its own, and its section in the Inspector. Puts a color gradient that fills the picture on the Timeline.",
   },
   "timeline.add.visualTrack": {
     text: "Visual Track",

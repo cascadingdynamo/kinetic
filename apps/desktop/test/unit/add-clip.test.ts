@@ -12,17 +12,21 @@ type Doc = Record<string, unknown> & {
   assets: Record<string, unknown>[];
   tracks: { id: string; name: string; clips: Record<string, unknown>[] }[];
 };
-const batches: { calls: OperationCall[]; label?: string }[] = [];
+const batches: { calls: OperationCall[]; label?: string; labelText?: string }[] = [];
 let refuse = false;
 vi.mock("../../src/ui/history.js", () => ({
   endGestureFirst: () => {},
-  applyBatch: (calls: OperationCall[], o: { label?: string }) => {
-    batches.push({ calls, ...(o.label ? { label: o.label } : {}) });
+  applyBatch: (calls: OperationCall[], { label, labelText }: Record<string, string>) => {
+    batches.push({ calls, ...(label ? { label } : {}), ...(labelText ? { labelText } : {}) });
     if (refuse) return Promise.resolve(false);
     const p = useStore.getState().project as NonNullable<
       ReturnType<typeof useStore.getState>["project"]
     >;
-    const r = applyBatchToText(JSON.stringify(p.load.project), calls, createOperationContext(null));
+    const r = applyBatchToText(
+      JSON.stringify(p.load.project),
+      calls,
+      createOperationContext(pageComponents()),
+    );
     if (!("text" in r)) throw new Error(JSON.stringify(r));
     show(JSON.parse(r.text));
     return Promise.resolve(true);
@@ -30,7 +34,7 @@ vi.mock("../../src/ui/history.js", () => ({
   onOperationApplied: () => () => {},
 }));
 
-import { p } from "@kinetic/engine";
+import { BUILTIN_COMPONENTS, p } from "@kinetic/engine";
 import { EMPTY_SELECTION } from "../../src/shared/selection.js";
 import {
   getCommands,
@@ -39,7 +43,7 @@ import {
   searchCommands,
 } from "../../src/ui/commands/registry.js";
 import type { MenuEntry } from "../../src/ui/look/kit/Menu.js";
-import { setPageComponents } from "../../src/ui/page-components.js";
+import { pageComponents, setPageComponents } from "../../src/ui/page-components.js";
 import { takeTextFocus } from "../../src/ui/panels/inspector/text-focus.js";
 import { setOnScreenQuery } from "../../src/ui/panels/on-screen.js";
 import { addMenuItems } from "../../src/ui/panels/timeline/AddMenu.js";
@@ -126,7 +130,15 @@ describe("Add Text", () => {
       component: "Text",
       from: 12,
       duration: 150,
-      props: { text: "Text", font: "own", size: 90, maxWidth: 864 },
+      props: {
+        text: "Text",
+        font: "own",
+        size: 90,
+        color: "#ffffff",
+        align: "center",
+        maxWidth: 864,
+        lineHeight: 1.2,
+      },
     });
     expect(copyStarterFont).not.toHaveBeenCalled();
     expect(useStore.getState().playback.frame).toBe(12);
@@ -254,7 +266,18 @@ describe("Add a component", () => {
   it.each([
     [
       "clip.addCaption",
-      { component: "Caption", props: { text: "Caption", font: "own", size: 90, y: 576 } },
+      {
+        component: "Caption",
+        props: {
+          text: "Caption",
+          font: "own",
+          size: 90,
+          color: "#ffffff",
+          boxColor: "#000000cc",
+          padding: 16,
+          y: 576,
+        },
+      },
     ],
     ["clip.addRect", { component: "Rect", props: { w: 400, h: 400, fill: "#ffffff", radius: 0 } }],
     [
@@ -265,6 +288,45 @@ describe("Add a component", () => {
     await runCommand(id);
     expect(lastClip()).toEqual({ id: expect.any(String), from: 12, duration: 150, ...clip });
     expect(batches).toMatchObject([{ label: `command.${id}` }]);
+  });
+
+  it.each(["Text", "Caption", "Rect", "Gradient"])(
+    "writes down every value of %s, so a later default never changes an old project",
+    async (name) => {
+      await addComponent(name);
+      const { props } = BUILTIN_COMPONENTS.get(name) ?? { props: {} };
+      expect(Object.keys(lastClip()?.props ?? {}).sort()).toEqual(Object.keys(props).sort());
+    },
+  );
+
+  it("leaves out only the defaults the operation would refuse", async () => {
+    const props = {
+      title: p.text(),
+      count: p.number({ min: 1, default: 0 }),
+      rows: p.list(p.object({ label: p.text() }), { default: [{}] }),
+      pictures: p.list(p.asset({ kind: "image" }), { default: ["gone"] }),
+      size: p.number({ min: 1, default: 7 }),
+    };
+    setPageComponents(new Map([["Odd", { props }]]));
+    await runCommand("clip.addComponent.Odd");
+    expect(lastClip()).toMatchObject({ component: "Odd" });
+    expect(lastClip()?.props).toEqual({ title: "", size: 7 });
+  });
+
+  it("gives a sound prop the project's first sound, and leaves an asset it has none for unset", async () => {
+    show(doc({ assets: [{ id: "snd", type: "audio", path: "a.wav" }] }));
+    const props = { sound: p.asset({ kind: "audio" }), picture: p.asset({ kind: "image" }) };
+    setPageComponents(new Map([["Beat", { props }]]));
+    await runCommand("clip.addComponent.Beat");
+    expect(lastClip()?.props).toEqual({ sound: "snd" });
+  });
+
+  it("names a project component's entry by it, with a new font and track too", async () => {
+    show(doc({ assets: [], tracks: [] }));
+    setPageComponents(TABLE);
+    await addComponent("BarChart", { track: null, frame: 5 });
+    expect(batches).toMatchObject([{ labelText: "Add BarChart" }]);
+    expect(batches[0]?.calls).toHaveLength(3);
   });
 
   it("copies no font for what shows no words", async () => {
@@ -365,6 +427,9 @@ describe("the Add menu", () => {
     const place = { track: "main", frame: 77 };
     const [, , rect] = addMenuItems(place, laneOf("main"));
     if (rect && "onSelect" in rect) rect.onSelect();
+    expect(batches).toMatchObject([{ label: "command.clip.addRect" }]);
+    // said by the name the menu gave it
+    await vi.waitFor(() => expect(clipAdded().text).toBe("Added Rectangle to Main"));
     expect(shown().tracks[0]?.clips).toMatchObject([{ component: "Rect", from: 77 }]);
     await addComponent("Rect", { track: null, frame: 5 });
     expect(shown().tracks[2]?.clips).toMatchObject([{ from: 5 }]);
