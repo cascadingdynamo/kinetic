@@ -31,19 +31,26 @@ export function packetPlaces(
       seconds, `starts` in samples. */
   const times: number[] = [];
   const starts: number[] = [];
+  /** How many packets come before each of those. */
+  const counts: number[] = [];
+  let count = 0;
   let last: EncodedPacket | null = null;
   /** The place of `last`. */
   let place = -Infinity;
   let atEnd = false;
   let walking = Promise.resolve();
 
-  const of = (time: number): number => {
+  /** The row that the packet at `time` is in, and how many packets into it. */
+  const find = (time: number): [row: number, packets: number] => {
     const row = Math.max(
       0,
       times.findLastIndex((t) => t <= time),
     );
-    const samples = (time - (times[row] ?? 0)) * rate;
-    return (starts[row] ?? 0) + Math.round(samples / length) * length;
+    return [row, Math.round(((time - (times[row] ?? 0)) * rate) / length)];
+  };
+  const of = (time: number): number => {
+    const [row, packets] = find(time);
+    return (starts[row] ?? 0) + packets * length;
   };
   async function walk(until: number): Promise<void> {
     while (!atEnd && place < until) {
@@ -53,16 +60,19 @@ export function packetPlaces(
       atEnd = next === null;
       if (!next) return;
       const said = Math.round(next.timestamp * rate - late);
+      const end = place + length;
       if (last) {
-        const end = place + length;
         const pause = Math.round((next.timestamp - last.timestamp) * rate) - length;
         // what was late stays so, rather than lose sound
         place = Math.abs(pause) <= slack ? end : Math.max(said, end + Math.min(pause, 0));
       } else place = said;
       last = next;
-      if (times.length > 0 && of(next.timestamp) === place) continue;
+      count++;
+      // after a pause a new row begins, so that packets can be counted
+      if (place === end && of(next.timestamp) === place) continue;
       times.push(next.timestamp);
       starts.push(place);
+      counts.push(count - 1);
     }
   }
   return {
@@ -85,6 +95,17 @@ export function packetPlaces(
       );
       const time = (times[row] ?? 0) + (place - (starts[row] ?? 0)) / rate;
       return Math.min(time, times[row + 1] ?? Infinity) - length / 2 / rate;
+    },
+    /** A time at which the packet `packets` before the one at `time` has begun, or the one before
+        that. A pause between them doesn't count. */
+    back(time: number, packets: number): number {
+      const [from, into] = find(time);
+      const n = (counts[from] ?? 0) + into - packets;
+      const row = Math.max(
+        0,
+        counts.findLastIndex((c) => c <= n),
+      );
+      return (times[row] ?? 0) + ((n - (counts[row] ?? 0)) * length) / rate;
     },
   };
 }

@@ -8,7 +8,7 @@ import { dirname } from "node:path";
 import type { WaveformKey } from "../shared/bridge.js";
 import type { SoundPiece } from "../shared/sound-piece.js";
 import { MAX_WAVEFORM_MB } from "../shared/waveform-limits.js";
-import { diskOf, inTurn as diskTurn, noteDisk } from "./disk-turns.js";
+import { diskOf, inTurn as diskTurn, lookInTurn, noteDisk } from "./disk-turns.js";
 import type { LoadedProject } from "./project-folder.js";
 import {
   audioFilesOf,
@@ -36,22 +36,25 @@ export class WaveformFiles {
   async refresh(files: ReadonlyMap<string, WaveformSource>): Promise<Record<string, string>> {
     const paths = new Map<string, string | null>();
     const sources = new Map<string, string>();
-    const on = new Map<string, string>();
+    const disks = new Map<string, string>();
+    const plain: [id: string, file: string][] = [];
     for (const [id, file] of files) {
-      if (this.closed) return {};
-      if (typeof file !== "string") {
-        const token = `denied:${file.denied}`;
-        paths.set(token, null);
-        sources.set(id, token);
+      if (typeof file === "string") {
+        plain.push([id, file]);
         continue;
       }
-      // loadProjectFolder has just noted which disk it is on
-      const token = await inTurn(diskOf(file, dirname(file)), () =>
-        stat(file, { bigint: true }),
-      ).then(
+      const token = `denied:${file.denied}`;
+      paths.set(token, null);
+      sources.set(id, token);
+    }
+    // loadProjectFolder has just noted which disk each is on
+    const on = ([, file]: [string, string]) => diskOf(file, dirname(file));
+    await lookInTurn(plain, on, true, async ([id, file]) => {
+      if (this.closed) return;
+      const token = await stat(file, { bigint: true }).then(
         (s) => {
           const [token, disk] = [identity(file, s), String(s.dev)];
-          on.set(token, disk);
+          disks.set(token, disk);
           noteDisk(file, disk);
           return token;
         },
@@ -59,10 +62,10 @@ export class WaveformFiles {
       );
       paths.set(token, file);
       sources.set(id, token);
-    }
+    });
     if (this.closed) return {};
     this.files = paths;
-    this.disks = on;
+    this.disks = disks;
     for (const kept of [this.hashes, this.checks])
       for (const key of kept.keys()) if (!paths.has(key)) kept.delete(key);
     return Object.fromEntries(sources);

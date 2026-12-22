@@ -142,6 +142,7 @@ export async function readSoundPiece(
             seconds: sound.claims ?? sound.seconds,
             format: sound.format,
             track: sound.track ?? 0,
+            ...(sound.edited ? { edited: true } : {}),
             bytes,
           };
     } finally {

@@ -47,7 +47,7 @@ const HE_AAC_PACKET = 2048;
 /** Samples by which its decoder is late with everything: a file's times don't count them. */
 const HE_AAC_DELAY = 962;
 /** How the upper half is made is sent once a second (Apple's encoder: 0.94 s), and how the stereo is
-    only counts from the time after that (1.92 s). */
+    only counts from the time after that (1.92 s). Measured with Apple's encoder only. */
 const HE_AAC_PRE_ROLL_SECONDS = 2;
 
 type Piece = Extract<SoundPiece, { bytes: Uint8Array }>;
@@ -92,7 +92,7 @@ export function serveSound(port: SoundPort): void {
 
 /** Decodes its first packets: only that shows that it can be, and at what rate. */
 async function openSound(ask: Ask) {
-  const { size, seconds, format, track: which } = await ask(0, 0);
+  const { size, seconds, format, track: which, edited } = await ask(0, 0);
   let header = 0;
   let ready = false;
   const input = new Input({
@@ -159,16 +159,15 @@ async function openSound(ask: Ask) {
     preRoll += HE_AAC_PRE_ROLL_SECONDS;
     late = HE_AAC_DELAY;
     // Apple notes the lead-in in samples as coded. Mediabunny takes them for samples of the track's
-    // rate, and only where no edit list gives the lead-in.
+    // rate, and only where no edit list gives the lead-in: main says whether one does.
     const note = (await input.getMetadataTags()).raw?.iTunSMPB;
     const leadIn =
       typeof note === "string" ? Number.parseInt(note.trim().split(/\s+/)[1] ?? "", 16) : 0;
-    const taken = leadIn / (await track.getSampleRate());
-    const first = await packets.getFirstPacket({ metadataOnly: true });
-    if (leadIn > 0 && first && Math.abs(first.timestamp + taken) <= step)
-      late += (leadIn * each) / 1024 - taken * rate;
+    if (leadIn > 0 && !edited)
+      late += (leadIn * each) / 1024 - (leadIn / (await track.getSampleRate())) * rate;
   }
   const places = packetPlaces(packets, rate, each, step, late);
+  const warmUp = Math.ceil((preRoll * rate) / each - 0.01);
 
   /** Gives `use` what is decoded for a second and a little around it, each with its place. */
   const decodeAround = async (second: number, use: (sample: Decoded, at: number) => void) => {
@@ -188,9 +187,10 @@ async function openSound(ask: Ask) {
       (await packets.getPacket(places.before(second * rate), { metadataOnly: true })) ??
       (await packets.getFirstPacket({ metadataOnly: true }));
     if (!start) return;
-    // a decoder needs some packets before the first one that counts
+    // a decoder needs some packets before the first one that counts, however long ago they sounded
+    const warm = places.back(start.timestamp, warmUp);
     const from =
-      (await packets.getKeyPacket(start.timestamp - preRoll, { verifyKeyPackets: true })) ??
+      (await packets.getKeyPacket(warm, { verifyKeyPackets: true })) ??
       (await packets.getFirstPacket());
     const at: number[] = [];
     async function* row() {

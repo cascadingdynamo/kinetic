@@ -3,8 +3,10 @@
  * of each packet in steps of its own (its time scale), which can be much coarser than a sample.
  */
 import { beforeEach, describe, expect, it } from "vitest";
+import { Header } from "../../src/main/header-reader.js";
+import { soundLength } from "../../src/main/sound-length.js";
 import { box, m4aBoxes, putInto, u32 } from "../helpers/media-files.js";
-import { soundFixture, soundsOf } from "../helpers/sound-bytes.js";
+import { pieceOf, soundFixture, soundsOf } from "../helpers/sound-bytes.js";
 import { decoders, standInDecoder } from "../helpers/stand-in-decoder.js";
 
 beforeEach(standInDecoder);
@@ -28,8 +30,18 @@ function timed(o: {
   const lasts = Array.from({ length: packets }, (_, i) => time(i + 1) - time(i));
   return m4aBoxes({ timed: { rate, scale, lasts }, ...(o.edits ? { edits: o.edits } : {}) });
 }
-const read = async (file: Buffer, from: number, to: number) =>
-  (await soundsOf({ a: file }).sounds.samples("a", from, to))[0] ?? new Float32Array();
+/** With what main says of the file. */
+const read = async (file: Buffer, from: number, to: number) => {
+  const bytes = {
+    read: async (into: Uint8Array, at: number) => file.copy(into, 0, at, at + into.length),
+  };
+  const facts = Object(await soundLength(new Header(bytes, file.length)));
+  const { sounds } = soundsOf({}, async (_, at, length) => ({
+    ...pieceOf(file, at, length),
+    ...facts,
+  }));
+  return (await sounds.samples("a", from, to))[0] ?? new Float32Array();
+};
 /** Where the sound jumps: `[place, value]` of each sample that isn't one more than the last. */
 const jumps = (sound: Float32Array) => {
   const out: [number, number][] = [];
@@ -285,5 +297,52 @@ describe("HE-AAC", () => {
     expect(whole.length).toBeGreaterThan(rate * 3.5);
     expect(jumps(whole)).toEqual([[0, first]]);
     await expectSameFromAnywhere(file, rate, whole);
+  });
+
+  it("a wait before it doesn't change its lead-in in Apple's note", async () => {
+    decoders.he = 1;
+    const wait = noted.readUInt32BE(noted.indexOf("mvhd") + 16) / 2;
+    const rows = [u32(wait), u32(-1 >>> 0), u32(0x10000), u32(wait), u32(0), u32(0x10000)];
+    const late = putInto(
+      noted,
+      ["moov", "trak"],
+      box("edts", box("elst", u32(0), u32(2), ...rows)),
+    );
+    const whole = await read(late, 0, rate * 10);
+    expect(jumps(whole)).toEqual([
+      [0, 0],
+      [rate / 2 - first + 1, 1],
+    ]);
+  });
+
+  // how the upper half and the stereo are made is sent now and then, and a pause doesn't send it
+  it.each<[how: string, pauses: [after: number, samples: number][]]>([
+    ["one of 5 s", [[240, rate * 5]]],
+    ["one of 5.5 s", [[240, rate * 5.5]]],
+    ["some short ones", [200, 204, 209, 213, 216].map((after) => [after, rate * 0.7])],
+    ["some as long as packets", [230, 236, 241].map((after) => [after, 2048 * 10])],
+  ])("is warm after a pause: %s", async (_, pauses) => {
+    decoders.he = 1;
+    const lasts = Array<number>(500).fill(2048);
+    for (const [after, samples] of pauses) lasts[after] = 2048 + samples;
+    const file = m4aBoxes({ timed: { rate, scale: rate, lasts } });
+    const whole = await read(file, 0, rate * 60);
+    const places = pauses.map(([after, samples], i) => {
+      const before = pauses.slice(0, i).reduce((sum, [, n]) => sum + n, 0);
+      const end = (after + 1) * 2048 - 962 + before;
+      return { end, on: end + samples, value: (after + 1) * 2048 + 1 };
+    });
+    expect(jumps(whole)).toEqual([
+      [0, 963],
+      ...places.flatMap(({ end, on, value }) => [
+        [end, 0],
+        [on, value],
+      ]),
+    ]);
+    for (const { end, on } of places)
+      for (const from of [end - 50, end + 50, on - 50, on, on + rate])
+        expect(await read(file, from, from + 100), `${from}`).toEqual(
+          whole.subarray(from, from + 100),
+        );
   });
 });

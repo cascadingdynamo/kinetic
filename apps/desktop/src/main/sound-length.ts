@@ -26,6 +26,9 @@ export interface SoundLength {
   gaps?: [from: number, to: number][];
   /** For an M4A: which of its sound tracks this is, from 0. */
   track?: number;
+  /** For an M4A: its edit list says where in the track the sound starts. Then Apple's note of the
+      lead-in doesn't count. */
+  edited?: true;
 }
 /** "codec": coded in a way Kinetic can't play; "limits": outside `SOUND_LIMITS`; "changes": its rate
     or channels change partway; "video": it has a picture track; null: not this kind of file. */
@@ -464,6 +467,8 @@ interface Track {
   length: number;
   /** What an edit list leaves out at the start (an encoder's lead-in), or adds, in seconds. */
   shift: number;
+  /** It leaves some out, not only waits. */
+  edited: boolean;
   /** Null: nothing says what its samples are, so the library passes over the track. */
   playable: "yes" | "codec" | "limits" | null;
   /** Players leave a track that isn't alone. */
@@ -479,6 +484,7 @@ async function trackOf(h: Header, trak: Box, movieScale: number): Promise<Track 
     scale: 0,
     length: 0,
     shift: 0,
+    edited: false,
     playable: null,
     enabled: false,
     samples: 0,
@@ -531,6 +537,7 @@ async function trackOf(h: Header, trak: Box, movieScale: number): Promise<Track 
       const start = wide ? Number(e.readBigInt64BE(at + 8)) : e.readInt32BE(at + 4);
       if (start !== -1) {
         track.shift -= start / track.scale;
+        track.edited = start !== 0;
         break;
       }
       const wait = wide ? Number(e.readBigUInt64BE(at)) : e.readUInt32BE(at);
@@ -713,8 +720,9 @@ async function m4a(h: Header): Promise<Length> {
   if (inPieces) await checkPlaces(h);
   if (!track?.playable) throw new Damaged();
   if (track.playable !== "yes") return track.playable;
-  const seconds = end / track.scale + (track.shift || -notes.leadIn / track.scale);
-  return { seconds, track: tracks.indexOf(track) };
+  const { scale, shift, edited } = track;
+  const seconds = end / scale + shift - (edited ? 0 : notes.leadIn / scale);
+  return { seconds, track: tracks.indexOf(track), ...(edited ? { edited } : {}) };
 }
 
 const READERS: Record<ReadableSound, (h: Header) => Promise<Length>> = {

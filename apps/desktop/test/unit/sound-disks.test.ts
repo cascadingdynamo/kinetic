@@ -1,6 +1,14 @@
 /** Sounds on disks that don't answer hold up neither those on another one nor main's other files. */
 import { execFileSync } from "node:child_process";
-import { closeSync, constants, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  mkdirSync,
+  openSync,
+  rmSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs";
 import * as fsp from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -14,12 +22,22 @@ import { timelineProject } from "../integration/timeline-project.js";
 /** The files that were opened on a disk that is gone. Each open waits for a pipe nobody writes to, so
     it keeps one of Node's four real threads, as such a disk does. */
 const dead = vi.hoisted(() => ({ pipe: "", stat: false, opened: [] as string[] }));
+/** What was done on the disks, in order: a look at a file, or a read of a part of one. */
+const done = vi.hoisted(() => [] as ("look" | "read")[]);
 vi.mock("node:fs/promises", async (original) => {
   const fs = await original<typeof fsp>();
   /** The disk a file is on, by its folder: 0 is a good one. */
   const disk = (path: unknown) => Number(/dead(\d)[\\/]/.exec(String(path))?.[1] ?? 0);
-  const open = (path: string, ...how: []) => {
-    if (disk(path) === 0) return fs.open(path, ...how);
+  const open = async (path: string, ...how: []) => {
+    if (disk(path) === 0) {
+      const handle = await fs.open(path, ...how);
+      const read = handle.read.bind(handle) as (...how: unknown[]) => unknown;
+      const noted = (...how: unknown[]) => {
+        done.push("read");
+        return read(...how);
+      };
+      return Object.assign(handle, { read: noted });
+    }
     dead.opened.push(path);
     return fs.open(dead.pipe, "r");
   };
@@ -27,6 +45,7 @@ vi.mock("node:fs/promises", async (original) => {
     ...fs,
     open,
     stat: async (path: string, options: { bigint: true }) => {
+      if (path.endsWith(".wav")) done.push("look");
       if (dead.stat && disk(path) > 0) await (await open(path)).close();
       const s = await fs.stat(path, options);
       s.dev += BigInt(disk(path));
@@ -141,6 +160,35 @@ it.skipIf(process.platform === "win32")(
     }
   },
 );
+
+it("a project's load waits for no more than what is being read, whatever waveforms are", async () => {
+  const long = ["1", "2", "3"].map((name) => {
+    const path = file("good", `${name}.wav`);
+    truncateSync(path, 200_000_000);
+    return path;
+  });
+  const dir = project(
+    "project",
+    Array.from({ length: 30 }, (_, i) => `audio${i % 3}/${i}.wav`),
+  );
+  const load = async () => {
+    const p = await loadProjectFolder(dir);
+    await new WaveformFiles().refresh(audioFilesOf(p));
+  };
+  const waves = new WaveformFiles();
+  const tokens = Object.values(await waves.refresh(new Map(long.map((path) => [path, path]))));
+  done.length = 0;
+  const keys = tokens.map((token) => waves.key(token));
+  await vi.waitFor(() => expect(done).toContain("read"));
+  await load();
+  waves.close();
+  // nobody waited for the waveforms: they were still being read
+  expect(await Promise.all(keys)).toEqual([null, null, null]);
+  const looks = done.slice(done.indexOf("look"), done.lastIndexOf("look") + 1);
+  expect(looks.filter((what) => what === "look")).toHaveLength(60);
+  // one may begin between the loader's looks at all files and the waveforms' own
+  expect(looks.filter((what) => what === "read").length).toBeLessThanOrEqual(1);
+});
 
 it("a long file that is read for its waveform lets pieces of others through", async () => {
   const [long, short] = [file("good", "long.wav", 4_000_000), file("good", "short.wav")];

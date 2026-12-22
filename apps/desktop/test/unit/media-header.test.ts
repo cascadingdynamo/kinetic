@@ -388,6 +388,12 @@ describe("the length of a sound", () => {
       kind: "audio",
       seconds: 3,
     });
+    // half a second's wait before it leaves Apple's note as it is
+    const edits = words(0, 2, 500, 0xffffffff, 0x10000, 3000, 0, 0x10000);
+    expect(await factsOf(m4aBoxes({ seconds: 3, leadIn: 2112, apple: true, edits }))).toEqual({
+      kind: "audio",
+      seconds: 3.5,
+    });
     expect(await factsOf(m4aBoxes({ seconds: 3, video: true }))).toMatchObject({
       code: "import.video",
     });

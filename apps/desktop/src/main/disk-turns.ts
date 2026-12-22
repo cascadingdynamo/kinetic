@@ -1,7 +1,7 @@
 /** Which file read may start: Node has four threads for all the app's files, and a disk that doesn't
     answer keeps each thread that asks it. So a project's sounds and assets are read one at a time from
     each disk, whichever project or export asks, and sounds never from more than three disks: two can
-    be gone, and there is a thread for a third and one for the rest. */
+    be gone, and there is a thread for a third and one for the rest. A project's load goes first. */
 import { dirname } from "node:path";
 
 const MAX_SOUND_READS = 3;
@@ -9,7 +9,7 @@ const MAX_SOUND_READS = 3;
 /** The disks with a read under way. */
 const busy = new Set<string>();
 let sounds = 0;
-let waiting: { disk: string; sound: boolean; go: () => void }[] = [];
+let waiting: { disk: string; sound: boolean; load: boolean; go: () => void }[] = [];
 /** The disk that each file and folder was last on: it can't be asked which without a turn on it. */
 const known = new Map<string, string>();
 
@@ -22,7 +22,7 @@ export function noteDisk(file: string, disk: string): void {
   known.set(dirname(file), disk);
 }
 
-/** Starts all that may, first come, first served. */
+/** Starts all that may, loads first, else first come, first served. */
 function startNext(): void {
   waiting = waiting.filter(({ disk, sound, go }) => {
     if (busy.has(disk) || (sound && sounds >= MAX_SOUND_READS)) return true;
@@ -35,9 +35,15 @@ function startNext(): void {
 
 /** Runs `read`, which has one thread at a time, in the turn of that disk. `sound`: it counts as one of
     the sounds. A project's load doesn't, or three disks that are gone would hold up every project. */
-export async function inTurn<T>(disk: string, sound: boolean, read: () => Promise<T>): Promise<T> {
+export async function inTurn<T>(
+  disk: string,
+  sound: boolean,
+  read: () => Promise<T>,
+  load = false,
+): Promise<T> {
   await new Promise<void>((go) => {
-    waiting.push({ disk, sound, go });
+    const other = load ? waiting.findIndex((turn) => !turn.load) : -1;
+    waiting.splice(other < 0 ? waiting.length : other, 0, { disk, sound, load, go });
     startNext();
   });
   try {
@@ -46,5 +52,25 @@ export async function inTurn<T>(disk: string, sound: boolean, read: () => Promis
     busy.delete(disk);
     if (sound) sounds--;
     startNext();
+  }
+}
+
+/** Looks at each file of a project's load, in one turn for each disk (`on`). So a load waits for one
+    read on a disk, not for one at each file. */
+export async function lookInTurn<T>(
+  files: Iterable<T>,
+  on: (file: T) => string,
+  sound: boolean,
+  look: (file: T) => Promise<void>,
+): Promise<void> {
+  const left = [...files];
+  for (let [first] = left; first !== undefined; [first] = left) {
+    const disk = on(first);
+    const lookAtAll = async () => {
+      // asked anew after each: a look tells which disk its folder is on
+      for (let i = 0; i >= 0; i = left.findIndex((file) => on(file) === disk))
+        for (const file of left.splice(i, 1)) await look(file);
+    };
+    await inTurn(disk, sound, lookAtAll, true);
   }
 }
