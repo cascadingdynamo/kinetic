@@ -164,6 +164,8 @@ describe("the Export Video dialog", () => {
     // forgotten marks never cut a video short
     expect(await a.ui(FACTS)).toContain("60 frames");
     const box = `(() => { const r = document.querySelector('[data-export-start]').getBoundingClientRect(); return [r.x, r.y]; })()`;
+    // the dialog slides in: measured once it stands
+    await a.whenSettled();
     const before = await a.ui(box);
     await a.ui(
       `window.__kineticTest.settings.setValue("kinetic.timeline.solo", ["t"]).then(() => 0)`,
