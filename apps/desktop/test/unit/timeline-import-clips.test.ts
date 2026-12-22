@@ -103,6 +103,11 @@ describe("clipsOf", () => {
     }
   });
 
+  it("makes no clip longer than a day of a sound that says it is", () => {
+    const { lanes } = placed([track("s", "audio")], [sound("a", 9e6)], { track: "s", frame: 0 });
+    expect(lanes).toEqual({ s: [`a@0+${86_400 * 30}`] });
+  });
+
   it("gives each sound a track of its own, its length rounded up to a whole frame", () => {
     const { lanes } = placed(
       [track("s1", "audio"), track("s2", "audio")],

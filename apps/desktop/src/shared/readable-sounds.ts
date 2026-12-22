@@ -14,3 +14,6 @@ export const withinSoundLimits = (rate: number, channels: number) =>
   rate <= SOUND_LIMITS.maxRate &&
   channels >= 1 &&
   channels <= SOUND_LIMITS.channels;
+
+/** The longest a sound is believed to be: a day. An M4A of a few KB can claim millions of seconds. */
+export const MAX_SOUND_SECONDS = 86_400;

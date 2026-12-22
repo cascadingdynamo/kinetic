@@ -3,6 +3,7 @@
     after another on one track, each sound on a track of its own. A font is no clip. */
 import type { OperationCall, OperationContext } from "@kinetic/project";
 import type { ImportedAsset } from "../../../../shared/imports.js";
+import { MAX_SOUND_SECONDS } from "../../../../shared/readable-sounds.js";
 import type { View } from "../../../look/kit/viewport-math.js";
 import { frameUnderX } from "./frames.js";
 import { landing, laneRefuses, type NewClip, type PointerPlace } from "./landing.js";
@@ -137,7 +138,7 @@ export function clipsOf(
 
   for (const f of files) {
     if (f.kind !== "audio") continue;
-    const duration = Math.max(1, Math.ceil(f.seconds * at.fps));
+    const duration = Math.max(1, Math.ceil(Math.min(f.seconds, MAX_SOUND_SECONDS) * at.fps));
     const spot = spotFor({ kind: "audio", from: place.frame, length: duration });
     if (spot.track !== null) used.add(spot.track);
     add(trackFor(spot.track, "audio"), { asset: f.asset, from: spot.from, duration });

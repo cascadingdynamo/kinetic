@@ -5,14 +5,13 @@
  */
 import { isRefusal } from "@kinetic/project";
 import { z } from "zod";
+import { MAX_SOUND_SECONDS } from "../../../shared/readable-sounds.js";
 import { MAX_ANSWER, sizeOf } from "../budgets.js";
 import { cutSentence } from "../quote.js";
 import { systemPath } from "../system-path.js";
 import { defineTool, type Imported } from "../tool.js";
 
 const MAX_FILES = 20;
-/** The longest a sound is said to be: a day. An M4A of a few KB can claim millions of seconds. */
-const MAX_SECONDS = 86_400;
 
 const input = z.strictObject({
   project: z
@@ -82,10 +81,10 @@ export function assetOf(f: Imported["files"][number]): Asset {
   const facts = (): Partial<Asset> => {
     if (f.kind === "font") return {};
     if (f.kind === "audio")
-      return f.seconds > MAX_SECONDS
+      return f.seconds > MAX_SOUND_SECONDS
         ? {
-            seconds: MAX_SECONDS,
-            note: `Its file says it lasts more than ${MAX_SECONDS} seconds, which may be wrong. Ask the user how long it is before you time a clip by it.`,
+            seconds: MAX_SOUND_SECONDS,
+            note: `Its file says it lasts more than ${MAX_SOUND_SECONDS} seconds, which may be wrong. Ask the user how long it is before you time a clip by it.`,
           }
         : { seconds: Math.round(f.seconds * 1000) / 1000 };
     const { width, height, transparency, moving } = f;
