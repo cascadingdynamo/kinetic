@@ -25,6 +25,7 @@ const picture = (n: number) => ({
   id: `p${n}`,
   kind: "image" as const,
   bytes: Uint8Array.from([n >> 8, n & 255]),
+  contentHash: `hash${n}`,
 });
 const made = (n: number) =>
   new Promise<Thumb>((resolve) => {
@@ -249,8 +250,9 @@ describe("decoding a picture", () => {
     resetThumbs(); // the page's own hash and decoders
     const files = [JPEG.slice(), Uint8Array.from([0x89, 0x50])];
     const copies = files.map((bytes) => vi.spyOn(bytes, "slice"));
-    for (const bytes of files) {
-      const thumb = await new Promise((r) => wantThumb({ id: "p", kind: "image", bytes }, r));
+    for (const [n, bytes] of files.entries()) {
+      const asset = { id: "p", kind: "image" as const, bytes, contentHash: `file${n}` };
+      const thumb = await new Promise((r) => wantThumb(asset, r));
       expect(thumb).not.toBeNull();
     }
     for (const copy of copies) expect(copy).not.toHaveBeenCalled();
