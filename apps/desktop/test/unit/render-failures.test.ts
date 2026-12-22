@@ -6,9 +6,11 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { estimatedBytes } from "../../src/main/export-checks.js";
 import * as partial from "../../src/main/export-partial.js";
 import { FailedCalls } from "../../src/main/failed-calls.js";
 import { layoutOf } from "../../src/main/frame-strip.js";
+import * as space from "../../src/main/free-space.js";
 import * as mp4 from "../../src/main/mp4-check.js";
 import type { LoadedProject } from "../../src/main/project-folder.js";
 import { RenderHost } from "../../src/main/render-host.js";
@@ -17,6 +19,7 @@ import { PRINT_BYTES } from "../../src/shared/frame-prints.js";
 import { MAX_REPLY_BYTES } from "../../src/shared/worker-messages.js";
 import {
   CHUNK_CHANNEL,
+  type EncoderAnswer,
   EXPORT_READS,
   type HostJob,
   type HostReply,
@@ -39,6 +42,9 @@ const page = vi.hoisted(() => ({
   gone: () => {},
   message: "",
   extra: {} as Record<string, unknown>,
+  /** What trying the encoder shows; undefined: the page fails. */
+  encoder: undefined as Partial<EncoderAnswer> | undefined,
+  tried: [] as unknown[],
 }));
 
 vi.mock("electron", () => {
@@ -68,6 +74,13 @@ vi.mock("electron", () => {
       },
       send: (_channel: string, job: HostJob) => {
         if (job.type === "cancel") return;
+        if (job.type === "try-encoder") {
+          page.tried.push(job.video);
+          const { jobId } = job;
+          return page.encoder
+            ? page.says({ type: "encoder", jobId, software: false, errors: [], ...page.encoder })
+            : page.says({ type: "fatal", jobId, message: "no answer" });
+        }
         if (page.run) return page.run(job.jobId, job);
         page.says({ type: "fatal", jobId: job.jobId, message: page.message, ...page.extra });
       },
@@ -138,6 +151,8 @@ beforeEach(async () => {
   page.profile = mkdtempSync(join(tmpdir(), "kinetic-render-profile-"));
   page.extra = {};
   page.run = undefined;
+  page.encoder = {};
+  page.tried = [];
   reportCrash.mockClear();
   diagLog.mockClear();
   const diagnostics = { log: vi.fn(), reportCrash };
@@ -1181,13 +1196,145 @@ it("waits for an outstanding write before discarding a premature completion", as
   }, /ended/);
 });
 
-it("reports a disk error at the failed chunk", async () => {
+it.each([
+  ["EIO", /cannot write .*EIO/],
+  ["ENOSPC", /export stopped: .*no room left \(ENOSPC\)/],
+  ["EDQUOT", /export stopped: .*no room left \(EDQUOT\)/],
+])("reports a disk error at the failed chunk (%s)", async (code, words) => {
   vi.spyOn(partial, "writeVideoChunk").mockRejectedValueOnce(
-    Object.assign(new Error("disk full"), { code: "ENOSPC" }),
+    Object.assign(new Error("disk"), { code }),
   );
   await failedExport((jobId) => {
     void page.chunk(jobId, 0, Buffer.alloc(8 * 1024 * 1024));
-  }, /cannot write .*ENOSPC/);
+  }, words);
+});
+
+const freeSpace = (...answers: (number | undefined)[]) => {
+  const free = vi.spyOn(space, "freeBytes");
+  for (const n of answers) free.mockResolvedValueOnce(n);
+  return free;
+};
+/** A page that writes one chunk and finishes. */
+const wholePage = (told: (job: HostJob) => void = () => {}) => {
+  vi.spyOn(mp4, "checkMp4").mockResolvedValue();
+  comparisonPage(async () => {}, undefined);
+  const run = page.run;
+  page.run = (jobId, job) => {
+    told(job);
+    run?.(jobId, job);
+  };
+};
+
+it("starts no export without room or an encoder, and makes no file", async () => {
+  const out = join(page.profile, "out.mp4");
+  writeFileSync(out, "keep");
+  page.run = vi.fn();
+  const claim = vi.spyOn(partial, "claimPartial");
+  const refused = async (code: string) => {
+    for (const start of [() => host.exportMp4(forExport(), out), check(out)])
+      await expect(start()).rejects.toMatchObject({ refusal: { code } });
+  };
+  const check = (to?: string) => () => host.checkExport(forExport(), to);
+  freeSpace(499e6, 499e6);
+  await refused("export.noSpace");
+  expect(page.tried).toEqual([]);
+  page.encoder = { failed: true, errors: ["no", "no"] };
+  freeSpace(1e12, 1e12);
+  await refused("export.noEncoder");
+  expect(claim).not.toHaveBeenCalled();
+  expect(page.run).not.toHaveBeenCalled();
+  expect(readFileSync(out, "utf8")).toBe("keep");
+  // a place that may not be looked at yet: only the encoder is asked
+  page.encoder = {};
+  const free = freeSpace();
+  free.mockClear();
+  expect(await check()()).toEqual({ software: false });
+  expect(free).not.toHaveBeenCalled();
+});
+
+/** `forExport`, with other settings. */
+const sized = (settings: object) =>
+  ({
+    ...forExport(),
+    json: { ...(project.json as object), settings: { ...scene.json.settings, ...settings } },
+  }) as LoadedProject;
+
+it("looks at no path through a name ending in .asar", async () => {
+  const free = freeSpace();
+  free.mockClear();
+  const input = forExport();
+  const out = join(input.dir, "x.asar", "out.mp4");
+  await expect(host.checkExport(input, out)).rejects.toThrow(".asar");
+  expect(free).not.toHaveBeenCalled();
+});
+
+it("refuses an odd size without trying an encoder", async () => {
+  const out = join(page.profile, "out.mp4");
+  await expect(host.exportMp4(sized({ width: 17 }), out)).rejects.toMatchObject({
+    refusal: { code: "export.noEncoder", message: expect.stringContaining("even") },
+  });
+  expect(page.tried).toEqual([]);
+});
+
+it.each([undefined, { errors: ["slow", "slow"] }])(
+  "exports as usual when neither space nor encoder is known (%j)",
+  async (encoder) => {
+    page.encoder = encoder;
+    freeSpace(undefined);
+    let job: HostJob | undefined;
+    wholePage((j) => {
+      job = j;
+    });
+    const r = await host.exportMp4(forExport(), join(page.profile, "out.mp4"));
+    expect(r).not.toHaveProperty("space");
+    expect(job).not.toHaveProperty("software");
+  },
+);
+
+it("exports without the graphics hardware when only that works, and tells of short space", async () => {
+  page.encoder = { software: true, errors: ["no"] };
+  freeSpace(500e6, 500e6);
+  const out = join(page.profile, "out.mp4");
+  const video = { width: 16, height: 16, fps: 30, total: 2 };
+  const input = { ...scene, dir: page.profile };
+  expect(await host.checkExport(input, out, { first: 1, last: 2 })).toEqual({
+    software: true,
+    space: { free: 500e6, estimate: estimatedBytes(video) },
+  });
+  // the real size and rate, and of the range alone
+  expect(page.tried).toEqual([video]);
+  let job: HostJob | undefined;
+  wholePage((j) => {
+    job = j;
+  });
+  expect((await host.exportMp4(forExport(), out)).space).toMatchObject({ free: 500e6 });
+  expect(job).toMatchObject({ type: "export", software: true });
+});
+
+it.each([
+  [499e6, false],
+  [500e6, true],
+  [undefined, true],
+])("looks at the free space again after 64 MB (%s free)", async (left, goesOn) => {
+  const free = freeSpace(1e12, left);
+  const write = vi
+    .spyOn(partial, "writeVideoChunk")
+    .mockImplementation(async (_handle, at, bytes, written) =>
+      Math.max(at + bytes.length, written),
+    );
+  let chunks = 0;
+  const chunk = Buffer.alloc(16 * 1024 * 1024);
+  await failedExport(
+    async (jobId) => {
+      while (chunks < 5 && (await page.chunk(jobId, chunks * chunk.length, chunk))) chunks++;
+      if (chunks === 5) done(jobId);
+    },
+    goesOn ? /ended/ : /export stopped: .*499 MB free/,
+    sized({ width: 1080, height: 1920, durationFrames: 60 }),
+  );
+  expect(chunks).toBe(goesOn ? 5 : 4);
+  expect(write).toHaveBeenCalledTimes(chunks);
+  expect(free).toHaveBeenCalledTimes(2);
 });
 it("discards the partial if the host dies while writing", async () => {
   await failedExport((jobId) => {

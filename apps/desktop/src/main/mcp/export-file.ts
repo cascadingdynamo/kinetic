@@ -9,6 +9,7 @@ import { lstat, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { named, quoted, type Sentence, say, shortened } from "@kinetic/engine";
 import { isRefusal, type Problem, type Refusal } from "@kinetic/project";
+import { ExportRefusedError } from "../export-checks.js";
 import { dropSecondName } from "../export-partial.js";
 import { CHECK_OUTPUT_FOLDERS, isAbsent, outputProblem } from "../output-guard.js";
 import { refuseAsarFile } from "../way-out.js";
@@ -241,6 +242,7 @@ export const blocked = (why: Sentence): Refused & { wrong: Sentence[] } => ({
 
 /** Why an export that threw `error` made no video, when that is nothing wrong in Kinetic. */
 export function failureOf(error: unknown): Refused | null {
+  if (error instanceof ExportRefusedError) return error.refusal;
   if (!(error instanceof Error)) return null;
   const { name, message } = error;
   if (name === "NothingToExportError") return NOTHING_TO_EXPORT;

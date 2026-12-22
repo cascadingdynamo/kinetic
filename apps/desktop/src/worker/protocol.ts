@@ -285,6 +285,16 @@ export interface ExportPairs {
   cells: StripPicture["crop"][];
 }
 
+/** What trying the encoder showed (host/encoder-check.ts). */
+export interface EncoderAnswer {
+  /** The export must do without the graphics hardware. */
+  software: boolean;
+  /** Every encoder said no. Absent also when that stayed unclear. */
+  failed?: true;
+  /** What went wrong in the tries, for the log. */
+  errors: string[];
+}
+
 /** `first`: the project's frame that is frame 0 of the file (`video` counts the file's). */
 export type HostJob =
   | ({ type: "render"; jobId: number; load: LoadPayload; frame: number } & JobLimits)
@@ -294,8 +304,13 @@ export type HostJob =
       load: LoadPayload;
       first: number;
       video: VideoSpec;
+      /** Encode without the graphics hardware (`EncoderAnswer`). */
+      software?: true;
       pairs?: ExportPairs;
     } & JobLimits)
+  /** Encodes a few frames as an export of `video` would. No project code runs, nothing is
+      written; answered with `encoder`. */
+  | { type: "try-encoder"; jobId: number; video: VideoSpec }
   /** Decodes frames of a checked export: every one for its prints (`every`), else those of
       `pairs`, which it draws when given. */
   | {
@@ -352,6 +367,7 @@ export type HostReply =
       clipErrors: ClipError[];
       bounds: ClipBoundsMap;
     }
+  | ({ type: "encoder"; jobId: number } & EncoderAnswer)
   /** `png` is null only for a compare job without pairs; `prints` only from a compare job. */
   | { type: "strip"; jobId: number; png: Uint8Array | null; prints?: Uint8Array }
   /** One frame of `pairs` at its own size: as drawn from an export job, as decoded from a compare

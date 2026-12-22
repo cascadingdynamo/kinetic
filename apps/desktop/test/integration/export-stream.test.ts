@@ -90,6 +90,7 @@ async function exportFixture(
     firstWrite: number;
     comparison?: string | null;
     unlikeFrames: number[] | null;
+    encoderCheck?: { software: boolean; failed: boolean; errors: string[]; ms: number };
   }>({
     cmd: "export",
     dir,
@@ -99,6 +100,12 @@ async function exportFixture(
     ...(range ? { range } : {}),
   });
   expect(result, JSON.stringify(result)).toMatchObject({ ok: true, clipErrors: [] });
+  // an encoder made the test frames and they were read back: no open answer
+  const { software, failed, errors = ["no answer"] } = result.encoderCheck ?? {};
+  expect({ failed, errors }).toEqual({
+    failed: false,
+    errors: software ? [expect.any(String)] : [],
+  });
   return { out, dir, settings, ...result };
 }
 

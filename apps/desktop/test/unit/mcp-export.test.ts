@@ -43,6 +43,7 @@ afterEach(() => rmSync(base, { recursive: true, force: true }));
 const log = vi.fn();
 const NO_SETTINGS = { userDataDir: "/none", settings: [], diagnostics: { log } };
 const exportMp4 = vi.fn<PowerHost["exportMp4"]>();
+const checkExport = vi.fn<PowerHost["checkExport"]>(async () => ({ software: false }));
 beforeEach(() => {
   log.mockClear();
   exportMp4.mockReset().mockResolvedValue({ problems: [], clipErrors: [] });
@@ -53,7 +54,7 @@ function context(
   projects = [dir],
   seen = new SeenProjects(projects.length > 1),
 ): CallContext {
-  const powers = powersOf(projects, async () => ({ exportMp4 }), seen, NO_SETTINGS);
+  const powers = powersOf(projects, async () => ({ exportMp4, checkExport }), seen, NO_SETTINGS);
   return {
     project: (given) => resolveProject(projects, given),
     isOutside: async (of, file) => (await wayOut(of, file)) !== null,
@@ -519,6 +520,7 @@ it("counts the escaped file name and leaves room for the comparison and omitted 
   const message = say`Could not draw.`;
   exportMp4.mockResolvedValue({
     comparison: Uint8Array.of(1),
+    space: { free: 999_999_999_999, estimate: 999_999_999_999 },
     // the longest note
     full: { why: "busy", again: Array.from({ length: 8 }, (_, i) => 1_000_000 + i) },
     problems: Array.from({ length: 100 }, () => ({
@@ -543,7 +545,7 @@ it("counts the escaped file name and leaves room for the comparison and omitted 
     file: out_file,
     comparison_id: expect.any(String),
     note: expect.stringContaining("look"),
-    warnings: [expect.stringContaining("audio")],
+    warnings: [expect.stringContaining("audio"), expect.stringContaining("Space")],
     left_out: { problems: 100, clip_errors: expect.any(Number) },
   });
   expect(saved.text.length).toBe(sizeOf(saved.data));

@@ -72,6 +72,14 @@ import {
   SAMPLE_CHANNEL,
 } from "../worker/protocol.js";
 import {
+  checkSpace,
+  ExportRefusedError,
+  hasOddSize,
+  type LowSpace,
+  noEncoder,
+  noSpace,
+} from "./export-checks.js";
+import {
   CannotWriteError,
   type ClaimedPartial,
   type ClaimOptions,
@@ -79,6 +87,7 @@ import {
   writeVideoChunk,
 } from "./export-partial.js";
 import { layoutOf } from "./frame-strip.js";
+import { freeBytes, isFull, RESERVE } from "./free-space.js";
 import { HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { HeartbeatMonitor, ReopenTimer, RestartPolicy } from "./liveness.js";
 import { buildLoadPayload } from "./load-payload.js";
@@ -95,6 +104,8 @@ declare const __APP_VERSION__: string | undefined;
 export { RENDER_HOST_SCHEME };
 
 const MAX_CHUNK_BYTES = 16 * 1024 * 1024;
+/** How much an export writes between two looks at the free space. */
+const SPACE_EVERY = 64e6;
 const ORIGIN = `${RENDER_HOST_SCHEME}://host`;
 /** The only files the custom scheme serves (from the folder holding the bundles). */
 const SERVED: Record<string, string> = {
@@ -158,7 +169,10 @@ export interface JobOptions {
   loadTimeoutMs?: number;
 }
 
-type Result = Extract<HostReply, { type: "frame" | "checked" | "done" | "inspected" | "strip" }>;
+type Result = Extract<
+  HostReply,
+  { type: "frame" | "checked" | "done" | "inspected" | "strip" | "encoder" }
+>;
 
 interface ExportStream {
   recovery: string;
@@ -169,6 +183,8 @@ interface ExportStream {
   handle: ClaimedPartial["handle"];
   frames: number;
   bytes: number;
+  /** `bytes` at which to look at the free space again. */
+  spaceAt: number;
   loaded: boolean;
   writing?: Promise<number>;
 }
@@ -683,19 +699,33 @@ export class RenderHost {
       return false;
     }
     try {
-      stream.writing = writeVideoChunk(stream.handle, position, bytes, stream.bytes);
+      stream.writing = this.write(stream, position, bytes);
       stream.bytes = await stream.writing;
       return this.pending.has(id);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code ?? "write failed";
       this.stop(
         id,
-        new CannotWriteError(say`cannot write ${fileNamed(stream.out)}: ${named(code)}`),
+        error instanceof ExportRefusedError
+          ? error
+          : isFull(error)
+            ? noSpace(code, "writing")
+            : new CannotWriteError(say`cannot write ${fileNamed(stream.out)}: ${named(code)}`),
       );
       return false;
     } finally {
       delete stream.writing;
     }
+  }
+
+  /** Writes a chunk, unless the drive is down to the reserve: other programs need room too. */
+  private async write(stream: ExportStream, position: number, bytes: Uint8Array): Promise<number> {
+    if (stream.bytes >= stream.spaceAt) {
+      stream.spaceAt = stream.bytes + SPACE_EVERY;
+      const free = await freeBytes(dirname(stream.out));
+      if (free !== undefined && free < RESERVE) throw noSpace(free, "writing");
+    }
+    return writeVideoChunk(stream.handle, position, bytes, stream.bytes);
   }
 
   /** A reply over `MAX_REPLY_BYTES`: its job fails, nothing of it is used. */
@@ -851,6 +881,7 @@ export class RenderHost {
         return;
       case "inspected":
       case "strip":
+      case "encoder":
         this.finish(msg.jobId);
         p.resolve(msg);
         return;
@@ -929,7 +960,7 @@ export class RenderHost {
     };
     const request = job(jobId, limits);
     const recovery =
-      request.type === "strip" || request.type === "compare"
+      request.type === "strip" || request.type === "compare" || request.type === "try-encoder"
         ? ""
         : (o.stream?.recovery ?? recoveryFile(project, load.componentCode));
     const { disabled, retries } = this.checkRecovery(recovery, p.json, !!o.stream);
@@ -1182,26 +1213,8 @@ export class RenderHost {
     return { ...compared, ...(checked ?? { unlikeFrames: null }) };
   }
 
-  /** Every frame number given and answered is the project's; the file itself starts at 0. */
-  async exportMp4(
-    p: LoadedProject,
-    outPath: string,
-    onProgress?: (done: number, total: number) => void,
-    signal?: AbortSignal,
-    /** Runs once the video is written, right before it gets its name (`ClaimOptions`), in place of
-        the second `whyNotWrite`: who gives it asks that in it. */
-    beforeRename?: ClaimOptions["beforeRename"],
-    compare?: readonly number[],
-    /** The frames to export, both included. Left out: all of them. */
-    range?: { first: number; last: number },
-  ): Promise<
-    {
-      problems: Problem[];
-      clipErrors: ClipError[];
-      /** What checkMp4 found the file to be: `bytes` long, with one video track and no sound. */
-      video?: VideoSpec & { bytes: number };
-    } & Partial<Comparison & FrameCheck>
-  > {
+  /** The video an export of `range` makes, or why the project has none. */
+  private exportSpec(p: LoadedProject, range?: { first: number; last: number }) {
     // A newer file has only a version header. Its timeline length is unknown.
     const header = newerProjectHeader(p.json);
     if (header) {
@@ -1222,9 +1235,88 @@ export class RenderHost {
     // who asks for a range has refused a wrong one in its own words
     if (![first, last].every(Number.isSafeInteger) || first < 0 || first > last || last >= length)
       throw new Error("Invalid export range");
-    const total = last - first + 1;
     const { width, height, fps } = valid.project.settings;
-    const video = { width, height, fps, total };
+    return { recovery, first, last, video: { width, height, fps, total: last - first + 1 } };
+  }
+
+  /**
+   * The checks before an export (#442), without making a file: throws what `exportMp4` would when
+   * the export can't start (`ExportRefusedError` for want of room or of an encoder). For a question
+   * put before the export; `exportMp4` checks again by itself. `out`: left out while its drive may
+   * not be looked at. The answer: whether to encode without the graphics hardware, and what is
+   * known when room may run short.
+   */
+  async checkExport(
+    p: LoadedProject,
+    out: string | undefined,
+    range?: { first: number; last: number },
+    signal?: AbortSignal,
+  ): Promise<{ software: boolean; space?: LowSpace }> {
+    const { video } = this.exportSpec(p, range);
+    const to = out === undefined ? undefined : resolve(out);
+    const asar = to === undefined ? null : await whyNotThrough(to, p.dir);
+    if (asar) throw new CannotWriteError(asar);
+    return this.beforeStart(p, to, video, signal);
+  }
+
+  private async beforeStart(
+    p: LoadedProject,
+    out: string | undefined,
+    video: VideoSpec,
+    signal?: AbortSignal,
+  ) {
+    const space = out === undefined ? undefined : await checkSpace(out, video);
+    const software = await this.needsSoftware(p, video, signal);
+    return { software, ...(space ? { space } : {}) };
+  }
+
+  /** Has the page try the encoder. No answer is no refusal: the export then finds out. */
+  private async needsSoftware(p: LoadedProject, video: VideoSpec, signal?: AbortSignal) {
+    if (hasOddSize(video)) throw noEncoder(video);
+    const started = Date.now();
+    let answer: Extract<Result, { type: "encoder" }>;
+    try {
+      // nothing of the project is loaded for it
+      const load = { project: p.json, componentCode: "", assets: [] };
+      const job = (jobId: number): HostJob => ({ type: "try-encoder", jobId, video });
+      const r = await (await this.run(p, load, job, signal)).result;
+      if (r.type !== "encoder") throw new Error("render host sent an unexpected reply");
+      answer = r;
+    } catch (error) {
+      if (signal?.aborted || this.closed) throw error;
+      this.diag.log("warn", "export encoder check unavailable", { error: String(error) });
+      return false;
+    }
+    const { software, failed = false, errors } = answer;
+    const told = { ...video, software, failed, errors, ms: Date.now() - started };
+    this.diag.log(errors.length ? "warn" : "info", "export encoder check", told);
+    if (failed) throw noEncoder(video);
+    return software;
+  }
+
+  /** Every frame number given and answered is the project's; the file itself starts at 0. */
+  async exportMp4(
+    p: LoadedProject,
+    outPath: string,
+    onProgress?: (done: number, total: number) => void,
+    signal?: AbortSignal,
+    /** Runs once the video is written, right before it gets its name (`ClaimOptions`), in place of
+        the second `whyNotWrite`: who gives it asks that in it. */
+    beforeRename?: ClaimOptions["beforeRename"],
+    compare?: readonly number[],
+    /** The frames to export, both included. Left out: all of them. */
+    range?: { first: number; last: number },
+  ): Promise<
+    {
+      problems: Problem[];
+      clipErrors: ClipError[];
+      /** What checkMp4 found the file to be: `bytes` long, with one video track and no sound. */
+      video?: VideoSpec & { bytes: number };
+      /** Set when room could have run short (`lowSpaceWarning`). */
+      space?: LowSpace;
+    } & Partial<Comparison & FrameCheck>
+  > {
+    const { recovery, first, last, video } = this.exportSpec(p, range);
     const frames = compare === undefined ? undefined : exportFrames(compare, { first, last });
     const pairs = frames ? { ...layoutOf(2 * frames.length, video, 2), frames } : undefined;
     const full = frames && fullPairs(frames, video, this.fullRoom);
@@ -1249,6 +1341,7 @@ export class RenderHost {
       return "replace" as const;
     };
     await spareProject();
+    const { software, space } = await this.beforeStart(p, out, video, signal);
     // Removes the .partial a killed export left (only ours), or says why it can't start.
     let claimed: Awaited<ReturnType<typeof claimPartial>>;
     try {
@@ -1259,6 +1352,7 @@ export class RenderHost {
     } catch (e) {
       if ((e as Error).message.startsWith("cannot write")) throw e;
       const why = (e as NodeJS.ErrnoException).code ?? (e as Error).message;
+      if (isFull(e)) throw noSpace(why, "writing");
       throw new CannotWriteError(
         say`cannot write ${fileNamed(out)}: ${fileNamed(partial)} can't be replaced (${named(why)})`,
       );
@@ -1271,6 +1365,7 @@ export class RenderHost {
       handle: claimed.handle,
       frames: 0,
       bytes: 0,
+      spaceAt: SPACE_EVERY,
       loaded: false,
     };
     try {
@@ -1285,6 +1380,7 @@ export class RenderHost {
           load,
           first,
           video,
+          ...(software ? { software } : {}),
           ...limits,
           ...(pairs ? { pairs } : {}),
         }),
@@ -1339,6 +1435,7 @@ export class RenderHost {
         problems: found(p, started.problems),
         clipErrors: r.clipErrors,
         video: { ...video, bytes: stream.bytes },
+        ...(space ? { space } : {}),
         ...compared,
         ...(kept ? { full: kept } : {}),
       };
@@ -1346,6 +1443,7 @@ export class RenderHost {
       // removes <out>.partial only if it is still our file
       await stream.writing?.catch(() => {});
       await claimed.discard();
+      if (isFull(e)) throw noSpace((e as NodeJS.ErrnoException).code as string, "writing");
       throw e;
     } finally {
       full?.release();

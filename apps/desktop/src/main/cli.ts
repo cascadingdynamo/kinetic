@@ -72,6 +72,7 @@ import {
 } from "./cli-commands.js";
 import { runSettings } from "./cli-settings.js";
 import { readDraftView, readViewOf } from "./draft-view.js";
+import { ExportRefusedError, type LowSpace, lowSpaceWarning } from "./export-checks.js";
 import { CannotWriteError } from "./export-partial.js";
 import { KeptHost } from "./kept-host.js";
 import { userPath } from "./launch-args.js";
@@ -221,9 +222,10 @@ async function writePicture(loaded: LoadedProject, outFile: string, png: Uint8Ar
 /** Where a refusal that isn't one call's fault is. */
 const NO_CALL = { index: null, type: null, at: "" } as const;
 
-/** What the command line calls the names in the texts of the `look` and `find` tools. */
+/** What the command line calls the names in the texts of the `look`, `find` and `export` tools. */
 const SHEET_NAMES = {
   item: "--clip",
+  out_file: "--out",
   values_at_frames: "--frames",
   frames: "--frames",
   from_frame: "--from",
@@ -678,7 +680,7 @@ class Cli {
       process.on(sig, on);
       return [sig, on] as const;
     });
-    let r: { problems: Problem[]; clipErrors: ClipError[] };
+    let r: { problems: Problem[]; clipErrors: ClipError[]; space?: LowSpace };
     try {
       r = await (await this.renderHost()).exportMp4(
         loaded,
@@ -702,6 +704,7 @@ class Cli {
         return STOP_EXIT[stoppedBy];
       }
       if (e instanceof RenderBlockedError) return this.blocked(e.problems, o, { type: "error" });
+      if (e instanceof ExportRefusedError) return this.refusedByTool(e.refusal, o);
       if (e instanceof NothingToExportError || e instanceof CannotWriteError)
         throw new CommandError(e.said);
       throw e;
@@ -712,7 +715,10 @@ class Cli {
     const renderSeconds = Math.round((Date.now() - started) / 100) / 10;
     const frames = range ? range.last - range.first + 1 : shape ? projectLength(shape) : 0;
     const seconds = shape ? frames / shape.settings.fps : null;
-    const warnings = shape ? exportWarnings(shape, range ?? undefined) : [];
+    const warnings = [
+      ...(shape ? exportWarnings(shape, range ?? undefined) : []),
+      ...(r.space ? [lowSpaceWarning(r.space)] : []),
+    ];
     const code = exitFor(r.problems, r.clipErrors);
     if (o.json) {
       await outJson({

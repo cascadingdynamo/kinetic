@@ -31,6 +31,7 @@ import {
   watchdogMessage,
 } from "../worker/protocol.js";
 import { type VideoEncoderBackend, WebCodecsMp4Encoder } from "./encoder.js";
+import { checkEncoder } from "./encoder-check.js";
 import { exportSamples, printer } from "./export-comparison.js";
 import type { HostApi } from "./host-api.js";
 
@@ -82,7 +83,7 @@ function log(
   api.diagnostics({ type: "log", payload, jobId });
 }
 
-type Job = Exclude<HostJob, { type: "cancel" | "strip" | "compare" }>;
+type Job = Exclude<HostJob, { type: "cancel" | "strip" | "compare" | "try-encoder" }>;
 
 /** The render host's rule for its skips (`skipsFor` in `main/render-host.ts`). */
 const until = say`its code or project.json changes`;
@@ -363,7 +364,7 @@ class Run {
         throw new Error("The export was stopped");
     });
     try {
-      await this.encoder.start(job.video);
+      await this.encoder.start(job.video, job.software);
       if (!this.ended) this.draw(job);
     } catch (error) {
       this.encoderFailed(error);
@@ -648,7 +649,7 @@ api.onJob((job) => {
     runs.get(job.jobId)?.cancel();
     return;
   }
-  if (job.type === "strip" || job.type === "compare") {
+  if (job.type === "strip" || job.type === "compare" || job.type === "try-encoder") {
     const { jobId } = job;
     const stop = new AbortController();
     runs.set(jobId, {
@@ -657,13 +658,16 @@ api.onJob((job) => {
         stop.abort();
       },
     });
-    const picture =
-      job.type === "strip"
-        ? drawStrip(job.strip).then((png) => ({ png }))
-        : compareExport(job, stop.signal);
-    picture.then(
+    const answer: Promise<HostReply> =
+      job.type === "try-encoder"
+        ? checkEncoder(job.video, stop.signal).then((r) => ({ type: "encoder", jobId, ...r }))
+        : (job.type === "strip"
+            ? drawStrip(job.strip).then((png) => ({ png }))
+            : compareExport(job, stop.signal)
+          ).then((r) => ({ type: "strip", jobId, ...r }));
+    answer.then(
       (r) => {
-        if (runs.delete(jobId)) api.reply({ type: "strip", jobId, ...r });
+        if (runs.delete(jobId)) api.reply(r);
       },
       (e) => {
         if (runs.delete(jobId)) api.reply({ type: "fatal", jobId, message: describe(e).message });

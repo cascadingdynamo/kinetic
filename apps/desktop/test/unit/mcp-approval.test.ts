@@ -34,6 +34,7 @@ let seen: SeenProjects;
 let readId: string | undefined;
 let server: ReturnType<typeof serving>;
 const exportMp4 = vi.fn<PowerHost["exportMp4"]>();
+const checkExport = vi.fn<PowerHost["checkExport"]>(async () => ({ software: false }));
 
 beforeEach(() => {
   project = join(freshDir(), "Moon Mail");
@@ -88,7 +89,7 @@ const look = async () => {
 const PROFILE = { userDataDir: "/none", settings: [] };
 /** The powers of one server. */
 const serving = (projects: string[]) =>
-  powersOf(projects, async () => ({ exportMp4 }), seen, PROFILE);
+  powersOf(projects, async () => ({ exportMp4, checkExport }), seen, PROFILE);
 const powersFor = (asked: Asked, powers = server) => powers("agent:Test Client", asked);
 
 const gate: CallContext["gate"] = async (category) => agentAccess(category, { values });

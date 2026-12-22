@@ -102,6 +102,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("tries the encoder without a worker, and exports in software when main says so", async () => {
+  // no OffscreenCanvas here: the answer stays open
+  give({ type: "try-encoder", jobId: 7, video });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(workers).toEqual([]);
+  expect(replies.at(-1)).toMatchObject({ type: "encoder", jobId: 7, software: false });
+  expect(replies.at(-1)).not.toHaveProperty("failed");
+  give({ type: "export", jobId: 1, load, first: 0, video, software: true, ...limits });
+  workers[0]?.loaded();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(encoder.start).toHaveBeenLastCalledWith(video, true);
+});
+
 it("reports malformed dimensions through project validation and finishes inspection", () => {
   const settings = { ...load.project.settings, width: { toString: "bad" }, height: "16" };
   const project = { ...load.project, settings };

@@ -16,6 +16,7 @@ import {
 import { join, win32 } from "node:path";
 import { exampleProject, refusalLint } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { noSpace } from "../../src/main/export-checks.js";
 import { claimPartial, writeVideoChunk } from "../../src/main/export-partial.js";
 import { ALLOW_ONCE, Approvals, type Reply } from "../../src/main/mcp/approval.js";
 import { notAsAsked } from "../../src/main/mcp/export-file.js";
@@ -62,6 +63,7 @@ let powers: ReturnType<typeof powersOf>;
 let starting: () => unknown;
 let drawing: () => unknown;
 const exportMp4 = vi.fn<PowerHost["exportMp4"]>();
+const checkExport = vi.fn<PowerHost["checkExport"]>(async () => ({ software: false }));
 
 beforeEach(() => {
   base = realTempDir("kinetic-mcp-export-approval-");
@@ -71,7 +73,12 @@ beforeEach(() => {
   writeFileSync(join(dir, "project.json"), JSON.stringify(exampleProject()));
   values = { [EXPORTS]: "ask" };
   approvals = new Approvals();
-  powers = powersOf([dir], async () => ({ exportMp4 }), new SeenProjects(), NO_SETTINGS);
+  powers = powersOf(
+    [dir],
+    async () => ({ exportMp4, checkExport }),
+    new SeenProjects(),
+    NO_SETTINGS,
+  );
   starting = drawing = disk.before = () => {};
   exportMp4.mockReset().mockImplementation(async (_project, out, _told, signal, beforeRename) => {
     await starting();
@@ -177,6 +184,23 @@ describe("one question for all an export needs", () => {
     expect(answer.structuredContent).toMatchObject({ file: A.out_file, comparison_id: null });
     expect(read(A.out_file)).toBe(VIDEO.toString());
     expect(question(await call({ ...A, overwrite: true }))).toContain("replace");
+  });
+
+  it("asks nobody about an export that can't start", async () => {
+    checkExport.mockRejectedValueOnce(noSpace(312e6, "before"));
+    const answer = await call({ ...A, from_frame: 60 });
+    expect(answer.asks).toBeUndefined();
+    expect(text(answer)).toContain("export.noSpace");
+    const { calls } = checkExport.mock;
+    expect(calls.at(-1)?.slice(1, 3)).toEqual([join(dir, "a.mp4"), { first: 60, last: 299 }]);
+    // a drive outside isn't looked at before the yes: the export itself checks it
+    values = { [EXPORTS]: "ask", [OUTSIDE]: "ask" };
+    question(await call({ out_file: "../Movies/a.mp4" }));
+    expect(calls.at(-1)?.[1]).toBeUndefined();
+    const asked = calls.length;
+    values = { [EXPORTS]: "allowed" };
+    expect((await call(A)).isError).toBeUndefined();
+    expect(calls).toHaveLength(asked);
   });
 
   it("shows the range, and a yes to one never allows another", async () => {
@@ -376,7 +400,13 @@ describe("nothing outside the project is looked at before a yes", () => {
   });
 
   it("a network path, and another drive, on Windows", async () => {
-    powers = powersOf([dir], async () => ({ exportMp4 }), new SeenProjects(), NO_SETTINGS, "win32");
+    powers = powersOf(
+      [dir],
+      async () => ({ exportMp4, checkExport }),
+      new SeenProjects(),
+      NO_SETTINGS,
+      "win32",
+    );
     const win = { path: win32, readlink: (p: string) => Promise.reject(new Error(p)) };
     for (const [out_file, folder] of [
       ["\\\\evil.example\\share\\a.mp4", "\\\\evil.example\\share\\"],

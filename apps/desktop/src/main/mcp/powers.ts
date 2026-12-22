@@ -44,6 +44,7 @@ import {
 import { SETTING_NOT_IN_DRAFT, type WorkMode, workModeOf } from "../agent-work-mode.js";
 import { type ApplyResult, applyCalls, type Planned, readCalls } from "../cli-apply.js";
 import { readDraftView, readViewOf } from "../draft-view.js";
+import { lowSpaceWarning } from "../export-checks.js";
 import { type LoadedProject, loadProjectFolder } from "../project-folder.js";
 import type { ChangeDocs } from "../project-write.js";
 import type { RenderHost } from "../render-host.js";
@@ -72,7 +73,7 @@ import type { SeenProjects } from "./seen.js";
 import type { Action, Asked, Drafted, Powers, ReadView, SettingsReader } from "./tool.js";
 import { span } from "./tools/check.js";
 
-export type PowerHost = Pick<RenderHost, "exportMp4">;
+export type PowerHost = Pick<RenderHost, "exportMp4" | "checkExport">;
 
 /** The settings these tools reach, and where their values are. */
 export type Profile = Pick<AgentSettingsOptions, "userDataDir" | "settings">;
@@ -483,6 +484,21 @@ export function powersOf(
           },
         };
       };
+      /** The question, or why the export can't start: nobody is asked about one that can't. */
+      const question = async (project: string, target: Target, outside: boolean) => {
+        const what = wanted(project, target, outside);
+        if (isRefusal(what)) return what;
+        try {
+          // the drive outside the project isn't looked at before the yes: the export does it then
+          const file = outside ? undefined : target.file;
+          await (await renderHost()).checkExport(target.loaded, file, part, signal);
+          return what;
+        } catch (error) {
+          const no = failureOf(error);
+          if (no) return no;
+          throw error;
+        }
+      };
       // the same one at each look, so that one yes covers the last look too
       const action: Action = {};
       // the file outside the project that a question was about, as far as it was known then
@@ -533,7 +549,7 @@ export function powersOf(
           const as = overwrite && made.has(out) ? "replace" : "new";
           action.ask ??= async () => {
             asked = { loaded, file: out, as };
-            return wanted(project, asked, true);
+            return question(project, asked, true);
           };
           const no = await allowed(action);
           if (no) return no;
@@ -551,7 +567,7 @@ export function powersOf(
         )
           return notAsAsked(outFile, target.file);
         const now = { loaded, ...target };
-        action.ask ??= async () => wanted(project, now, false);
+        action.ask ??= async () => question(project, now, false);
         return (await allowed(action)) ?? now;
       };
       const first = await look();
@@ -608,7 +624,10 @@ export function powersOf(
         return {
           seconds: (part ? part.last - part.first + 1 : projectLength(json)) / fps,
           ...(part ? { range: part } : {}),
-          warnings: exportWarnings(json as Parameters<typeof exportWarnings>[0], part),
+          warnings: [
+            ...exportWarnings(json as Parameters<typeof exportWarnings>[0], part),
+            ...(r.space ? [lowSpaceWarning(r.space)] : []),
+          ],
           problems: r.problems,
           clipErrors: r.clipErrors,
           ...(r.video ? { video: r.video } : {}),

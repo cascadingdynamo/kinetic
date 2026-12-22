@@ -53,6 +53,13 @@ function errInfo(e: unknown) {
 
 // The CLI's own start-up path (identity, diagnostics, crash capture), so tests cover what ships.
 const diagnostics = startApp({ appVersion: "0.0.0-test" });
+/** What the last export's encoder check noted: its answer alone doesn't show that it got one. */
+let encoderCheck: unknown;
+const { log } = diagnostics;
+diagnostics.log = (level, msg, data) => {
+  if (msg === "export encoder check") encoderCheck = data;
+  log.call(diagnostics, level, msg, data);
+};
 
 // RenderHost owns its hidden window; closing it must not quit the driver.
 app.on("window-all-closed", () => {});
@@ -177,6 +184,7 @@ app.whenReady().then(async () => {
           return {
             ok: true,
             progress,
+            encoderCheck,
             ...r,
             ...(r.comparison ? { comparison: Buffer.from(r.comparison).toString("base64") } : {}),
             ...(c.measure ? { peak, initial, samples, firstWrite } : {}),

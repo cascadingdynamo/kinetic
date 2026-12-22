@@ -21,6 +21,7 @@ vi.mock("../../src/main/render-host.js", () => {
 });
 const { NothingToExportError } = await import("../../src/main/render-host.js");
 const { runCli } = await import("../../src/main/cli.js");
+const { noSpace } = await import("../../src/main/export-checks.js");
 
 let printed = "";
 beforeEach(() => {
@@ -100,6 +101,28 @@ it("warns only of the sound left out in the range", async () => {
   await run(["--from", "12"], { tracks });
   expect(printed).toContain("Wrote");
   expect(printed).not.toContain("audio clip");
+});
+
+it("says why an export has no room or no encoder, as every refusal", async () => {
+  exportMp4.mockRejectedValue(noSpace(312e6, "before"));
+  expect(await run([])).toBe(1);
+  expect(printed).toContain("312 MB free");
+  expect(printed).toContain("--out");
+  expect(printed).not.toContain("out_file");
+  expect(await run(["--json"])).toBe(1);
+  expect(JSON.parse(printed.trim())).toMatchObject({
+    type: "error",
+    refused: { code: "export.noSpace", field: "--out" },
+  });
+});
+
+it("warns when room was short", async () => {
+  const space = { free: 520e6, estimate: 46e6 };
+  exportMp4.mockResolvedValue({ problems: [], clipErrors: [], space });
+  expect(await run([])).toBe(0);
+  expect(printed).toContain("warning: Space was short: the drive had 520 MB free");
+  await run(["--json"]);
+  expect(JSON.parse(printed.trim()).warnings).toHaveLength(1);
 });
 
 it("says an empty project has nothing to export, not that the range is wrong", async () => {
