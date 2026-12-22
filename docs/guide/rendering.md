@@ -120,7 +120,7 @@ Before a video gets its name, its sound is decoded once and compared with the mi
 - **What no finding means:** nothing unlike was found. It doesn't prove that the file is as mixed, and no answer says so.
 - **`silent`:** no sample of the file is louder than -60 dBFS.
 - **Limits:** a sound may take up to twice the file's size in reads and four reads a second, or the limits every read-back has if that is more, since its packets lie all over the file. It gets 30 seconds and 50 ms for each second of sound. Printing takes about 0.2 s a minute for both, comparing 0.15 s an hour, or 3 s if all of it is wrong (an Apple Mac at a load average of 19); decoding isn't measured apart. The log has the time of each export ("export sound check").
-- **When it can't be done** (no decoder, too slow, the file was touched) the video is saved, both facts are null and `warnings` says to listen to it. Cancel stops it like any step.
+- **When it can't be done** (no decoder, too slow, the file was touched) the video is saved, both facts are null and `warnings` says to listen to it. A fault that was found before the file was touched is still told. Cancel stops it like any step.
 
 ## The watchdog
 Before each clip the worker tells the host page which clip it is drawing, and when the frame's clips are done. If a clip's `draw()` does not finish within 3 seconds, the host page terminates the worker, starts a new one, and retries the same frame with that clip drawn as a red placeholder. The clip gets a `timed-out` clip error: `draw() took longer than 3000 ms and was stopped` (and while it stays disabled, a `timed-out` error saying so). The session log records a warning (not a crash report).

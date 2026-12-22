@@ -1680,6 +1680,21 @@ it.each(["decoder error", "no read", "touched", "too slow"])(
   },
 );
 
+it.each([
+  { silent: true, unlike: [] },
+  { silent: false, unlike: [0] },
+])("keeps a fault found in the sound when the file is touched after: %o", async (found) => {
+  const out = join(page.profile, "out.mp4");
+  listeningPage(async ({ jobId }) => {
+    await page.sample(jobId, 0, 5);
+    utimesSync(`${out}.partial`, 1, 1);
+    page.says({ type: "heard", jobId, ...found });
+  });
+  const { sound } = await host.exportMp4(sounding(), out);
+  const unlike = found.unlike.map(() => ({ first: 0, last: 0 }));
+  expect(sound).toMatchObject({ heard: { silent: found.silent, unlike } });
+});
+
 it("lets a long sound take more reads and bytes than a job may, but not without end", async () => {
   const limits = { ...EXPORT_READS };
   Object.assign(EXPORT_READS, { bytes: 1, reads: 1 });

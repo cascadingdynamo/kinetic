@@ -149,7 +149,6 @@ describe("an export", () => {
   });
 
   it.each([
-    [{ silent: true }, "Nothing can be heard in the video"],
     [{ unlike: 1 }, "The sound doesn&#x27;t match the project in 1 place"],
     [{ unlike: 3 }, "The sound doesn&#x27;t match the project in 3 places"],
     [{ broken: 1 }, "1 audio clip goes silent partway: its file can&#x27;t be read to the end"],
@@ -162,11 +161,28 @@ describe("an export", () => {
 
   it.each([
     [{ unlike: null }, "The sound wasn&#x27;t compared with the project"],
-    [{ cut: 960 }, "A few peaks of the sound were cut off"],
+    [{ cut: 960 }, "The loudest parts of the sound were cut off at full level"],
+    [{ silent: true }, "Nothing can be heard, as in the project"],
   ])("states what is no problem of the sound: %o", (o, words) => {
     expect(shown(done({ sound: sound(o) }))).toContain(`|Exported, 10 s, 7.6 MB|${words}|Show`);
     expect(html()).toContain("k-badge--ok");
     expect(html()).not.toContain("k-notice");
+  });
+
+  it("finds a badly distorted moment in a long video, whatever its share", () => {
+    const tenMinutes = (cut: number) => shown(done({ frames: 18_000, sound: sound({ cut }) }));
+    // a tenth of a second, both sides together; 1 in 1,000 would be 57,600
+    expect(tenMinutes(9600)).toContain(
+      "|The loudest parts of the sound were cut off at full level|Show",
+    );
+    expect(tenMinutes(9601)).toContain("|The sound is too loud and distorted|Show");
+    expect(html()).toContain("k-badge--warn");
+  });
+
+  it("names a silence that isn't the project's as a problem, not as a fact", () => {
+    const both = shown(done({ sound: sound({ silent: true, unlike: 1 }) }));
+    expect(both).toContain("with problems, 10 s, 7.6 MB|Nothing can be heard in the video|");
+    expect(both).not.toContain("as in the project");
   });
 
   it("says nothing of a sound that is as it should be", () => {

@@ -81,18 +81,22 @@ export function failureWords(code: string): NoticeError & { fix: UiText<"errorFi
 }
 
 type Done = Extract<ExportState, { state: "done" }>;
-/** Whether so much of the sound was cut off that it is heard: over 1 in 1,000 samples. Loud music
-    has a few that nobody hears.
-    shortcut: by their share alone, so a short loud moment in a long video is told as a fact only;
-    needs how far over each moment was, from the mix, once that isn't enough. */
+/** 0.1 s of both sides, 9,600 samples: if distortion cuts 1 in 10, that is a full second of it. */
+const MOST_CUT = 2 * SOUND_RATE * 0.1;
+/** Whether so much of the sound was cut off that it may be heard: over 1 in 1,000 samples, or over
+    `MOST_CUT` in a long video. Loud music has a few that nobody hears.
+    shortcut: neither limit was judged by ear, and where the samples are isn't known; needs how far
+    over each moment was, from the mix, once that isn't enough. */
 const tooLoud = ({ sound, frames, fps }: Done) =>
-  sound !== null && sound.cut > ((2 * SOUND_RATE * frames) / fps) * 0.001;
+  sound !== null && sound.cut > Math.min(MOST_CUT, ((2 * SOUND_RATE * frames) / fps) * 0.001);
+/** Silent though it was mixed otherwise. One that is silent as the project is has no fault. */
+const wronglySilent = ({ sound }: Done) => sound?.silent === true && sound.unlike !== 0;
 
 /** Why the finished video isn't all it should be, a line for each reason; none when it is. */
 export const problemLines = (s: Done): UiText<"notice">[] => [
   ...(s.failedClips > 0 ? [t("export.done.clips", { count: s.failedClips })] : []),
   ...(s.unlikeFrames ? [t("export.done.frames", { count: s.unlikeFrames })] : []),
-  ...(s.sound?.silent ? [t("export.done.silent")] : []),
+  ...(wronglySilent(s) ? [t("export.done.silent")] : []),
   ...(s.sound?.unlike ? [t("export.done.unlike", { count: s.sound.unlike })] : []),
   ...(s.sound?.broken ? [t("export.done.broken", { count: s.sound.broken })] : []),
   ...(tooLoud(s) ? [t("export.done.loud")] : []),
@@ -101,7 +105,8 @@ export const problemLines = (s: Done): UiText<"notice">[] => [
 export const factLines = (s: Done): UiText<"description">[] => [
   ...(s.unlikeFrames === null ? [t("export.done.frames.unchecked")] : []),
   ...(s.sound?.unlike === null ? [t("export.done.sound.unchecked")] : []),
-  ...(s.sound?.cut && !tooLoud(s) ? [t("export.done.peaks")] : []),
+  ...(s.sound?.silent && !wronglySilent(s) ? [t("export.done.silent.same")] : []),
+  ...(s.sound?.cut && !tooLoud(s) ? [t("export.done.cut")] : []),
 ];
 
 /** How a finished export is told, the same in the toast, the status bar and to a screen reader.

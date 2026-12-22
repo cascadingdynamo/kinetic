@@ -359,6 +359,11 @@ describe("a first export", () => {
         ...[[], [/no clear answer/], { cut: 0, broken: 0, silent: false, unlike: null }],
       ],
       [
+        // as silent as the project: nothing is wrong with the video
+        { sound: { clips: 1, cut: 0, broken: [], heard: { silent: true, unlike: [] } } },
+        ...[[], [/Nothing can be heard/], { cut: 0, broken: 0, silent: true, unlike: 0 }],
+      ],
+      [
         { sound: { clips: 1, cut: 0, broken, heard: { silent: true, unlike } } },
         [/Nothing can be heard/, /isn't what was mixed/, /silent in the video from frame 2/],
         ...[[], { cut: 0, broken: 1, silent: true, unlike: 1 }],

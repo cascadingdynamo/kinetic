@@ -108,10 +108,10 @@ export const exportStatus = {
     slot: "description",
     note: "In the small window about a finished export, under its length and size: the file's sound couldn't be read back. A fact, not a problem: the sound may be fine.",
   },
-  "export.done.peaks": {
-    text: "A few peaks of the sound were cut off",
+  "export.done.cut": {
+    text: "The loudest parts of the sound were cut off at full level",
     slot: "description",
-    note: "In the small window about a finished export, under its length and size: for a few samples the project's sound was louder than a file can hold. Too few to hear as a rule, so a fact, not a problem.",
+    note: "In the small window about a finished export, under its length and size: some samples of the project's sound were louder than a file can hold. Few enough to be told as a fact, not a problem.",
   },
   "export.done.loud": {
     text: "The sound is too loud and distorted",
@@ -121,7 +121,12 @@ export const exportStatus = {
   "export.done.silent": {
     text: "Nothing can be heard in the video",
     slot: "notice",
-    note: "In the small window about a finished export: the video has a sound track, but it is silent or far too quiet to hear.",
+    note: "In the small window about a finished export: the video has a sound track, but it is silent or far too quiet to hear, and the project's own sound isn't.",
+  },
+  "export.done.silent.same": {
+    text: "Nothing can be heard, as in the project",
+    slot: "description",
+    note: "In the small window about a finished export, under its length and size: the video has a sound track that is silent, and so is the project's own sound. A fact, not a problem.",
   },
   "export.done.unlike": {
     text: "{count, plural, one {The sound doesn't match the project in # place} other {The sound doesn't match the project in # places}}",
