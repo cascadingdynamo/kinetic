@@ -47,7 +47,8 @@ const CODES = new Set(
   updateSettings.propPastMax values.badFrame values.none workMode.bound workMode.creatorOnly
   workMode.unreadable workMode.settingNotInDraft draft.invalid draft.unreadable draft.oversize
   draft.missing draft.changed draft.denied draft.full draft.linked draft.interrupted
-  draft.accepted draft.discarded draft.applied draft.maybeApplied`.split(/\s+/),
+  draft.badProject draft.accepted draft.discarded draft.applied draft.maybeApplied
+  draft.notStorable`.split(/\s+/),
 );
 /** What every operation can be refused with, after its name and a dot. */
 const OF_OPERATIONS = ["badPayload", "tooDeep", "failed", "undoImpossible", "refused"];

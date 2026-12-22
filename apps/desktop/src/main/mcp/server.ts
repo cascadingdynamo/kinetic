@@ -32,13 +32,13 @@ import { listTools } from "./registry.js";
 import { type CallContext, runTool, type ToolAnswer } from "./run-tool.js";
 import { SeenProjects } from "./seen.js";
 import { annotationsOf, SET_SETTING } from "./tool.js";
-
-declare const __APP_VERSION__: string | undefined;
+import { VERSION } from "./version.js";
 
 /** What every client is told at the start (at most 4,000 characters). Nothing from a project is
     ever in it. */
 const INSTRUCTIONS = [
   "Kinetic makes motion graphics videos from project folders on this computer.",
+  `This server is Kinetic ${VERSION}.`,
   "Call `find` before you change anything: it gives a `read_id`, which stands for what you have seen. Give your newest one to the next `find` and to `edit`, also after a later message. If you share this server with other agents, work on clips of your own, each with a `read_id` from its own finds.",
   "`learn` explains how something is done, `check` says what is wrong with the project, and `look` shows its frames. None of them counts as having read it: only `find` does.",
   "These tools reach only the projects the user started this server with. `project` may be left out while there is one.",
@@ -120,8 +120,6 @@ export interface ServeOptions {
   /** Development mode: records where agents stumble, and lets them say so (friction.ts). */
   dev?: boolean;
 }
-
-const VERSION = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "0.0.0-dev";
 
 /** Serves until the client closes the input or a signal comes, then ends the running calls. Gives
     what ended it, unless the client did: the signal, or the fault. */

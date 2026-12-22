@@ -16,7 +16,7 @@ import { loadProjectFolder } from "../../project-folder.js";
 import { MAX_ANSWER, sizeOf } from "../budgets.js";
 import { inputNote, inputsOf } from "../input-evidence.js";
 import { defineTool, type Powers, type ToolContext } from "../tool.js";
-import { WRITE_COMPONENT } from "../topics.js";
+import { CODE_NOT_IN_DRAFT, WRITE_COMPONENT } from "../topics.js";
 
 const MAX_CALLS = 500;
 
@@ -96,24 +96,22 @@ const output = z.strictObject({
     .optional(),
 });
 
-type Done = Extract<Awaited<ReturnType<Powers["editing"]>>, { ok: true; written: boolean }>;
-type Drafted = Extract<Awaited<ReturnType<Powers["editing"]>>, { draft: unknown }>["draft"];
+/** An edit made, or worked out in a dry run: in the project, or in the request's draft (#401). */
+type Done = Extract<Awaited<ReturnType<Powers["editing"]>>, { ok: true }>;
 
-/** The answer for an edit a draft took: the project is unchanged. */
-function draftAnswerOf({ revision, staged, changed, created }: Drafted, dryRun: boolean) {
-  const note = dryRun
-    ? "Nothing was staged: this was a dry run. To add the edit to the draft, send it again without `dry_run`."
-    : staged
-      ? "The project is unchanged: the edit is in this request's draft. To see the draft, give find, check and look this request_id. Tell the user it waits for their review in Kinetic: Edit > Review Agent Drafts."
-      : "Nothing was staged: the draft already is as these calls ask.";
-  return {
-    saved: false,
-    note,
-    ...(revision ? { draft: revision } : {}),
-    warnings: [],
-    changed,
-    created,
-  };
+/** What `note` says of an edit that wrote nothing to the project. */
+function noteOf(done: Done, dryRun: boolean): string {
+  const { wouldWrite } = done;
+  if ("draft" in done) {
+    if (!wouldWrite)
+      return `Nothing was staged: ${dryRun ? "this was a dry run, and " : ""}the draft already is as these calls ask.`;
+    return dryRun
+      ? "Nothing was staged: this was a dry run. To add the edit to the draft, send it again without `dry_run`."
+      : "The edit is in this request's draft, not in the project. To see the draft, give find, check and look this request_id. Tell the user it waits for their review in Kinetic: Edit > Review Agent Drafts.";
+  }
+  return wouldWrite
+    ? "Nothing was written: this was a dry run. To make the edit, send it again without `dry_run`."
+    : `Nothing was written: ${dryRun ? "this was a dry run, and " : ""}the project already is as these calls ask.`;
 }
 
 /** Each operation with the members of its payload. */
@@ -127,7 +125,8 @@ const KEPT_WARNINGS = 2000;
 
 /** The answer, within the budget: what doesn't fit is counted. Warnings are cut first, but not below
     `KEPT_WARNINGS`, and the ids of new things last. */
-function answerOf({ result, written, dryRun, wouldWrite }: Done): z.output<typeof output> {
+function answerOf(done: Done, dryRun: boolean): z.output<typeof output> {
+  const { result, written } = done;
   const { verify, applied, warnings, ...ids } = result;
   const r = { warnings, ...ids };
   const framesOf = (all: readonly FrameRange[]) => {
@@ -138,13 +137,8 @@ function answerOf({ result, written, dryRun, wouldWrite }: Done): z.output<typeo
   };
   const out: z.output<typeof output> = {
     saved: written,
-    ...(written
-      ? {}
-      : {
-          note: wouldWrite
-            ? "Nothing was written: this was a dry run. To make the edit, send it again without `dry_run`."
-            : `Nothing was written: ${dryRun ? "this was a dry run, and " : ""}the project already is as these calls ask.`,
-        }),
+    ...(written ? {} : { note: noteOf(done, dryRun) }),
+    ...("draft" in done && done.draft ? { draft: done.draft } : {}),
     ...(dryRun ? { would_apply: applied } : written ? { applied } : {}),
     ...r,
   };
@@ -215,7 +209,8 @@ export const edit = defineTool({
     "- `changed` and `created` name what was touched and made, `verify` which frames to look at (with kind `project` any can differ: its `ranges` first, then the whole video), `warnings` what to fix or tell the user. The project's own settings are never in `changed`. `left_out` counts what was too long to list.",
     "- Afterwards call check with the frames in `verify`: it draws them and names the clips that fail. Then see with look whether they are right.",
     "- The user can take an edit back in Kinetic with Undo Agent Change.",
-    '- Leave out `mode` to work as the user chose in Kinetic. Give `"mode": "draft"` when review would help, such as a recut that changes many connected timings: the project stays as it is, and later edits with the same `request_id` add to that draft. find, look and check with that `request_id` read the draft; once it has edits, edit with the read_id of such a find.',
+    '- Leave out `mode` to work as the user chose in Kinetic. Give `"mode": "draft"` when review would help, such as a recut that changes many connected timings: the project stays as it is, and later edits with the same `request_id` add to that draft. find, look and check with that `request_id` read the draft; once it has edits, edit with the read_id of such a find. The answer is as for a direct edit, with `saved` false and `draft`, the draft\'s version, in place of `applied`.',
+    `- ${CODE_NOT_IN_DRAFT}`,
     "",
     "The operations, each with the members its payload can have:",
     operations(),
@@ -247,13 +242,12 @@ export const edit = defineTool({
       ...(dry_run === undefined ? {} : { dryRun: dry_run }),
       ...(mode === undefined ? {} : { mode }),
     });
-    if (r.ok && "draft" in r) return draftAnswerOf(r.draft, dry_run === true);
     if (r.ok) {
       const warnings = [...r.result.warnings];
       if (warnings.some((w) => w.includes("Unknown component ")))
         warnings.unshift(say`${WRITE_COMPONENT}`);
       if (files) warnings.unshift(say`${files} Use look to see the current frames.`);
-      return answerOf({ ...r, result: { ...r.result, warnings } });
+      return answerOf({ ...r, result: { ...r.result, warnings } }, dry_run === true);
     }
     const { index, at, field, ...said } = r.refusal;
     const refusal = /doesn't know the component|components didn't compile/.test(said.message)

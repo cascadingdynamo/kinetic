@@ -1,10 +1,12 @@
 /** A proposal's author works on its recorded base. Review alone replays it on the latest project. */
 import {
+  changeResult,
   createOperationContext,
   draftObservations,
   isWritableJson,
   type OperationCall,
   type OperationContext,
+  type OperationProblem,
   projectSchema,
   replayDraft,
   sameDocument,
@@ -20,6 +22,7 @@ import {
   validateDraftRecord,
 } from "./agent-drafts.js";
 import { type FileIo, ioOf } from "./atomic-file.js";
+import { type ApplyRefusal, refusalOf, refusalOn } from "./cli-apply.js";
 import { writeDocumentOf } from "./project-write.js";
 import { hashOf } from "./revision-of.js";
 
@@ -37,7 +40,7 @@ async function load(dir: string, key: DraftKey, revision: string | null, io: Fil
   await source.check(file);
   const current = writeDocumentOf(project);
   if (!current || !isWritableJson(current) || !projectSchema.safeParse(current).success)
-    throw new DraftError("invalid");
+    throw new DraftError("badProject");
   return { saved, project, current, source, file };
 }
 
@@ -55,11 +58,20 @@ export async function readDraftView(
   if (saved?.interrupted) throw new DraftError("interrupted");
   const { base, steps, observed } = saved?.draft ?? { base: current, steps: [], observed: [] };
   const author = replayDraft(base, base, steps, ctx);
-  if ("problem" in author || author.changes.some((c) => c.status === "blocked"))
+  if (
+    "problem" in author ||
+    author.changes.some((c) => c.status === "blocked") ||
+    // one stored before a stage checked what a write checks
+    !projectSchema.safeParse(author.doc).success
+  )
     throw new DraftError("invalid");
+  const bytes = Buffer.from(JSON.stringify(author.doc));
 
   return {
     revision,
+    bytes,
+    /** The project isn't as it was when the draft began. */
+    projectChanged: !sameDocument(base, current),
     projectRevision: hashOf(project),
     doc: structuredClone(author.doc),
     async stage(
@@ -79,9 +91,9 @@ export async function readDraftView(
         if ((await allowed()) !== true) throw new DraftError("denied");
         try {
           await source.check(file);
-          const bytes = await io.readFile(file, project.length);
+          const now = await io.readFile(file, project.length);
           await source.check(file);
-          if (!bytes.equals(project)) throw new DraftError("changed");
+          if (!now.equals(project)) throw new DraftError("changed");
         } catch {
           throw new DraftError("changed");
         }
@@ -89,14 +101,32 @@ export async function readDraftView(
       await check();
       const latest = await readDraft(dir, key, io);
       if ((latest?.revision ?? null) !== revision) throw new DraftError("changed");
+      const refuse = (refusal: ApplyRefusal) => ({ problem: refusal.message, refusal });
+      const notStaged = ({ problem, ...r }: OperationProblem) =>
+        refuse(
+          refusalOf(
+            { problem: { key: "project.write.refused" }, reason: problem, ...r },
+            batch.calls,
+            dir,
+          ),
+        );
+      // what a direct edit would be refused for, in its words
+      const no = refusalOn(bytes, batch.calls, ctx, dir);
+      if (no) return refuse(no);
       const result = stageDraft(author.doc, batch.calls, ctx);
-      if ("problem" in result) return result;
+      if ("problem" in result) return notStaged(result);
       const doc = structuredClone(result.doc);
-      if (!result.steps.length) return { staged: false, doc, revision } as const;
+      const told = {
+        doc,
+        result: changeResult(author.doc, doc, batch.calls, ctx),
+        wouldWrite: result.steps.length > 0,
+      };
+      if (!result.steps.length) return { staged: false, revision, ...told } as const;
       const proposal = [...steps, ...result.steps];
       const full = replayDraft(base, base, proposal, ctx);
-      if ("problem" in full) return full;
-      if (!sameDocument(full.doc, doc)) throw new DraftError("invalid");
+      // its place is one in the whole draft, not in these calls
+      if ("problem" in full) return notStaged({ problem: full.problem, refusal: full.refusal });
+      if (!sameDocument(full.doc, doc)) throw new DraftError("notStorable");
       const draft = {
         base,
         steps: proposal,
@@ -104,10 +134,10 @@ export async function readDraftView(
       };
       if (dryRun) {
         await validateDraftRecord(dir, key, draft, revision, io);
-        return { staged: false, doc, revision } as const;
+        return { staged: false, revision, ...told } as const;
       }
       const next = await saveDraft(dir, key, draft, revision, io, check);
-      return { staged: true, doc, revision: next } as const;
+      return { staged: true, revision: next, ...told } as const;
     },
   };
 }
@@ -117,8 +147,9 @@ export async function readDraftView(
 export async function readViewOf(dir: string, key: DraftKey, part: Partial<FileIo> = {}) {
   const saved = await readDraft(dir, key, ioOf(part));
   if (!saved) return null;
-  const { doc } = await readDraftView(dir, key, saved.revision, createOperationContext(), part);
-  return { revision: saved.revision, bytes: Buffer.from(JSON.stringify(doc)) };
+  const ctx = createOperationContext();
+  const { bytes, projectChanged } = await readDraftView(dir, key, saved.revision, ctx, part);
+  return { revision: saved.revision, bytes, projectChanged };
 }
 
 /** shortcut: looking for what a blocked change needs stops after this long (and the replay it is
