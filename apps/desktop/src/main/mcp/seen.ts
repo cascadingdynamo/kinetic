@@ -42,6 +42,7 @@ import { type ApplyResult, planSeen, type SeenCheck, type Unseen } from "../cli-
 import { writeDocumentOf } from "../project-write.js";
 import { hashOf, keepRevision, keptRevisions, readRevision, revisionOf } from "../revisions.js";
 import { MAX_COMPARISON_BYTES, MAX_COMPARISONS, MAX_UNSEEN } from "./budgets.js";
+import type { InputEvidence } from "./input-evidence.js";
 import { quote } from "./quote.js";
 import type { Chain, ExportComparison, Reads } from "./tool.js";
 import { type FindInput, shownBy } from "./tools/find.js";
@@ -101,7 +102,10 @@ export class ProjectReads implements Reads {
       find read those bytes meanwhile and took them for it. */
   private pending: { next: Buffer; taken?: boolean } | undefined;
   /** Each read id that saw a request's draft, with the draft's version it saw. */
-  private readonly drafts = new Map<string, DraftKey & { revision: string }>();
+  private readonly drafts = new Map<
+    string,
+    DraftKey & { revision: string; inputs: InputEvidence | undefined }
+  >();
 
   constructor(
     private readonly dir: string,
@@ -122,7 +126,7 @@ export class ProjectReads implements Reads {
   }
 
   inputsAt(readId: string) {
-    return this.chains.get(readId)?.inputs;
+    return (this.drafts.get(readId) ?? this.chains.get(readId))?.inputs;
   }
 
   async snapshot<T extends { bytes: Buffer | null }>(
@@ -206,16 +210,16 @@ export class ProjectReads implements Reads {
   }
 
   /** A new id for a find of `key`'s draft at `revision`. */
-  draftFound(key: DraftKey, revision: string): string {
+  draftFound(key: DraftKey, revision: string, inputs: InputEvidence): string {
     const id = `${DRAFT_READ}${this.mark}${randomBytes(8).toString("hex")}`;
-    this.draftSeen(id, key, revision);
+    this.draftSeen(id, key, revision, inputs);
     return id;
   }
 
   /** `readId` saw `key`'s draft at `revision`: a find of it, or its own edit. */
-  draftSeen(readId: string, key: DraftKey, revision: string): void {
+  draftSeen(readId: string, key: DraftKey, revision: string, inputs = this.inputsAt(readId)): void {
     this.drafts.delete(readId);
-    this.drafts.set(readId, { ...key, revision });
+    this.drafts.set(readId, { ...key, revision, inputs });
     for (const [old] of this.drafts) {
       if (this.drafts.size <= MAX_DRAFT_READS) break;
       this.drafts.delete(old);

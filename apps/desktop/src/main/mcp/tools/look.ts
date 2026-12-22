@@ -45,7 +45,7 @@ import { MAX_ANSWER, sizeOf } from "../budgets.js";
 import { inputNote, inputsOf } from "../input-evidence.js";
 import { clock } from "../items.js";
 import { quote } from "../quote.js";
-import { defineTool, type ExportComparison, type ToolContext } from "../tool.js";
+import { defineTool, type ExportComparison, type ReadView, type ToolContext } from "../tool.js";
 import {
   clipOf,
   type Faults,
@@ -56,7 +56,7 @@ import {
   rangeOf,
   stoppedIn,
 } from "./check.js";
-import { IN_DRAFT, REQUEST_ID, viewOf } from "./find.js";
+import { draftText, REQUEST_ID, viewOf } from "./find.js";
 
 const frame = z.int().min(0);
 const pixels = z.int().min(0);
@@ -479,12 +479,14 @@ function badChoice(given: Input, sides: readonly Side[]): Refused | null {
 }
 
 /** Why `before` can't be set beside `now`: a difference in the pictures must come from the edit. */
-function notAlike(before: Project, now: Project): Refused | null {
+function notAlike(before: Project, now: Project, draft: boolean): Refused | null {
   const of = ({ settings: s }: Project) => say`${s.width} by ${s.height} pixels at ${s.fps} fps`;
   if (of(before) === of(now)) return null;
   return {
     code: "look.notAlike",
-    message: say`The video was ${of(before)} then and is ${of(now)} now, so its frames can't be compared: only alike ones can.`,
+    message: draft
+      ? say`The video is ${of(before)} in the project as that read_id saw it and ${of(now)} in your request's draft, so its frames can't be compared: only alike ones can.`
+      : say`The video was ${of(before)} then and is ${of(now)} now, so its frames can't be compared: only alike ones can.`,
     field: "before",
     fix: say`Look without \`before\`.`,
   };
@@ -551,15 +553,15 @@ function cutText({ moving, first, last, startsBefore }: Motion, project: Project
 }
 
 /** Says what the two sides are, and what isn't as it was. */
-function beforeText(before: Side, now: Side): Sentence {
+function beforeText(before: Side, now: Side, draft: boolean): Sentence {
   const [then, today] = [projectLength(before.whole), projectLength(now.whole)];
   return sentences([
-    say`Before is project.json as that read_id saw it, After as it is now, with every change since, by anyone. Component code and assets are today's on both sides, so Before may look different from the original.`,
+    say`Before is project.json as that read_id saw it, ${draft ? "After is your request's draft" : "After as it is now, with every change since, by anyone"}. Component code and assets are today's on both sides, so Before may look different from the original.`,
     !!before.loaded.bytes &&
       !!now.loaded.bytes?.equals(before.loaded.bytes) &&
       say`project.json is the same on both sides.`,
     then !== today &&
-      say`The video had ${then} frames then and has ${today} now: only frames that both have can be shown.`,
+      say`The video had ${then} frames then and has ${today} ${draft ? "in the draft" : "now"}: only frames that both have can be shown.`,
   ]);
 }
 
@@ -772,8 +774,8 @@ export async function lookAt(
   given: Input,
   { renderer, signal }: Pick<ToolContext, "renderer" | "signal">,
   earlier?: { loaded: LoadedProject; note: Sentence },
-  /** `loaded` is a request's draft (#401). */
-  draft = false,
+  /** `loaded` is this request's draft (#401). */
+  draft: ReadView["draft"] = null,
 ): Promise<Seen | Refused> {
   const now = sideOf(loaded, given);
   if (Array.isArray(now)) return cantDraw(now);
@@ -791,7 +793,8 @@ export async function lookAt(
   const crop: Box = given.crop ?? { x: 0, y: 0, width, height };
   const outside = badCrop(crop, project.settings);
   if (outside) return outside;
-  const wrong = badChoice(given, sides) ?? (before ? notAlike(before.whole, now.whole) : null);
+  const wrong =
+    badChoice(given, sides) ?? (before ? notAlike(before.whole, now.whole, draft !== null) : null);
   if (wrong) return wrong;
   const covered =
     given.safe_zone === undefined ? null : coveredBy(given.safe_zone, project.settings);
@@ -842,7 +845,7 @@ export async function lookAt(
           sides.map((s) => s.project),
           plays,
           motion,
-          draft,
+          draft !== null,
         );
   if (isRefusal(planned)) return planned;
   const crowded = planned.next !== undefined;
@@ -976,7 +979,7 @@ export async function lookAt(
     frames: drawn.map((d) => frameTime(d.frame, fps)),
     note: sentences([
       say`${drawn.length} ${drawn.length === 1 ? "frame" : "frames"}, ${given.crop ? "cropped, " : ""}shown at ${Math.max(1, Math.round(scale * 100))}% of full size.`,
-      before && beforeText(before, now),
+      before && beforeText(before, now, draft !== null),
       earlier?.note,
       choiceText(given, now, before),
       motion && awayText(motion, now),
@@ -1006,7 +1009,7 @@ export async function lookAt(
         say`Where a clip in \`clip_errors\` failed, its placeholder was compared: how the clip itself moves isn't known.`,
       planned.next !== undefined &&
         say`${crowded ? "There are more frames than fit: go" : "Go"} on with \`from_frame\` ${planned.next}.`,
-      draft && IN_DRAFT,
+      draft && draftText(draft),
     ]),
     ...(motion ? { moving: [] } : {}),
     ...(planned.next === undefined ? {} : { next_from_frame: planned.next }),
@@ -1148,7 +1151,14 @@ async function earlierOf(
 ): Promise<{ loaded: LoadedProject; note: Sentence } | Refused> {
   const reads = context.reads(dir);
   const bytes = await reads.seenBy(before);
-  if (isRefusal(bytes)) return bytes as Refused;
+  if (isRefusal(bytes))
+    return bytes.code === "read.draftView"
+      ? {
+          ...bytes,
+          message: say`${quote(before, 40)} is from a find of a draft, and Kinetic keeps no earlier version of a draft to compare with.`,
+          fix: say`Give the read_id of a find without request_id: Before is then the project as that find saw it.`,
+        }
+      : (bytes as Refused);
   const problems = now.problems.filter((p) => p.code === "component-build");
   const bundle = async () => ({ code: now.componentCode, files: now.componentFiles, problems });
   const loaded = await loadProjectFolder(dir, { bytes, bundle, trackAssets: true });
@@ -1248,7 +1258,7 @@ export const look = defineTool({
     const earlier =
       given.before === undefined ? undefined : await earlierOf(dir, given.before, now, context);
     if (isRefusal(earlier)) return earlier;
-    const seen = await lookAt(now, given, context, earlier, draft !== null);
+    const seen = await lookAt(now, given, context, earlier, draft);
     if (isRefusal(seen)) return seen;
     context.show(seen.png);
     return seen.told;

@@ -526,6 +526,12 @@ describe("the guides for a first project", () => {
       expect(sources(".").filter((s) => plays.test(s.text))).toEqual([]);
     });
 
+    it("no component code in a draft: it holds operations, and none writes a file (#401)", () => {
+      expect(publicOperationTypes().filter((type) => /component|code|file/i.test(type))).toEqual(
+        [],
+      );
+    });
+
     it("no transition, mask, blend mode or parent: the members of a clip, a track and the project", () => {
       const names = (shape: object) => Object.keys(shape).sort().join(" ");
       expect(names(track("visual").clips.element.shape)).toBe(
