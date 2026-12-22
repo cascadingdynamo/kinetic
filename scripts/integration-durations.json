@@ -4,6 +4,7 @@
     "app-add-menu.test.ts": 60,
     "app-add-text.test.ts": 436,
     "app-agent-drafts.test.ts": 582,
+    "app-assets.test.ts": 120,
     "app-checks-filters.test.ts": 365,
     "app-checks.test.ts": 394,
     "app-code-editor.test.ts": 524,
