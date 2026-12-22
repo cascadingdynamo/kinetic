@@ -7,10 +7,9 @@
 import { type PropDef, plain } from "@kinetic/engine";
 import { CLIP_LABELS, type OperationCall, sameDocument, zoneText } from "@kinetic/project";
 import { clipName } from "../../shared/clip-name.js";
-import { isObj, keyBefore, type Obj, str } from "../../shared/names-before.js";
+import { clipsBefore, isObj, keyBefore, type Obj, str } from "../../shared/names-before.js";
 import { listText, t, type UiText, userText } from "../../shared/strings/index.js";
 import { formatTime, type TimeFormat } from "../../shared/time-format.js";
-import { projectCheckTitle } from "../checks/check-titles.js";
 import { easingName } from "../editing/easing-names.js";
 import { labelName } from "../editing/label-names.js";
 import {
@@ -33,8 +32,11 @@ import { rateOf } from "./review-model.js";
 
 export interface ChangeSource {
   names: NameSource;
-  /** The step's `names` (`DraftReview`): the keyframe and the frame rate as the draft had them. */
+  /** The step's `names` (`DraftReview`): the keyframe, the frame rate and how many clips a track
+      had, as the draft had them. */
   before?: unknown;
+  /** The call as the agent proposed it, at the frames of `before`; the call itself when absent. */
+  asked?: OperationCall | undefined;
   /** The frame rate the call's frames are at. */
   fps: number;
   format: TimeFormat;
@@ -135,6 +137,20 @@ const keysOf = (p: Obj, { names, before }: ChangeSource) =>
     { key: isObj(before) ? before.key : undefined, fps: rateOf(before) },
   ].flatMap(({ key, fps }) => (isObj(key) ? [{ key, fps }] : []));
 
+/** What the switches of a track `p` holds do to it. */
+function trackSwitches(track: string, p: Obj): UiText[] {
+  const said: UiText[] = [];
+  if (p.locked !== undefined)
+    said.push(
+      p.locked ? t("drafts.change.lock", { track }) : t("drafts.change.lockOff", { track }),
+    );
+  if (p.hidden !== undefined)
+    said.push(p.hidden ? t("drafts.change.hide", { track }) : t("drafts.change.show", { track }));
+  if (p.muted !== undefined)
+    said.push(p.muted ? t("drafts.change.mute", { track }) : t("drafts.change.unmute", { track }));
+  return said;
+}
+
 const PARTS: Record<string, Parts> = {
   moveClip: (p, src) => {
     const clip = knownClip(src.names, str(p.clip));
@@ -182,11 +198,11 @@ const PARTS: Record<string, Parts> = {
     if ([clip.name, clip.component, clip.asset].every((v) => !str(v))) return undefined;
     const said = { name: clipName(clip), time: timeOf(clip.from, src) };
     const track = trackOf(p, src);
-    return one(
+    const added =
       track === undefined
         ? t("drafts.change.addAt", said)
-        : t("drafts.change.addOn", { ...said, track }),
-    );
+        : t("drafts.change.addOn", { ...said, track });
+    return clip.enabled === false ? [added, turned(said.name, false)] : [added];
   },
   setClipMeta: (p, src) => {
     const clip = knownClip(src.names, str(p.clip));
@@ -231,19 +247,32 @@ const PARTS: Record<string, Parts> = {
     return said;
   },
   addTrack: (p) => {
-    const { name, clips } = isObj(p.track) ? p.track : {};
+    const { name, clips, locked, hidden, muted } = isObj(p.track) ? p.track : {};
     const track = short(str(name) ?? "");
+    if (!track) return undefined;
     const count = Array.isArray(clips) ? clips.length : 0;
-    return one(
-      !!track &&
-        (count > 0
-          ? t("drafts.change.addTrackWith", { track, clips: t("drafts.change.clips", { count }) })
-          : t("drafts.change.addTrack", { track })),
-    );
+    return [
+      count > 0
+        ? t("drafts.change.addTrackWith", { track, clips: t("drafts.change.clips", { count }) })
+        : t("drafts.change.addTrack", { track }),
+      // one that is off is as a new track always is
+      ...trackSwitches(track, {
+        locked: locked || undefined,
+        hidden: hidden || undefined,
+        muted: muted || undefined,
+      }),
+    ];
   },
   removeTrack: (p, src) => {
     const track = trackOf(p, src);
-    return one(track !== undefined && t("drafts.change.removeTrack", { track }));
+    if (track === undefined) return undefined;
+    const had = isObj(src.before) ? src.before.clips : undefined;
+    const count = Number(had ?? clipsBefore(src.names.doc, p) ?? 0);
+    return [
+      count > 0
+        ? t("drafts.change.removeTrackWith", { track, clips: t("drafts.change.clips", { count }) })
+        : t("drafts.change.removeTrack", { track }),
+    ];
   },
   setTrackMeta: (p, src) => {
     const track = trackOf(p, src);
@@ -253,17 +282,7 @@ const PARTS: Record<string, Parts> = {
       const to = short(String(p.name));
       said.push(to ? t("drafts.change.renameTrack", { track, to }) : noName(track));
     }
-    if (p.locked !== undefined)
-      said.push(
-        p.locked ? t("drafts.change.lock", { track }) : t("drafts.change.lockOff", { track }),
-      );
-    if (p.hidden !== undefined)
-      said.push(p.hidden ? t("drafts.change.hide", { track }) : t("drafts.change.show", { track }));
-    if (p.muted !== undefined)
-      said.push(
-        p.muted ? t("drafts.change.mute", { track }) : t("drafts.change.unmute", { track }),
-      );
-    return said;
+    return [...said, ...trackSwitches(track, p)];
   },
   addAsset: (p) => {
     const name = isObj(p.asset) ? str(p.asset.path) : undefined;
@@ -275,8 +294,11 @@ const PARTS: Record<string, Parts> = {
   },
   addModifier: (p, src) => {
     const clip = knownClip(src.names, str(p.clip));
-    const modifier = isObj(p.modifier) ? str(p.modifier.type) : undefined;
-    return one(!!modifier && clip !== undefined && t("drafts.change.addTo", { modifier, clip }));
+    const added = isObj(p.modifier) ? p.modifier : {};
+    const modifier = str(added.type);
+    if (!modifier || clip === undefined) return undefined;
+    const said = t("drafts.change.addTo", { modifier, clip });
+    return added.enabled === false ? [said, turnedOf({ modifier, clip }, false)] : [said];
   },
   removeModifier: (p, src) => {
     const m = modifierOf(p, src);
@@ -288,10 +310,7 @@ const PARTS: Record<string, Parts> = {
   },
   setModifierEnabled: (p, src) => {
     const m = modifierOf(p, src);
-    return one(
-      m &&
-        turned(t("history.value.modifierProp", { prop: m.modifier, modifier: m.clip }), p.enabled),
-    );
+    return one(m && turnedOf(m, p.enabled));
   },
   setProp: (p, src) => one(valueSet(p, src)),
   setKeyframe: (p, src) => {
@@ -301,8 +320,10 @@ const PARTS: Record<string, Parts> = {
     const { clip, value: prop } = v.names;
     const time = timeOf(p.frame, src);
     const keys = keysOf(p, src).map((k) => k.key);
-    // one that moved with its clip is at the call's frame in one of them
-    const moves = keys.length > 0 && keys.every((k) => k.frame !== p.frame);
+    // told by the draft alone: the project can have it at that frame already, or its clip elsewhere
+    const had = isObj(src.before) ? src.before.key : keyBefore(src.names.doc, p);
+    const asked = isObj(src.asked?.payload) ? src.asked.payload : p;
+    const moves = isObj(had) && had.frame !== asked.frame;
     const to = p.easing ?? "linear";
     const eases =
       p.easing !== undefined &&
@@ -393,9 +414,11 @@ const turned = (name: string, on: unknown) =>
     ? t("history.op.modifierOn", { modifier: name })
     : t("history.op.modifierOff", { modifier: name });
 
+const turnedOf = ({ modifier, clip }: { modifier: string; clip: string }, on: unknown) =>
+  turned(t("history.value.modifierProp", { prop: modifier, modifier: clip }), on);
+
 function check(p: Obj, src: ChangeSource, mute: boolean): UiText[] | undefined {
-  const name = projectCheckTitle(String(p.check));
-  if (name === undefined) return undefined;
+  const name = src.names.checkTitle?.(String(p.check)) ?? t("drafts.change.check");
   // for one clip, or for one component's file
   const clip = p.clip === undefined ? str(p.file) : knownClip(src.names, str(p.clip));
   if (clip === undefined && p.clip !== undefined) return undefined;

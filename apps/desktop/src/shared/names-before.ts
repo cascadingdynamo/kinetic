@@ -26,6 +26,13 @@ export function keyBefore(doc: unknown, payload: unknown): Obj | undefined {
   return isObj(key) && payload.key !== undefined ? key : undefined;
 }
 
+/** How many clips the track a call names has in `doc`. */
+export function clipsBefore(doc: unknown, payload: unknown): number | undefined {
+  if (!isObj(doc) || !isObj(payload) || !Array.isArray(doc.tracks)) return undefined;
+  const track = doc.tracks.find((x) => isObj(x) && x.id === payload.track);
+  return isObj(track) && Array.isArray(track.clips) ? track.clips.length : undefined;
+}
+
 /** Keep only own strings so an unrelated project field cannot carry an object into History. */
 const pick = (o: Obj, keys: readonly string[]): Obj =>
   Object.fromEntries(

@@ -7,12 +7,19 @@ import {
 } from "@kinetic/project";
 import { describe, expect, it } from "vitest";
 import { keyBefore } from "../../src/shared/names-before.js";
+import { registerCheckSource } from "../../src/ui/checks/registry.js";
 import { changeName } from "../../src/ui/drafts/change-names.js";
+import { pageNames } from "../../src/ui/page-names.js";
 
 const doc = exampleProject();
 const say = (type: string, payload: object, more: object = {}) =>
   changeName({ type, payload } as OperationCall, {
-    names: { doc, settingTitle: () => "Zoom", settingValue: (_, v) => String(v) },
+    names: {
+      doc,
+      settingTitle: () => "Zoom",
+      settingValue: (_, v) => String(v),
+      checkTitle: (id) => (id === "offscreen" ? undefined : id),
+    },
     fps: 30,
     format: "seconds",
     ...more,
@@ -41,6 +48,11 @@ describe("a change's name", () => {
       { track: "main", clip: { name: "Badge", component: "Rect", from: 90, duration: 9 } },
       "Add Badge at 3.00s on Main",
     ],
+    [
+      "addClip",
+      { track: "main", clip: { name: "Badge", component: "Rect", from: 90, enabled: false } },
+      "Add Badge at 3.00s on Main and Turn Badge Off",
+    ],
     ["setClipMeta", { clip, name: "Intro" }, "Rename Text to Intro"],
     [
       "setClipMeta",
@@ -56,13 +68,29 @@ describe("a change's name", () => {
     ["setClipGroup", { clips: [clip], group: null }, "Ungroup Text"],
     ["addTrack", { track: { name: "Titles", kind: "visual" } }, "Add Track Titles"],
     ["addTrack", { track: { name: "Titles", clips: [{}, {}] } }, "Add Track Titles with 2 Clips"],
-    ["removeTrack", { track: "main" }, "Remove Track Main"],
+    [
+      "addTrack",
+      { track: { name: "Titles", hidden: true, clips: [{}] } },
+      "Add Track Titles with 1 Clip and Hide Track Titles",
+    ],
+    [
+      "addTrack",
+      { track: { name: "Song", kind: "audio", muted: true, locked: true } },
+      "Add Track Song, Lock Track Song and Mute Track Song",
+    ],
+    ["addTrack", { track: { name: "Titles", hidden: false } }, "Add Track Titles"],
+    ["removeTrack", { track: "main" }, "Remove Track Main and 2 Clips"],
     ["setTrackMeta", { track: "main", name: "Words" }, "Rename Track Main to Words"],
     ["setTrackMeta", { track: "main", hidden: true }, "Hide Track Main"],
     ["setTrackMeta", { track: "main", locked: false }, "Turn Lock Track Off on Main"],
     ["addAsset", { asset: { type: "image", path: "images/a.png" } }, "Add images/a.png"],
     ["removeAsset", { asset: "logo" }, "Remove images/logo.png"],
     ["addModifier", { clip, modifier: { type: "Glow" } }, "Add Glow to Text"],
+    [
+      "addModifier",
+      { clip, modifier: { type: "Glow", enabled: false } },
+      "Add Glow to Text and Turn Glow of Text Off",
+    ],
     ["removeModifier", { clip, modifier: "shadow" }, "Remove Shadow from Text"],
     ["setModifierEnabled", { clip, modifier: "blur", enabled: false }, "Turn Blur of Text Off"],
     [
@@ -76,8 +104,11 @@ describe("a change's name", () => {
       { fps: 60, durationFrames: 120 },
       "Change Frame Rate to 60 fps and Change Length to 2.00s",
     ],
-    ["muteCheck", { check: "hidden-cuts", clip, reason: "r" }, "Mute Hidden cuts for Text"],
+    ["muteCheck", { check: "hidden-cuts", clip, reason: "r" }, "Mute hidden-cuts for Text"],
     ["muteCheck", { check: "hidden-cuts", clip: "c_9", reason: "r" }, "Mute Check"],
+    ["muteCheck", { check: "offscreen", clip, reason: "r" }, "Mute Check for Text"],
+    ["unmuteCheck", { check: "offscreen", clip }, "Unmute Check for Text"],
+    ["muteCheck", { check: "offscreen", file: "a.ts", reason: "r" }, "Mute Check for a.ts"],
     ["setProjectPref", { id: "a.b.zoom", value: 2 }, "Change Zoom to 2"],
     ["setProjectPref", { id: "a.b.zoom" }, "Reset Zoom"],
     ["updateSettings", { durationFrames: "fit" }, "Match Length to Final Clip"],
@@ -145,6 +176,16 @@ describe("a change's name", () => {
       );
     });
 
+    it("says a move back to where the project still has it", () => {
+      const before = { settings: doc.settings, key: { id: "k_out", frame: 40, value: 96 } };
+      expect(say("setKeyframe", at, { before })).toBe("Move Size Keyframe of Text to 0.33s");
+      // its clip moved in the project since, so what is written is at another frame than asked
+      const asked = { type: "setKeyframe", payload: { ...at, frame: 40, value: 100 } };
+      expect(say("setKeyframe", { ...at, frame: 70, value: 100 }, { before, asked })).toBe(
+        "Change Size of Text to 100 px at 2.33s",
+      );
+    });
+
     it("says when the one that goes was, at the rate it had", () => {
       const gone = { clip, path, key: "k_out" };
       expect(say("removeKeyframe", gone)).toBe("Remove Size Keyframe of Text at 0.33s");
@@ -163,6 +204,26 @@ describe("a change's name", () => {
       expect(keyBefore(own, { ...p, key: "other" })).toBeUndefined();
       expect(keyBefore(own, { ...p, clip: "other" })).toBeUndefined();
     });
+  });
+
+  it("counts the clips that go with a track as the draft had it", () => {
+    const words = (clips: number) => say("removeTrack", { track: "main" }, { before: { clips } });
+    expect(words(3)).toBe("Remove Track Main and 3 Clips");
+    expect(words(0)).toBe("Remove Track Main");
+  });
+
+  it("names a check as Live Checks does, an extension's too", () => {
+    const source = { get: () => [], subscribe: () => () => {} };
+    const offs = [
+      registerCheckSource({ ...source, id: "checks.test", titleOf: () => "Hidden cuts" }),
+      registerCheckSource({ ...source, id: "acme.safe", titleOf: () => "Safe area" }),
+    ];
+    const mute = (check: string) =>
+      say("muteCheck", { check, clip, reason: "r" }, { names: pageNames(doc) });
+    expect(mute("hidden-cuts")).toBe("Mute Hidden cuts for Text");
+    expect(mute("acme.safe/edge")).toBe("Mute Safe area for Text");
+    expect(mute("gone.source/edge")).toBe("Mute Check for Text");
+    for (const off of offs) off();
   });
 
   it("names a modifier the draft adds to a clip the project has", () => {
@@ -203,9 +264,9 @@ describe("a change's name", () => {
   });
 });
 
-/** What a member's text says is a change of it; a text here: why its row needs no word. */
-type Members = Record<string, { to: unknown } | string>;
-const to = (value: unknown) => ({ to: value });
+/** Other values of a member, each with its own words; a text here: why its row needs no word. */
+type Members = Record<string, { to: unknown[] } | string>;
+const to = (...values: unknown[]) => ({ to: values });
 const PLACE = "a place in a list that shows nowhere: clips of a track never overlap";
 const LAYER = "said as History does, without the place, like reorderTracks";
 const size = ["props", "size"];
@@ -218,7 +279,11 @@ const CHANGES: Record<string, { call: object; members: Members } | string> = {
   },
   addClip: {
     call: { track: "main", clip: { component: "Rect", from: 200 } },
-    members: { track: to("background"), clip: to({ name: "Badge", from: 200 }), index: PLACE },
+    members: {
+      track: to("background"),
+      clip: to({ name: "Badge", from: 200 }, { component: "Rect", from: 200, enabled: false }),
+      index: PLACE,
+    },
   },
   removeClip: { call: { clip }, members: { clip: to("box") } },
   moveClip: {
@@ -276,7 +341,15 @@ const CHANGES: Record<string, { call: object; members: Members } | string> = {
   },
   addTrack: {
     call: { track: { name: "A", kind: "visual" } },
-    members: { track: to({ name: "A", kind: "visual", clips: [{}] }), index: LAYER },
+    members: {
+      track: to(
+        { name: "A", kind: "visual", clips: [{}] },
+        { name: "A", kind: "visual", hidden: true },
+        { name: "A", kind: "visual", locked: true },
+        { name: "A", kind: "audio", muted: true },
+      ),
+      index: LAYER,
+    },
   },
   removeTrack: { call: { track: "main" }, members: { track: to("background") } },
   setTrackMeta: {
@@ -291,7 +364,11 @@ const CHANGES: Record<string, { call: object; members: Members } | string> = {
   },
   addModifier: {
     call: { clip, modifier: { type: "Blur" } },
-    members: { clip: to("box"), modifier: to({ type: "Shadow" }), index: LAYER },
+    members: {
+      clip: to("box"),
+      modifier: to({ type: "Shadow" }, { type: "Blur", enabled: false }),
+      index: LAYER,
+    },
   },
   removeModifier: {
     call: { clip, modifier: "blur" },
@@ -357,9 +434,12 @@ describe("every operation an agent can propose", () => {
     const words = say(type, row.call);
     // more than History's plain name
     expect(words).not.toBe(say(type, {}));
-    for (const [member, other] of Object.entries(row.members))
-      if (typeof other !== "string")
-        expect(say(type, { ...row.call, [member]: other.to }), member).not.toBe(words);
+    expect(say(type, getOperation(type)?.about?.example as object)).not.toBe(say(type, {}));
+    for (const [member, other] of Object.entries(row.members)) {
+      if (typeof other === "string") continue;
+      const all = other.to.map((value) => say(type, { ...row.call, [member]: value }));
+      expect(new Set([words, ...all]).size, member).toBe(all.length + 1);
+    }
   });
 
   it("says which component's file a check is muted for, and which setting changes", () => {

@@ -53,6 +53,8 @@ export interface NameSource {
   readonly settingTitle?: (id: string) => string | undefined;
   /** A project setting's value in words; undefined for one that has none (a list and the like). */
   readonly settingValue?: (id: string, value: unknown) => string | undefined;
+  /** A check's name by what a mute calls it; undefined for one that no source names. */
+  readonly checkTitle?: (check: string) => string | undefined;
   /** A label key's text in the current language, Kinetic's or a running extension's (the page
       gives the extension host's `extensionText`); undefined when no one has it. Without it, only
       Kinetic's own keys have text. */

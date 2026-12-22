@@ -1,10 +1,11 @@
 /**
  * Where the page's history messages read names from (`history-names.ts`' `NameSource`): the
- * document shown, the open project's components, the settings registry's titles and a label
- * key's text (Kinetic's or a running extension's, `extensionText`). One place,
+ * document shown, the open project's components, the settings registry's titles, the checks'
+ * names and a label key's text (Kinetic's or a running extension's, `extensionText`). One place,
  * so the History rows, the conflict question and the Redo refusal name things alike.
  */
 
+import { titleOfCheck } from "./checks/registry.js";
 import { extensionText } from "./extension-api/host.js";
 import type { NameSource } from "./history-names.js";
 import { pageComponents } from "./page-components.js";
@@ -36,6 +37,7 @@ export function pageNames(
     components: pageComponents(),
     settingTitle,
     settingValue,
+    checkTitle: titleOfCheck,
     keyText: extensionText,
   };
 }
