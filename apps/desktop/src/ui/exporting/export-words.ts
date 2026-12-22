@@ -31,6 +31,10 @@ export function problemWords(code: string, missing?: number): NoticeError {
       return { what: t("export.problem.taken"), fix: t("export.problem.taken.fix") };
     case "export.inUse":
       return { what: t("export.problem.inUse"), fix: t("export.problem.inUse.fix") };
+    case "export.notHere":
+      return { what: t("export.problem.notHere"), fix: t("export.problem.notHere.fix") };
+    case "export.cannotCheck":
+      return { what: t("export.problem.unchecked"), fix: t("export.problem.unchecked.fix") };
     case "export.nothing":
       return { what: t("export.problem.empty"), fix: t("export.problem.empty.fix") };
     case "export.blocked":

@@ -26,6 +26,21 @@ it("has words for a code it doesn't know, which point at Output", () => {
   });
 });
 
+it("says of each reason a place is refused what is true, and what helps", () => {
+  const said = (code: string) => {
+    const { what, fix } = problemWords(`export.${code}`);
+    return `${what} ${fix}`;
+  };
+  expect(["inUse", "notHere", "cannotCheck"].map(said)).toEqual([
+    "The project uses this file. Try another name.",
+    "Can't save here. Try another name or folder.",
+    "Couldn't check the files. See why in Output.",
+  ]);
+  expect(failureWords("export.cannotWrite").fix).toBe(
+    "Close it if it's open, or try another folder.",
+  );
+});
+
 it("says how long frames last, without rounding to 60 seconds", () => {
   expect(videoTime(120, 30)).toBe("4 s");
   expect(videoTime(299, 30)).toBe("9.97 s");
@@ -55,7 +70,7 @@ it("has its own words for an export that had started, and points at Output for t
   const all = ["noSpace", "cannotWrite", "nameTaken", "noEncoder", "noSoundEncoder"];
   expect([...all, "badSounds", "blocked", "new"].map(said)).toEqual([
     "The drive has too little space. Free up space, then export again.",
-    "Kinetic couldn't write to the folder. Check the drive, then export again.",
+    "Kinetic couldn't save the video. Close it if it's open, or try another folder.",
     "Another file is in the way. Try another name.",
     "The video can't be made at this size. Try a smaller size in even numbers.",
     "This computer can't make the video's sound. Try again, or mute every audio track to export without sound.",

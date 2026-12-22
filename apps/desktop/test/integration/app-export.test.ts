@@ -526,7 +526,7 @@ describe("the export in the status bar", () => {
       await a.waitFor(`Math.abs(window.devicePixelRatio / ${base} - 2) < 0.05`);
       await a.whenSettled();
       await clickOn(a, PLACE);
-      await a.waitFor(`${words}.includes("Check the drive, then export again.")`);
+      await a.waitFor(`${words}.includes("Close it if it's open, or try another folder.")`);
       expect(await a.ui(OUTSIDE)).toEqual([]);
       await clickOn(a, button("Export Again…"));
       await a.waitFor(`${QUESTION} === "Export Video"`);

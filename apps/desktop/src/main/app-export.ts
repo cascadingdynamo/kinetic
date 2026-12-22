@@ -13,6 +13,7 @@ import {
   BUILTIN_COMPONENTS,
   BUILTIN_MODIFIERS,
   projectLength,
+  quoted,
   renamed,
   type Sentence,
   say,
@@ -52,7 +53,7 @@ import {
   NOTHING_TO_EXPORT,
   unchanged,
 } from "./mcp/export-file.js";
-import { isAbsent, whyNotWrite } from "./output-guard.js";
+import { isAbsent, outputRefusal, whyNotWrite } from "./output-guard.js";
 import { loadProjectFolder } from "./project-folder.js";
 import type { RenderHost } from "./render-host.js";
 import { unlessStopped } from "./unless-stopped.js";
@@ -145,15 +146,18 @@ const told = ({
     text += `; ${wrong[n++]}`;
   return { code, message: n < wrong.length ? `${text}; and ${wrong.length - n} more` : text };
 };
-/** `out`: the video's path, whose folder is never said, since agents can read Output. */
+/** `message` without the folder of the video `out`, since agents can read Output. */
+function withoutFolder(message: string, out: string): string {
+  const folder = dirname(out);
+  // as it is, and as a sentence quotes it
+  for (const at of [folder, quoted(folder).slice(1, -1)])
+    message = message.replaceAll(at.endsWith(sep) ? at : at + sep, "").replaceAll(at, basename(at));
+  return message;
+}
+/** `out`: the video's path. */
 const problemOf = (error: unknown, out?: string): ExportProblem => {
   if (error instanceof CannotWriteError) {
-    const folder = out === undefined ? "" : dirname(out);
-    const message = folder
-      ? error.message
-          .replaceAll(folder.endsWith(sep) ? folder : folder + sep, "")
-          .replaceAll(folder, basename(folder))
-      : error.message;
+    const message = out === undefined ? error.message : withoutFolder(error.message, out);
     return { code: error.taken ? "export.nameTaken" : "export.cannotWrite", message };
   }
   const known = failureOf(error);
@@ -396,8 +400,11 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
 
     if (!(await isFolder(folder))) return NO_FOLDER;
     const out = join(folder, name);
-    const why = await whyNotWrite(out, project);
-    if (why) return problem("export.inUse", why);
+    const no = await outputRefusal(out, project);
+    if (no) {
+      const other = no.retry ? "export.cannotCheck" : "export.notHere";
+      return problem(no.used ? "export.inUse" : other, withoutFolder(no.why, out));
+    }
     const there = await at(out);
     if (there?.isDirectory()) return FOLDER_THERE;
     const yes = replace && asked?.file === out && there && unchanged(asked.there, there);
