@@ -162,7 +162,7 @@ export class WaveformFiles {
 }
 
 /** The sounds of one export, by asset id: the files of its own read of the project, as they are
-    when it starts. */
+    when this is called. */
 export async function exportSounds(p: LoadedProject) {
   const files = new WaveformFiles();
   const tokens = new Map(Object.entries(await files.refresh(audioFilesOf(p))));
@@ -176,3 +176,4 @@ export async function exportSounds(p: LoadedProject) {
     close: () => files.close(),
   };
 }
+export type ExportSounds = Awaited<ReturnType<typeof exportSounds>>;

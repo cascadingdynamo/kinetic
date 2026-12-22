@@ -47,8 +47,11 @@ export const StateSchema = z.looseObject({
   /** The times of the update checks (`main/update-checks.ts`). Written by main only. */
   updateChecks: UpdateTimingSchema.optional(),
   /** The export that runs, so that the next start can remove what a crash left of it
-      (`main/app-export.ts`). Written by main only. */
-  exporting: z.object({ out: z.string(), pid: z.number().int().min(1) }).optional(),
+      (`main/app-export.ts`); `saved`: the name its video gets, once that is chosen beside `out`.
+      Written by main only. */
+  exporting: z
+    .object({ out: z.string(), pid: z.number().int().min(1), saved: z.string().optional() })
+    .optional(),
   /** Where each project was last exported to, the latest first. Written by main only. */
   exportPlaces: z
     .array(z.object({ project: z.string(), folder: z.string(), name: z.string() }))

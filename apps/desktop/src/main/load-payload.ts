@@ -4,7 +4,7 @@ import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
 import { type Problem, validateProject } from "@kinetic/project";
 import { editorTiming } from "../shared/editor-timing.js";
 import type { LoadAsset, LoadPayload } from "../worker/protocol.js";
-import type { LoadedProject } from "./project-folder.js";
+import { type LoadedProject, unreadableAsset } from "./project-folder.js";
 import { readOnlyOf } from "./project-upgrade.js";
 
 /** A rejected reload keeps the previous picture. Only the worker knows all the project's
@@ -47,13 +47,17 @@ export async function buildLoadPayload(
   if (p.json === null || p.componentCode === null) return null;
   const declared = (p.json as { assets?: unknown }).assets;
   const assets: LoadAsset[] = [];
-  for (const a of Array.isArray(declared) ? declared : []) {
-    const { id, type } = (a ?? {}) as { id?: unknown; type?: unknown };
+  for (const [index, a] of (Array.isArray(declared) ? declared : []).entries()) {
+    const { id, type, path } = (a ?? {}) as { id?: unknown; type?: unknown; path?: unknown };
     if (typeof id !== "string" || (type !== "image" && type !== "font")) continue;
     const file = p.assetFiles.get(id);
     if (!file) continue;
     if (over?.()) return null;
-    assets.push({ id, kind: type, bytes: new Uint8Array(await readFile(file)) });
+    const bytes = await readFile(file).catch((e: NodeJS.ErrnoException) => {
+      // the system's error, with which asset it was: an export must not take it for its own file
+      throw Object.assign(e, { asset: unreadableAsset({ index, id, path: String(path) }, e.code) });
+    });
+    assets.push({ id, kind: type, bytes: new Uint8Array(bytes) });
   }
   const readOnly = readOnlyOf(p.json);
   return {
