@@ -21,6 +21,7 @@ import {
 import {
   createOperationContext,
   isRefusal,
+  type OperationContext,
   type ProjectDoc,
   type Refusal,
   touchedValues,
@@ -139,12 +140,15 @@ const listOf = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter(isObj) : []);
 /** How many names the question gives for each thing done to clips. */
 const MAX_NAMED = 3;
 
+/** What the project's components are, null while that isn't known. */
+type Components = OperationContext["components"];
+
 /** The names the Timeline shows for some of `clips`, in brackets after their number: one that
     several have is there once, with how many. Nothing when none can be read. */
-function namesOf(clips: readonly Obj[]): string {
+function namesOf(clips: readonly Obj[], components: Components): string {
   const counts = new Map<string, number>();
   for (const clip of clips) {
-    const name = quote(clipName(clip));
+    const name = quote(clipName(clip, components));
     // one that draws nothing is only counted
     if (name.slice(1, -1).trim() !== "") counts.set(name, (counts.get(name) ?? 0) + 1);
   }
@@ -159,7 +163,7 @@ function namesOf(clips: readonly Obj[]): string {
 
 /** What a change does, as the end of "wants to". Every kind of thing it touches is in it, however
     many values that are, and a few of the clips by the names they have now. */
-function changesOf({ before, after }: ChangeDocs): string {
+function changesOf({ before, after }: ChangeDocs, components: Components): string {
   let settings = false;
   let others = false;
   let twice = false;
@@ -192,7 +196,12 @@ function changesOf({ before, after }: ChangeDocs): string {
       const from = verb === "add" ? now : was;
       // with an id that is there twice, a name could be the other one's
       const names =
-        kind === "clip" && !twice ? namesOf(found.map((id) => from.clip.get(id) as Obj)) : "";
+        kind === "clip" && !twice
+          ? namesOf(
+              found.map((id) => from.clip.get(id) as Obj),
+              components,
+            )
+          : "";
       parts.push(`${verb} ${n} ${kind}${n === 1 ? "" : "s"}${names}`);
     };
     say("change", touched[kind], (id) => was[kind].has(id) && now[kind].has(id));
@@ -417,7 +426,7 @@ export function powersOf(
                   const name = projectNamed(project, projects);
                   if (typeof name !== "string") return name;
                   return {
-                    wants: `prepare a draft to ${changesOf(changes)} in ${name}`,
+                    wants: `prepare a draft to ${changesOf(changes, operations.components)} in ${name}`,
                     exact: {
                       project,
                       mode: "draft",
@@ -478,7 +487,7 @@ export function powersOf(
                 if (typeof name !== "string") return name;
                 about = hashOf(plan.bytes);
                 return {
-                  wants: `${changesOf(plan.docs)} in ${name}`,
+                  wants: `${changesOf(plan.docs, operations.components)} in ${name}`,
                   exact: { project, revision: about, calls: plan.calls, ...own },
                 };
               },
