@@ -154,6 +154,16 @@ it("accepts only the changes left on, after asking, and discards another draft u
     await a.whenSettled();
     await run(a, "edit.reviewDrafts");
     await twoRows(a);
+    // with the first off, the second can't go in: its button turns the first on, the focus there
+    await clickOn(a, `${rows}:first-child input`);
+    await a.waitFor(`!!document.querySelector('${rows}:last-child [data-draft-include]')`);
+    const second = `document.querySelector('${rows}:last-child input')`;
+    expect(await a.ui(`${second}.getAttribute('aria-disabled')`)).toBe("true");
+    await clickOn(a, "[data-draft-include]");
+    await a.waitFor(`[...document.querySelectorAll('${rows} input')].every(i=>i.checked)`);
+    expect(await a.ui(`document.activeElement===document.querySelector('${rows} input')`)).toBe(
+      true,
+    );
     // the size's second change off: the first goes in alone (a later settings change can't be
     // taken once an earlier one is off, draft-review.test.ts)
     await clickOn(a, `${rows}:last-child input`);

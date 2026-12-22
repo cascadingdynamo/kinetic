@@ -22,6 +22,11 @@ export const drafts = {
     slot: "aria",
     note: "List of the drafts, one row per agent request.",
   },
+  "drafts.row": {
+    text: "{agent} at {time}",
+    slot: "title",
+    note: "A draft in the list. {agent}: the agent's name. {time}: when it was last changed, such as 2:32 PM or Dec 20, 9:05 AM.",
+  },
   "drafts.changes": {
     text: "Proposed Changes",
     slot: "aria",

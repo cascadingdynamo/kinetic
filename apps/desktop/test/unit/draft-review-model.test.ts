@@ -4,6 +4,7 @@ import {
   carried,
   choose,
   countsOf,
+  draftTimes,
   madeOf,
   namedCalls,
   onlyTurned,
@@ -98,6 +99,29 @@ describe("what a choice shows", () => {
   it("is another change when a row they didn't turn goes in or out", () => {
     const now = review({ status: "skipped" }, { status: "selected" });
     expect(onlyTurned(look, { ...now, calls: [call] }, ["skip"])).toBe(false);
+  });
+});
+
+describe("the time in the list of drafts", () => {
+  const at = (day: number, h: number, m: number, s = 0) =>
+    new Date(2026, 11, day, h, m, s).getTime();
+  const now = at(21, 18, 0);
+  const times = (...saved: number[]) =>
+    draftTimes(
+      saved.map((s) => ({ agent: "A", saved: s })),
+      now,
+    );
+  it("is the time of day, with the date when it isn't today", () => {
+    expect(times(at(21, 14, 32), at(20, 9, 5))).toEqual(["2:32 PM", "Dec 20, 9:05 AM"]);
+  });
+  it("has the seconds only when two drafts of one agent would read the same", () => {
+    expect(times(at(21, 14, 32, 5), at(21, 14, 32, 40), at(21, 14, 33))).toEqual([
+      "2:32:05 PM",
+      "2:32:40 PM",
+      "2:33 PM",
+    ]);
+    const two = ["A", "B"].map((agent) => ({ agent, saved: at(21, 14, 32) }));
+    expect(draftTimes(two, now)).toEqual(["2:32 PM", "2:32 PM"]);
   });
 });
 

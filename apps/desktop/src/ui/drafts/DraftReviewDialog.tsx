@@ -27,7 +27,7 @@ import { MAIN_WINDOW } from "../window-scope.js";
 import { changeName } from "./change-names.js";
 import { missingFor, reasonFor } from "./change-reasons.js";
 import { DraftPicture } from "./DraftPicture.js";
-import { countsOf, namedCalls, rowsOf } from "./review-model.js";
+import { countsOf, draftTimes, namedCalls, rowsOf } from "./review-model.js";
 import { acceptable, chosenOf, draftSession, rowOf } from "./review-session.js";
 import "./drafts.css";
 
@@ -241,11 +241,12 @@ function DraftReviewDialog({ open }: { open: boolean }) {
   const dismiss = () => {
     if (!busy) close();
   };
+  const times = draftTimes((drafts ?? []).flatMap((d) => ("revision" in d ? [d] : [])));
   const items = (drafts ?? []).map((d) =>
     "revision" in d
       ? {
           value: rowOf(d),
-          title: userText(d.agent),
+          title: t("drafts.row", { agent: d.agent, time: times.shift() ?? "" }),
           badge:
             d === draft && review
               ? {

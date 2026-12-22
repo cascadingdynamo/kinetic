@@ -2,6 +2,7 @@
 import { sameDocument } from "@kinetic/project";
 import type { DraftChoice, DraftReview } from "../../shared/bridge.js";
 import { isObj } from "../../shared/names-before.js";
+import { currentLocale } from "../../shared/strings/index.js";
 
 export type RowKind = "take" | "both" | "blocked" | "unchanged";
 export interface Row {
@@ -84,6 +85,26 @@ export function choose(
     next[index] = on ? (change.field ?? null) : null;
   else next[index] = on ? null : "skip";
   return next;
+}
+
+/** When each draft was last written: the time, with the date when it isn't today, and the seconds
+    when two drafts of one agent would read the same. */
+export function draftTimes(drafts: readonly { agent: string; saved: number }[], now = Date.now()) {
+  const today = new Date(now).toDateString();
+  const say = (saved: number, second?: "2-digit") =>
+    new Intl.DateTimeFormat(currentLocale(), {
+      ...(new Date(saved).toDateString() === today ? {} : { month: "short", day: "numeric" }),
+      hour: "numeric",
+      minute: "2-digit",
+      ...(second ? { second } : {}),
+    })
+      .format(saved)
+      // some versions of the language data have a narrow space before AM and PM
+      .replace(/\u202f/g, " ");
+  const read = drafts.map((d) => `${d.agent}/${say(d.saved)}`);
+  return drafts.map((d, i) =>
+    say(d.saved, read.filter((r) => r === read[i]).length > 1 ? "2-digit" : undefined),
+  );
 }
 
 /** What is on screen of a draft. */
