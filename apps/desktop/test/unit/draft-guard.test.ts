@@ -2,8 +2,8 @@
  * A typed field's draft against a write made meanwhile (#663): a commit after someone else wrote
  * the value since the draft began writes nothing, keeps the draft and says so (`DraftWatch.stale`);
  * Enter again writes the person's value, Esc drops the draft. A shown value that moved with nobody
- * writing it (the playhead) is no reason to hold. A held draft goes when the field edits other
- * clips. One helper (kit/draft-guard.ts) for every typed field kind: number, colour, text; and a
+ * writing it (the playhead) is no reason to hold. A draft goes when the field edits other
+ * clips than it was typed for. One helper (kit/draft-guard.ts) for every typed field kind: number, colour, text; and a
  * guard that a typed field in the Inspector can't skip it.
  */
 import { readdirSync, readFileSync } from "node:fs";
@@ -128,13 +128,14 @@ describe("draftGuard", () => {
     expect(g.mayWrite(() => "5")).toBe(true);
   });
 
-  it("the same target, no draft, or a focused field: nothing is dropped", () => {
-    const { watch } = watcher("a");
+  it("the same target, no draft, or typing that may go on (`keeps`): nothing is dropped", () => {
+    const watch: DraftWatch = { ...watcher("a").watch, keeps: (was) => was === "b" };
     const g = draftGuard(() => watch);
     expect(g.retarget("a", false)).toBe(false);
     expect(g.retarget("b", false)).toBe(false); // no draft
     g.begin();
-    expect(g.retarget("c", true)).toBe(false); // focused: the person is still typing
+    expect(g.retarget("c", true)).toBe(false); // typing, for clips the draft was for
+    expect(g.retarget("d", true)).toBe(true); // typing, but the draft was never for these
   });
 });
 

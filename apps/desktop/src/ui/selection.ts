@@ -8,6 +8,7 @@
  * subscribe, over plain data, so a later bridge can mirror it into other windows.
  */
 import { type ProjectSelection, pruneSelection, sameSelection } from "../shared/selection.js";
+import { leaveDrafts } from "./look/kit/draft-guard.js";
 import { useStore } from "./store.js";
 
 /** What is selected now. */
@@ -23,6 +24,8 @@ export function setProjectSelection(s: ProjectSelection): void {
   const state = useStore.getState();
   const next = pruneSelection(s, state.project?.load.project ?? null);
   if (sameSelection(next, state.selection)) return;
+  // what is typed and not yet written belongs to the clips selected until now
+  if (next.clips.join() !== state.selection.clips.join()) leaveDrafts();
   useStore.setState({ selection: next });
 }
 
