@@ -71,6 +71,8 @@ it("counts a last packet that is partly filled to the sample", async () => {
   const last = (144_000 + DELAY) % 1024;
   await check(await made({ last }), { delay: DELAY });
   await refused(await made({ last: last - 1 }), "sound length", { delay: DELAY });
+  const empty = await made({ packets: soundFor(video).packets + 1, last: 0 });
+  await refused(empty, "sound rate", { delay: DELAY });
 });
 
 it("allows the sound to end on the video's last whole sample", async () => {
@@ -256,25 +258,48 @@ it("refuses sound that lies in the picture's data", async () => {
   await refused(file, "chunk position", { delay: DELAY });
 });
 
-/** Adds an edit to the picture's track that starts at `start`, in room taken from the padding. */
+/** Adds `box` at `where` in the index, inside the boxes `parents`, in room from the padding. */
+function withBox(file: Buffer, box: Buffer, where: number, parents: number[]): Buffer {
+  const free = at(file, "free", 1);
+  const grown = Buffer.from(file);
+  for (const body of parents)
+    grown.writeUInt32BE(grown.readUInt32BE(body - 8) + box.length, body - 8);
+  grown.writeUInt32BE(grown.readUInt32BE(free - 8) - box.length, free - 8);
+  const rest = [grown.subarray(where, free), grown.subarray(free + box.length)];
+  return Buffer.concat([grown.subarray(0, where), box, ...rest]);
+}
+
+/** Adds an edit to the picture's track that starts at `start`. */
 function withPictureEdit(file: Buffer, start: number): Buffer {
-  const [moov, trak, free] = [at(file, "moov", 1), at(file, "trak", 1), at(file, "free", 1)];
   const edit = Buffer.alloc(36);
   edit.write("edts", 4, "latin1");
   edit.write("elst", 12, "latin1");
   const length = file.readUInt32BE(at(file, "tkhd", 1) + 20);
   for (const [i, n] of [36, 0, 28, 0, 0, 1, length, start, 65536].entries())
     if (n) edit.writeInt32BE(n, i * 4);
-  const grown = Buffer.from(file);
-  for (const [body, by] of [
-    [moov, 36],
-    [trak, 36],
-    [free, -36],
-  ] as const)
-    grown.writeUInt32BE(grown.readUInt32BE(body - 8) + by, body - 8);
-  const rest = [grown.subarray(trak, free), grown.subarray(free + 36)];
-  return Buffer.concat([grown.subarray(0, trak), edit, ...rest]);
+  const trak = at(file, "trak", 1);
+  return withBox(file, edit, trak, [at(file, "moov", 1), trak]);
 }
+
+it("refuses another format listed before the AAC, which players would use", async () => {
+  const file = await made();
+  const alac = Buffer.alloc(36);
+  alac.writeUInt32BE(36);
+  alac.write("alac", 4, "latin1");
+  const parents = ["trak", "mdia", "minf", "stbl", "stsd"].map((name) => at(file, name));
+  const both = withBox(file, alac, at(file, "stsd") + 8, [at(file, "moov", 1), ...parents]);
+  await refused(both, "stsd", { delay: DELAY });
+});
+
+it("refuses a packet that no chunk holds, though the data ends before it", async () => {
+  const file = await madeMp4(video, soundFor(video), { order: "sound last" });
+  const map = at(file, "stsc");
+  const count = map + 12 * file.readUInt32BE(map + 4);
+  file.writeUInt32BE(file.readUInt32BE(count) - 1, count);
+  const mdat = at(file, "mdat", 1) - 8;
+  file.writeUInt32BE(file.readUInt32BE(mdat) - 24, mdat);
+  await refused(file.subarray(0, -24), "sample coverage", { delay: DELAY });
+});
 
 it("wants the picture to start at 0, also when its frames are stored in another order", async () => {
   const sound = { delay: DELAY };

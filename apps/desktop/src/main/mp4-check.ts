@@ -11,7 +11,8 @@ export interface SoundSpec {
   /**
    * The samples of silence the encoder put first, as measured. The file must skip exactly these.
    * Known from the encoder's first packet: check that it is a whole number from 0 to 4,096 before
-   * the first frame is drawn. Refused only here, it costs the whole export.
+   * the first frame is drawn, and that the encoder's AAC config is one `checkAac` accepts. Refused
+   * only here, either costs the whole export.
    */
   delay: number;
 }
@@ -251,7 +252,8 @@ function descriptor(b: Buffer, tag: number): Buffer {
 /** Both places that state the format must agree: players differ in which one they believe. */
 function checkAac(stsd: Buffer): void {
   const entry = box(children(stsd.subarray(8), ["mp4a"]), "mp4a", 28);
-  requireThat(stsd.readUInt32BE(4) === 1, "stsd");
+  // Nothing beside it: players use the first entry, whatever it is.
+  requireThat(stsd.readUInt32BE(4) === 1 && stsd.length === entry.length + 16, "stsd");
   requireThat(
     entry.readUInt16BE(8) === 0 &&
       entry.readUInt16BE(16) === 2 &&
@@ -279,7 +281,7 @@ function checkSoundTimes(boxes: Map<string, Buffer>, length: number): number {
     const count = times.readUInt32BE(8 + i * 8);
     const each = times.readUInt32BE(12 + i * 8);
     // Only the last packet may say that it is partly filled.
-    const last = i + 1 === runs && count === 1 && each < PACKET;
+    const last = i + 1 === runs && count === 1 && each > 0 && each < PACKET;
     requireThat(count > 0 && (each === PACKET || last), "sound rate");
     packets += count;
     samples += count * each;
