@@ -8,6 +8,8 @@ import {
   checkSpace,
   checkWarnings,
   estimatedBytes,
+  framesAt,
+  type HeardSound,
   noEncoder,
   soundFacts,
   soundLine,
@@ -136,12 +138,13 @@ it.each([
 });
 
 it("says what went into the sound, and names what broke", () => {
-  const sound = { clips: 2, cut: 1, broken: [{ clipId: "a", asset: "x", frame: 75 }] };
-  expect(soundFacts(sound)).toEqual({ clips: 2, cut_samples: 1 });
+  const broken = [{ clipId: "a", asset: "x", frame: 75 }];
+  const sound = { clips: 2, cut: 1, broken, heard: { silent: false, unlike: [] } };
+  expect(soundFacts(sound)).toEqual({ clips: 2, cut_samples: 1, silent: false, unlike_mix: [] });
   expect(soundLine(soundFacts(sound))).toBe(
-    "It has the sound of 2 audio clips. 1 sample was too loud and cut off at full level.",
+    "It has the sound of 2 audio clips. 1 sample was too loud and cut off at full level. Read back from the file, it is as mixed.",
   );
-  expect(soundLine(soundFacts({ ...sound, clips: 1, cut: 0 }))).toBe(
+  expect(soundLine(soundFacts({ ...sound, clips: 1, cut: 0, heard: null }))).toBe(
     "It has the sound of 1 audio clip.",
   );
   expect(soundFacts(null)).toBeNull();
@@ -149,4 +152,66 @@ it("says what went into the sound, and names what broke", () => {
   const [told, ...more] = checkWarnings({ sound });
   expect(more).toEqual([]);
   for (const word of ['"a"', '"x"', "frame 75"]) expect(told).toContain(word);
+});
+
+it("says what was read back of the sound, and that it wasn't", () => {
+  const told = (heard: HeardSound | null, more: object = {}) => {
+    const sound = { clips: 1, cut: 0, broken: [], heard };
+    return { ...soundFacts(sound), says: checkWarnings({ sound, ...more }) };
+  };
+  const wrong = {
+    silent: false,
+    unlike: [
+      { first: 30, last: 59 },
+      { first: 90, last: 92 },
+    ],
+  };
+  expect(told(wrong)).toMatchObject({
+    silent: false,
+    unlike_mix: [
+      { from_frame: 30, to_frame: 59 },
+      { from_frame: 90, to_frame: 92 },
+    ],
+    says: [expect.stringMatching(/isn't what was mixed in 2 places, first at frame 30/)],
+  });
+  expect(told({ silent: true, unlike: [] }).says).toEqual([
+    expect.stringContaining("Nothing can be heard"),
+  ]);
+  expect(told(null)).toMatchObject({
+    silent: null,
+    unlike_mix: null,
+    says: [expect.stringContaining("couldn't be read back")],
+  });
+  // one warning, and none about the encoder's test once the file itself was heard
+  expect(told(null, { soundUnchecked: true }).says).toHaveLength(1);
+  expect(told({ silent: false, unlike: [] }, { soundUnchecked: true }).says).toEqual([]);
+});
+
+it.each([
+  [
+    30,
+    100,
+    40,
+    [0, 1, 5],
+    [
+      [40, 45],
+      [55, 57],
+    ],
+  ],
+  // a frame longer than a moment, one shorter, and a last moment that ends with the video
+  [1, 3, 0, [12, 13, 25], [[1, 2]]],
+  [
+    240,
+    100,
+    0,
+    [1, 4],
+    [
+      [24, 47],
+      [96, 99],
+    ],
+  ],
+  [7, 10, 5, [13], [[14, 14]]],
+])("gives moments as the project's frames at %i fps", (fps, total, first, moments, spans) => {
+  const found = framesAt(moments, first, { ...video, fps, total });
+  expect(found.map((s) => [s.first, s.last])).toEqual(spans);
 });

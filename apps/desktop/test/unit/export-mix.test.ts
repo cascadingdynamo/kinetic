@@ -3,6 +3,7 @@
 import { mixSound, resolveSound, SOUND_RATE, sampleAtFrame, soundNeeds } from "@kinetic/engine";
 import { afterEach, expect, it, vi } from "vitest";
 import { BadSoundsError, ExportMix, placesFor } from "../../src/host/export-mix.js";
+import { SoundPrinter } from "../../src/shared/sound-prints.js";
 import { type AskSound, SoundError, type SoundFiles } from "../../src/shared/sound-reader.js";
 import { pieceOf, soundsOf, wavFile } from "../helpers/sound-bytes.js";
 
@@ -106,6 +107,10 @@ it.each([
     expect(Buffer.compare(Buffer.from(got.left.buffer), Buffer.from(want.left.buffer))).toBe(0);
     expect(Buffer.compare(Buffer.from(got.right.buffer), Buffer.from(want.right.buffer))).toBe(0);
     expect(got.left.some((x) => x !== 0)).toBe(true);
+    // what the file is compared with later is a print of just this
+    const print = new SoundPrinter(sound.length);
+    print.add(got.left, got.right);
+    expect(mix.print.bytes).toEqual(print.bytes);
     // never more than a second of sound waits for its pictures
     expect(got.ahead).toBeLessThanOrEqual(SOUND_RATE);
     expect(mix.brokenOff(fps)).toEqual([]);

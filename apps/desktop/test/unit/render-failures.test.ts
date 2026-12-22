@@ -1602,7 +1602,7 @@ it("asks the page for the sound, checks the file for it and says what went into 
     undefined,
   ]);
   expect(check.mock.lastCall?.[3]).toMatchObject({ sound: { delay: 2112 } });
-  expect(r.sound).toEqual({ clips: 1, cut: 3, broken: [] });
+  expect(r.sound).toEqual({ clips: 1, cut: 3, broken: [], heard: null });
   // the encoder that passed the try makes the file
   page.encoder = { sound: "works", soundAddOn: true, errors: ["sound: no"] };
   await host.exportMp4(sounding(), out);
@@ -1613,18 +1613,100 @@ it("asks the page for the sound, checks the file for it and says what went into 
   await expect(host.exportMp4(sounding(), out)).rejects.toThrow("unexpected reply");
 });
 
+/** An export whose page answers the read-back of the sound with `listen`. */
+function listeningPage(listen: (job: Extract<HostJob, { type: "listen" }>) => Promise<void>) {
+  vi.spyOn(mp4, "checkMp4").mockResolvedValue();
+  page.encoder = { sound: "works" };
+  page.run = async (jobId, job) => {
+    if (job.type === "listen") return listen(job);
+    page.says({ type: "loaded", jobId, problems: [], components: {} });
+    await page.chunk(jobId, 0, Buffer.from("video"));
+    page.says({ type: "progress", jobId, done: 1, total: 1 });
+    const sound = { delay: 0, cut: 0, broken: [] };
+    const mixed = Uint8Array.of(1, 2);
+    page.says({ type: "done", jobId, frames: 1, clipErrors: [], sound, mixed });
+  };
+}
+
+it("reads the saved sound back once, by the project's frames", async () => {
+  const jobs: HostJob[] = [];
+  listeningPage(async (job) => {
+    jobs.push(job);
+    await page.sample(job.jobId, 0, 5);
+    page.says({ type: "heard", jobId: job.jobId, silent: false, unlike: [0] });
+  });
+  const out = join(page.profile, "out.mp4");
+  const { sound } = await host.exportMp4(sounding(), out);
+  expect(sound).toMatchObject({ heard: { silent: false, unlike: [{ first: 0, last: 0 }] } });
+  expect(jobs).toEqual([
+    {
+      type: "listen",
+      jobId: expect.any(Number),
+      size: 5,
+      samples: 1600,
+      mixed: Uint8Array.of(1, 2),
+    },
+  ]);
+  expect(readFileSync(out, "utf8")).toBe("video");
+});
+
+it.each(["decoder error", "no read", "touched"])(
+  "saves a video whose sound can't be read back: %s",
+  async (fault) => {
+    const out = join(page.profile, "out.mp4");
+    listeningPage(async ({ jobId }) => {
+      if (fault !== "no read") await page.sample(jobId, 0, 5);
+      if (fault === "touched") utimesSync(`${out}.partial`, 1, 1);
+      page.says(
+        fault === "decoder error"
+          ? { type: "fatal", jobId, message: "no decoder" }
+          : { type: "heard", jobId, silent: false, unlike: [] },
+      );
+    });
+    const r = await host.exportMp4(sounding(), out);
+    expect(r.sound).toMatchObject({ clips: 1, heard: null });
+    expect(checkWarnings(r)).toEqual([expect.stringContaining("couldn't be read back")]);
+    expect(diagLog).toHaveBeenCalledWith("warn", "export sound check unavailable", {
+      error: expect.any(String),
+    });
+    expect(readFileSync(out, "utf8")).toBe("video");
+  },
+);
+
+it("cancels while the sound is read back, and leaves no file", async () => {
+  const ac = new AbortController();
+  const out = join(page.profile, "out.mp4");
+  listeningPage(async ({ jobId }) => {
+    await page.sample(jobId, 0, 5);
+    ac.abort();
+    page.says({ type: "heard", jobId, silent: false, unlike: [] });
+  });
+  await expect(host.exportMp4(sounding(), out, undefined, ac.signal)).rejects.toMatchObject({
+    name: "AbortError",
+  });
+  expect(existsSync(out)).toBe(false);
+  expect(existsSync(`${out}.partial`)).toBe(false);
+});
+
 it("goes on when the test of the sound gave no answer, and says so", async () => {
   const out = join(page.profile, "out.mp4");
   vi.spyOn(mp4, "checkMp4").mockResolvedValue();
   let addOn: boolean | undefined;
+  // the page can't read this one back
+  let mixed = new Uint8Array(0);
   page.run = async (jobId, job) => {
+    if (job.type === "listen") {
+      if (job.mixed.length === 0) return page.says({ type: "fatal", jobId, message: "no decoder" });
+      await page.sample(jobId, 0, 5);
+      return page.says({ type: "heard", jobId, silent: false, unlike: [] });
+    }
     if (job.type !== "export") return page.says({ type: "strip", jobId, png: null });
     addOn = job.soundAddOn;
     page.says({ type: "loaded", jobId, problems: [], components: {} });
     await page.chunk(jobId, 0, Buffer.from("video"));
     page.says({ type: "progress", jobId, done: 1, total: 1 });
     const sound = { delay: 0, cut: 0, broken: [] };
-    page.says({ type: "done", jobId, frames: 1, clipErrors: [], sound });
+    page.says({ type: "done", jobId, frames: 1, clipErrors: [], sound, mixed });
   };
   const warned = async () => checkWarnings(await host.exportMp4(sounding(), out));
   // undefined: the whole test failed, so the sound wasn't tried either
@@ -1635,12 +1717,17 @@ it("goes on when the test of the sound gave no answer, and says so", async () =>
     await host.checkExport(sounding(), out);
     expect(await warned()).toHaveLength(1);
   }
+  // once the file itself was heard, the test says nothing more
+  mixed = Uint8Array.of(1, 2);
+  expect(await warned()).toEqual([]);
   page.encoder = { sound: "works" };
   expect(await warned()).toEqual([]);
+  mixed = new Uint8Array(0);
   // the computer's own said no and Kinetic's gave no answer: Kinetic's makes the file
   page.encoder = { sound: "unclear", soundAddOn: true, errors: ["sound: no", "sound: slow"] };
   expect(await warned()).toHaveLength(1);
   expect(addOn).toBe(true);
+  mixed = Uint8Array.of(1, 2);
   // the computer's own gave no answer, but Kinetic's passed and makes the file
   page.encoder = { sound: "works", soundAddOn: true, errors: ["sound: slow"] };
   expect(await warned()).toEqual([]);

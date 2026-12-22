@@ -85,6 +85,21 @@ export const exportSoundProblems = (
 
 /** An export's warning when the try of the sound's encoder gave no answer. */
 export const soundUnchecked = (): Sentence => ownText("export.soundUnchecked");
+/** The same when the sound of the saved video couldn't be read back. */
+export const soundNotRead = (): Sentence => ownText("export.soundNotRead");
+/** What is wrong with the sound of a saved video, as it was read back. */
+export const heardWarnings = ({
+  silent,
+  unlike,
+}: {
+  silent: boolean;
+  unlike: readonly { first: number }[];
+}): Sentence[] => [
+  ...(silent ? [ownText("export.soundSilent")] : []),
+  ...(unlike[0]
+    ? [ownText("export.soundUnlike", { count: unlike.length, frame: unlike[0].first })]
+    : []),
+];
 
 /** This computer has nothing to hear the Preview on. Its own words, as no asset is to blame. */
 export const noOutputProblem = (): Problem => ({

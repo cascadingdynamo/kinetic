@@ -40,8 +40,9 @@ const input = z.strictObject({
     ),
 });
 
-/** The most frames `frames_unlike_drawn` lists. */
+/** The most frames `frames_unlike_drawn` lists, and stretches `unlike_mix`. */
 const UNLIKE_LISTED = 20;
+const STRETCHES_LISTED = 4;
 
 const output = z.strictObject({
   file: z.string(),
@@ -57,7 +58,14 @@ const output = z.strictObject({
       frames_unlike_drawn: z.array(z.int()).nullable(),
     })
     .optional(),
-  sound: z.strictObject({ clips: z.int(), cut_samples: z.int() }).nullable(),
+  sound: z
+    .strictObject({
+      clips: z.int(),
+      cut_samples: z.int(),
+      silent: z.boolean().nullable(),
+      unlike_mix: z.array(z.strictObject({ from_frame: z.int(), to_frame: z.int() })).nullable(),
+    })
+    .nullable(),
   comparison_id: z.string().nullable().optional(),
   note: z.string().optional(),
   warnings: z.array(z.string()),
@@ -72,6 +80,7 @@ const output = z.strictObject({
       clip_errors: z.int().optional(),
       warnings: z.int().optional(),
       frames_unlike_drawn: z.int().optional(),
+      unlike_mix: z.int().optional(),
     })
     .optional(),
 });
@@ -106,7 +115,8 @@ export const exportTool = defineTool({
   description: [
     "Makes an MP4 video of the project as it is saved now: all of it, or only `from_frame` to `to_frame`. It can take minutes.",
     "- With a range the file starts at its own frame 0; `exported` says which frames of the project it holds. All other frame numbers here are the project's. Marks the user set in the app don't count: give the range. Drawing starts at `from_frame`, so two things can look different from a full export: a component that keeps something from frame to frame, and a clip that freezes before the range (a full export shows a red box for it from there on).",
-    "- The sound is the Preview's mix, without solo. `sound` says what went into it: `clips`, and `cut_samples`, how many samples were too loud and cut off at full level. After many, tell the user or lower volumes with setAudioClip and export again. It is null when nothing is heard: the video then has no sound track. `warnings` names each clip that is silent from some frame on because its file broke there.",
+    "- The sound is the Preview's mix, without solo. `sound` is null when nothing is heard: the video then has no sound track. `clips` and `cut_samples` say what was mixed: the second is how many samples were too loud and cut off at full level. After many, tell the user or lower volumes with setAudioClip and export again. `warnings` names each clip that is silent from some frame on because its file broke there.",
+    "- `sound.silent` and `sound.unlike_mix` are read back from the saved file. `silent`: its sound track holds nothing loud enough to hear. `unlike_mix`: the project's frames where the file's sound isn't what was mixed (missing, late, on the wrong side, about half or twice as loud). If it lists any, export once more; if it still does, tell the user. Both null: unchecked, so tell the user to listen.",
     "- First see with look that it is right, and call check over all its frames: a video with a mistake costs a second export.",
     "- With `compare_frames`, use the returned `comparison_id` in look to see those frames as drawn and as decoded from this MP4, and with its `crop` a part at full size, where compression damage shows. A null id means the video was saved but the comparison is unavailable.",
     "- Kinetic never replaces a file of the user's, nor one the project uses. If the name is taken, the refusal may suggest another.",
@@ -134,6 +144,8 @@ export const exportTool = defineTool({
     });
     if (isRefusal(r)) return r;
     const { video: v, unlikeFrames: unlike, range } = r;
+    const pictures = (unlike?.length ?? 0) - UNLIKE_LISTED;
+    const sounds = (r.sound?.unlike_mix?.length ?? 0) - STRETCHES_LISTED;
     const noFull = r.noFull && noFullSize(r.noFull, range);
     const notes = range ? [`Frame 0 of the file is frame ${range.first} of the project.`] : [];
     if (compare_frames)
@@ -161,10 +173,18 @@ export const exportTool = defineTool({
             },
           }
         : {}),
-      ...(unlike && unlike.length > UNLIKE_LISTED
-        ? { left_out: { frames_unlike_drawn: unlike.length - UNLIKE_LISTED } }
+      ...(pictures > 0 || sounds > 0
+        ? {
+            left_out: {
+              ...(pictures > 0 ? { frames_unlike_drawn: pictures } : {}),
+              ...(sounds > 0 ? { unlike_mix: sounds } : {}),
+            },
+          }
         : {}),
-      sound: r.sound,
+      sound: r.sound && {
+        ...r.sound,
+        unlike_mix: r.sound.unlike_mix?.slice(0, STRETCHES_LISTED) ?? null,
+      },
       ...(compare_frames ? { comparison_id: r.comparisonId ?? null } : {}),
       ...(notes.length ? { note: notes.join(" ") } : {}),
       warnings: r.warnings,

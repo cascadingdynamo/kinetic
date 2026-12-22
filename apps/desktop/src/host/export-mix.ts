@@ -6,6 +6,7 @@
  * long one may take is main's to say, which sees each read from the disk.
  */
 import { mixSound, SOUND_RATE, type SoundReader, sampleAtFrame, soundNeeds } from "@kinetic/engine";
+import { SoundPrinter } from "../shared/sound-prints.js";
 import {
   MAX_OPEN,
   SoundError,
@@ -44,6 +45,8 @@ export class BadSoundsError extends Error {
 export class ExportMix {
   /** Samples that were too loud, so far. */
   cut = 0;
+  /** Of all that is mixed, to compare the file's sound with. */
+  readonly print: SoundPrinter;
   private done = 0;
   private readonly rates = new Map<string, number>();
   /** The first sample, at the sound's own rate, that can't be had. */
@@ -56,7 +59,9 @@ export class ExportMix {
     private readonly files: Pick<SoundFiles, "facts" | "samples" | "close">,
     /** Told before each sound is read, so that a wait can be limited for it alone. */
     private readonly reading: () => void = () => {},
-  ) {}
+  ) {
+    this.print = new SoundPrinter(sound.length);
+  }
 
   /** Opens every sound, so that one that can't be stops the export before its first frame. */
   async open(): Promise<void> {
@@ -100,6 +105,7 @@ export class ExportMix {
     }
     const { left, right, cut } = mixSound(items, readers, start, length);
     this.cut += cut;
+    this.print.add(left, right);
     this.done += length;
     return { left, right };
   }

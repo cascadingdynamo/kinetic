@@ -1,13 +1,17 @@
 import {
+  AudioSample,
+  AudioSampleSink,
   CustomSource,
   EncodedPacket,
+  EncodedPacketSink,
   Input,
+  type InputAudioTrack,
   InputVideoTrack,
   VideoSample,
   VideoSampleSink,
 } from "mediabunny";
-import { afterEach, expect, it, vi } from "vitest";
-import { exportSamples } from "../../src/host/export-comparison.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { exportSamples, exportSound } from "../../src/host/export-comparison.js";
 import { decodesEvery, EXPORT_READS } from "../../src/worker/protocol.js";
 import { madeMp4, soundFor } from "../helpers/made-mp4.js";
 
@@ -288,4 +292,75 @@ it.each([
   await exportSamples({ video: long, frames, size: bytes.length, read }, visit);
   expect(visit).toHaveBeenCalledTimes(long.total);
   expect(read.mock.calls.length).toBeLessThanOrEqual(long.total + 16);
+});
+
+describe("the sound of an export", () => {
+  const short = { width: 32, height: 16, fps: 1, total: 2 };
+  /** Decodes nothing (no WebCodecs in Node): each real packet of the file gives `value`. */
+  function decoded(value: number, skip = -1) {
+    vi.spyOn(AudioSampleSink.prototype, "samples").mockImplementation(async function* (
+      this: AudioSampleSink,
+    ) {
+      let n = 0;
+      for await (const p of new EncodedPacketSink(sounds as InputAudioTrack).packets()) {
+        if (n++ === skip) continue;
+        const data = new Float32Array(2 * 1024).fill(value);
+        yield new AudioSample({
+          data,
+          format: "f32-planar",
+          numberOfChannels: 2,
+          sampleRate: 48_000,
+          timestamp: p.timestamp,
+        });
+      }
+    });
+    let sounds: InputAudioTrack | null = null;
+    const real = Input.prototype.getPrimaryAudioTrack;
+    vi.spyOn(Input.prototype, "getPrimaryAudioTrack").mockImplementation(async function (
+      this: Input,
+    ) {
+      sounds = await real.call(this);
+      return sounds;
+    });
+  }
+  const heardIn = async (file: Buffer, samples: number, signal?: AbortSignal) => {
+    const read = vi.fn(async (at: number, n: number) => new Uint8Array(file.subarray(at, at + n)));
+    const pieces: number[] = [];
+    let [length, quiet] = [0, 0];
+    await exportSound({ size: file.length, samples, read, signal }, (left, right) => {
+      pieces.push(right.length);
+      length += left.length;
+      if (left[0] === 0) quiet += left.length;
+    });
+    return { read, pieces, length, quiet };
+  };
+
+  it("starts at the video's start, in order, with silence for what the decoder leaves out", async () => {
+    const file = await madeMp4(short, soundFor(short));
+    decoded(0.5, 40);
+    const { pieces, length, quiet } = await heardIn(file, 96_000);
+    // 2,112 samples of the encoder's own silence: two packets and 64 samples
+    expect(pieces.filter(Boolean)[0]).toBe(960);
+    expect(quiet).toBe(1024);
+    expect(length).toBeGreaterThanOrEqual(96_000);
+  });
+
+  it("reads a long sound in pieces of about a second, not packet by packet", async () => {
+    // 8,440 packets, more than the reads that a job may do
+    const long = { width: 32, height: 16, fps: 1, total: 180 };
+    const file = await madeMp4(long, soundFor(long), { pictureBytes: 9000, soundBytes: 512 });
+    decoded(0.5);
+    const { read, length } = await heardIn(file, 180 * 48_000);
+    expect(length).toBeGreaterThanOrEqual(180 * 48_000);
+    expect(read.mock.calls.length).toBeLessThan(500);
+    expect(Math.max(...read.mock.calls.map(([, n]) => n))).toBeLessThan(1024 * 1024);
+  });
+
+  it("refuses a file without a sound track, and stops when it is cancelled", async () => {
+    await expect(heardIn(await madeMp4(short), 96_000)).rejects.toThrow("sound track");
+    const file = await madeMp4(short, soundFor(short));
+    await expect(heardIn(file, 96_000, AbortSignal.abort(new Error("stop")))).rejects.toThrow(
+      "stop",
+    );
+  });
 });

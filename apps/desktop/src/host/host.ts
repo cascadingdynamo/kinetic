@@ -10,6 +10,7 @@ import { type ClipError, quoted, sampleAtFrame, say } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import { PRINT_BYTES, PRINT_CANVAS } from "../shared/frame-prints.js";
 import { SlowDraw } from "../shared/render-recovery.js";
+import { QUIET, SoundPrinter, unlikeMoments } from "../shared/sound-prints.js";
 import { SoundFiles } from "../shared/sound-reader.js";
 import { exportSoundProblems } from "../shared/sound-words.js";
 import {
@@ -34,7 +35,7 @@ import {
 } from "../worker/protocol.js";
 import { type VideoEncoderBackend, WebCodecsMp4Encoder } from "./encoder.js";
 import { checkEncoder } from "./encoder-check.js";
-import { exportSamples, printer } from "./export-comparison.js";
+import { exportSamples, exportSound, printer } from "./export-comparison.js";
 import { BadSoundsError, ExportMix, placesFor } from "./export-mix.js";
 import type { HostApi } from "./host-api.js";
 
@@ -86,7 +87,7 @@ function log(
   api.diagnostics({ type: "log", payload, jobId });
 }
 
-type Job = Exclude<HostJob, { type: "cancel" | "strip" | "compare" | "try-encoder" }>;
+type Job = Exclude<HostJob, { type: "cancel" | "strip" | "compare" | "listen" | "try-encoder" }>;
 
 /** The render host's rule for its skips (`skipsFor` in `main/render-host.ts`). */
 const until = say`its code or project.json changes`;
@@ -502,7 +503,10 @@ class Run {
         frames: done,
         clipErrors: [...this.errors.values()],
         ...(this.mix
-          ? { sound: { delay, cut: this.mix.cut, broken: this.mix.brokenOff(job.video.fps) } }
+          ? {
+              sound: { delay, cut: this.mix.cut, broken: this.mix.brokenOff(job.video.fps) },
+              mixed: this.mix.print.bytes,
+            }
           : {}),
         ...(drawn ? { drawn } : {}),
         ...(this.prints ? { prints: this.prints.bytes } : {}),
@@ -672,6 +676,34 @@ async function drawStrip({ width, height, crop, cells }: StripPicture): Promise<
   return stripPng(ctx);
 }
 
+/** Reads a checked export through the job's own channel. */
+const readerOf = (jobId: number) => async (position: number, length: number) => {
+  const bytes = await api.sample(jobId, position, length);
+  if (!bytes) throw new Error("The export sample is unavailable");
+  return bytes;
+};
+
+async function listenTo(
+  { jobId, size, samples, mixed }: Extract<HostJob, { type: "listen" }>,
+  signal: AbortSignal,
+) {
+  const print = new SoundPrinter(samples);
+  await exportSound({ size, samples, signal, read: readerOf(jobId) }, (left, right) =>
+    print.add(left, right),
+  );
+  const unlike: number[] = [];
+  let rested = performance.now();
+  for (const moments of unlikeMoments(mixed, print.bytes)) {
+    unlike.push(...moments);
+    if (performance.now() - rested < 100) continue;
+    // a long sound takes seconds: the page must stay alive for main, and hear a cancel
+    await new Promise((done) => setTimeout(done));
+    signal.throwIfAborted();
+    rested = performance.now();
+  }
+  return { silent: print.peak <= QUIET, unlike };
+}
+
 async function compareExport(
   { jobId, every, pairs, drawn, first, video, size }: Extract<HostJob, { type: "compare" }>,
   signal: AbortSignal,
@@ -689,11 +721,7 @@ async function compareExport(
         ? Array.from({ length: video.total }, (_, i) => i)
         : (pairs?.frames.map((f) => f - first) ?? []),
       signal,
-      async read(position, length) {
-        const bytes = await api.sample(jobId, position, length);
-        if (!bytes) throw new Error("The export sample is unavailable");
-        return bytes;
-      },
+      read: readerOf(jobId),
     },
     async (at, sample) => {
       if (print && prints)
@@ -718,7 +746,12 @@ api.onJob((job) => {
     runs.get(job.jobId)?.cancel();
     return;
   }
-  if (job.type === "strip" || job.type === "compare" || job.type === "try-encoder") {
+  if (
+    job.type === "strip" ||
+    job.type === "compare" ||
+    job.type === "listen" ||
+    job.type === "try-encoder"
+  ) {
     const { jobId } = job;
     const stop = new AbortController();
     runs.set(jobId, {
@@ -734,10 +767,12 @@ api.onJob((job) => {
             jobId,
             ...r,
           }))
-        : (job.type === "strip"
-            ? drawStrip(job.strip).then((png) => ({ png }))
-            : compareExport(job, stop.signal)
-          ).then((r) => ({ type: "strip", jobId, ...r }));
+        : job.type === "listen"
+          ? listenTo(job, stop.signal).then((r) => ({ type: "heard", jobId, ...r }))
+          : (job.type === "strip"
+              ? drawStrip(job.strip).then((png) => ({ png }))
+              : compareExport(job, stop.signal)
+            ).then((r) => ({ type: "strip", jobId, ...r }));
     answer.then(
       (r) => {
         if (runs.delete(jobId)) api.reply(r);

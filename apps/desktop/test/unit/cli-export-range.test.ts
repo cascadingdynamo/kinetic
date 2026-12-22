@@ -102,16 +102,23 @@ it("says what went into the sound, in text and in --json, and warns where a clip
   exportMp4.mockResolvedValue({
     problems: [],
     clipErrors: [],
-    sound: { clips: 3, cut: 12, broken },
+    sound: { clips: 3, cut: 12, broken, heard: { silent: false, unlike: [{ first: 5, last: 9 }] } },
   });
   expect(await run([])).toBe(0);
   expect(printed).toContain("\nIt has the sound of 3 audio clips. 12 samples were too loud");
   expect(printed).toMatch(/\nwarning: Audio clip "c" is silent .* frame 7 on/);
+  expect(printed).toMatch(/\nwarning: The video's sound isn't what was mixed .* frame 5/);
+  expect(printed).not.toContain("it is as mixed");
   expect(await run(["--json"])).toBe(0);
   expect(JSON.parse(printed.trim())).toMatchObject({
     ok: true,
-    sound: { clips: 3, cut_samples: 12 },
-    warnings: [expect.stringContaining("frame 7")],
+    sound: {
+      clips: 3,
+      cut_samples: 12,
+      silent: false,
+      unlike_mix: [{ from_frame: 5, to_frame: 9 }],
+    },
+    warnings: [expect.stringContaining("frame 5"), expect.stringContaining("frame 7")],
   });
 });
 

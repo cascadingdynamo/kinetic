@@ -18,6 +18,7 @@ import type { DraftKey } from "../agent-drafts.js";
 import type { getSetting, listSettings, SettingChange, SettingWritten } from "../agent-settings.js";
 import type { WorkMode } from "../agent-work-mode.js";
 import type { ApplyResult, applyCalls, Unseen } from "../cli-apply.js";
+import type { soundFacts } from "../export-checks.js";
 import type { ImportedFile, RefusedFile } from "../import-files.js";
 import type { LoadedProject } from "../project-folder.js";
 import type { FullPairs, NoFullPairs, RenderHost } from "../render-host.js";
@@ -136,8 +137,8 @@ export interface Powers extends Record<Exclude<AgentAccessCategory, "outsideFile
         comparisonId?: string | null;
         /** Why `look` can't show parts of the comparison at full size. */
         noFull?: NoFullPairs;
-        /** What was mixed into it; null: it has no sound track. */
-        sound: { clips: number; cut_samples: number } | null;
+        /** What was mixed into it and what was read back; null: it has no sound track. */
+        sound: ReturnType<typeof soundFacts>;
       } & Omit<Awaited<ReturnType<RenderHost["exportMp4"]>>, "comparison" | "full" | "sound">)
   >;
   /** Stores a setting's value, or removes it (null), as the setting's own level and, for one kept

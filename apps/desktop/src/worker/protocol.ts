@@ -241,10 +241,12 @@ export const EXPORT_READS = { bytes: 256 * 1024 * 1024, reads: 8192 };
 export const decodesEvery = (total: number, size = 0) =>
   total <= EXPORT_READS.reads / 2 && size <= EXPORT_READS.bytes / 2;
 
-/** Each end of the sampling channel enforces the same per-job limits independently. */
-export function exportReadBudget(size: number) {
-  let bytesLeft = EXPORT_READS.bytes;
-  let readsLeft = EXPORT_READS.reads;
+/** Each end of the sampling channel enforces the same per-job limits independently. `seconds`: how
+    long the sound is that the job decodes. It lies in pieces of half a second all over the file, and
+    Mediabunny reads through a small gap between two of them: a long one may take more. */
+export function exportReadBudget(size: number, seconds = 0) {
+  let bytesLeft = Math.max(EXPORT_READS.bytes, seconds && 2 * size);
+  let readsLeft = Math.max(EXPORT_READS.reads, 4 * seconds);
   return (start: number, length: number) => {
     if (
       !Number.isSafeInteger(start) ||
@@ -347,6 +349,9 @@ export type HostJob =
       drawn?: Uint8Array;
       size: number;
     }
+  /** Decodes the sound of a checked export, `samples` long, and compares it with the print of what
+      was mixed (shared/sound-prints.ts). Answered with `heard`. */
+  | { type: "listen"; jobId: number; size: number; samples: number; mixed: Uint8Array }
   /** Draw `first` to `last` for their clip errors only. From `until` on (as `Date.now()`) no new
       frame is started, but one is always drawn. Answered with a `checked` for each frame. */
   | ({
@@ -392,6 +397,9 @@ export type HostReply =
       bounds: ClipBoundsMap;
     }
   | ({ type: "encoder"; jobId: number } & EncoderAnswer)
+  /** `silent`: nothing in the file's sound is loud enough to be heard. `unlike`: the moments, 0.1 s
+      each, where it isn't what was mixed. */
+  | { type: "heard"; jobId: number; silent: boolean; unlike: number[] }
   /** `png` is null only for a compare job without pairs; `prints` only from a compare job. */
   | { type: "strip"; jobId: number; png: Uint8Array | null; prints?: Uint8Array }
   /** One frame of `pairs` at its own size: as drawn from an export job, as decoded from a compare
@@ -417,6 +425,8 @@ export type HostReply =
       clipErrors: ClipError[];
       /** What was mixed: `delay` samples of the encoder's own silence come first in the file. */
       sound?: { delay: number; cut: number; broken: BrokenSound[] };
+      /** The print of what was mixed (shared/sound-prints.ts). */
+      mixed?: Uint8Array;
       drawn?: Uint8Array;
       prints?: Uint8Array;
     }

@@ -15,7 +15,7 @@ import {
 } from "@kinetic/engine";
 import type { Refusal } from "@kinetic/project";
 import { SOUND_BITRATE } from "../shared/export-sound.js";
-import { soundUnchecked } from "../shared/sound-words.js";
+import { heardWarnings, soundNotRead, soundUnchecked } from "../shared/sound-words.js";
 import type { BrokenSound, ExportSound, VideoSpec } from "../worker/protocol.js";
 import { partialState } from "./export-partial.js";
 import { freeBytes, RESERVE } from "./free-space.js";
@@ -63,18 +63,54 @@ export interface MixedInto {
   /** Samples that were too loud and cut off at full level. */
   cut: number;
   broken: BrokenSound[];
+  /** What the saved file's own sound is; null: it couldn't be read back. */
+  heard: HeardSound | null;
+}
+
+/** `silent`: nothing in it can be heard. `unlike`: the project's frames, first and last, where it
+    isn't what was mixed. */
+export interface HeardSound {
+  silent: boolean;
+  unlike: { first: number; last: number }[];
+}
+
+/** The project's frames that `moments` (0.1 s each, in order) of a video from frame `first` on touch,
+    joined where they meet. */
+export function framesAt(moments: readonly number[], first: number, video: VideoSpec) {
+  const { fps, total } = video;
+  const spans: HeardSound["unlike"] = [];
+  for (const moment of moments) {
+    const from = first + Math.min(Math.floor((moment * fps) / 10), total - 1);
+    const to = first + Math.min(Math.ceil(((moment + 1) * fps) / 10), total) - 1;
+    const before = spans.at(-1);
+    if (before && from <= before.last + 1) before.last = Math.max(before.last, to);
+    else spans.push({ first: from, last: to });
+  }
+  return spans;
 }
 
 /** What the command line and agents hear of it, and the one line that says the same. */
 export const soundFacts = (sound: MixedInto | null | undefined) =>
-  sound ? { clips: sound.clips, cut_samples: sound.cut } : null;
+  sound
+    ? {
+        clips: sound.clips,
+        cut_samples: sound.cut,
+        silent: sound.heard?.silent ?? null,
+        unlike_mix:
+          sound.heard?.unlike.map(({ first, last }) => ({ from_frame: first, to_frame: last })) ??
+          null,
+      }
+    : null;
 export function soundLine(sound: ReturnType<typeof soundFacts>): Sentence {
   if (!sound) return say`It has no sound track: nothing is heard in what was exported.`;
-  const { clips, cut_samples: cut } = sound;
+  const { clips, cut_samples: cut, silent, unlike_mix: unlike } = sound;
   const loud = cut
     ? say` ${cut} sample${cut === 1 ? " was" : "s were"} too loud and cut off at full level.`
     : "";
-  return say`It has the sound of ${clips} audio clip${clips === 1 ? "" : "s"}.${loud}`;
+  // what is wrong is a warning (`checkWarnings`)
+  const right =
+    unlike?.length === 0 && !silent ? say` Read back from the file, it is as mixed.` : "";
+  return say`It has the sound of ${clips} audio clip${clips === 1 ? "" : "s"}.${loud}${right}`;
 }
 
 /** Room that may not do: what was free, and what the video may take beside the reserve. */
@@ -141,7 +177,14 @@ export const checkWarnings = (r: {
         say`The graphics hardware didn't pass a short encoding test in time, so the video was encoded without it, which is slower.`,
       ]
     : []),
-  ...(r.soundUnchecked ? [soundUnchecked()] : []),
+  // what was read back says more than the encoder's test did
+  ...(r.sound?.heard
+    ? heardWarnings(r.sound.heard)
+    : r.soundUnchecked
+      ? [soundUnchecked()]
+      : r.sound
+        ? [soundNotRead()]
+        : []),
   ...(r.sound?.broken ?? []).map(
     ({ clipId, asset, frame }) =>
       say`Audio clip ${quoted(clipId)} is silent in the video from frame ${frame} on: no more of its sound could be read (asset ${quoted(asset)}).`,

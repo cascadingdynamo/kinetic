@@ -70,13 +70,20 @@ function projectOf(
 type Made = ReturnType<typeof projectOf>;
 interface Exported {
   ok: boolean;
-  sound: { clips: number; cut: number; broken: object[] } | null;
+  sound: {
+    clips: number;
+    cut: number;
+    broken: object[];
+    heard: { silent: boolean; unlike: { first: number; last: number }[] } | null;
+  } | null;
   encoderCheck?: { sound?: string; soundAddOn?: boolean; errors: string[] };
   progress: [number, number][];
   peak: number;
   initial: number;
   error?: { message: string };
 }
+/** The file's own sound, read back: it is heard and as mixed. */
+const RIGHT = { silent: false, unlike: [] };
 const exportIt = async ({ dir }: Made, more: object = {}) => {
   const out = join(dir, "out.mp4");
   return { out, ...(await driver.call<Exported>({ cmd: "export", dir, out, ...more })) };
@@ -181,7 +188,7 @@ it.each([
   const r = await exportIt(made, whole ? {} : { range: { first, last } });
   expect(r, JSON.stringify(r)).toMatchObject({
     ok: true,
-    sound: { clips: 1, cut: 0, broken: [] },
+    sound: { clips: 1, cut: 0, broken: [], heard: RIGHT },
     encoderCheck: { sound: "works" },
   });
   // a clip's second n is the project's second n, as the offset is a whole second
@@ -204,7 +211,7 @@ it("uses the encoder that comes with Kinetic where the computer's own fails, fro
   const r = await exportIt(made, { withoutSoundEncoder: true });
   expect(r, JSON.stringify(r)).toMatchObject({
     ok: true,
-    sound: { clips: 1 },
+    sound: { clips: 1, heard: RIGHT },
     encoderCheck: { sound: "works", soundAddOn: true, errors: [expect.any(String)] },
   });
   await expectAsMixed(made, r.out, 0, [SOUND_RATE, 2 * SOUND_RATE]);
@@ -236,7 +243,10 @@ it.each([
     { asset: "beat", from: 0, duration: seconds * fps, volume: 1.4 },
   ]);
   const r = await exportIt(made, { measure: true });
-  expect(r, JSON.stringify(r).slice(0, 2000)).toMatchObject({ ok: true, sound: { clips: 1 } });
+  expect(r, JSON.stringify(r).slice(0, 2000)).toMatchObject({
+    ok: true,
+    sound: { clips: 1, heard: RIGHT },
+  });
   // half an hour of this sound decoded takes 690 MB
   expect(r.peak - r.initial).toBeLessThan(350 * 1024 * 1024);
   await expectAsMixed(made, r.out, 0, [SOUND_RATE, (seconds - 1) * SOUND_RATE]);
@@ -252,7 +262,10 @@ it("mixes 40 sounds at once", async () => {
     ids.map((asset) => ({ asset, from: 0, duration: 90, volume: 0.04 })),
   );
   const r = await exportIt(made);
-  expect(r, JSON.stringify(r)).toMatchObject({ ok: true, sound: { clips: 40, cut: 0 } });
+  expect(r, JSON.stringify(r)).toMatchObject({
+    ok: true,
+    sound: { clips: 40, cut: 0, heard: RIGHT },
+  });
   await expectAsMixed(made, r.out, 0, [SOUND_RATE, 2 * SOUND_RATE]);
 });
 
@@ -268,7 +281,7 @@ it("is silent where a sound breaks partway, and names the clip and the frame", a
   const r = await exportIt(made);
   expect(r, JSON.stringify(r)).toMatchObject({
     ok: true,
-    sound: { broken: [{ clipId: "c0", asset: "beat", frame: 75 }] },
+    sound: { broken: [{ clipId: "c0", asset: "beat", frame: 75 }], heard: RIGHT },
   });
   await expectAsMixed(made, r.out, 0, [SOUND_RATE, 2 * SOUND_RATE]);
   const { found } = await heard(made, r.out, [[3 * SOUND_RATE - 500, 1000]]);
@@ -283,4 +296,54 @@ it("leaves nothing behind when it is cancelled halfway", async () => {
   expect(r.ok).toBe(false);
   expect(existsSync(r.out)).toBe(false);
   expect(readdirSync(made.dir).filter((f) => f.startsWith("out"))).toEqual([]);
+});
+
+/** Noise that stops and starts, so that every moment of it can be told from the next. */
+function bursts(seconds: number, seed: number) {
+  const samples = new Float32Array(seconds * SOUND_RATE);
+  let x = seed;
+  for (let i = 0; i < samples.length; i++) {
+    x = (x * 48271) % 2147483647;
+    if (i % 9000 < 6000) samples[i] = Math.round(((x / 2147483647) * 0.8 - 0.4) * 32768) / 32768;
+  }
+  const file = wavFile(samples.length);
+  for (const [i, v] of samples.entries()) file.writeInt16LE(v * 32768, 44 + 2 * i);
+  return { file, samples, rate: SOUND_RATE };
+}
+
+it.each<[string, string, [first: number, last: number]]>([
+  ["a missing second", "if (second === 2) { left.fill(0); right.fill(0); }", [60, 89]],
+  ["a quieter side", "right.forEach((x, i) => { right[i] = 0.4 * x; })", [0, 149]],
+  [
+    "a frame's delay at 60 fps",
+    `for (const [c, side] of [left, right].entries()) {
+      const late = window["late" + c] ?? new Float32Array(800);
+      window["late" + c] = side.slice(-800);
+      side.copyWithin(800, 0);
+      for (let i = 0; i < 800; i++) side[i] = second ? late[i] : 0;
+    }`,
+    [0, 149],
+  ],
+])("finds in the file: %s", async (_, alterSound, [first, last]) => {
+  const made = projectOf(30, 150, { noise: bursts(5, 11) }, [
+    { asset: "noise", from: 0, duration: 150 },
+  ]);
+  const r = await exportIt(made, { alterSound });
+  expect(r, JSON.stringify(r)).toMatchObject({ ok: true, sound: { heard: { silent: false } } });
+  const unlike = r.sound?.heard?.unlike ?? [];
+  expect(unlike[0]?.first).toBe(first);
+  expect(unlike.at(-1)?.last).toBe(last);
+  const right = await exportIt(made);
+  expect(right, JSON.stringify(right)).toMatchObject({ ok: true, sound: { heard: RIGHT } });
+});
+
+it("says that nothing can be heard in a file whose sound is empty", async () => {
+  const made = projectOf(30, 60, { noise: bursts(2, 11) }, [
+    { asset: "noise", from: 0, duration: 60 },
+  ]);
+  const r = await exportIt(made, { alterSound: "left.fill(0); right.fill(0);" });
+  expect(r, JSON.stringify(r)).toMatchObject({
+    ok: true,
+    sound: { heard: { silent: true, unlike: [{ first: 0, last: 59 }] } },
+  });
 });

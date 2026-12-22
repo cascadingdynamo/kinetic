@@ -33,6 +33,7 @@ import {
   named,
   projectLength,
   quoted,
+  SOUND_RATE,
   say,
 } from "@kinetic/engine";
 import { markMuted, type Problem, validateProject } from "@kinetic/project";
@@ -76,6 +77,8 @@ import {
 import {
   checkSpace,
   ExportRefusedError,
+  framesAt,
+  type HeardSound,
   hasOddSize,
   type LowSpace,
   type MixedInto,
@@ -194,7 +197,7 @@ export interface JobOptions {
 
 type Result = Extract<
   HostReply,
-  { type: "frame" | "checked" | "done" | "inspected" | "strip" | "encoder" }
+  { type: "frame" | "checked" | "done" | "inspected" | "strip" | "heard" | "encoder" }
 >;
 
 interface ExportStream {
@@ -513,19 +516,20 @@ export class RenderHost {
       // chunks are only accepted on the positional write channel.
       if (
         msg.type === "done" &&
-        (msg.drawn instanceof Uint8Array || msg.prints instanceof Uint8Array)
+        [msg.drawn, msg.prints, msg.mixed].some((bytes) => bytes instanceof Uint8Array)
       ) {
         // Optional pixels may use the space left by the clip errors, never displace them.
-        const { drawn, prints, ...done } = msg;
+        const { drawn, prints, mixed, ...done } = msg;
         let used = jsonBytes(done, MAX_REPLY_BYTES);
         if (used > MAX_REPLY_BYTES) {
           this.tooLarge(done);
           return;
         }
-        const kept: { drawn?: Uint8Array; prints?: Uint8Array } = {};
+        const kept: { drawn?: Uint8Array; prints?: Uint8Array; mixed?: Uint8Array } = {};
         // the prints first: they are small, and check every frame
         for (const [key, bytes, what] of [
           ["prints", prints, "export frame check: no room for the prints"],
+          ["mixed", mixed, "export sound check: no room for the print of the mix"],
           ["drawn", drawn, "export comparison: no room for the drawn frames"],
         ] as const) {
           if (!(bytes instanceof Uint8Array)) continue;
@@ -807,7 +811,11 @@ export class RenderHost {
       p.onFull?.(msg.frame, msg.png);
       return;
     }
-    if (p.reader && msg.type !== "fatal" && (msg.type !== "strip" || !p.reader.complete())) {
+    if (
+      p.reader &&
+      msg.type !== "fatal" &&
+      ((msg.type !== "strip" && msg.type !== "heard") || !p.reader.complete())
+    ) {
       this.stop(msg.jobId, new Error("Incomplete export comparison"));
       return;
     }
@@ -934,6 +942,7 @@ export class RenderHost {
         return;
       case "inspected":
       case "strip":
+      case "heard":
       case "encoder":
         this.finish(msg.jobId);
         p.resolve(msg);
@@ -1014,7 +1023,10 @@ export class RenderHost {
     };
     const request = job(jobId, limits);
     const recovery =
-      request.type === "strip" || request.type === "compare" || request.type === "try-encoder"
+      request.type === "strip" ||
+      request.type === "compare" ||
+      request.type === "listen" ||
+      request.type === "try-encoder"
         ? ""
         : (o.stream?.recovery ?? recoveryFile(project, load.componentCode));
     const { disabled, retries } = this.checkRecovery(recovery, p.json, !!o.stream);
@@ -1268,6 +1280,53 @@ export class RenderHost {
     return { ...compared, ...(checked ?? { unlikeFrames: null }) };
   }
 
+  /** What the sound of the checked file is, against the print of the mix; null when that can't be
+      found out, which goes to the log. Like `compareExport`, the job gets no project code or paths. */
+  private async listenTo(
+    p: LoadedProject,
+    load: LoadPayload,
+    { handle, bytes: size, first, spec }: ExportStream,
+    { length: samples }: ExportSound,
+    mixed: Uint8Array | undefined,
+    signal?: AbortSignal,
+  ): Promise<HeardSound | null> {
+    const seconds = samples / SOUND_RATE;
+    const reader = sampleReader(handle, size, seconds);
+    // shortcut: a fixed allowance, 20 times faster than it plays; measure slow computers before
+    // tightening it
+    const late = AbortSignal.timeout(this.limits.stallTimeoutMs + Math.ceil(50 * seconds));
+    const started = Date.now();
+    try {
+      if (!(mixed instanceof Uint8Array)) throw new Error("The print of the mix didn't arrive");
+      const { result } = await this.run(
+        p,
+        load,
+        (jobId) => ({ type: "listen", jobId, size, samples, mixed }),
+        signal ? AbortSignal.any([signal, late]) : late,
+        { reader },
+      );
+      const reply = await result;
+      if (reply.type !== "heard") throw new Error("render host sent an unexpected reply");
+      const { silent, unlike } = reply;
+      this.diag.log("info", "export sound check", {
+        seconds: Math.round(seconds),
+        ms: Date.now() - started,
+        silent,
+        unlike: unlike.length,
+      });
+      return { silent, unlike: framesAt(unlike, first, spec) };
+    } catch (error) {
+      // the video is there: only who cancels or closes stops it
+      if (signal?.aborted || this.closed) throw error;
+      this.diag.log("warn", "export sound check unavailable", {
+        error: late.aborted ? "It took too long" : String(error),
+      });
+      return null;
+    } finally {
+      await reader.drain();
+    }
+  }
+
   /** The video an export of `range` makes, or why the project has none. */
   private exportSpec(p: LoadedProject, range?: { first: number; last: number }) {
     // A newer file has only a version header. Its timeline length is unknown.
@@ -1513,9 +1572,14 @@ export class RenderHost {
               ? "The prints of the drawn frames didn't arrive"
               : TOO_LARGE,
           );
+      let heard = null as HeardSound | null;
+      const listen = async () => {
+        if (sound) heard = await this.listenTo(p, load, stream, sound, r.mixed, signal);
+      };
       const sample = decode
         ? async (length: number) => {
             await verify(length);
+            await listen();
             const asked = {
               ...(pairs ? { pairs, ...(r.drawn ? { drawn: r.drawn } : {}) } : {}),
               ...(r.prints ? { prints: r.prints } : {}),
@@ -1529,10 +1593,16 @@ export class RenderHost {
               full?.keep("decoded"),
             );
           }
-        : undefined;
+        : sound &&
+          (async (length: number) => {
+            await verify(length);
+            await listen();
+          });
       const untouched = await claimed.finish(out, signal, verify, sample);
       if (!untouched) {
         const touched = "The video file was touched after its frames were read";
+        if (heard) this.diag.log("warn", "export sound check unavailable", { error: touched });
+        heard = null;
         if (compared.comparison) compared = { ...compared, ...this.noComparison(touched, true) };
         if (compared.unlikeFrames) compared = { ...compared, ...this.noFrameCheck(touched) };
       }
@@ -1545,7 +1615,7 @@ export class RenderHost {
         video: { ...video, bytes: stream.bytes },
         sound:
           sound && r.sound
-            ? { clips: sound.items.length, cut: r.sound.cut, broken: r.sound.broken }
+            ? { clips: sound.items.length, cut: r.sound.cut, broken: r.sound.broken, heard }
             : null,
         ...(space ? { space } : {}),
         ...(software ? { software } : {}),

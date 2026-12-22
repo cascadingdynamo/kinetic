@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { layoutOf } from "../../src/main/frame-strip.js";
 import { PRINT_BYTES, PRINT_CANVAS } from "../../src/shared/frame-prints.js";
+import { SoundPrinter } from "../../src/shared/sound-prints.js";
 import type { HostJob, HostReply, ToWorker } from "../../src/worker/protocol.js";
 
 const encoder = vi.hoisted(() => ({
@@ -36,6 +37,7 @@ vi.mock("../../src/host/export-mix.js", async (original) => {
     ...real,
     ExportMix: class {
       cut = 7;
+      print = { bytes: Uint8Array.of(1, 2) };
       private done = 0;
       constructor(
         readonly sound: { length: number },
@@ -71,9 +73,11 @@ vi.mock("../../src/host/export-mix.js", async (original) => {
 });
 
 const exportSamples = vi.hoisted(() => vi.fn());
+const exportSound = vi.hoisted(() => vi.fn());
 vi.mock("../../src/host/export-comparison.js", async (original) => ({
   ...(await original<object>()),
   exportSamples,
+  exportSound,
 }));
 
 class Picture {
@@ -217,8 +221,44 @@ it("feeds the sound of each picture right after it, and says what was mixed", as
   expect(replies.at(-1)).toMatchObject({
     type: "done",
     sound: { delay: 2112, cut: 7, broken: mix.broken },
+    mixed: Uint8Array.of(1, 2),
   });
   expect(mix.closed).toBe(1);
+});
+
+it("hears a finished file: what is silent, what isn't as mixed, and nothing after a cancel", async () => {
+  const samples = 48_000;
+  const tone = Float32Array.from({ length: samples }, (_, i) => 0.5 * Math.sin(i / 20));
+  const none = new Float32Array(samples);
+  const print = new SoundPrinter(samples);
+  print.add(tone, tone);
+  const listen = async (left: Float32Array, right: Float32Array) => {
+    exportSound.mockImplementation(async (_: object, visit: (...sides: object[]) => void) => {
+      visit(left, right);
+    });
+    give({ type: "listen", jobId: 3, size: 5, samples, mixed: print.bytes });
+    await vi.advanceTimersByTimeAsync(0);
+    return replies.at(-1);
+  };
+  const all = Array.from({ length: 10 }, (_, i) => i);
+  expect(await listen(tone, tone)).toEqual({ type: "heard", jobId: 3, silent: false, unlike: [] });
+  expect(await listen(tone, none)).toMatchObject({ silent: false, unlike: all });
+  expect(await listen(none, none)).toMatchObject({ silent: true, unlike: all });
+  exportSound.mockRejectedValue(new Error("no decoder"));
+  give({ type: "listen", jobId: 4, size: 5, samples, mixed: print.bytes });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(replies.at(-1)).toMatchObject({ type: "fatal", jobId: 4, message: "no decoder" });
+  const before = replies.length;
+  let signal: AbortSignal | undefined;
+  exportSound.mockImplementation(async (o: { signal: AbortSignal }) => {
+    signal = o.signal;
+    await new Promise((_, fail) => o.signal.addEventListener("abort", () => fail(new Error("x"))));
+  });
+  give({ type: "listen", jobId: 5, size: 5, samples, mixed: print.bytes });
+  give({ type: "cancel", jobId: 5 });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(signal?.aborted).toBe(true);
+  expect(replies).toHaveLength(before);
 });
 
 it("stops before the first picture when a sound can't be opened, and names it", async () => {

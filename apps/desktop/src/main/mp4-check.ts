@@ -40,9 +40,10 @@ async function read(file: FileHandle, at: number, length: number): Promise<Buffe
   return b;
 }
 
-/** Only for a checked open export. Keep the handle alive while a canceled read finishes. */
-export function sampleReader(file: FileHandle, size: number) {
-  const charge = exportReadBudget(size);
+/** Only for a checked open export. Keep the handle alive while a canceled read finishes. `seconds`:
+    the length of the sound that is read (`exportReadBudget`). */
+export function sampleReader(file: FileHandle, size: number, seconds?: number) {
+  const charge = exportReadBudget(size, seconds);
   const pending = new Set<Promise<Buffer>>();
   let requested = 0;
   let completed = 0;

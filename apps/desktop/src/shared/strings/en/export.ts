@@ -12,6 +12,21 @@ export const exporting = {
     slot: "console",
     note: "Warning after an export that was saved, in Output, a terminal and an AI agent's answer. Before an export Kinetic encodes a moment of sound as a test; here that test took too long or couldn't be decoded, so nothing shows that the video's sound is right.",
   },
+  "export.soundNotRead": {
+    text: "The video's sound wasn't checked: it couldn't be read back from the file. Listen to the video before you use it",
+    slot: "console",
+    note: "Warning after an export that was saved, in Output, a terminal and an AI agent's answer. Kinetic decodes the finished file's sound once to compare it with what it mixed; here that failed or took too long. The video may be fine.",
+  },
+  "export.soundSilent": {
+    text: "Nothing can be heard in the video, though it has a sound track. If that isn't meant, check the audio clips' files and volumes",
+    slot: "console",
+    note: "Warning after an export that was saved, in Output, a terminal and an AI agent's answer. Found by decoding the finished file: its sound is silent or far too quiet to hear.",
+  },
+  "export.soundUnlike": {
+    text: "The video's sound isn't what was mixed in {count, plural, one {# place} other {# places}}, first at frame {frame, number}. Listen there, and export again if it is wrong",
+    slot: "console",
+    note: "Warning after an export that was saved, in Output, a terminal and an AI agent's answer. Found by decoding the finished file: sound is missing, late, on the wrong side or at the wrong level. {count} is how many stretches of the video, {frame} the project's frame where the first one starts.",
+  },
   "export.quit.title": {
     text: "Stop the export and quit?",
     slot: "confirm",

@@ -534,7 +534,12 @@ it("counts the escaped file name and leaves room for the comparison and omitted 
     space: { free: most, estimate: most },
     software: true,
     soundUnchecked: true,
-    sound: { clips: most, cut: most, broken },
+    sound: {
+      clips: most,
+      cut: most,
+      broken,
+      heard: { silent: true, unlike: last(1000).map((first) => ({ first, last: first })) },
+    },
     // the longest note
     full: { why: "busy", again: last(8) },
     video: { width: most, height: most, fps: 240, total: most, bytes: most },
@@ -562,7 +567,14 @@ it("counts the escaped file name and leaves room for the comparison and omitted 
     file: out_file,
     comparison_id: expect.any(String),
     note: expect.stringContaining("look"),
-    sound: { clips: most, cut_samples: most },
+    sound: {
+      clips: most,
+      cut_samples: most,
+      silent: true,
+      unlike_mix: last(1000)
+        .slice(0, 4)
+        .map((frame) => ({ from_frame: frame, to_frame: frame })),
+    },
     video: { frames_unlike_drawn: last(1000).slice(0, 20) },
     problems: [],
     suggestions: { count: 100 },
@@ -680,11 +692,11 @@ it("says what went into the sound, and names a clip that broke", async () => {
   exportMp4.mockResolvedValue({
     problems: [],
     clipErrors: [],
-    sound: { clips: 2, cut: 5, broken },
+    sound: { clips: 2, cut: 5, broken, heard: { silent: false, unlike: [] } },
   });
   const { data } = await call({ out_file: "b.mp4" });
   expect(data).toMatchObject({
-    sound: { clips: 2, cut_samples: 5 },
+    sound: { clips: 2, cut_samples: 5, silent: false, unlike_mix: [] },
     warnings: [expect.stringMatching(/"voice" is silent .* frame 75 on/)],
   });
 });

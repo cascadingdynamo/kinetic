@@ -112,11 +112,10 @@ No new option. `kinetic export --json` and the MCP `export` answer with the same
 | Fact | Meaning |
 |---|---|
 | `sound` | `null` when the project has nothing to hear, so the file has no sound track. Replaces today's `sound_track: false` |
-| `sound.tracks`, `sound.seconds` | Read back from the saved file. `tracks` is the file's (1), not the Timeline's |
 | `sound.clips` | How many audio clips went into it |
 | `sound.silent` | From decoding the saved file: true when nothing in it is louder than −60 dBFS; `null` if it couldn't be checked |
 | `sound.cut_samples` | How many samples were too loud and cut off |
-| `sound.unlike_mix` | Moments (0.1 s each) where the file's level isn't the mix's, as `frames_unlike_drawn` does for pictures |
+| `sound.unlike_mix` | The project's frames, as stretches, where the file's sound isn't the mix's, as `frames_unlike_drawn` does for pictures; `null` if it couldn't be checked ([the rule](../../guide/rendering.md#the-sound-is-read-back)) |
 | `warnings` | Names each sound that broke partway: clip, asset, frame |
 
 A sound that can't be opened is a refusal with its problem, as above. The #480 warning goes completely: `packages/engine/src/export-sound.ts` is deleted, the compiler then names every text that used it, and `export-sound.test.ts` is replaced. Loudness, silent ranges and per-clip levels stay in #233 and #14.
@@ -216,7 +215,8 @@ The licence duty ships in the same pull request, automated in the existing relea
 **Risk:** High. It changes the encoder and the finished file, and brings a licence duty.
 
 ### Task 7: Read the sound back
-The export decodes its own sound once: `silent` and `unlike_mix` come from the file. Within the read limits exports already have. Closes #435. Needs 6.
+The export decodes its own sound once: `silent` and `unlike_mix` come from the file. Within the read limits exports already have, or for a long sound twice the file's size and four reads a second: its packets lie all over the file. Closes #435. Needs 6.
+Built without `sound.tracks` and `sound.seconds`: `checkMp4` already refuses a file without exactly one sound track that covers the video.
 **Risk:** Medium. It only reports, but agents will rely on it.
 
 ### Task 8: The speaker button
