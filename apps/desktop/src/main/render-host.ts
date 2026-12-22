@@ -103,6 +103,7 @@ const SERVED: Record<string, string> = {
   "/host.html": "text/html; charset=utf-8",
   "/host.js": "text/javascript; charset=utf-8",
   "/render-worker.js": "text/javascript; charset=utf-8",
+  "/sound-worker.js": "text/javascript; charset=utf-8",
 };
 
 /** Must run before the app is ready. Importing this module does it automatically. */

@@ -53,11 +53,15 @@ describe("a piece of a sound", () => {
     expect(piece).toEqual({
       size: 5000,
       seconds: SECONDS,
+      format: "WAV",
+      track: 0,
       bytes: new Uint8Array(SOUND.subarray(1200, 1500)),
     });
     expect(await ask(token, 0, 0)).toEqual({
       size: 5000,
       seconds: SECONDS,
+      format: "WAV",
+      track: 0,
       bytes: new Uint8Array(),
     });
     expect(await ask(token, 4999, 1)).toMatchObject({ size: 5000 });
@@ -67,7 +71,7 @@ describe("a piece of a sound", () => {
     truncateSync(file, 300_000_000);
     const token = await tokenOf();
     expect(await files.key(token)).toEqual({ reason: "size" });
-    expect(await ask(token, 299_999_990, 10)).toEqual({
+    expect(await ask(token, 299_999_990, 10)).toMatchObject({
       size: 300_000_000,
       seconds: SECONDS,
       bytes: new Uint8Array(10),
@@ -174,6 +178,44 @@ describe("a file that isn't the same one any more", () => {
     spy.mockRestore();
   });
 
+  /** `instead` of the next read of any open file. */
+  async function nextRead(instead: (read: () => Promise<unknown>) => Promise<unknown>) {
+    const handle = await open(file);
+    const proto = Object.getPrototypeOf(handle) as FileHandle;
+    await handle.close();
+    const { read } = proto;
+    return vi.spyOn(proto, "read").mockImplementationOnce(function (
+      this: FileHandle,
+      ...asked: unknown[]
+    ) {
+      return instead(() =>
+        (read as (...a: unknown[]) => Promise<unknown>).apply(this, asked),
+      ) as never;
+    });
+  }
+
+  it("written to while it is checked: changed, not a file that is no sound", async () => {
+    writeFileSync(file, "not a sound yet\n".repeat(400));
+    const token = await tokenOf();
+    const spy = await nextRead(async (read) => {
+      const got = await read();
+      appendFileSync(file, "more");
+      return got;
+    });
+    expect(await ask(token, 0, 10)).toEqual({ reason: "changed" });
+    spy.mockRestore();
+  });
+
+  it("a disk error while it is checked isn't remembered as the file's own", async () => {
+    const token = await tokenOf();
+    const spy = await nextRead(() =>
+      Promise.reject(Object.assign(new Error("a bad moment"), { code: "EIO" })),
+    );
+    expect(await ask(token, 0, 10)).toEqual({ reason: "read" });
+    spy.mockRestore();
+    expect(await ask(token, 0, 10)).toMatchObject({ size: 5000 });
+  });
+
   it("gone: missing", async () => {
     const token = await tokenOf();
     rmSync(file);
@@ -267,7 +309,7 @@ describe("the sounds of an export", () => {
 
   it("are asked for by asset id, and only sounds of its own copy", async () => {
     const sounds = await exportSounds(project());
-    expect(await sounds.piece("tone", 0, 4)).toEqual({
+    expect(await sounds.piece("tone", 0, 4)).toMatchObject({
       size: 5000,
       seconds: SECONDS,
       bytes: new Uint8Array(Buffer.from("RIFF")),

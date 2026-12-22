@@ -245,7 +245,7 @@ it("gives an export the sounds of its own project, by job and asset id, until it
   await vi.waitFor(() => expect(jobs).toHaveLength(3));
   const [a, b, still] = jobs as [number, number, number];
   const [first, second] = text(await page.sound(a, "one", 44, 3)) === "one" ? [a, b] : [b, a];
-  expect(await page.sound(first, "one", 45, 2)).toEqual({
+  expect(await page.sound(first, "one", 45, 2)).toMatchObject({
     size: 64,
     seconds: 10 / 8000,
     bytes: new Uint8Array(Buffer.from("ne")),

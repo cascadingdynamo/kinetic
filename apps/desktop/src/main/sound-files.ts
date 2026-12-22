@@ -7,7 +7,7 @@ import { MAX_SOUND_PIECE, type SoundPiece } from "../shared/sound-piece.js";
 import { PLAIN_READ_FLAGS } from "./bounded-file.js";
 import { Header, isDamaged } from "./header-reader.js";
 import type { LoadedProject } from "./project-folder.js";
-import { type SoundLength, soundLength } from "./sound-length.js";
+import { soundLength } from "./sound-length.js";
 import { isAbsent, traceLinks } from "./way-out.js";
 
 /** One version of a file: also changes when it is replaced or touched. */
@@ -60,12 +60,13 @@ async function fill(handle: FileHandle, into: Uint8Array, position: number): Pro
   return n;
 }
 
-/** What import would say of the file: its length, or null when it isn't a sound Kinetic can read. */
+/** What import would say of the file: its length and kind, or null when it isn't a sound Kinetic
+    can read. */
 async function checkSound(handle: FileHandle, size: number, signal: AbortSignal) {
   const file = { read: (into: Uint8Array, position: number) => fill(handle, into, position) };
   try {
     const found = await soundLength(new Header(file, size, signal));
-    return typeof found === "object" ? found : null;
+    return found !== null && typeof found === "object" ? found : null;
   } catch (e) {
     if (isDamaged(e)) return null;
     throw e;
@@ -73,7 +74,7 @@ async function checkSound(handle: FileHandle, size: number, signal: AbortSignal)
 }
 
 /** What was found of each version of a file (`identity`), checked once. */
-export type SoundChecks = Map<string, Promise<SoundLength | null>>;
+export type SoundChecks = Map<string, ReturnType<typeof checkSound>>;
 
 const isCount = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
 
@@ -82,9 +83,9 @@ const isCount = (n: unknown): n is number => Number.isSafeInteger(n) && (n as nu
  * (`identity`). The path was checked when the project was read. Links can change since, so where it
  * leads is asked again before the file is opened, and the file it leads to is opened by that name.
  *
- * No piece goes out before `checks` has the file's header checked. The page opens it with a library
- * that believes what a file claims, and a small one can claim enough to freeze the page. Import
- * checked it too, but the file can have changed on disk since, or never have been imported.
+ * No piece goes out before `checks` has what import says of the file: whoever reads it must take it
+ * for the same kind of sound and the same track, and know how long it should play. Import asked
+ * too, but the file can have changed on disk since, or never have been imported.
  */
 export async function readSoundPiece(
   root: string,
@@ -136,7 +137,13 @@ export async function readSoundPiece(
       }
       return (await same()) === null
         ? { reason: "changed" }
-        : { size: played, seconds: sound.claims ?? sound.seconds, bytes };
+        : {
+            size: played,
+            seconds: sound.claims ?? sound.seconds,
+            format: sound.format,
+            track: sound.track ?? 0,
+            bytes,
+          };
     } finally {
       await handle.close();
     }

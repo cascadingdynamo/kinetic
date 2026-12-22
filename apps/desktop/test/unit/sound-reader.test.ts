@@ -7,11 +7,13 @@ import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AudioSample, CustomAudioDecoder, type EncodedPacket, registerDecoder } from "mediabunny";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { OpenFile } from "../../src/main/atomic-file.js";
+import { mediaFacts } from "../../src/main/media-header.js";
 import { WaveformFiles } from "../../src/main/waveform-files.js";
 import { MAX_SOUND_PIECE } from "../../src/shared/sound-piece.js";
-import { m4aBoxes, mp3Raw } from "../helpers/media-files.js";
+import { box, m4aBoxes, mp3Raw } from "../helpers/media-files.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
-import { soundFixture, soundsOf, wavFile, wavSample } from "../helpers/sound-bytes.js";
+import { pieceOf, soundFixture, soundsOf, wavFile, wavSample } from "../helpers/sound-bytes.js";
 
 const RATE = 44_100;
 /** Packets a decoder has to have had before its sound is right, as the formats say. */
@@ -19,9 +21,10 @@ const WARM_UP = { mp3: 7, aac: 1 };
 const decoders = { made: 0, closed: 0 };
 let decoded = 0;
 
-/** Sample `i` of the sound comes out as `i / 1e6`, or as 9 when the decoder wasn't warm yet. A
-    packet that holds `BAD` can't be decoded. */
-const BAD = Buffer.alloc(24, "BAD!");
+/** Sample `i` of the sound comes out as `i / 1e6`, one more on the second channel, or as 9 when the
+    decoder wasn't warm yet. A packet that holds `BAD` can't be decoded, one with `MONO` comes out
+    with one channel, one with `FAST` at another rate. */
+const [BAD, MONO, FAST] = ["BAD!", "MONO", "FAST"].map((text) => Buffer.alloc(24, text));
 class StandIn extends CustomAudioDecoder {
   private had = 0;
   static override supports(codec: string) {
@@ -32,7 +35,9 @@ class StandIn extends CustomAudioDecoder {
   }
   decode(packet: EncodedPacket) {
     decoded++;
-    if (Buffer.from(packet.data).includes(BAD)) throw new Error("a broken packet");
+    const holds = (mark?: Buffer) => mark && Buffer.from(packet.data).includes(mark);
+    if (holds(BAD)) throw new Error("a broken packet");
+    const channels = holds(MONO) ? 1 : this.config.numberOfChannels;
     const n = this.codec === "mp3" ? 1152 : 1024;
     const start = Math.round(packet.timestamp * RATE);
     const warm = packet.sequenceNumber === 0 || this.had >= WARM_UP[this.codec as "mp3" | "aac"];
@@ -40,10 +45,12 @@ class StandIn extends CustomAudioDecoder {
     this.had = packet.sequenceNumber === 0 ? 99 : this.had + 1;
     this.onSample(
       new AudioSample({
-        data: Float32Array.from({ length: n }, (_, i) => (warm ? (start + i) / 1e6 : 9)),
+        data: Float32Array.from({ length: n * channels }, (_, i) =>
+          warm ? (start + Math.floor(i / channels)) / 1e6 + (i % channels) : 9,
+        ),
         format: "f32",
-        numberOfChannels: 1,
-        sampleRate: RATE,
+        numberOfChannels: channels,
+        sampleRate: holds(FAST) ? 48_000 : RATE,
         timestamp: packet.timestamp,
       }),
     );
@@ -157,13 +164,7 @@ describe("errors", () => {
   it("missing and changed come from main, also halfway, and the file is tried again", async () => {
     let reason: "missing" | "changed" | "read" | undefined = "missing";
     const { sounds } = soundsOf({}, async (_, position, length) =>
-      reason
-        ? { reason }
-        : {
-            size: wav.length,
-            seconds: 0,
-            bytes: new Uint8Array(wav.subarray(position, position + length)),
-          },
+      reason ? { reason } : pieceOf(wav, position, length),
     );
     expect(await failure(sounds.facts("a"))).toMatchObject({ problem: "missing", sound: "a" });
     reason = "read";
@@ -176,13 +177,7 @@ describe("errors", () => {
     const long = wavFile(48_000 * 20, { rate: 48_000 });
     let changed = false;
     const { sounds } = soundsOf({}, async (_, position, length) =>
-      changed
-        ? { reason: "changed" }
-        : {
-            size: long.length,
-            seconds: 0,
-            bytes: new Uint8Array(long.subarray(position, position + length)),
-          },
+      changed ? { reason: "changed" } : pieceOf(long, position, length),
     );
     await sounds.samples("a", 0, 10);
     changed = true;
@@ -241,16 +236,19 @@ describe("errors", () => {
     const { sounds, seen } = soundsOf({}, async (_, position, length) => {
       const bytes = new Uint8Array(length);
       if (position < head.length) bytes.set(head.subarray(position, position + length));
-      return { size, seconds: 0, bytes };
+      return { size, seconds: 0, format: "WAV", track: 0, bytes };
     });
     expect(await failure(sounds.facts("a"))).toMatchObject({ problem: "unreadable" });
     expect(seen.asks.reduce((sum, [, , length]) => sum + length, 0)).toBeLessThan(70_000_000);
   });
 
-  it("a packet that can't be decoded breaks the sound from that second on, not before", async () => {
+  it.each([
+    ["can't be decoded", BAD],
+    ["comes out at another rate", FAST],
+  ])("a packet that %s breaks the sound from that second on, not before", async (_, mark) => {
     const file = Buffer.from(soundFixture("tone.mp3"));
     // inside the packet at about 2.5 s
-    BAD.copy(file, file.indexOf("fffb", Math.round(file.length * 0.72), "hex") + 40);
+    mark?.copy(file, file.indexOf("fffb", Math.round(file.length * 0.72), "hex") + 40);
     const { sounds } = soundsOf({ a: file });
     expect((await sounds.samples("a", 0, RATE * 2))[0]).toHaveLength(RATE * 2);
     for (const from of [0, RATE * 2, RATE * 2 + 500])
@@ -270,6 +268,22 @@ describe("errors", () => {
     expect((await sounds.samples("a", 0, e.at))[0]).toHaveLength(e.at);
     expect(await failure(sounds.samples("a", e.at, e.at + 1))).toMatchObject({ at: e.at });
   });
+});
+
+it("a decoder that gives one channel for a moment is heard on both", async () => {
+  const file = mp3Raw(0xfffb9000, 417, 100);
+  MONO?.copy(file, 417 * 50 + 40);
+  const { sounds } = soundsOf({ a: file });
+  const [left, right] = await sounds.samples("a", 1152 * 49, 1152 * 52);
+  for (const [at, more] of [
+    [100, 1],
+    [1152 + 100, 0],
+    [2304 + 100, 1],
+  ] as const) {
+    const value = (1152 * 49 + at) / 1e6;
+    expect(left?.[at]).toBeCloseTo(value, 5);
+    expect(right?.[at]).toBeCloseTo(value + more, 5);
+  }
 });
 
 it("an MP3 cut in the middle of a packet just ends before it", async () => {
@@ -333,12 +347,83 @@ describe("a file behind main's check", () => {
       Buffer.alloc(70_000),
       // another file put behind this one: a tag at the end, one with a cover at the start
       Buffer.concat([Buffer.from("TAG"), Buffer.alloc(125), id3]),
-      // frames of another rate
-      mp3Raw(0xfffb9400, 384, 300),
     ]) {
       const { sounds } = await reading(mp3With(b));
       expect((await sounds.samples("a", 0, RATE * 5))[0]).toEqual(whole);
     }
+  });
+
+  /** What import says of the same bytes. */
+  const imported = (bytes: Buffer) =>
+    mediaFacts(
+      { read: async (into: Uint8Array, at: number) => bytes.copy(into, 0, at) } as OpenFile,
+      bytes.length,
+    );
+  const streamed = wavFile(8000);
+  streamed.writeUInt32LE(0xffffffff, 4);
+  streamed.writeUInt32LE(0, 40);
+  it.each<[string, Buffer]>([
+    ...[6000, 7350, 352_800, 384_000].map((rate): [string, Buffer] => [
+      `a WAV with ${rate} samples a second`,
+      wavFile(8000, { rate }),
+    ]),
+    ["a WAV with 33 channels", wavFile(800, { channels: 33 })],
+    ["a WAV that says it streams and has no sound", streamed],
+    [
+      "an MP3 that turns stereo halfway",
+      Buffer.concat([mp3Raw(0xfffb90c0, 417, 100), mp3Raw(0xfffb9000, 417, 100)]),
+    ],
+    [
+      "an MP3 that changes its rate halfway",
+      Buffer.concat([mp3Raw(0xfffb9000, 417, 100), mp3Raw(0xfffb9400, 384, 100)]),
+    ],
+  ])("%s is refused by import and here", async (_, bytes) => {
+    expect(await imported(bytes)).toHaveProperty("why");
+    expect(await failure((await reading(bytes)).sounds.facts("a"))).toMatchObject({
+      problem: "unreadable",
+    });
+  });
+  it.each([8000, 192_000])("a WAV with %i samples a second is taken by both", async (rate) => {
+    const file = wavFile(rate, { rate });
+    expect(await imported(file)).toEqual({ kind: "audio", seconds: 1 });
+    expect(await (await reading(file)).sounds.facts("a")).toEqual({ rate, channels: 1 });
+  });
+
+  it("a file that is an MP3 and an M4A at once is what import says", async () => {
+    // an M4A of no sound, then a box that holds MP3 frames
+    const frames = mp3Raw(0xfffb9000, 417, 100);
+    const file = Buffer.concat([m4aBoxes({ fragments: [] }), box("free", frames)]);
+    const seconds = (100 * 1152) / RATE;
+    expect(await imported(file)).toEqual({ kind: "audio", seconds });
+    const { sounds } = await reading(file);
+    expect(await sounds.facts("a")).toEqual({ rate: RATE, channels: 2 });
+    expect((await sounds.samples("a", 0, RATE * 5))[0]).toHaveLength(100 * 1152);
+  });
+
+  it.each([
+    [1, 1, 5],
+    [0, 1, 9],
+    [1, 0, 5],
+    [0, 0, 5],
+  ])("of two sound tracks (on: %i, %i) both take the one of %i s", async (one, two, seconds) => {
+    const [short, long] = [m4aBoxes({ seconds: 5 }), m4aBoxes({ seconds: 9 })];
+    /** From a box of `type` to its end. */
+    const boxOf = (file: Buffer, type: string) => {
+      const at = file.indexOf(type) - 4;
+      return [at, at + file.readUInt32BE(at)] as const;
+    };
+    const second = Buffer.from(long.subarray(...boxOf(long, "trak")));
+    const [moov, end] = boxOf(short, "moov");
+    const file = Buffer.concat([short.subarray(0, end), second, Buffer.alloc(5000)]);
+    file.writeUInt32BE(end - moov + second.length, moov);
+    const flags = (from: number) => file.indexOf("tkhd", from) + 4;
+    file.writeUInt32BE(one, flags(0));
+    file.writeUInt32BE(two, flags(end));
+    file.writeUInt32BE(2, flags(end) + 12);
+    expect(await imported(file)).toEqual({ kind: "audio", seconds });
+    const [sound] = await (await reading(file)).sounds.samples("a", 0, RATE * 10);
+    // the stand-in has a rate of its own, and the last packet is whole
+    expect(Math.round((sound?.length ?? 0) / RATE)).toBe(seconds);
   });
 
   it("a WAV that was cut off is broken from there, not silent", async () => {
@@ -354,11 +439,9 @@ describe("a file behind main's check", () => {
 
 it("an MP3 whose sound ends before main says is broken from there", async () => {
   const file = soundFixture("tone.mp3");
-  const { sounds } = soundsOf({}, async (_, position, length) => ({
-    size: file.length,
-    seconds: 10,
-    bytes: new Uint8Array(file.subarray(position, position + length)),
-  }));
+  const { sounds } = soundsOf({}, async (_, position, length) =>
+    pieceOf(file, position, length, 10),
+  );
   expect(await failure(sounds.samples("a", 0, RATE * 5))).toMatchObject({ problem: "broken" });
 });
 
@@ -400,15 +483,39 @@ describe("limits", () => {
     expect(seen.asks.length).toBeGreaterThan(after);
   });
 
-  it("keeps 64 files open", async () => {
-    const names = Array.from({ length: 65 }, (_, i) => `s${i}`);
-    const { sounds, seen } = soundsOf(Object.fromEntries(names.map((n) => [n, wavFile(10)])));
-    for (const n of names) await sounds.facts(n);
-    const before = seen.asks.length;
-    await sounds.facts("s64");
-    expect(seen.asks).toHaveLength(before);
+  const names = (n: number) => Array.from({ length: n }, (_, i) => `s${i}`);
+  const many = (n: number) => Object.fromEntries(names(n).map((name) => [name, wavFile(10)]));
+
+  it("keeps 16 files open, each with one worker, and ends the worker used longest ago", async () => {
+    const { sounds, seen } = soundsOf(many(17));
+    for (const n of names(17)) await sounds.facts(n);
+    expect(seen).toMatchObject({ started: 17, workers: 16, mostWorkers: 17 });
+    await sounds.facts("s16");
+    expect(seen.started).toBe(17);
     await sounds.facts("s0");
-    expect(seen.asks.length).toBeGreaterThan(before);
+    expect(seen.started).toBe(18);
+    sounds.close();
+    expect(seen.workers).toBe(0);
+  });
+
+  it("has no more at work when many are asked for at once, and answers all", async () => {
+    const { sounds, seen } = soundsOf(many(40));
+    const facts = await Promise.all(names(40).map((n) => sounds.facts(n)));
+    expect(facts).toEqual(Array(40).fill({ rate: 8000, channels: 1 }));
+    expect(seen.mostWorkers).toBeLessThanOrEqual(17);
+  });
+
+  it("never closes a file that someone waits for", async () => {
+    const files = many(20);
+    const held = Promise.withResolvers<void>();
+    const { sounds } = soundsOf({}, async (name, position, length) => {
+      if (name === "s0") await held.promise;
+      return pieceOf(files[name] ?? Buffer.alloc(0), position, length);
+    });
+    const first = sounds.facts("s0");
+    for (const n of names(20).slice(1)) await sounds.facts(n);
+    held.resolve();
+    expect(await first).toEqual({ rate: 8000, channels: 1 });
   });
 });
 

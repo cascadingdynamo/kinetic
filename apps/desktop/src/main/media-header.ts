@@ -6,7 +6,7 @@
  * `Damaged` is the disk's.
  */
 import { joined, type Sentence, say } from "@kinetic/engine";
-import { READABLE_SOUNDS } from "../shared/readable-sounds.js";
+import { READABLE_SOUNDS, SOUND_LIMITS } from "../shared/readable-sounds.js";
 import type { OpenFile } from "./atomic-file.js";
 import { Damaged, Header, isDamaged, PIECE } from "./header-reader.js";
 import { soundLength } from "./sound-length.js";
@@ -41,6 +41,18 @@ const unreadableSound: MediaProblem = {
   code: "import.unreadableSound",
   why: say`Kinetic can't read this kind of sound. Save it as one of these: ${soundNames}.`,
 };
+const { minRate, maxRate, channels } = SOUND_LIMITS;
+/** Sounds of a kind it can read, but not made so. */
+const ODD_SOUNDS = {
+  limits: {
+    code: "import.unreadableSound",
+    why: say`Kinetic can read sounds with ${minRate} to ${maxRate} samples a second and up to ${channels} channels. Save it that way, then import that.`,
+  },
+  changes: {
+    code: "import.unreadableSound",
+    why: say`The sound's sample rate or number of channels changes partway. Save it with the same ones throughout, then import that.`,
+  },
+} satisfies Record<string, MediaProblem>;
 const PROBLEMS = {
   heic: {
     code: "import.heic",
@@ -295,6 +307,7 @@ async function sound(h: Header): Promise<MediaFacts | MediaProblem> {
   if (found === null) return PROBLEMS.unknown;
   if (found === "video") return PROBLEMS.video;
   if (found === "codec") return unreadableSound;
+  if (typeof found === "string") return ODD_SOUNDS[found];
   return { kind: "audio", seconds: found.seconds };
 }
 
