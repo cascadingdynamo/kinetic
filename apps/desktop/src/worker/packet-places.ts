@@ -1,48 +1,65 @@
 /**
  * Where the sound of each packet of a file belongs, to the sample. A file gives a packet's time in
  * steps of its own, often milliseconds, so the times say 21, 43, 64 where the packets follow each
- * other without a pause. Taken as they are, samples would be lost or heard twice.
+ * other without a pause. Others were noted as the sound came in, some milliseconds early or late, or
+ * by a clock that runs a little faster. Taken as they are, samples would be lost or heard twice.
  */
 import type { EncodedPacket, EncodedPacketSink } from "mediabunny";
 
-/** Other containers count in milliseconds, and a file made from one keeps their steps. */
-const COARSE = 0.001;
+/** How much more or less than a packet may lie between two times, beyond the file's own steps:
+    times copied from milliseconds, each up to 2 ms early or late. */
+const SLOPPY_SECONDS = 0.005;
 
 /**
  * The packets are gone through from the first one on, so the answer is the same for whoever asks.
- * As long as their times fit whole packets of `length` samples, they follow each other or leave out
- * whole packets. One that is off by more than the rounding can explain starts a new row: there is a
- * pause, or an overlap. `step`: the file's own, in seconds.
+ * One follows the last without a jump unless their times say that there is a pause, or an overlap,
+ * of more than sloppy times explain. `step`: the file's own, in seconds.
+ *
+ * Without a pause, times that run away from the sound (each packet of 21.3 ms "lasts 21") don't
+ * move it: no click is worth being on time. The next pause takes up what it can of the difference.
  */
 export function packetPlaces(sink: EncodedPacketSink, rate: number, length: number, step: number) {
-  const slack = Math.min(Math.max(step, COARSE) * rate + 1, length / 2 - 1);
-  /** The time of the first packet of each row. */
-  const rows: number[] = [];
+  const slack = Math.min((step + SLOPPY_SECONDS) * rate + 1, length / 2 - 1);
+  /** Packets from which on times and places run alike, to less than half a packet: `times` in
+      seconds, `starts` in samples. */
+  const times: number[] = [];
+  const starts: number[] = [];
   let last: EncodedPacket | null = null;
+  /** The place of `last`. */
+  let place = -Infinity;
   let atEnd = false;
   let walking = Promise.resolve();
 
-  const inRow = (row: number, time: number) => {
-    const start = Math.round(row * rate);
-    return start + Math.round((time * rate - start) / length) * length;
+  const of = (time: number): number => {
+    const row = Math.max(
+      0,
+      times.findLastIndex((t) => t <= time),
+    );
+    const samples = (time - (times[row] ?? 0)) * rate;
+    return (starts[row] ?? 0) + Math.round(samples / length) * length;
   };
   async function walk(until: number): Promise<void> {
-    while (!atEnd && (last === null || last.timestamp <= until)) {
+    while (!atEnd && place < until) {
       const next: EncodedPacket | null = last
         ? await sink.getNextPacket(last, { metadataOnly: true })
         : await sink.getFirstPacket({ metadataOnly: true });
       atEnd = next === null;
       if (!next) return;
+      const said = Math.round(next.timestamp * rate);
+      if (last) {
+        const end = place + length;
+        const pause = Math.round((next.timestamp - last.timestamp) * rate) - length;
+        // what was late stays so, rather than lose sound
+        place = Math.abs(pause) <= slack ? end : Math.max(said, end + Math.min(pause, 0));
+      } else place = said;
       last = next;
-      const row = rows.at(-1);
-      if (row === undefined || Math.abs(next.timestamp * rate - inRow(row, next.timestamp)) > slack)
-        rows.push(next.timestamp);
+      if (times.length > 0 && of(next.timestamp) === place) continue;
+      times.push(next.timestamp);
+      starts.push(place);
     }
   }
   return {
-    /** How far from its place a packet's time may be, in seconds. */
-    slack: slack / rate,
-    /** To be awaited before `of` is asked for times up to `until` (seconds). */
+    /** To be awaited before the others are asked for places up to `until`. */
     upTo(until: number): Promise<void> {
       const done = walking.then(() => walk(until));
       // an error is for who asked: what comes before it stays known
@@ -50,6 +67,15 @@ export function packetPlaces(sink: EncodedPacketSink, rate: number, length: numb
       return done;
     },
     /** The place of the first sample of the packet at `time`. */
-    of: (time: number): number => inRow(rows.findLast((row) => row <= time) ?? time, time),
+    of,
+    /** A time (seconds) at which the packet that sounds at `place` has begun, or the one before it. */
+    before(place: number): number {
+      const row = Math.max(
+        0,
+        starts.findLastIndex((start) => start <= place),
+      );
+      const time = (times[row] ?? 0) + (place - (starts[row] ?? 0)) / rate;
+      return Math.min(time, times[row + 1] ?? Infinity) - length / 2 / rate;
+    },
   };
 }

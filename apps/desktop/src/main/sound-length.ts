@@ -270,8 +270,9 @@ interface Box {
 /** The most the library may load in one go to find its way: a day of 96 kHz has 35 MB. Its worker
     stops at 64 MB, with all it read before. */
 const MOST_INDEX = 48 * 1024 * 1024;
-/** Rows of a table that the library makes an object of, each about 60 bytes. */
-const MOST_ROWS = 1_000_000;
+/** Rows of a table that the library makes an object of, each about 60 bytes: 17 hours
+    of 48 kHz whose packets each have a length of their own. */
+const MOST_ROWS = 3_000_000;
 /** Samples with a size of their own: two days of 48 kHz. */
 const MOST_SAMPLES = 2 ** 23;
 /** Bytes of text in the notes of an M4A. The library splits some of it into words. */
@@ -397,11 +398,14 @@ async function tableLength(h: Header, stbl: Box): Promise<number> {
   }
   let total = 0;
   // runs of samples of one length: how many, and the length
-  for (let at = (lengths?.at ?? 0) + 8; lengths && left > 0 && at + 8 <= lengths.end; at += 8) {
-    const run = await h.bytes(at, 8);
-    const count = Math.min(run.readUInt32BE(0), left);
-    total += count * run.readUInt32BE(4);
-    left -= count;
+  for (let at = (lengths?.at ?? 0) + 8; lengths && left > 0 && at + 8 <= lengths.end; ) {
+    const runs = await h.bytes(at, Math.min(1024, Math.floor((lengths.end - at) / 8)) * 8);
+    for (let i = 0; i < runs.length && left > 0; i += 8) {
+      const count = Math.min(runs.readUInt32BE(i), left);
+      total += count * runs.readUInt32BE(i + 4);
+      left -= count;
+    }
+    at += runs.length;
   }
   return total;
 }

@@ -83,7 +83,6 @@ describe("no sample is lost or repeated at any second's border", () => {
 describe("a real gap stays", () => {
   const rate = 48_000;
   it.each([
-    ["a quarter of a packet", 256],
     ["half a packet", 512],
     ["one packet", N],
     ["one packet and a quarter", N + 256],
@@ -132,6 +131,78 @@ describe("a real gap stays", () => {
       expect(more).toEqual([]);
       expect(second?.[1]).toBe(201 * N + 1);
       expect(Math.abs((second?.[0] ?? 0) - (201 * N - 400))).toBeLessThanOrEqual(rate / scale);
+      await expectSameFromAnywhere(file, rate, whole);
+    }
+  });
+});
+
+describe("times that are only roughly right", () => {
+  const rate = 48_000;
+  /** Up to 2 ms early or late, each in its own way. */
+  const jitter = (n: number) => n + ((n / N) % 2 ? 1 : -1) * (96 - ((n / N) % 7));
+  /** The same every time: a clock that isn't the sound's. */
+  const drift = (by: number) => (n: number) => Math.round(n * by);
+  it.each<[how: string, scale: number, round: (n: number) => number]>([
+    ["up to 2 ms early or late", rate, jitter],
+    ["the same, in milliseconds", 1000, (n) => Math.round(jitter(n * 48) / 48)],
+    ["the same, in 1/600", 600, (n) => Math.round(jitter(n * 80) / 80)],
+    ["each packet 21 ms", 1000, (n) => Math.round((n * 48) / N) * 21],
+    ["each packet 22 ms", 1000, (n) => Math.round((n * 48) / N) * 22],
+    ["cut off to milliseconds, then in 1/600", 600, (n) => Math.round(Math.floor(n / 0.6) * 0.6)],
+    ["a clock 0.1% fast", rate, drift(1.001)],
+    ["a clock 0.1% slow", rate, drift(0.999)],
+  ])("%s: no sample is lost or repeated", async (_, scale, round) => {
+    const file = timed({ rate, scale, packets: 2000, round });
+    const whole = await read(file, 0, rate * 60);
+    expect(whole).toHaveLength(2000 * N);
+    expect(jumps(whole)).toEqual([[0, 1]]);
+    await expectSameFromAnywhere(file, rate, whole);
+  });
+
+  it("a pause of more than half a packet stays, however coarse the times", async () => {
+    // 1/600 s are 160 samples: with 5 ms that is more than half a packet
+    const [fast, scale] = [96_000, 600];
+    const gaps = [{ after: 100, samples: 640 }];
+    const file = timed({ rate: fast, scale, packets: 300, gaps });
+    expect(jumps(await read(file, 0, fast * 60))).toEqual([
+      [0, 1],
+      [101 * N, 0],
+      [650 * 160, 101 * N + 1],
+    ]);
+  });
+
+  it("a pause of less than 5 ms can't be told from them and is closed", async () => {
+    const file = timed({ rate, scale: rate, packets: 300, gaps: [{ after: 99, samples: 239 }] });
+    expect(jumps(await read(file, 0, rate * 60))).toEqual([[0, 1]]);
+  });
+
+  it("the next pause takes up what the sound is late or early, but no sound", async () => {
+    // after 500 packets, the times are 167 ms behind the sound or 333 ms before it
+    for (const [ms, pause, silence] of [
+      [21, 48_000, 40_000],
+      [21, 4800, 0],
+      [22, 48_000, 64_000],
+    ] as const) {
+      const file = timed({
+        rate,
+        scale: 1000,
+        packets: 1000,
+        round: (n) =>
+          Math.round((n * 48 - (n * 48 >= 500 * N ? pause : 0)) / N) * ms +
+          (n * 48 >= 500 * N ? pause / 48 : 0),
+        gaps: [{ after: 499, samples: pause }],
+      });
+      const whole = await read(file, 0, rate * 60);
+      const second = 500 * N + 1;
+      expect(jumps(whole), `${ms} ${pause}`).toEqual(
+        silence === 0
+          ? [[0, 1]]
+          : [
+              [0, 1],
+              [500 * N, 0],
+              [500 * N + silence, second],
+            ],
+      );
       await expectSameFromAnywhere(file, rate, whole);
     }
   });

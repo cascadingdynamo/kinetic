@@ -6,7 +6,7 @@ import type { FromSoundWorker, SoundPiece } from "../../src/shared/sound-piece.j
 import { type AskSound, SoundFiles, type SoundWorker } from "../../src/shared/sound-reader.js";
 import { type SoundPort, serveSound } from "../../src/worker/sound-decoder.js";
 
-export const soundFixture = (name: "tone.mp3" | "tone.m4a"): Buffer =>
+export const soundFixture = (name: "tone.mp3" | "tone.m4a" | "tone-he.m4a"): Buffer =>
   readFileSync(join(import.meta.dirname, "../fixtures/sounds", name));
 
 /** A 16-bit WAV of `samples` per channel; sample `i` of channel `c` is `(i * 7 + c * 1000) % 30000`. */

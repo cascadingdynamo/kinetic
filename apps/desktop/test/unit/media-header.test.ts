@@ -476,15 +476,20 @@ describe("a damaged or hostile file", () => {
       box(type, words(claims + 16), Buffer.from("data"), words(1, 0), Buffer.alloc(rest)),
     );
   const meta = (...items: Buffer[]) => box("meta", u32(0), box("hdlr", Buffer.alloc(25)), ...items);
-  const places = (rows: number, room: number) => {
-    const table = box("tfra", words(0, 1, 0, rows), Buffer.alloc(room));
+  /** `more`: put behind the table; null: the same table again. */
+  const places = (rows: number, room: number, more: Buffer | null = Buffer.alloc(0)) => {
+    const one = box("tfra", words(0, 1, 0, rows), Buffer.alloc(room));
+    const table = Buffer.concat([one, more ? (more.length > 0 ? box("free", more) : more) : one]);
     // the last four bytes say where it starts
     return Buffer.concat([pieces, box("mfra", table), box("free", u32(table.length + 8 + 12))]);
   };
   it.each([
     ["a table twice", putInto(plain, STBL, box("stco", words(0, 1, 0)))],
     ["places of both sizes", putInto(plain, STBL, box("co64", words(0, 1, 0, 0)))],
-    ["sizes of both kinds", putInto(plain, STBL, box("stz2", words(0, 8, 0)))],
+    [
+      "sizes of both kinds",
+      putInto(plain, STBL, box("stz2", words(0, 8, 150), Buffer.alloc(150, 4))),
+    ],
     ["two sets of tables", putInto(plain, STBL.slice(0, 4), box("stbl"))],
     [
       "a table that reaches into the next",
@@ -499,8 +504,8 @@ describe("a damaged or hostile file", () => {
       putInto(plain, STBL, Buffer.concat([u32(999), Buffer.from("ctts"), words(0, 0)])),
     ],
     [
-      "a million and one runs",
-      putInto(plain, STBL, box("ctts", words(0, 1e6 + 1), Buffer.alloc(8e6 + 8))),
+      "three million and one runs",
+      putInto(plain, STBL, box("ctts", words(0, 3e6 + 1), Buffer.alloc(24e6 + 8))),
     ],
     [
       "millions of samples of half a byte",
@@ -523,6 +528,27 @@ describe("a damaged or hostile file", () => {
     ["tables beside them", putInto(plain, STBL.slice(0, 4), box("dinf", box("stbl")))],
     ["tables in a lock", putInto(plain, STBL.slice(0, 3), box("sinf", box("stbl")))],
     ["a table in a fragment", putInto(pieces, ["moof", "traf"], box("stco", words(0, 0)))],
+    [
+      "fragments that together claim more samples than it has bytes",
+      m4aBoxes({ fragments: Array(200).fill({ count: 300 }) }),
+    ],
+    [
+      "millions of samples of half a byte in a file of as many bytes",
+      Buffer.concat([
+        m4aBoxes({
+          seconds: 3,
+          sizes: {
+            type: "stz2",
+            data: Buffer.concat([words(0, 4, 2 ** 23 + 2), Buffer.alloc(2 ** 22 + 1)]),
+          },
+        }),
+        Buffer.alloc(2 ** 23),
+      ]),
+    ],
+    ["a fragment of 49 MB", putInto(pieces, ["moof"], box("free", Buffer.alloc(49 * 2 ** 20)))],
+    ["an index of 49 MB", putInto(plain, ["moov"], box("free", Buffer.alloc(49 * 2 ** 20)))],
+    ["a list of places of 49 MB", places(1, 11, Buffer.alloc(49 * 2 ** 20))],
+    ["two tables of places with too many together", places(1.6e6, 1.6e6 * 11, null)],
     ["a track in a fragment", putInto(pieces, ["moof"], box("trak"))],
     ["titles in a fragment", putInto(pieces, ["moof"], box("udta"))],
     ["a track among the titles", putInto(plain, ["moov"], box("udta", meta(box("trak"))))],
@@ -572,6 +598,23 @@ describe("a damaged or hostile file", () => {
     expect(await mediaFacts(inMemory(whole).file, whole.length)).toEqual({
       kind: "audio",
       seconds: 2,
+    });
+  });
+
+  it("an M4A of 10 hours whose packets each have a length of their own comes in", async () => {
+    // times copied from milliseconds: 21, 21, 22 of them, written in 1/48,000
+    const packets = 1_687_500;
+    const lasts = box(
+      "stts",
+      words(0, packets),
+      Buffer.alloc(packets * 8, words(1, 1008, 1, 1008, 1, 1056)),
+    );
+    const file = m4aBoxes({ seconds: 3, sizes: { type: "stsz", data: words(0, 4, packets) } });
+    file.write("free", file.indexOf("stts"));
+    const long = putInto(file, STBL, lasts);
+    expect(await mediaFacts(inMemory(long).file, long.length)).toEqual({
+      kind: "audio",
+      seconds: 36_000,
     });
   });
 

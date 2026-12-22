@@ -5,11 +5,13 @@
  */
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { AudioSample, AudioSampleSink } from "mediabunny";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenFile } from "../../src/main/atomic-file.js";
 import { mediaFacts } from "../../src/main/media-header.js";
 import { WaveformFiles } from "../../src/main/waveform-files.js";
 import { MAX_SOUND_PIECE } from "../../src/shared/sound-piece.js";
+import type { SoundWorker } from "../../src/shared/sound-reader.js";
 import { box, le, m4aBoxes, mp3Raw, wavFormat, wavOf } from "../helpers/media-files.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 import { pieceOf, soundFixture, soundsOf, wavFile, wavSample } from "../helpers/sound-bytes.js";
@@ -101,6 +103,48 @@ describe.each(["tone.mp3", "tone.m4a"] as const)("%s", (name) => {
       const [part] = await soundsOf({ a: file }).sounds.samples("a", from, to);
       expect(part).toEqual(whole?.subarray(from, to));
     }
+  });
+
+  it("lets go of all sound a decoder gives, also what it can't use", async () => {
+    const closed = new Set<unknown>();
+    const { close } = AudioSample.prototype;
+    const spy = vi.spyOn(AudioSample.prototype, "close").mockImplementation(function (
+      this: AudioSample,
+    ) {
+      closed.add(this);
+      close.call(this);
+    });
+    const { samples } = AudioSampleSink.prototype;
+    const wav: AudioSample[] = [];
+    const sink = vi.spyOn(AudioSampleSink.prototype, "samples").mockImplementation(async function* (
+      this: AudioSampleSink,
+      ...asked
+    ) {
+      for await (const sample of samples.apply(this, asked)) {
+        wav.push(sample);
+        yield sample;
+      }
+    });
+    const other = mp3Raw(0xfffb9000, 417, 100);
+    FAST.copy(other, 417 * 50 + 40);
+    const { sounds } = soundsOf({ a: file, other, wav: wavFile(8000 * 3) });
+    await sounds.samples("a", 0, RATE * 3);
+    await failure(sounds.samples("other", 0, RATE * 3));
+    await sounds.samples("wav", 0, 8000 * 3);
+    spy.mockRestore();
+    sink.mockRestore();
+    expect(decoders.given.length).toBeGreaterThan(100);
+    expect(wav.length).toBeGreaterThan(3);
+    expect([...decoders.given, ...wav].filter((sample) => !closed.has(sample))).toEqual([]);
+  });
+
+  it("gives a slow decoder a few packets at a time", async () => {
+    const { sounds } = soundsOf({ a: file });
+    const whole = (await sounds.samples("a", 0, RATE * 3))[0];
+    decoders.slow = true;
+    const slow = soundsOf({ a: file }).sounds;
+    expect((await slow.samples("a", 0, RATE * 3))[0]).toEqual(whole);
+    expect(decoders.mostWaiting).toBe(8);
   });
 
   it("closes each decoder it opens", async () => {
@@ -275,6 +319,15 @@ it("a stereo file whose first packets come out with one channel is stereo", asyn
   const [left, right] = await sounds.samples("a", 0, RATE);
   expect([left?.[1152 * 2], right?.[1152 * 2]]).toEqual([1152 * 2 + 1, 1152 * 2 + 1]);
   expect([left?.[1152 * 3], right?.[1152 * 3]]).toEqual([1152 * 3 + 1, 1152 * 3 + 2]);
+});
+
+it("a file that says one channel and turns stereo with its second packet is stereo", async () => {
+  const file = mp3Raw(0xfffb90c0, 417, 50);
+  for (let packet = 1; packet < 50; packet++) BOTH.copy(file, 417 * packet + 40);
+  const { sounds } = soundsOf({ a: file });
+  expect(await sounds.facts("a")).toEqual({ rate: RATE, channels: 2 });
+  const [left, right] = await sounds.samples("a", 0, RATE);
+  expect([left?.[1152], right?.[1152]]).toEqual([1153, 1154]);
 });
 
 it("a file that says one channel and comes out with two is stereo", async () => {
@@ -468,8 +521,8 @@ describe("a file behind main's check", () => {
       file.writeUInt32BE(2, flags(end) + 12);
       expect(await imported(file)).toEqual({ kind: "audio", seconds });
       const [sound] = await (await reading(file)).sounds.samples("a", 0, 48_000 * 10);
-      // the stand-in's packets hold more than this file says
-      expect(Math.round((sound?.length ?? 0) / 48_000)).toBe(seconds);
+      // the stand-in's packets hold a little more than this file says, and follow each other
+      expect(sound).toHaveLength(seconds * 50 * 1024);
     },
   );
 
@@ -513,6 +566,26 @@ describe("limits", () => {
     expect(Math.max(...seen.asks.map(([, , length]) => length))).toBeLessThanOrEqual(
       MAX_SOUND_PIECE,
     );
+  });
+
+  it("asks for no more at a time when a worker wants many", async () => {
+    const worker: SoundWorker = {
+      postMessage() {},
+      terminate() {},
+      onmessage: null,
+      onerror: null,
+    };
+    const { sounds, seen } = soundsOf(
+      {},
+      () => new Promise(() => {}),
+      () => worker,
+    );
+    void failure(sounds.facts("a"));
+    for (let id = 0; id < 5; id++)
+      worker.onmessage?.({ data: { type: "ask", id, position: id, length: 1 } } as MessageEvent);
+    await new Promise((go) => setImmediate(go));
+    expect(seen.asks).toHaveLength(2);
+    sounds.close();
   });
 
   it("keeps 64 MB of decoded sound: what was used last stays, what came first goes", async () => {

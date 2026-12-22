@@ -188,6 +188,41 @@ describe("a file that keeps its worker busy", () => {
     sounds.close();
   });
 
+  it("a file that waits for a place gets it once one has waited 10 s for its disk", async () => {
+    const { sounds } = soundsOf({}, async (name, position, length) =>
+      name.startsWith("dead") ? new Promise(() => {}) : pieceOf(wav, position, length),
+    );
+    for (let i = 0; i < 16; i++) void failure(sounds.facts(`dead${i}`));
+    const good = watched(sounds.facts("good"));
+    await settle();
+    await pass(9900);
+    expect(good.ended).toBeUndefined();
+    await pass(300);
+    expect(good.ended).toBe("it was read");
+    sounds.close();
+  });
+
+  it("what a worker still says after another took its place isn't heard", async () => {
+    const workers: SoundWorker[] = [];
+    const { sounds } = soundsOf({ a: wav }, undefined, () => {
+      const worker = workers.length === 0 ? stuckWorker(() => true)() : soundWorker();
+      workers.push(worker);
+      return worker;
+    });
+    const facts = sounds.facts("a");
+    await settle();
+    // the second one has said nothing yet
+    vi.advanceTimersByTime(5200);
+    expect(workers).toHaveLength(2);
+    const late = { data: { type: "opened", rate: 1, channels: 7 } } as Parameters<
+      NonNullable<SoundWorker["onmessage"]>
+    >[0];
+    workers[0]?.onmessage?.(late);
+    workers[0]?.onerror?.({ message: "gone", preventDefault() {} } as unknown as ErrorEvent);
+    expect(await facts).toEqual({ rate: 8000, channels: 1 });
+    sounds.close();
+  });
+
   it("files on a disk that is slow keep theirs", async () => {
     const slow = Array.from({ length: 16 }, (_, i) => `slow${i}`);
     let answers: (() => void)[] = [];

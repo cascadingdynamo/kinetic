@@ -1,54 +1,112 @@
-/** Sounds on a disk that doesn't answer don't hold up those on another one. */
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import type * as Fs from "node:fs/promises";
-import { join } from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+/** Sounds on disks that don't answer hold up neither those on another one nor main's other files. */
+import { execFileSync } from "node:child_process";
+import { closeSync, constants, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
+import * as fsp from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WaveformFiles } from "../../src/main/waveform-files.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 import { wavFile } from "../helpers/sound-bytes.js";
 
-/** Opens of files whose name starts with "dead", none of which ends. */
-const opened = vi.hoisted(() => [] as string[]);
+/** The files that were opened on a disk that is gone. Each open waits for a pipe nobody writes to, so
+    it keeps one of Node's four real threads, as such a disk does. */
+const dead = vi.hoisted(() => ({ pipe: "", stat: false, opened: [] as string[] }));
 vi.mock("node:fs/promises", async (original) => {
-  const fs = await original<typeof Fs>();
-  const dead = (path: unknown) => /dead\d+\.wav$/.test(String(path));
+  const fs = await original<typeof fsp>();
+  /** The disk a file is on, by its folder: 0 is a good one. */
+  const disk = (path: unknown) => Number(/dead(\d)[\\/][^\\/]*$/.exec(String(path))?.[1] ?? 0);
+  const open = (path: string, ...how: []) => {
+    if (disk(path) === 0) return fs.open(path, ...how);
+    dead.opened.push(path);
+    return fs.open(dead.pipe, "r");
+  };
   return {
     ...fs,
-    // on a disk of its own
+    open,
     stat: async (path: string, options: { bigint: true }) => {
+      if (dead.stat && disk(path) > 0) await (await open(path)).close();
       const s = await fs.stat(path, options);
-      if (dead(path)) s.dev += 1n;
+      s.dev += BigInt(disk(path));
       return s;
-    },
-    open: (path: string, ...how: []) => {
-      if (!dead(path)) return fs.open(path, ...how);
-      opened.push(path);
-      return new Promise(() => {});
     },
   };
 });
 
-const root = realTempDir("kinetic-disks-");
+let root: string;
+beforeEach(() => {
+  root = realTempDir("kinetic-disks-");
+  Object.assign(dead, { pipe: join(root, "pipe"), stat: false, opened: [] });
+});
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-it("a disk that doesn't answer keeps three asks, and a sound on another one is read", async () => {
-  mkdirSync(root, { recursive: true });
-  const names = [...Array.from({ length: 20 }, (_, i) => `dead${i}`), "good"];
-  const paths = new Map(names.map((name) => [name, join(root, `${name}.wav`)]));
-  for (const path of paths.values()) writeFileSync(path, wavFile(100));
-  // two projects or exports share the disks
-  const [one, two] = [new WaveformFiles(), new WaveformFiles()];
-  const [tokens, others] = [await one.refresh(paths), await two.refresh(paths)];
-  for (const name of names.slice(0, 20)) {
-    void one.piece(root, tokens[name], 0, 10);
-    void two.piece(root, others[name], 0, 10);
-  }
-  for (const [files, token] of [
-    [one, tokens.good],
-    [two, others.good],
-  ] as const)
-    expect(await files.piece(root, token, 0, 4)).toMatchObject({
-      bytes: new Uint8Array(Buffer.from("RIFF")),
-    });
-  expect(opened).toHaveLength(3);
+const file = (folder: string, name: string, samples = 100) => {
+  mkdirSync(join(root, folder), { recursive: true });
+  const path = join(root, folder, name);
+  writeFileSync(path, wavFile(samples));
+  return path;
+};
+const load = async (files: WaveformFiles, paths: string[]) =>
+  Object.values(await files.refresh(new Map(paths.map((path) => [path, path]))));
+
+// Windows has no such pipes; which thread waits for what is the same there
+it.skipIf(process.platform === "win32").each([1, 2, 4])(
+  "%i disks that don't answer leave a thread for other files, and up to two one for other sounds",
+  async (disks) => {
+    execFileSync("mkfifo", [dead.pipe]);
+    const paths = Array.from({ length: disks }, (_, d) =>
+      Array.from({ length: 5 }, (_, i) => file(`dead${d + 1}`, `${i}.wav`)),
+    ).flat();
+    const good = file("good", "good.wav");
+    // two projects or exports share the disks
+    const both = [new WaveformFiles(), new WaveformFiles()];
+    const tokens: string[][] = [];
+    for (const files of both) tokens.push(await load(files, [good, ...paths]));
+    dead.stat = true;
+    const lost = both.flatMap((files, n) =>
+      paths.flatMap((path, i) => {
+        const token = tokens[n]?.[i + 1];
+        return [
+          files.piece(root, token, 0, 10),
+          files.key(token),
+          files.bytes(token),
+          load(new WaveformFiles(), [path]),
+        ];
+      }),
+    );
+    try {
+      await vi.waitFor(() => expect(dead.opened).toHaveLength(Math.min(disks, 3)));
+      for (const [n, files] of both.entries()) {
+        expect((await fsp.readFile(good)).length).toBe(244);
+        if (disks > 2) continue;
+        const token = tokens[n]?.[0];
+        expect(await files.piece(root, token, 0, 4)).toMatchObject({
+          bytes: new Uint8Array(Buffer.from("RIFF")),
+        });
+        expect(await files.key(token)).toHaveProperty("hash");
+        expect(await files.bytes(token)).toHaveLength(244);
+      }
+      expect(dead.opened.map((path) => basename(dirname(path))).sort()).toEqual(
+        ["dead1", "dead2", "dead3"].slice(0, disks),
+      );
+    } finally {
+      // someone writes to the pipe now: every open ends
+      const writer = openSync(dead.pipe, constants.O_RDWR | constants.O_NONBLOCK);
+      await Promise.allSettled(lost);
+      closeSync(writer);
+    }
+  },
+);
+
+it("a long file that is read for its waveform lets pieces of others through", async () => {
+  const [long, short] = [file("good", "long.wav", 4_000_000), file("good", "short.wav")];
+  const files = new WaveformFiles();
+  const [a, b] = await load(files, [long, short]);
+  let read = false;
+  const key = files.key(a).then((k) => {
+    read = true;
+    return k;
+  });
+  expect(await files.piece(root, b, 0, 4)).toHaveProperty("bytes");
+  expect(read).toBe(false);
+  expect(await key).toHaveProperty("hash");
 });

@@ -12,7 +12,16 @@ export const [BAD, MONO, BOTH, FAST] = ["BAD!", "MONO", "BOTH", "FAST"].map((tex
 ) as [Buffer, Buffer, Buffer, Buffer];
 
 /** What the decoders of a test did. */
-export const decoders = { made: 0, closed: 0, decoded: 0 };
+export const decoders = {
+  made: 0,
+  closed: 0,
+  decoded: 0,
+  /** All sound that came out. */
+  given: [] as AudioSample[],
+  /** Set by a test: each packet waits in a queue for a moment, as in a browser. */
+  slow: false,
+  mostWaiting: 0,
+};
 const packetSize = (codec: string) => (codec === "mp3" ? 1152 : 1024);
 
 /**
@@ -23,6 +32,7 @@ class StandIn extends EventTarget {
   static isConfigSupported = async (config: AudioDecoderConfig) => ({ supported: true, config });
   state: CodecState = "unconfigured";
   decodeQueueSize = 0;
+  private queue = Promise.resolve();
   private had = 0;
   private config: AudioDecoderConfig | undefined;
   constructor(private readonly to: AudioDecoderInit) {
@@ -33,7 +43,20 @@ class StandIn extends EventTarget {
     this.config = config;
     this.state = "configured";
   }
-  decode({ packet }: { packet: EncodedPacket }) {
+  decode(chunk: { packet: EncodedPacket }) {
+    if (!decoders.slow) {
+      this.now(chunk);
+      return;
+    }
+    decoders.mostWaiting = Math.max(decoders.mostWaiting, ++this.decodeQueueSize);
+    this.queue = this.queue.then(async () => {
+      await new Promise((go) => setImmediate(go));
+      this.decodeQueueSize--;
+      if (this.state === "configured") this.now(chunk);
+      this.dispatchEvent(new Event("dequeue"));
+    });
+  }
+  private now({ packet }: { packet: EncodedPacket }) {
     const { config } = this;
     if (!config || this.state !== "configured") throw new Error("it is closed");
     decoders.decoded++;
@@ -61,9 +84,12 @@ class StandIn extends EventTarget {
     });
     // a browser counts in microseconds
     Object.defineProperty(sample, "timestamp", { value: packet.microsecondTimestamp });
+    decoders.given.push(sample);
     this.to.output(sample as unknown as AudioData);
   }
-  async flush() {}
+  async flush() {
+    await this.queue;
+  }
   close() {
     if (this.state === "closed") return;
     this.state = "closed";
@@ -73,7 +99,14 @@ class StandIn extends EventTarget {
 
 /** Puts it in place for a test file, or for one test. */
 export function standInDecoder(): void {
-  Object.assign(decoders, { made: 0, closed: 0, decoded: 0 });
+  Object.assign(decoders, {
+    made: 0,
+    closed: 0,
+    decoded: 0,
+    given: [],
+    slow: false,
+    mostWaiting: 0,
+  });
   vi.stubGlobal("AudioDecoder", StandIn);
   vi.stubGlobal("AudioData", AudioSample);
   vi.spyOn(EncodedPacket.prototype, "toEncodedAudioChunk").mockImplementation(function (

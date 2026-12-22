@@ -124,7 +124,7 @@ async function openSound(ask: Ask) {
   const look = (sample: Decoded) => {
     rate ||= sample.sampleRate;
     // some AAC starts in mono and turns stereo a few packets in
-    count ||= Math.max(sample.numberOfChannels, channelsSaid);
+    count = Math.max(count, sample.numberOfChannels, channelsSaid);
     each = Math.max(each, sample.numberOfFrames);
   };
   if (pcm) {
@@ -160,9 +160,9 @@ async function openSound(ask: Ask) {
         }
       return;
     }
-    await places.upTo(second + 1 + each / rate);
+    await places.upTo((second + 1) * rate);
     const start =
-      (await packets.getPacket(second - places.slack, { metadataOnly: true })) ??
+      (await packets.getPacket(places.before(second * rate), { metadataOnly: true })) ??
       (await packets.getFirstPacket({ metadataOnly: true }));
     if (!start) return;
     // a decoder needs some packets before the first one that counts
@@ -219,11 +219,12 @@ async function openSound(ask: Ask) {
   async function goesOn(from: number, to: number): Promise<boolean> {
     if (format !== "M4A") return Math.min(seconds, to) - from > LOST_END_SECONDS;
     // an M4A may have pauses, so its index is asked
-    const last = await packets.getPacket(to, { metadataOnly: true });
+    const last = await packets.getPacket(places.before(to * rate), { metadataOnly: true });
     if (last) {
       // one before a pause is said to last until the end of the pause
       const lasts = Math.min(last.duration, each / rate);
-      return Math.min(last.timestamp + lasts, to) - from > LOST_END_SECONDS;
+      const end = places.of(last.timestamp) / rate + lasts;
+      return Math.min(end, to) - from > LOST_END_SECONDS;
     }
     // none: they all come later, or its bytes lie past the end of the file
     const next = await packets.getFirstPacket({ metadataOnly: true });
