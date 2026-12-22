@@ -65,12 +65,17 @@ afterEach(() => {
   rmSync(at.dir, { recursive: true, force: true });
 });
 
-const store = (value: string) =>
+const store = (choice: string) =>
   writeFileSync(
     join(at.dir, "settings.json"),
     JSON.stringify({
       version: 2,
-      values: Object.fromEntries(Object.values(AGENT_ACCESS_SETTINGS).map((s) => [s.id, value])),
+      values: Object.fromEntries(
+        Object.values(AGENT_ACCESS_SETTINGS).map((s) => [
+          s.id,
+          choice === "allowed" ? s.kind.options[0]?.value : choice,
+        ]),
+      ),
     }),
   );
 const diag = {
@@ -202,10 +207,10 @@ describe("a command with two rows: kinetic export", () => {
       ["ask", "blocked", "agentAccess.blocked"],
       ["ask", "allowed", "agentAccess.ask"],
     ] as const) {
-      levels({ [EXPORTS]: exporting, [OUTSIDE]: outside });
+      levels({ [EXPORTS]: exporting, [OUTSIDE]: outside === "allowed" ? "readAndSave" : outside });
       expect(await to(out, ...as), `${exporting}, ${outside}`).toBe(code);
     }
-    levels({ [EXPORTS]: "blocked", [OUTSIDE]: "allowed" });
+    levels({ [EXPORTS]: "blocked", [OUTSIDE]: "readAndSave" });
     expect(await to(inside(), ...as)).toBe("agentAccess.blocked");
   });
 });

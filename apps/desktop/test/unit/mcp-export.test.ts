@@ -475,7 +475,7 @@ it("asks for a file outside the project beside the export itself, in one refusal
     "agentAccess.blocked",
   );
   expect(exportMp4).toHaveBeenCalledTimes(1);
-  const allowed = await call({ out_file: "../a.mp4" }, { [OUTSIDE]: "allowed" });
+  const allowed = await call({ out_file: "../a.mp4" }, { [OUTSIDE]: "readAndSave" });
   expect(allowed.data).toMatchObject({ file: "../a.mp4" });
 });
 

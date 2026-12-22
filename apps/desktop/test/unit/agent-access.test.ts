@@ -59,7 +59,7 @@ describe("the categories", () => {
     expect(
       def?.kind.type === "enum" && def.kind.options.map((o) => [o.value, textOf(o.title ?? "")]),
     ).toEqual([
-      ["allowed", "Allowed"],
+      [c === "outsideFiles" ? "readAndSave" : "allowed", "Allowed"],
       ["ask", "Ask First"],
       ["blocked", "Blocked"],
     ]);
@@ -166,7 +166,12 @@ describe("the gate", () => {
   describe("with two rows", () => {
     const both = ["exporting", "outsideFiles"] as const;
     const asked = (exporting: unknown, outside: unknown, rows: readonly AgentAccessCategory[]) =>
-      agentAccess(rows, { values: { [EXPORTING]: exporting, [OUTSIDE]: outside } });
+      agentAccess(rows, {
+        values: {
+          [EXPORTING]: exporting,
+          [OUTSIDE]: outside === "allowed" ? "readAndSave" : outside,
+        },
+      });
 
     // the strictest first
     const LEVELS = ["blocked", "nonsense", "ask", "allowed"];

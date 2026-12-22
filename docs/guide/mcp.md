@@ -144,7 +144,7 @@ In Kinetic open **Settings > Agents**. Each row has three choices, and a new cho
 | **Ask First** | Your AI app shows Kinetic's question. If it can't show one, Kinetic refuses |
 | **Blocked** | Kinetic refuses, and tells the agent not to work around it |
 
-**Agent Edits** is about changes to a project, **Agent Exports** about making a video file. **Files Outside the Project** counts as well when such a video is to lie outside the project's folder. The first two start as Allowed, this one as Ask First. An agent can't change these rows through Kinetic.
+**Agent Edits** is about changes to a project, **Agent Exports** about making a video file. **Files Outside the Project** counts as well when such a video is to lie outside the project's folder. The first two start as Allowed, this one as Ask First. It covers reading files there as well as saving; an Allowed from when it covered only saving was set back to Ask First once. An agent can't change these rows through Kinetic.
 
 Kinetic's other settings have a level of their own, which you can't change: an agent may change some, must ask for others, and can't change the rest. The [list of settings](../generated/settings.md) shows which. A setting kept in the project needs Agent Edits as well.
 

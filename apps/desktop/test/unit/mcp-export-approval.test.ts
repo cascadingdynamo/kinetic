@@ -127,7 +127,7 @@ const read = (file: string) => readFileSync(join(dir, file), "utf8");
 /** A video of this server's own. */
 const made = async (file: string) => {
   const before = values;
-  values = { [EXPORTS]: "allowed", [OUTSIDE]: "allowed" };
+  values = { [EXPORTS]: "allowed", [OUTSIDE]: "readAndSave" };
   expect((await call({ out_file: file })).isError).toBeUndefined();
   values = before;
   exportMp4.mockClear();
@@ -147,7 +147,7 @@ const A = { out_file: "a.mp4" };
 describe("one question for all an export needs", () => {
   it("refuses invalid comparison frames before a question or a write", async () => {
     for (const choice of ["ask", "allowed"]) {
-      values = { [EXPORTS]: choice, [OUTSIDE]: choice };
+      values = { [EXPORTS]: choice, [OUTSIDE]: choice === "allowed" ? "readAndSave" : choice };
       for (const compare_frames of [
         [],
         [-1],
@@ -182,7 +182,7 @@ describe("one question for all an export needs", () => {
   it.each([
     ["both rows", { [EXPORTS]: "ask", [OUTSIDE]: "ask" }],
     ["only the row for files outside", { [EXPORTS]: "allowed" }],
-    ["only the row for exports", { [EXPORTS]: "ask", [OUTSIDE]: "allowed" }],
+    ["only the row for exports", { [EXPORTS]: "ask", [OUTSIDE]: "readAndSave" }],
   ])("when Ask First: %s", async (_, rows) => {
     values = rows;
     const input = { out_file: "../Movies/a.mp4" };
@@ -414,7 +414,7 @@ describe("nothing outside the project is looked at before a yes", () => {
     const real = { out_file: join(base, "Movies", "a.mp4") };
     expect((await agreed(real)).isError).toBeUndefined();
     // nobody was asked about a path when the user allows them all
-    values = { [OUTSIDE]: "allowed" };
+    values = { [OUTSIDE]: "readAndSave" };
     expect((await call({ out_file: "../Safe/b.mp4" })).isError).toBeUndefined();
   });
 

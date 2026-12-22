@@ -302,7 +302,7 @@ describe("access", () => {
     const rows = (exporting: string, outsideFiles: string) => {
       const values = {
         "kinetic.agents.exporting": exporting,
-        "kinetic.agents.outsideFiles": outsideFiles,
+        "kinetic.agents.outsideFiles": outsideFiles === "allowed" ? "readAndSave" : outsideFiles,
       };
       const gate: CallContext["gate"] = async (asked) => agentAccess(asked, { values });
       return { gate };

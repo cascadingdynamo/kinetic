@@ -14,7 +14,7 @@ import * as fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import { jsonBytes, tooDeepAt } from "@kinetic/engine";
 import { CORE_SETTINGS, LANGUAGE_ID } from "../shared/settings/core.js";
-import { isSettingId, ownerOf, resolveValue } from "../shared/settings/define.js";
+import { isSettingId, ownerOf, replacedValue, resolveValue } from "../shared/settings/define.js";
 import type { AnySettingDef } from "../shared/settings/types.js";
 import type {
   ImportPlan,
@@ -145,6 +145,10 @@ function verdict(
   // a well-formed language code is the user's choice even where this build has no file for it
   // (main loads it the same way; the page falls back to English with one notice)
   if (def?.id === LANGUAGE_ID && isLocaleCode(value)) return "apply";
+  if (def && replacedValue(def, value) !== undefined)
+    return {
+      reason: `its ${JSON.stringify(value)} meant less in an older Kinetic; choose it again`,
+    };
   if (tooDeepAt(value, MAX_IMPORT_DEPTH) !== null)
     return { reason: `its value is nested too deep (over ${MAX_IMPORT_DEPTH} levels)` };
   try {
