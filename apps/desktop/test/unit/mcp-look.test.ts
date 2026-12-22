@@ -90,7 +90,12 @@ const call = (input: object = {}, signal = new AbortController().signal) =>
       return seen.of(dir);
     },
     view: async () => ({
-      draft: draft && { key: { agent: "test", id: "r1" }, revision: "v1", bytes: draft },
+      draft: draft && {
+        key: { agent: "test", id: "r1" },
+        revision: "v1",
+        bytes: draft,
+        projectChanged: false,
+      },
     }),
     settings: settingsReader({ userDataDir: "/none", settings: [] }),
     agent: "agent:test",

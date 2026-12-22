@@ -38,6 +38,10 @@ export interface Topic {
   example?: OperationCall;
 }
 
+/** What a draft leaves out (#401): said wherever an agent learns of drafts. */
+export const CODE_NOT_IN_DRAFT =
+  "Component code isn't in a draft: a change to a file in `components/` is live in the project at once, and Discard doesn't take it back.";
+
 /** Where an agent that misses a component, or whose own doesn't work, is sent. */
 export const WRITE_COMPONENT = 'How to write a component: learn {"topic":"guide:components"}.';
 
@@ -177,10 +181,11 @@ const NO_MODIFIERS =
     built and drawn by the tests (mcp-learn.test.ts, mcp-look.test.ts). */
 export const componentGuideLines = (): string[] => [
   "A component is one TypeScript file in the project: the props a clip can set, and a `draw` that paints a frame.\n",
-  "Make one clip per shot (what the video shows between two cuts), so that each can be retimed and swapped. Shots may share a component: what differs, such as when someone walks by, is a prop, with a few keys in each clip. Parts of a shot that pass in front of and behind each other stay in one component; a text on top can be a clip on a higher track.\n",
+  "Make one clip per shot (what the video shows between two cuts), so that each can be retimed and swapped. Shots may share a component: what differs is a prop, with a few keys in each clip. Parts of a shot that pass in front of and behind each other stay in one component; a text on top can be a clip on a higher track.\n",
   "## The file\n",
-  "- Kinetic's tools don't write component files: write it yourself with the file access you have. Kinetic neither gives nor limits that access: Agent Edits in its settings covers only its own tools. If you can't write files, give the user the code and its path.",
-  "- Its path is `components/<Name>.ts`, beside `project.json`: directly in `components`, and not `.tsx`. Each has one component, its `export default`.",
+  "- Kinetic's tools don't write component files: write it yourself with the file access you have. Kinetic neither gives nor limits that access: Agent Edits in its settings covers only its own tools. If you have none, give the user the code and its path.",
+  "- A draft doesn't hold it: a change is live at once and stays after Discard.",
+  "- Its path is `components/<Name>.ts`: directly in `components`, not `.tsx`. Each has one component, its `export default`.",
   '- A clip names the component by its `name`, not by the file. It starts with a capital letter and has only letters and digits. Take a new one (find with {"kind":"component"} lists them): a built-in name would replace it.\n',
   "## A whole example\n",
   "```ts",
@@ -238,7 +243,7 @@ export default defineComponent({
   ...helperLines(),
   "## The same frame, the same picture\n",
   "Frames are drawn in any order, so `draw` works all out from `props` and `time`, and keeps nothing:\n",
-  "- `Math.random`, `Date.now`, `new Date()`, `performance.now`, timers, `fetch` and random `crypto` values fail the clip when `draw` calls them. At the top of a file all but `fetch` work, but don't: the picture would differ each time. For chance, use `time.random(n)` in `draw`, with another `n` for each value.",
+  "- `Math.random`, `Date.now`, `new Date()`, `performance.now`, timers, `fetch` and random `crypto` values fail the clip when `draw` calls them. At the top of a file all but `fetch` work, but don't: the picture would differ each time. For chance, use `time.random(n)`, with another `n` for each value.",
   "- `draw` isn't `async` and returns nothing. All clips of a frame share 1000 / fps milliseconds, or the Preview drops frames.",
   "- Use only the project's fonts (`guide:fonts`).\n",
   "## bounds(props, env)\n",
@@ -327,6 +332,9 @@ const turn = (time.clipFrame / time.clipDuration) * CYCLES * Math.PI * 2;
 const sway = Math.sin(turn) * props.sway;`,
   "```\n",
   "With keys, give the first value again at frame N, not at N - 1. For a spin that is the first value plus a whole number of times 360. Then call look with the last two frames and the first two together, such as 298, 299, 0 and 1 of 300: each step should look alike.\n",
+  "## Drafts\n",
+  `- ${CODE_NOT_IN_DRAFT} It changes every clip that uses the component. No other file is in a draft either, such as an image or a font.`,
+  "- So for a draft, leave the project's component files as they are: write a new one, under a new `name`, and use it only in the draft. A new file that doesn't build still stops every component of the project, so call check at once.\n",
   "## Undo\n",
   "- Undo Agent Change takes back what your edits changed in `project.json`. It leaves the files you wrote or copied (components, fonts, images) as they are. Keep what you need to put them back.",
   "- Before you delete a component file, take out every clip that uses it. Undo can bring such a clip back but not the file, so keep the file while the user may still undo.",
@@ -360,7 +368,7 @@ export const KINETIC_TOPICS: readonly Topic[] = [
   guide("fonts", "How to get a font into a project, which all text needs.", fontLines),
   guide(
     "limits",
-    "What Kinetic can't do yet (sound, transitions, masks, parents) and what to do instead, WebGL (experimental), seamless loops, and what Undo leaves.",
+    "What Kinetic can't do yet (sound, transitions, masks, parents) and what to do instead, WebGL (experimental), seamless loops, and what a draft and Undo leave out.",
     limitLines,
   ),
   guide("draw-time", "What a component's draw gets as `time`: its frame, progress and size.", () =>

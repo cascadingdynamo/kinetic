@@ -33,6 +33,7 @@ import { listTools, toolProblems } from "../../src/main/mcp/registry.js";
 import type { ToolAnswer } from "../../src/main/mcp/run-tool.js";
 import { serveMcp } from "../../src/main/mcp/server.js";
 import type { Tool } from "../../src/main/mcp/tool.js";
+import { VERSION } from "../../src/main/mcp/version.js";
 import type { RenderHost } from "../../src/main/render-host.js";
 import { coreSettings } from "../../src/shared/settings/core.js";
 import { agentWordProblems } from "../agent-words.js";
@@ -134,6 +135,8 @@ async function serving(
     input.end();
     await ended;
     expect(agentWordProblems(hello.result?.instructions), "MCP instructions").toEqual([]);
+    // the client may keep the handshake's to itself (#401)
+    expect(hello.result?.instructions).toContain(`Kinetic ${VERSION}`);
   } finally {
     process.stdout.write = write;
     Object.defineProperty(process, "stdin", was);
@@ -167,7 +170,9 @@ describe.skipIf(process.platform === "win32")("the server", () => {
       await serving({ project, ...(dev === undefined ? {} : { dev }) }, async (call, list) => {
         const names = (await list()).result?.tools?.map((t) => t.name);
         expect(names).toEqual(listTools().map((t) => t.name));
-        expect((await call("find", {})).result?.isError).toBeUndefined();
+        const found = (await call("find", {})).result;
+        expect(found?.isError).toBeUndefined();
+        expect(found?.structuredContent?.kinetic_version).toBe(VERSION);
         expect((await call("find", { nonsense: 1 })).result?.isError).toBe(true);
       });
       expect(logs()).toEqual([]);
