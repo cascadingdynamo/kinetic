@@ -1,7 +1,8 @@
 /**
  * One waveform job per file identity in an open project. Main hashes a file on demand;
  * the page requests bytes only on a cache miss. A single queue spans project switches so
- * a decoder still finishing can't double the next project's peak memory.
+ * a decoder still finishing can't double the next project's peak memory. What a Timeline clip
+ * shows goes first; a row of the Assets panel (`wishWave`) has its turn when no clip waits.
  */
 import { ALL_FORMATS, BufferSource, HLS, Input } from "mediabunny";
 import type { WaveformKey } from "../../../../shared/bridge.js";
@@ -65,7 +66,18 @@ const FLAT: Waveform = { kind: "flat" };
 const TOO_LONG = `the recording is over ${MAX_WAVEFORM_MINUTES} minutes`;
 let io: WaveIo = pageIo;
 const listeners = new Set<() => void>();
-let queue = Promise.resolve();
+/** A waveform not started yet. */
+interface Ask {
+  source: string;
+  mine: Waveform;
+  /** A Timeline clip shows it. */
+  clip: boolean;
+  /** How many rows of the Assets panel wish for it. */
+  wishes: number;
+  run(): Promise<void>;
+}
+let asks: Ask[] = [];
+let busy = false;
 let owner: number | undefined;
 const jobs = new Map<string, Waveform>();
 // Removing a source frees its peaks. Restoring it should not repeat its Output line.
@@ -132,17 +144,68 @@ async function draw(
   return { kind: "ready", peaks: folded };
 }
 
-/** The token survives unrelated reloads, including a component save. */
+/** Runs the asks one by one, a clip's before a row's. */
+async function work(): Promise<void> {
+  if (busy) return;
+  busy = true;
+  try {
+    // all that are asked for now are in the list before the first is chosen
+    await null;
+    for (;;) {
+      const next = asks.find((a) => a.clip) ?? asks[0];
+      if (!next) return;
+      asks = asks.filter((a) => a !== next);
+      await next.run();
+    }
+  } finally {
+    busy = false;
+  }
+}
+
+const listed = (source: string, session: number): boolean =>
+  owner === session && (!active || active.has(source));
+const waitingAsk = (source: string): Ask | undefined =>
+  asks.find((a) => a.source === source && a.mine === jobs.get(source));
+
+/** The waveform of a Timeline clip's sound, made if it isn't yet. The token survives unrelated
+    reloads, including a component save. */
 export function waveformOf(source: string, id: string, session: number): Waveform {
-  if (owner !== session || (active && !active.has(source))) return FLAT;
+  if (!listed(source, session)) return FLAT;
   const known = jobs.get(source);
-  if (known) return known;
+  if (known?.kind === "loading") {
+    const ask = waitingAsk(source);
+    if (ask) ask.clip = true;
+  }
+  return known ?? ask(source, id, session, true).mine;
+}
+
+/** The waveform as far as it is made; asks for nothing. */
+export function knownWave(source: string, session: number): Waveform | undefined {
+  return listed(source, session) ? jobs.get(source) : undefined;
+}
+
+/** Wishes for a waveform that no clip may show, made when no clip's waits. Returns what takes the
+    wish back, which drops work not started that nobody else wants. */
+export function wishWave(source: string, id: string, session: number): () => void {
+  if (!listed(source, session)) return () => {};
+  const wished = jobs.has(source) ? waitingAsk(source) : ask(source, id, session, false);
+  if (!wished) return () => {};
+  wished.wishes++;
+  return () => {
+    wished.wishes--;
+    if (wished.clip || wished.wishes > 0 || !asks.includes(wished)) return;
+    asks = asks.filter((a) => a !== wished);
+    if (jobs.get(source) === wished.mine) jobs.delete(source);
+  };
+}
+
+function ask(source: string, id: string, session: number, clip: boolean): Ask {
   // The same token may be removed and reintroduced while its old decode is in flight.
   const mine: Waveform = { kind: "loading" };
   const current = () => jobs.get(source) === mine;
   const world = io;
   jobs.set(source, mine);
-  queue = queue.then(async () => {
+  const run = async () => {
     if (!current()) return;
     const result = await draw(world, source, session, current).catch(
       () => "it can't be decoded as audio",
@@ -158,6 +221,9 @@ export function waveformOf(source: string, id: string, session: number): Wavefor
       });
     }
     for (const fn of [...listeners]) fn();
-  });
-  return mine;
+  };
+  const made: Ask = { source, mine, clip, wishes: 0, run };
+  asks.push(made);
+  void work();
+  return made;
 }

@@ -1,0 +1,87 @@
+/**
+ * What stands in the picture's place of a row: a picture's thumbnail, a sound's waveform, a font's
+ * "Ag". Until it is made, and for a file that can't be shown, the kind's icon; the place has one
+ * size, so nothing moves when it comes. Only decoration: the row's button says everything.
+ */
+import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { FontIcon, ImageIcon, SoundIcon } from "../../look/icons.js";
+import { Wave } from "../../look/kit/TimelineClip.js";
+import { useStore } from "../../store.js";
+import { wavePoints } from "../timeline/waveform/peaks.js";
+import { useSpareWave } from "../timeline/waveform/use-wave.js";
+import type { AssetRow } from "./assets-view.js";
+import { wantThumb } from "./thumbnails.js";
+
+const COLUMNS = 22;
+
+function SoundPic({ id, seen }: { id: string; seen: boolean }) {
+  // no wish while the Preview plays: reading a long sound would hold it up
+  const playing = useStore((s) => s.playback.playing);
+  const wave = useSpareWave(id, seen && !playing);
+  const heights = useMemo(
+    () =>
+      wave?.kind === "ready"
+        ? wavePoints(wave.peaks, { from: 0, to: wave.peaks.peaks.length }, COLUMNS)
+        : null,
+    [wave],
+  );
+  if (!heights) return <SoundIcon />;
+  return <Wave fill heights={heights} span={COLUMNS} />;
+}
+
+function Thumbnail({
+  id,
+  kind,
+  seen,
+  icon,
+}: {
+  id: string;
+  kind: "image" | "font";
+  seen: boolean;
+  icon: ReactNode;
+}) {
+  const assets = useStore((s) => s.project?.load.assets);
+  const asset = useMemo(
+    () => assets?.find((a) => a.id === id && a.kind === kind),
+    [assets, id, kind],
+  );
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [drawn, setDrawn] = useState(false);
+  // before the row is painted, so one that is kept shows no icon first; on a reload what was drawn
+  // stays until the new one is there
+  useLayoutEffect(() => {
+    if (!seen || !asset) return;
+    return wantThumb(asset, (thumb) => {
+      const c = canvas.current;
+      if (c && thumb) {
+        c.width = thumb.width;
+        c.height = thumb.height;
+        c.getContext("2d")?.drawImage(thumb, 0, 0);
+      }
+      setDrawn(thumb !== null);
+    });
+  }, [asset, seen]);
+  return (
+    <>
+      {!drawn && icon}
+      <canvas ref={canvas} hidden={!drawn} />
+    </>
+  );
+}
+
+/** `seen`: the row is in view, so its picture is worth making. */
+export function AssetPic({ row, seen }: { row: AssetRow; seen: boolean }) {
+  const { id, kind } = row;
+  const icon = kind === "image" ? <ImageIcon /> : kind === "font" ? <FontIcon /> : <SoundIcon />;
+  return (
+    <span className="k-assets-pic" data-asset-pic={kind} aria-hidden="true">
+      {row.file !== "ok" ? (
+        icon
+      ) : kind === "audio" ? (
+        <SoundPic id={id} seen={seen} />
+      ) : (
+        <Thumbnail id={id} kind={kind} seen={seen} icon={icon} />
+      )}
+    </span>
+  );
+}

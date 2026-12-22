@@ -33,26 +33,32 @@ export function pngFile(
   ]);
 }
 
+const jpegBlock = (mark: number, data: Buffer) =>
+  Buffer.concat([Buffer.from([0xff, mark]), u16(data.length + 2), data]);
+/** What a phone writes in a JPEG, right after its first two bytes, of a photo it took turned. */
+export const exifTurn = (orientation: number): Buffer =>
+  jpegBlock(
+    0xe1,
+    Buffer.concat([
+      Buffer.from("Exif\0\0MM\0*", "latin1"),
+      u32(8),
+      u16(1),
+      Buffer.from([0x01, 0x12, 0, 3, 0, 0, 0, 1]),
+      u16(orientation),
+      u16(0),
+      u32(0),
+    ]),
+  );
+
 export function jpegFile(width: number, height: number, orientation?: number): Buffer {
-  const block = (mark: number, data: Buffer) =>
-    Buffer.concat([Buffer.from([0xff, mark]), u16(data.length + 2), data]);
-  const exif = Buffer.concat([
-    Buffer.from("Exif\0\0MM\0*", "latin1"),
-    u32(8),
-    u16(1),
-    Buffer.from([0x01, 0x12, 0, 3, 0, 0, 0, 1]),
-    u16(orientation ?? 1),
-    u16(0),
-    u32(0),
-  ]);
   return Buffer.concat([
     Buffer.from([0xff, 0xd8]),
-    ...(orientation === undefined ? [] : [block(0xe1, exif)]),
-    block(
+    ...(orientation === undefined ? [] : [exifTurn(orientation)]),
+    jpegBlock(
       0xc0,
       Buffer.concat([Buffer.from([8]), u16(height), u16(width), Buffer.from([1, 1, 17, 0])]),
     ),
-    block(0xda, Buffer.alloc(6)),
+    jpegBlock(0xda, Buffer.alloc(6)),
     Buffer.from([0, 0xff, 0xd9]),
   ]);
 }

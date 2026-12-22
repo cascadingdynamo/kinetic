@@ -96,17 +96,14 @@ export function assetLabel(r: AssetRow): UiText<"aria"> {
   return row;
 }
 
-/** Rows drawn above and below those in view. */
-const SPARE = 4;
-
-/** Which rows to draw (`to` not included) of `count` rows `rowHeight` high, scrolled by `top` in a
+/** Which rows are in view (`to` not included) of `count` rows `rowHeight` high, scrolled by `top` in a
     box `height` high. */
 export function rowsInView(o: { top: number; height: number; rowHeight: number; count: number }): {
   from: number;
   to: number;
 } {
-  const from = Math.max(0, Math.floor(o.top / o.rowHeight) - SPARE);
-  const to = Math.min(o.count, Math.ceil((o.top + o.height) / o.rowHeight) + SPARE);
+  const from = Math.max(0, Math.floor(o.top / o.rowHeight));
+  const to = Math.min(o.count, Math.ceil((o.top + o.height) / o.rowHeight));
   return { from: Math.min(from, to), to };
 }
 

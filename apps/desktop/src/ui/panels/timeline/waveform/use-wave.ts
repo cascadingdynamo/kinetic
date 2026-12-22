@@ -4,10 +4,17 @@
  * while the waveform is being made (nothing drawn; nothing moves when it arrives); all zero for a
  * file with no sound to show (a flat line).
  */
-import { useMemo, useRef, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useStore } from "../../../store.js";
 import { columnPeaks, WAVE_COLUMN_PX } from "./peaks.js";
-import { beginWaveSession, subscribeWaveforms, type Waveform, waveformOf } from "./waveforms.js";
+import {
+  beginWaveSession,
+  knownWave,
+  subscribeWaveforms,
+  type Waveform,
+  waveformOf,
+  wishWave,
+} from "./waveforms.js";
 
 const FLAT: Waveform = { kind: "flat" };
 
@@ -61,4 +68,22 @@ export function useWave(
         : columnPeaks(wave.peaks, from, to, fps, width);
     return { heights, span };
   }, [wave, from, to, width, fps]);
+}
+
+/** The waveform of a sound no clip may show (a row of the Assets panel); undefined until it is
+    known. `on`: wish for it. It never goes before a clip's (`wishWave`). */
+export function useSpareWave(asset: string, on: boolean): Waveform | undefined {
+  const source = useStore((s) => s.project?.waveSources?.[asset]);
+  const session = useStore((s) => s.project?.sessionId);
+  const wave = useSyncExternalStore(subscribeWaveforms, () =>
+    source !== undefined && session !== undefined ? knownWave(source, session) : undefined,
+  );
+  useEffect(
+    () =>
+      on && source !== undefined && session !== undefined
+        ? wishWave(source, asset, session)
+        : undefined,
+    [on, source, session, asset],
+  );
+  return wave;
 }

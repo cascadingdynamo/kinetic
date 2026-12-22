@@ -2072,6 +2072,11 @@ textarea {
   overflow: visible;
   pointer-events: none;
 }
+.k-tlclip-wave-fill {
+  width: 100%;
+  height: calc(100% - 2 * var(--k-space-1));
+  overflow: visible;
+}
 .k-tlclip-wave-mid {
   stroke: var(--k-tlclip-wave);
   stroke-width: var(--k-line-w);
@@ -3111,6 +3116,10 @@ button.k-status-item:active {
 .k-kit-tlclips {
   position: relative;
   height: calc(var(--k-tl-lane-h) * 2);
+}
+.k-kit-wave {
+  width: var(--k-asset-pic-w);
+  height: var(--k-asset-pic-h);
 }
 .k-kit-scrubbers {
   display: grid;

@@ -1,12 +1,14 @@
 /**
  * The Assets panel in the real window (design 2026-12-21, "Assets panel", first version): its
  * rows and their states, an asset put on the Timeline by the keyboard, a double-click and a drag,
- * a lane that refuses it, Remove Asset, the empty panel, and a list of hundreds.
+ * a lane that refuses it, Remove Asset, the empty panel, a list of hundreds, and the rows'
+ * pictures: what is drawn for each kind, and how much is decoded for them.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { pngFile, wavFile } from "../helpers/media-files.js";
+import { exifTurn, pngFile, wavFile } from "../helpers/media-files.js";
 import { INTEGRATION_TIMEOUT_MS, slowWritesMs } from "../helpers/test-timeouts.js";
 import { type AppHarness, clickOn, INPUT_WAIT_MS, press, typeText } from "./app-harness.js";
 import { timelineProject } from "./timeline-project.js";
@@ -42,8 +44,13 @@ const FILES = [
 ];
 
 /** The app on a project with these assets, their files written but for gone.png, and the panel
-    in front. */
-async function open(assets: object[] = FILES, clips: object[] = []): Promise<AppHarness> {
+    in front. `more`: other files of the `assets` folder; `before`: runs before the panel shows. */
+async function open(
+  assets: object[] = FILES,
+  clips: object[] = [],
+  more: Record<string, Buffer> = {},
+  before?: (a: AppHarness, dir: string) => Promise<unknown>,
+): Promise<AppHarness> {
   const tracks = [
     { id: "main", name: "Main", kind: "visual", clips },
     { id: "sound", name: "Sound", kind: "audio", clips: [] },
@@ -53,6 +60,7 @@ async function open(assets: object[] = FILES, clips: object[] = []): Promise<App
     "images/photo.png": pngFile(30, 20),
     "images/broken.png": Buffer.from("no picture"),
     "audio/voice.wav": wavFile(1),
+    ...more,
   };
   for (const [name, bytes] of Object.entries(files)) {
     const at = join(dir, "assets", name);
@@ -60,6 +68,7 @@ async function open(assets: object[] = FILES, clips: object[] = []): Promise<App
     writeFileSync(at, bytes);
   }
   const a = await openTimeline(dir, clips.length > 0);
+  await before?.(a, dir);
   await a.ui("window.__kineticTest.api.runCommand('window.show.assets').then(() => 0)");
   await a.waitFor(`!!document.querySelector('${PANEL}')`);
   await a.waitFor(`${STORE}.checksSettled`, { label: "the preview's worker has read the files" });
@@ -237,5 +246,149 @@ describe("the Assets panel", () => {
     expect(await a.ui(`!!${row("p39")}`)).toBe(true);
     press(a, "Down");
     await a.waitFor(`${FOCUSED} === "p39"`);
+  });
+});
+
+const fixture = (name: string) =>
+  readFileSync(fileURLToPath(new URL(`../fixtures/${name}`, import.meta.url)));
+/** 400 x 200, its left half red, its right half blue. */
+const JPEG = fixture("red-blue.jpg");
+const INTER = fixture("fonts/Inter-Bold.ttf");
+/** Counts the page's picture decodes from now on, and the size each JPEG was decoded at. */
+const countDecodes = (a: AppHarness) =>
+  a.ui(`(() => {
+    window.__decodes = 0;
+    window.__jpegs = [];
+    const Decoder = window.ImageDecoder;
+    window.ImageDecoder = class extends Decoder {
+      async decode(o) {
+        window.__decodes++;
+        const r = await super.decode(o);
+        window.__jpegs.push([r.image.codedWidth, r.image.codedHeight]);
+        return r;
+      }
+    };
+    const make = window.createImageBitmap.bind(window);
+    window.createImageBitmap = (...o) => { window.__decodes++; return make(...o); };
+    return 0; })()`);
+const shown = (id: string) => `${row(id)}?.querySelector("canvas:not([hidden])")`;
+
+describe("the rows' pictures", () => {
+  it("shows a JPEG, a PNG, a turned photo upright, a sound and a font; a broken file its icon", {
+    timeout: room(0),
+  }, async () => {
+    const sound = wavFile(1);
+    for (let i = 44; i < sound.length; i += 2) sound.writeInt16LE(i % 4 ? 12000 : -12000, i);
+    const a = await open(
+      [
+        { id: "photo", type: "image", path: "assets/images/photo.png" },
+        { id: "flat", type: "image", path: "assets/images/flat.jpg" },
+        { id: "phone", type: "image", path: "assets/images/phone.jpg" },
+        { id: "voice", type: "audio", path: "assets/audio/voice.wav" },
+        { id: "inter", type: "font", path: "assets/fonts/own.ttf" },
+        { id: "broken", type: "image", path: "assets/images/broken.png" },
+      ],
+      [],
+      {
+        "images/flat.jpg": JPEG,
+        "images/phone.jpg": Buffer.concat([JPEG.subarray(0, 2), exifTurn(6), JPEG.subarray(2)]),
+        "audio/voice.wav": sound,
+        "fonts/own.ttf": INTER,
+      },
+      countDecodes,
+    );
+    for (const id of ["photo", "flat", "phone", "inter"]) await a.waitFor(`!!${shown(id)}`, wait);
+    await a.waitFor(`!!${row("voice")}.querySelector(".k-tlclip-wave-shape")`, wait);
+
+    const size = (id: string) => a.ui(`(({ width, height }) => [width, height])(${shown(id)})`);
+    expect(await size("photo")).toEqual([30, 20]);
+    expect(await size("flat")).toEqual([88, 44]);
+    expect(await size("phone")).toEqual([28, 56]);
+    // never decoded at full size
+    expect(await a.ui("window.__jpegs")).toEqual([
+      [100, 50],
+      [100, 50],
+    ]);
+    /** Whether the pixel at this part of the picture is red (or else blue). */
+    const red = (id: string, x: number, y: number) =>
+      a.ui(`((c) => { const [r, , b] = c.getContext("2d")
+        .getImageData(Math.floor(c.width * ${x}), Math.floor(c.height * ${y}), 1, 1).data;
+        return r > b; })(${shown(id)})`);
+    expect([await red("flat", 0.2, 0.5), await red("flat", 0.8, 0.5)]).toEqual([true, false]);
+    // turned a quarter to the right, what was left is on top
+    expect([await red("phone", 0.5, 0.2), await red("phone", 0.5, 0.8)]).toEqual([true, false]);
+    // the font's letters are there, on nothing
+    const ink = (await a.ui(`((c) => { const d = c.getContext("2d")
+      .getImageData(0, 0, c.width, c.height).data; let n = 0;
+      for (let i = 3; i < d.length; i += 4) if (d[i] > 128) n++;
+      return n / (c.width * c.height); })(${shown("inter")})`)) as number;
+    expect(ink).toBeGreaterThan(0.05);
+    expect(ink).toBeLessThan(0.7);
+
+    await a.waitFor(`!!${row("broken")}.querySelector('[data-badge="asset-unreadable"]')`);
+    expect(await a.ui(`!!${row("broken")}.querySelector("[data-asset-pic] svg")`)).toBe(true);
+    // the place is the same whatever is in it, and nothing sticks out of it
+    const places = (await a.ui(`[...document.querySelectorAll('${PANEL} [data-asset-pic]')]
+      .map((pic) => { const p = pic.getBoundingClientRect();
+        const c = pic.querySelector("canvas:not([hidden]), svg").getBoundingClientRect();
+        return [p.width, p.height, c.width <= p.width && c.height <= p.height].join(); })`)) as string[];
+    expect(new Set(places).size).toBe(1);
+    expect(places[0]).toMatch(/true$/);
+  });
+
+  it("of a long list decodes only what shows, and nothing again after a scroll or a reload", {
+    timeout: room(1),
+  }, async () => {
+    const ids = Array.from({ length: 300 }, (_, n) => n);
+    let folder = "";
+    const a = await open(
+      ids.map((n) => ({ id: `p${n}`, type: "image", path: `assets/images/p${n}.png` })),
+      [],
+      Object.fromEntries(
+        ids.map((n) => [`images/p${n}.png`, pngFile(60 + (n >> 8), 40, { fill: n & 255 })]),
+      ),
+      (app, dir) => {
+        folder = dir;
+        return countDecodes(app);
+      },
+    );
+    /** The rows in view, and how many of them have their picture. */
+    const inView = `(() => {
+      const box = document.querySelector('${PANEL} .k-assets-scroll').getBoundingClientRect();
+      const rows = [...document.querySelectorAll('${PANEL} [data-asset]')].filter((li) => {
+        const r = li.getBoundingClientRect(); return r.bottom > box.top && r.top < box.bottom; });
+      return [rows.length, rows.filter((li) => li.querySelector("canvas:not([hidden])")).length];
+    })()`;
+    const allDrawn = `(([rows, drawn]) => rows > 0 && rows === drawn)(${inView})`;
+    const decodes = async () => (await a.ui("window.__decodes")) as number;
+    const scrollTo = (top: string) =>
+      a.ui(`(() => { const s = document.querySelector('${PANEL} .k-assets-scroll');
+        s.scrollTop = ${top}; return 0; })()`);
+    await a.waitFor(allDrawn, wait);
+    await a.settle();
+    const [rows] = (await a.ui(inView)) as [number];
+    const first = await decodes();
+    // a row at an edge may count as in view here and not there
+    expect(Math.abs(first - rows)).toBeLessThanOrEqual(1);
+
+    await scrollTo("s.scrollHeight");
+    await a.waitFor(`!!${shown("p299")} && ${allDrawn}`, wait);
+    await a.settle();
+    const second = await decodes();
+    expect(second - first).toBeLessThanOrEqual(rows + 2);
+    await scrollTo("0");
+    await a.waitFor(`!!${shown("p0")} && ${allDrawn}`, wait);
+    expect(await decodes()).toBe(second);
+
+    // the same bytes read again
+    const reads = (await a.ui(`${STORE}.reads`)) as number;
+    const file = join(folder, "project.json");
+    await a.whenSettled();
+    const text = readFileSync(file, "utf8");
+    writeFileSync(file, `${text}\n`);
+    await a.waitFor(`${STORE}.reads > ${reads}`, wait);
+    await a.settle();
+    expect(await a.ui(allDrawn)).toBe(true);
+    expect(await decodes()).toBe(second);
   });
 });

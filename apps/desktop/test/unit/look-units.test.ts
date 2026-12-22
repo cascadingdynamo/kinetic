@@ -28,6 +28,8 @@ import {
 
 /** Opt-outs: `"<path>: <source line>": "<reason>"`. A stale entry fails like a violation. */
 const OPT_OUTS: Record<string, OptOut> = {
+  'panels/assets/thumbnails.ts: ctx.font = `${px}px "${family}", ${fallback}`;':
+    "a font's sample drawn in a small picture, fitted by measuring its letters",
   "panels/history/history.css: @container (max-width: 240px) {":
     "container query conditions cannot read custom properties",
   "layout/Overlay.tsx: transform: `translate(${r.x}px, ${r.y}px)`,":
@@ -232,7 +234,7 @@ describe("look units", () => {
     // placement, a `style` held over several lines since its filter field, read whole since
     // review R8; a floating tip's style is use-anchored.ts's anchoredStyle now, which the scan
     // does not flag)
-    expect(Object.keys(OPT_OUTS)).toHaveLength(10);
+    expect(Object.keys(OPT_OUTS)).toHaveLength(11);
     expect(OPT_OUTS["panels/history/history.css: @container (max-width: 240px) {"]).toBe(
       "container query conditions cannot read custom properties",
     );

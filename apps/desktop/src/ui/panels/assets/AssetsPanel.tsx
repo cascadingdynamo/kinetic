@@ -1,8 +1,8 @@
 /**
  * The Assets panel (design 2026-12-21, "Assets panel", first version): the pictures, sounds and
- * fonts the project has, each a row of one height with its kind's icon, its name, a badge when its
- * file is missing or unreadable, and at the end the number of clips using it, or Remove Asset
- * while none does. Enter, a double-click or a drag puts one on the Timeline (`placeAsset`).
+ * fonts the project has, each a row of one height with its picture (`AssetPic`), its name, a badge
+ * when its file is missing or unreadable, and at the end the number of clips using it, or Remove
+ * Asset while none does. Enter, a double-click or a drag puts one on the Timeline (`placeAsset`).
  *
  * The list is one tab stop (arrows, Home and End move in it), and only the rows in view are drawn.
  * A drag is the pointer's, never native drag and drop: the page keeps which asset it is of, and
@@ -13,7 +13,6 @@ import "./assets.css";
 import {
   type CSSProperties,
   type PointerEvent,
-  type ReactNode,
   type RefObject,
   useEffect,
   useId,
@@ -31,11 +30,8 @@ import {
   CloseIcon,
   ErrorIcon,
   FileMissingIcon,
-  FontIcon,
-  ImageIcon,
   PlusIcon,
   SelectClipIcon,
-  SoundIcon,
 } from "../../look/icons.js";
 import { Badge, BadgeSlot } from "../../look/kit/Badge.js";
 import { Button } from "../../look/kit/Button.js";
@@ -53,8 +49,8 @@ import type { Dragged } from "../timeline/model/import-clips.js";
 import type { PointerPlace } from "../timeline/model/landing.js";
 import { placeAsset } from "../timeline/place-asset.js";
 import { timelineViewport } from "../timeline/viewport-handle.js";
+import { AssetPic } from "./AssetPic.js";
 import {
-  type AssetKind,
   type AssetRow,
   assetLabel,
   assetRows,
@@ -64,11 +60,8 @@ import {
   rowsInView,
 } from "./assets-view.js";
 
-const KIND_ICON: Record<AssetKind, () => ReactNode> = {
-  image: () => <ImageIcon />,
-  audio: () => <SoundIcon />,
-  font: () => <FontIcon />,
-};
+/** Rows drawn above and below those in view. */
+const SPARE = 4;
 
 const place = (row: AssetRow, at?: PointerPlace) => void placeAsset(row.id, row.name, at);
 const remove = (row: AssetRow) =>
@@ -120,12 +113,10 @@ function wireDrag(
   });
 }
 
-function RowBody({ row }: { row: AssetRow }) {
+function RowBody({ row, seen }: { row: AssetRow; seen: boolean }) {
   return (
     <>
-      <span className="k-assets-pic" data-asset-pic={row.kind}>
-        {KIND_ICON[row.kind]()}
-      </span>
+      <AssetPic row={row} seen={seen} />
       <span className="k-assets-name">{row.name}</span>
       <BadgeSlot size="icon">
         {row.file === "missing" && (
@@ -157,21 +148,27 @@ function AssetList({
   const list = useRef<HTMLUListElement>(null);
   const count = rows.length;
 
-  // only the rows in view are drawn; until the list is measured, the first ones
-  const [view, setView] = useState({ from: 0, to: 20 });
+  // Only the rows in view and a few beside them are drawn; until the list is measured, the first
+  // ones. `on`: the list is on screen, so the rows in view get their pictures.
+  const [view, setView] = useState({ from: 0, to: 20, on: false });
   useLayoutEffect(() => {
     const [box, ul] = [scroller.current, list.current];
     if (!box || !ul) return;
     const measure = () => {
       // a hidden tab has no size: its rows stay as they were
-      if (box.clientHeight === 0 || ul.clientHeight === 0) return;
+      if (box.clientHeight === 0 || ul.clientHeight === 0) {
+        setView((was) => (was.on ? { ...was, on: false } : was));
+        return;
+      }
       const now = rowsInView({
         top: box.scrollTop,
         height: box.clientHeight,
         rowHeight: ul.clientHeight / count,
         count,
       });
-      setView((was) => (was.from === now.from && was.to === now.to ? was : now));
+      setView((was) =>
+        was.on && was.from === now.from && was.to === now.to ? was : { ...now, on: true },
+      );
     };
     measure();
     const ro = new (hostWindow(box).ResizeObserver)(measure);
@@ -191,7 +188,7 @@ function AssetList({
   // that row stays drawn when it is scrolled out of view, so the keyboard is never lost
   const drawn = rows
     .map((row, i) => ({ row, i }))
-    .filter(({ i }) => i === stop || (i >= view.from && i < view.to));
+    .filter(({ i }) => i === stop || (i >= view.from - SPARE && i < view.to + SPARE));
 
   // The keyboard moves to the tab stop's row after a key moved it, and when the row it was on goes
   // (Remove Asset, an Undo).
@@ -297,7 +294,7 @@ function AssetList({
                     if (e.detail === 0 || e.detail === 2) place(row);
                   }}
                 >
-                  <RowBody row={row} />
+                  <RowBody row={row} seen={view.on && i >= view.from && i < view.to} />
                 </RowButton>
               </Tooltip>
             </span>

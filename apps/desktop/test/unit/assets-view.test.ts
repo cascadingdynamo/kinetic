@@ -93,11 +93,11 @@ describe("the Assets panel's rows", () => {
 });
 
 describe("the list's window and keys", () => {
-  it("draws the rows in view and a few beside them, however many there are", () => {
+  it("knows the rows in view, however many there are", () => {
     const o = { height: 360, rowHeight: 36, count: 1000 };
-    expect(rowsInView({ ...o, top: 0 })).toEqual({ from: 0, to: 14 });
-    expect(rowsInView({ ...o, top: 3600 })).toEqual({ from: 96, to: 114 });
-    expect(rowsInView({ ...o, top: 1000 * 36 - 360 })).toEqual({ from: 986, to: 1000 });
+    expect(rowsInView({ ...o, top: 0 })).toEqual({ from: 0, to: 10 });
+    expect(rowsInView({ ...o, top: 3600 })).toEqual({ from: 100, to: 110 });
+    expect(rowsInView({ ...o, top: 1000 * 36 - 360 })).toEqual({ from: 990, to: 1000 });
     // a search that leaves three rows while the list was scrolled down
     expect(rowsInView({ ...o, top: 3600, count: 3 })).toEqual({ from: 3, to: 3 });
   });
