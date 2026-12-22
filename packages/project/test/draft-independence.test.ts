@@ -6,7 +6,7 @@
 import { env } from "node:process";
 import { p, TRANSFORM_FIELDS } from "@kinetic/engine";
 import { describe, expect, it } from "vitest";
-import { kindsOf, SHOWN } from "../src/draft-independence.js";
+import { FREE, kindsOf, SHOWN } from "../src/draft-independence.js";
 import { draftObservations, replayDraft, stageDraft } from "../src/draft-replay.js";
 import {
   applyBatch,
@@ -44,6 +44,11 @@ const boxProp = (name: string, value: unknown) =>
   call("setProp", { clip: "box", path: ["props", name], value });
 const turn = call("setProp", { clip: "box", path: ["transform", "rotation"], value: 5 });
 const hide = call("setTrackMeta", { track: "main", hidden: true });
+const mute = (clip: string, check = "clip-out-of-range") =>
+  call("muteCheck", { check, clip, reason: "A" });
+const trim = (clip: string, frame: number, edge = "end") => call("trimClip", { clip, edge, frame });
+const volume = call("setAudioClip", { clip: "song", volume: 2 });
+const silence = call("setTrackMeta", { track: "audio", muted: true });
 const track = (id: string) => call("addTrack", { track: { id, name: id, kind: "visual" } });
 
 function run(doc: ProjectDoc, ...calls: OperationCall[]) {
@@ -52,8 +57,11 @@ function run(doc: ProjectDoc, ...calls: OperationCall[]) {
   return r;
 }
 
+// biome-ignore lint/suspicious/noExplicitAny: a document changed by hand
+type Loose = any;
+
 /** The draft of `calls` on the example, replayed without the changes at `off` once the creator
-    made `mine`. */
+    made `mine`, and `byHand` what no operation does. */
 function review(
   calls: OperationCall[],
   {
@@ -61,11 +69,13 @@ function review(
     mine = [],
     base = exampleProject(),
     ctx = testContext(),
+    byHand,
   }: {
     off?: number[];
     mine?: OperationCall[];
     base?: ProjectDoc;
     ctx?: ReturnType<typeof testContext>;
+    byHand?: ((doc: Loose) => void) | undefined;
   },
 ) {
   const staged = stageDraft(base, calls, ctx);
@@ -76,7 +86,8 @@ function review(
   let n = 0;
   const applied = applyBatch(base, mine, { ...ctx, newId: (k) => `${k}_mine${++n}` });
   if ("problem" in applied) throw new Error(applied.problem);
-  const current = applied.doc;
+  const current = byHand ? structuredClone(applied.doc) : applied.doc;
+  byHand?.(current);
   const r = replayDraft(
     base,
     current,
@@ -164,6 +175,20 @@ describe("shown to say nothing", () => {
       [text("A"), call("trimClip", { clip: "title", edge: "end", frame: 60 })],
       "first",
     ],
+    ["a name to a muted check", [mute("box")], [nameClip("bg", "A")]],
+    ["a hidden layer to a text on it", [hide, text("A")], "first"],
+    ["another layer's flag to a new clip", [rect(310, {}, "background")], [hide]],
+    ["a muted sound to its name", [silence, nameClip("song", "A")], "first"],
+    ...[
+      trim("title", 60),
+      move("title", 10),
+      text("Mine"),
+      call("setClipGroup", { clips: ["title", "bg"], group: "g" }),
+    ].map((c): [string, OperationCall[], OperationCall[]] => [
+      `${c.type} of a neighbour to taking out a clip with a muted check`,
+      [call("removeClip", { clip: "box" })],
+      [c],
+    ]),
     ["a clip elsewhere to a layer's flag", [hide], [rect(320, {}, "background")]],
     [
       "a text that reads like an id that is gone",
@@ -322,6 +347,46 @@ describe("held back", () => {
     ],
     ["a size and a place in pixels", [settings({ width: 1080 })], [boxProp("w", 1900)]],
     ["a hidden layer and a clip put on it", [hide], [rect(200)]],
+    ...[
+      boxProp("w", 1900),
+      call("setProp", { clip: "box", path: ["transform", "scale"], value: 5 }),
+    ].flatMap((c): [string, OperationCall[], OperationCall[] | "first"][] => [
+      [`a size and a larger clip by ${JSON.stringify(c.payload)}`, [settings({ width: 640 })], [c]],
+      [`${JSON.stringify(c.payload)} and a size left out`, [settings({ width: 640 }), c], "first"],
+    ]),
+    // whether it shows or sounds at all
+    ["a clip on a new layer whose hiding is left out", [hide, rect(200)], "first"],
+    ["a clip on a layer hidden since", [rect(200)], [hide]],
+    [
+      "a clip moved to a layer hidden since",
+      [call("moveClip", { clip: "box", track: "background", from: 300 })],
+      [call("setTrackMeta", { track: "background", hidden: true })],
+    ],
+    ["a volume of a track whose muting is left out", [silence, volume], "first"],
+    ["a volume of a track muted since", [volume], [silence]],
+    [
+      "a clip turned on where hiding its layer is left out",
+      [hide, call("setClipMeta", { clip: "box", enabled: false })],
+      "first",
+    ],
+    // a check is muted for what it finds
+    [
+      "a muted check and a length left out",
+      [settings({ durationFrames: 60 }), mute("box")],
+      "first",
+    ],
+    [
+      "a muted check and a length changed since",
+      [mute("box")],
+      [settings({ durationFrames: 400 })],
+    ],
+    ["a muted check and a hidden layer", [mute("box")], [hide]],
+    ["a muted check and another clip", [mute("box")], [rect(200)]],
+    [
+      "a check no longer muted and a trim",
+      [call("unmuteCheck", { check: "offscreen", clip: "box" })],
+      [trim("title", 60)],
+    ],
     // pixels of another size, also of one value
     ...[
       boxProp("w", 1080),
@@ -377,6 +442,32 @@ describe("held back", () => {
       expect(r.statuses).toEqual(["skipped", "blocked"]);
       expect(r.doc).toEqual(r.current);
     }
+  });
+
+  it("a muted check for an image whose file was replaced", () => {
+    const byHand = (d: Loose) => {
+      d.assets[0].path = "other.png";
+    };
+    expect(review([mute("mark")], { byHand }).statuses).toEqual(["blocked"]);
+  });
+
+  it("a clip turned off that came from a hidden layer since, but not from one shown", () => {
+    for (const hidden of [true, false]) {
+      const base = exampleProject() as Loose;
+      base.tracks[1].hidden = hidden;
+      const mine = [call("moveClip", { clip: "box", track: "background", from: 300 })];
+      const calls = [call("setClipMeta", { clip: "box", enabled: false })];
+      expect(review(calls, { base, mine }).statuses).toEqual([hidden ? "blocked" : "selected"]);
+    }
+  });
+
+  it("anything, once a file of the project changed", () => {
+    const base = exampleProject();
+    const seen = [{ file: "components/Rect.tsx" }];
+    const r = replayDraft(base, base, [{ call: fill }], noNewIds(), seen);
+    expect("changes" in r && r.changes).toMatchObject([
+      { status: "blocked", held: { why: "measured", at: seen[0], leftOut: [], edited: true } },
+    ]);
   });
 
   it("the switch of a modifier that is another effect now", () => {
@@ -438,6 +529,18 @@ describe("whatever nobody thought of", () => {
       ),
       ...of(top.checks.unwrap().shape, ["checks"]),
     ]).toEqual([]);
+    // the entries of a list without ids are one value: each of their members is known too
+    const { muted, mutedFiles } = top.checks.unwrap().shape;
+    for (const [name, list] of Object.entries({ muted, mutedFiles }))
+      for (const [members, known] of [
+        [Object.keys(list.unwrap().element.shape), true],
+        [["check", "until"], false],
+      ] as const) {
+        const entry = Object.fromEntries(members.map((m) => [m, "a"]));
+        const doc = { ...exampleProject(), checks: { [name]: [entry] } } as ProjectDoc;
+        for (const path of [["checks"], ["checks", name]])
+          expect(!lost(doc, { path }), `${path}: ${members}`).toBe(known);
+      }
     expect(Object.keys(top).sort()).toEqual(["checks", "schemaVersion"]);
     // and one that isn't is none
     for (const t of [
@@ -489,20 +592,286 @@ describe("whatever nobody thought of", () => {
   });
 });
 
-it("says what holds a change back", () => {
-  const held = (calls: OperationCall[], mine: OperationCall[]) =>
-    review(calls, { mine }).changes[0];
-  expect(held([boxProp("w", 9)], [settings({ width: 640 })])).toMatchObject({
-    held: { why: "measured", at: { path: ["settings", "width"] } },
-  });
-  expect(
-    held(
+describe("says what holds a change back, and whose doing it is", () => {
+  const at = (clip: string, ...path: string[]) => ({ clip, path });
+  const length = { path: ["settings", "durationFrames"] };
+  const mine = { leftOut: [], edited: true };
+  const out = { leftOut: [0], edited: false };
+  const cases: [string, OperationCall[], OperationCall[], object][] = [
+    [
+      "a trim",
+      [text("A")],
+      [trim("title", 60)],
+      { why: "measured", at: at("title", "duration"), ...mine },
+    ],
+    [
+      "a trim left out",
+      [trim("title", 60), text("A")],
+      [],
+      { why: "measured", at: at("title", "duration"), ...out },
+    ],
+    [
+      "one left out and one made since",
+      [trim("title", 60), text("A")],
+      [trim("title", 50)],
+      { why: "measured", at: at("title", "duration"), leftOut: [0], edited: true },
+    ],
+    [
+      "a length",
+      [settings({ durationFrames: 600 }), rect(400)],
+      [],
+      { why: "measured", at: length, ...out },
+    ],
+    [
+      "a name",
+      [nameClip("box", "A")],
+      [nameClip("box", "B")],
+      { why: "written", at: at("box", "name"), ...mine },
+    ],
+    [
+      "a clip the draft adds",
+      [turn, rect(200, { id: "n" }), nameClip("n", "A")],
+      [],
+      { why: "written", leftOut: [1], edited: false },
+    ],
+    [
+      "a group",
       [call("setClipGroup", { clips: ["box"], group: "g" })],
       [call("setClipGroup", { clips: ["bg"], group: "g" })],
-    ),
-  ).toMatchObject({ held: { why: "named", at: { clip: "bg", path: ["group"] } } });
-  expect(held([nameClip("box", "A")], [nameClip("box", "B")])).toMatchObject({
-    held: { why: "written", at: { clip: "box", path: ["name"] } },
+      { why: "named", at: at("bg", "group"), ...mine },
+    ],
+    // "The timing changed."
+    [
+      "a move after a move",
+      [move("box", 200)],
+      [move("box", 130)],
+      { why: "measured", at: at("box", "from"), ...mine },
+    ],
+    [
+      "a move after a trim",
+      [move("box", 200)],
+      [trim("box", 130, "start")],
+      { why: "measured", at: at("box", "duration"), ...mine },
+    ],
+    [
+      "a trim after a trim",
+      [trim("box", 150)],
+      [trim("box", 130, "start")],
+      { why: "measured", at: at("box", "duration"), ...mine },
+    ],
+    [
+      "a move at another rate",
+      [move("box", 200)],
+      [settings({ fps: 60 })],
+      { at: { path: ["settings", "fps"] }, ...mine },
+    ],
+    // an overlap
+    [
+      "a clip in the way",
+      [rect(200)],
+      [move("box", 190)],
+      { why: "refused", at: at("box", "from"), ...mine },
+    ],
+    [
+      "a new clip in the way",
+      [rect(200)],
+      [rect(210)],
+      { why: "refused", at: at("c_mine1"), ...mine },
+    ],
+    [
+      "a clip in the way that got longer",
+      [rect(90)],
+      [trim("title", 100)],
+      { why: "refused", at: at("title", "duration"), ...mine },
+    ],
+    [
+      "a clip in the way whose move is left out",
+      [move("box", 220), rect(120)],
+      [],
+      { why: "refused", at: at("box", "from"), ...out },
+    ],
+    // its undo would give back another clip
+    [
+      "a move to another layer after a name",
+      [call("moveClip", { clip: "box", track: "background", from: 300 })],
+      [nameClip("box", "A")],
+      { why: "effect", at: at("box", "name"), ...mine },
+    ],
+    // another refusal
+    [
+      "a lock",
+      [rect(200)],
+      [call("setTrackMeta", { track: "main", locked: true })],
+      { why: "refused", at: { path: ["tracks", "main", "locked"] }, ...mine },
+    ],
+    [
+      "a clip that is gone",
+      [nameClip("box", "A")],
+      [call("removeClip", { clip: "box" }), text("A")],
+      { why: "refused", at: at("box"), ...mine },
+    ],
+  ];
+  it.each(cases)("%s", (_, calls, edits, held) => {
+    const off = calls.length > 1 ? [calls.length - 2] : [];
+    const change = review(calls, { off, mine: edits }).changes.at(-1);
+    expect(change).toMatchObject({ status: "blocked", held });
+  });
+});
+
+describe("each kind that holds a change back does so by itself", () => {
+  const base = exampleProject() as Loose;
+  const box = base.tracks[1].clips[1];
+  box.modifiers = ["m1", "m2"].map((id) => ({ id, type: "Shadow", props: {} }));
+  box.transform = { y: 0 };
+  base.assets.push({ id: "snd2", type: "audio", path: "2.mp3" });
+  base.tracks[3].clips[0].duration = 100;
+  base.tracks.push({ id: "empty", name: "Empty", kind: "visual", clips: [] });
+  const meta = (clip: string, x: object) => call("setClipMeta", { clip, ...x });
+  const order = call("reorderTracks", {
+    order: ["main", "background", "locked", "audio", "empty"],
+  });
+
+  /** Calls that write a value of each kind, which are also what may differ. */
+  const by: Record<string, OperationCall[]> = {
+    words: [nameClip("box", "A"), nameClip("song", "A")],
+    background: [settings({ background: "#222222" })],
+    asset: [call("addAsset", { asset: { id: "n", type: "image", path: "n.png" } })],
+    checks: [mute("box")],
+    flag: [hide, silence],
+    size: [settings({ width: 640 }), settings({ height: 640 })],
+    length: [settings({ durationFrames: 400 })],
+    layer: [track("n")],
+    layerOrder: [order],
+    lane: [call("removeClip", { clip: "box" }), call("moveClip", { clip: "box", track: "empty" })],
+    place: [call("moveClip", { clip: "box", track: "empty" })],
+    start: [move("box", 140), move("song", 50)],
+    extent: [trim("box", 170), trim("song", 90)],
+    content: [rect(320, { component: "Gradient" }, "background")],
+    pixels: [call("setProp", { clip: "box", path: ["transform", "x"], value: 5 })],
+    sound: [call("setAudioClip", { clip: "song", asset: "snd2" })],
+    look: [fill],
+    switch: [meta("box", { enabled: false }), meta("song", { enabled: false })],
+    volume: [volume],
+    group: ["box", "song"].map((id) => call("setClipGroup", { clips: [id], group: "g" })),
+    modifierOrder: [call("moveModifier", { clip: "box", modifier: "m2", index: 0 })],
+  };
+  const reseed = (d: Loose) => {
+    for (const clip of [d.tracks[1].clips[1], d.tracks[3].clips[0]]) clip.seed = "s";
+  };
+
+  /** What holds each kind back, in the same clip or track and elsewhere: all `FREE` leaves out. */
+  const holds: Record<string, string[]> = {
+    own: [
+      "words: extent content sound",
+      "flag: extent content sound",
+      "extent: place",
+      "place: flag",
+      "pixels: extent content",
+      "sound: extent content",
+      "look: extent content",
+      "switch: flag extent content sound",
+      "volume: flag extent content sound",
+      "group: extent content sound",
+      "modifierOrder: extent content",
+    ],
+    others: [
+      "checks: background flag size length asset layer layerOrder start extent content pixels sound look switch volume group modifierOrder",
+      "size: size content pixels switch",
+      "length: lane start extent content sound switch",
+      "lane: layerOrder",
+      "start: length",
+      "extent: length",
+      "content: size",
+      "pixels: size",
+    ],
+  };
+  /** The rest, which another rule holds back as well. */
+  const also: Record<string, string[]> = {
+    own: [
+      // a start or a length is a frame too, and a key is what its value is too: two rows hold
+      "start: extent content sound",
+      "extent: content sound",
+      "frames: start extent content sound",
+      // the same value: written
+      "start: place start",
+      "extent: start extent",
+      "place: place",
+      "sound: sound",
+      // it wouldn't do the same, or with another undo
+      "place: extent content sound",
+      // a new clip is nowhere else
+      "content: extent content sound",
+      // a clip that comes to a track or leaves it is also one in the track's list, which holds
+      "flag: place lane",
+    ],
+    others: [
+      // the same value: written
+      "checks: checks",
+      "length: length",
+      "rate: rate",
+      // a rate writes and moves every frame, and frames are written for their rate
+      "checks: rate",
+      "length: rate",
+      "rate: length lane start extent",
+      "frames: rate",
+      // it wouldn't do the same, or with another undo
+      "layer: layer layerOrder",
+      "layerOrder: layer layerOrder",
+      // a clip that comes to a track or leaves it has a place there and is in its list: two hold
+      "checks: lane place",
+      "layerOrder: lane place",
+      "place: layerOrder",
+    ],
+  };
+  const entries = (table: Record<string, string[]>) =>
+    Object.entries(table).flatMap(([side, rows]) =>
+      rows.flatMap((row) => {
+        const [kind, differ = ""] = row.split(": ");
+        return differ.split(" ").map((d) => `${side} ${kind} ${d}`);
+      }),
+    );
+
+  const IN_CLIP =
+    "words place start extent content pixels sound look switch volume group modifierOrder frames";
+  /** Whether a difference of kind `d` can be met there at all. */
+  function possible(side: string, kind: string, d: string) {
+    // frames are only ever written: what differs is a start, a length or a value
+    if (d === "frames") return false;
+    if (side === "others") return true;
+    // only a clip and a track have anything of their own
+    if (!`${IN_CLIP} flag`.split(" ").includes(kind)) return false;
+    // no sound in a clip that has a look
+    if (d === "sound" && ["look", "pixels", "modifierOrder"].includes(kind)) return false;
+    return `${IN_CLIP} flag${kind === "flag" ? " lane" : ""}`.split(" ").includes(d);
+  }
+
+  it("the table is complete: a kind freed by mistake is missed here", () => {
+    const missing = Object.entries(FREE).flatMap(([kind, row]) =>
+      (["own", "others"] as const).flatMap((side) =>
+        Object.keys(FREE)
+          .filter((d) => !row[side].has(d as never) && possible(side, kind, d))
+          .map((d) => `${side} ${kind} ${d}`),
+      ),
+    );
+    expect(missing.sort()).toEqual([...entries(holds), ...entries(also)].sort());
+  });
+
+  it.each(entries(holds))("%s", (entry) => {
+    const [side, kind, d] = entry.split(" ") as ["own" | "others", keyof typeof FREE, never];
+    const pairs = (by[kind] ?? []).flatMap((write) => [
+      ...(d === "content" ? [{ write, byHand: reseed }] : []),
+      ...(by[d] ?? []).map((edit) => ({ write, mine: [edit] })),
+    ]);
+    const status = ({ write, ...edits }: (typeof pairs)[number]) =>
+      review([write], { base, ...edits }).statuses[0];
+    const held = pairs.filter((p) => status(p) === "blocked");
+    const row = FREE[kind][side] as Set<string>;
+    row.add(d);
+    try {
+      expect(held.some((p) => status(p) === "selected")).toBe(true);
+    } finally {
+      row.delete(d);
+    }
   });
 });
 

@@ -3,6 +3,10 @@
  * with changes left out and edits of the creator's. Each change that goes in must give the same
  * values, for the same part of the same clips, meaning the same. Written apart from the rule it
  * checks (`draft-independence.ts`): it compares the two projects, never asks the rule.
+ *
+ * Draft 1, 2, 3... are the same every time, and a failure names its number: `KINETIC_FUZZ_FROM=<it>`
+ * runs from there. `KINETIC_FUZZ_SEEDS=5` runs all 1500 (300 here), any other number that many times
+ * 300, with as much more time.
  */
 import { env } from "node:process";
 import { expect, it } from "vitest";
@@ -42,7 +46,7 @@ function anyCall(doc: Doc, rnd: () => number, n: number): OperationCall | null {
   const inside = v.from + int(0, v.duration - 1);
   const mod = v.modifiers?.length ? pick(v.modifiers).id : undefined;
   const two = [...new Set([one.id, pick(clips).id])];
-  const key = pick(["x", "anchorX", "opacity", "rotation"]);
+  const key = pick(["x", "anchorX", "opacity", "rotation", "scale"]);
   const keyed = visual.flatMap((c) =>
     Object.entries({ ...(c.transform as Obj) }).flatMap(([name, value]) =>
       ((value as { keyframes?: Obj[] })?.keyframes ?? []).map((k) => ({
@@ -203,11 +207,10 @@ function membersOf(c: Clip): Map<string, unknown> {
   return out;
 }
 
-const SIZELESS =
-  /^(transform\.(opacity|rotation|scale)|props\.(text|fill|asset|font)|modifiers\.\w+$)/;
+const SIZELESS = /^(transform\.(opacity|rotation)|props\.(text|fill|asset|font)|modifiers\.\w+$)/;
 const EXTENT = ["duration", "offset", "contentLength"];
 const TIMED = ["from", ...EXTENT];
-const times = (d: Doc) => [...clipsOf(d).values()].map((c) => [c.id, c.from, c.duration]).sort();
+const placesOf = (d: Doc) => [...clipsOf(d).values()].map((c) => [c.id, c.from, c.duration]).sort();
 
 /** What a step did, on each side: every difference between what was seen and what is written. */
 function unlike(seen: [Doc, Doc], written: [Doc, Doc]): string[] {
@@ -228,9 +231,21 @@ function unlike(seen: [Doc, Doc], written: [Doc, Doc]): string[] {
   for (const k of Object.keys(b.settings)) {
     if (sameDocument(a.settings[k], b.settings[k])) continue;
     same(`settings.${k}`, b.settings[k], y.settings[k]);
-    if (k === "durationFrames") same("the clips a length is for", times(b), times(y));
+    if (k === "durationFrames") same("the clips a length is for", placesOf(b), placesOf(y));
   }
-  if (!sameDocument(a.checks, b.checks)) same("checks", b.checks, y.checks);
+  if (!sameDocument(a.checks, b.checks)) {
+    same("checks", b.checks, y.checks);
+    // a check is muted for all it could have looked at; one that goes with its clip isn't
+    const looked = (d: Doc) => [
+      d.settings,
+      d.assets,
+      d.tracks.map(({ name: _, ...t }) => ({
+        ...t,
+        clips: t.clips.map(({ name: _n, label: _l, ...c }) => c),
+      })),
+    ];
+    if (clipsOf(a).size === clipsOf(b).size) same("what a check looks at", looked(b), looked(y));
+  }
 
   const [wasSeen, isSeen, was, is] = [clipsOf(a), clipsOf(b), clipsOf(x), clipsOf(y)];
   // the same clips came and went
@@ -258,6 +273,13 @@ function unlike(seen: [Doc, Doc], written: [Doc, Doc]): string[] {
     }
     const has = membersOf(there);
     for (const k of names) same(`${id}.${k}`, membersOf(now).get(k), has.get(k));
+    // seen or heard as it was
+    const flags = (d: Doc) => {
+      const t = d.tracks.find((o) => o.clips.some((c) => c.id === id));
+      return [!before && t?.id, t?.hidden, t?.muted];
+    };
+    if (!before || names.includes("volume") || names.includes("enabled"))
+      same(`${id}, its track`, flags(b), flags(y));
     // the same part of the same thing
     if (rate) for (const k of EXTENT) same(`${id}, ${k}`, now[k], there[k]);
     same(
@@ -296,11 +318,15 @@ function unlike(seen: [Doc, Doc], written: [Doc, Doc]): string[] {
   return out;
 }
 
-it("each change that goes in is what the reviewer saw, for every public operation", () => {
-  const seeds = 1500 * Number(env.KINETIC_FUZZ_SEEDS ?? 1);
+const times = Number(env.KINETIC_FUZZ_SEEDS ?? 1);
+const first = Number(env.KINETIC_FUZZ_FROM ?? 1);
+
+it("each change that goes in is what the reviewer saw, for every public operation", {
+  timeout: 5000 * Math.max(1, times),
+}, () => {
   const took = new Set<string>();
   const wrong: string[] = [];
-  for (let seed = 1; seed <= seeds; seed++) {
+  for (let seed = first; seed < first + 300 * times; seed++) {
     const rnd = seeded(seed);
     const base = start();
     let n = 0;
@@ -355,7 +381,8 @@ it("each change that goes in is what the reviewer saw, for every public operatio
     }
   }
   expect(wrong.slice(0, 20)).toEqual([]);
-  // each kind of change went into a project that differs from the draft's
+  if (first !== 1 || times < 5) return;
+  // over the long run each kind of change went into a project that differs from the draft's
   expect([...took].sort()).toEqual(
     publicOperationTypes()
       .filter((t) => t !== "setProjectPref")

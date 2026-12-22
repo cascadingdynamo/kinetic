@@ -9,7 +9,13 @@ import {
   type Value,
   valueAt,
 } from "./conflicts.js";
-import { dependence, type HeldBack, type Ran } from "./draft-independence.js";
+import {
+  type Dependence,
+  dependence,
+  type HeldBack,
+  onlyOne,
+  type Ran,
+} from "./draft-independence.js";
 import {
   applyBatch,
   type OperationCall,
@@ -25,8 +31,10 @@ import {
 import { isReason } from "./operations/refusal.js";
 import { sameDocument } from "./operations/self-check.js";
 import { locateValue } from "./operations/values.js";
+import { mentions } from "./shift.js";
 import {
   clashing,
+  FPS,
   isShiftMarker,
   mergeTouched,
   type Touched,
@@ -45,11 +53,14 @@ interface DraftStep extends RecordedStep {
 }
 type Omitted =
   | { status: "unchanged" | "skipped" }
-  /** `held`: what holds it back, when it could run but depends on something that differs. */
+  /** `held`: what holds it back; none for an unlock, or a choice made for another comparison. */
   | { status: "blocked"; reason: Sentence; held?: HeldBack }
   | { status: "conflict"; field: Field };
 type Selected = { status: "selected"; field?: Field };
 type Change = Omitted | Selected;
+/** A step before the draft's index and doer of what holds it back are known. */
+type Judged = Exclude<Omitted, { status: "blocked" }> | Blocked;
+type Blocked = { status: "blocked"; reason: Sentence; held?: Dependence };
 
 function problem(message: Sentence): OperationProblem {
   return { problem: message, refusal: { code: "arguments.badValue", message } };
@@ -79,9 +90,68 @@ function run(
   return sameDocument(pinned.ids, ids) ? result : problem(say`The draft used different ids.`);
 }
 
+/** `call` was decided from a start or length that is another now: the rate first, which moves them. */
+function timingChanged(call: OperationCall, changed: readonly Touched[]): Blocked {
+  const stale = staleCalls([call], changed);
+  const at = stale.find((t) => touchesOverlap([t], [FPS])) ?? stale[0];
+  return {
+    status: "blocked",
+    reason: say`The timing changed.`,
+    held: at ? { why: "measured", at } : { why: "unknown" },
+  };
+}
+
+/** Which of `differs` made the operation refuse a call the draft's own project took: where the clip
+    in the way, or the moved one, is now; the lock; or a whole item the call names. None when that
+    can't be told. */
+function refusedFor(
+  { refusal }: OperationProblem,
+  { payload }: OperationCall,
+  differs: readonly Touched[],
+): Dependence {
+  const values = differs.filter((t): t is Value => !("file" in t) && !isShiftMarker(t));
+  const { overlap, track } = refusal ?? {};
+  const placed = (clip: string) =>
+    values.find(
+      (t) => t.clip === clip && ["", "duration", "from", "#place"].includes(t.path[0] ?? ""),
+    );
+  const at =
+    (overlap && (placed(overlap.other) ?? placed(overlap.moved))) ??
+    values.find((t) => track !== undefined && sameDocument(t.path, ["tracks", track, "locked"])) ??
+    values.find((t) => {
+      const item = t.clip === undefined ? t.path.length === 2 && t.path[1] : !t.path[0] && t.clip;
+      return !overlap && typeof item === "string" && mentions(payload, item);
+    }) ??
+    onlyOne(values);
+  return { why: "refused", ...(at ? { at } : {}) };
+}
+
+/** `held` with who changed the value at `at`: `out`, the changes of the draft that are out with what
+    they wrote, or the creator (`since`). A start that changed with the length is a trim. */
+function withCause(
+  held: Dependence,
+  out: readonly { index: number; writes: readonly Touched[] }[],
+  since: readonly Touched[],
+): HeldBack {
+  const { at } = held;
+  const by = at ? out.filter((o) => touchesOverlap([at], o.writes)) : [];
+  const edited = at !== undefined && ("file" in at || touchesOverlap([at], since));
+  // it can't be told: all that differs
+  if (!edited && !by.length)
+    return { ...held, leftOut: out.map((o) => o.index), edited: since.length > 0 };
+  const cause = { leftOut: by.map((o) => o.index), edited };
+  if (at && "clip" in at && sameDocument(at.path, ["from"])) {
+    const cut = { ...at, path: ["duration"] };
+    const both = [...by.map((o) => o.writes), ...(edited ? [since] : [])];
+    if (both.every((w) => w.some((t) => sameDocument(t, cut))))
+      return { ...held, at: cut, ...cause };
+  }
+  return { ...held, ...cause };
+}
+
 /** Why a change is held back, in words. */
-function heldBack(why: HeldBack): Sentence {
-  const at = "at" in why && "path" in why.at ? why.at : undefined;
+function heldBack(why: Dependence): Sentence {
+  const at = why.at && "path" in why.at ? why.at : undefined;
   if (at?.clip === undefined && at?.path[0] === "assets")
     return say`A referenced asset changed or was omitted.`;
   if (why.why === "written") return say`The target changed.`;
@@ -98,7 +168,7 @@ function review(
   made: Ran,
   now: Ran,
   ctx: OperationContext,
-): Omitted | null {
+): Judged | null {
   const held = dependence(call, changed, omitted, made, now, ctx);
   if (!held) return null;
   const blocked = { status: "blocked" as const, reason: heldBack(held), held };
@@ -122,11 +192,16 @@ function plan(
   made: Ran,
   candidate: ProjectDoc,
   ctx: OperationContext,
-): Omitted | (Selected & { call: OperationCall; doc: ProjectDoc }) {
+): Judged | (Selected & { call: OperationCall; doc: ProjectDoc }) {
   const next = followMoves([call], changed)?.calls[0];
-  if (!next) return { status: "blocked", reason: say`The timing changed.` };
+  if (!next) return timingChanged(call, changed);
   const trial = run(candidate, [next], ids, ctx);
-  if ("problem" in trial) return { status: "blocked", reason: trial.problem };
+  if ("problem" in trial)
+    return {
+      status: "blocked",
+      reason: trial.problem,
+      held: refusedFor(trial, call, [...changed, ...omitted]),
+    };
   if (sameDocument(candidate, trial.doc)) return { status: "unchanged" };
   const change = review(
     call,
@@ -225,6 +300,8 @@ function replay(
   const changes: Change[] = [];
   // each value once, however many changes that are out wrote it
   const omitted = new Map<string, Touched>();
+  const out: { index: number; writes: Touched[] }[] = [];
+  let since: Touched[] | undefined;
   let original = base;
   let candidate = current;
   for (const [index, input] of steps.entries()) {
@@ -265,7 +342,7 @@ function replay(
       };
     // A move back to the original frame still invalidates a placement (#393).
     else if (hasMoves && staleCalls([step.call], seen).length)
-      change = { status: "blocked", reason: say`The timing changed.` };
+      change = timingChanged(step.call, seen);
     else {
       // a container the draft made and the candidate lacks (a clip's first transform value) differs
       // by its members, as one made since does
@@ -293,8 +370,15 @@ function replay(
       changes.push(selected);
     } else {
       if (added && change.status === "blocked") return invalid(problem(change.reason));
+      let held: HeldBack | undefined;
+      if (change.status === "blocked" && change.held) {
+        since ??= draftObservations(base, current, observed);
+        held = withCause(change.held, out, since);
+      }
       for (const t of writes) omitted.set(JSON.stringify(t), t);
-      changes.push(change);
+      // one the project has already isn't missing
+      if (change.status !== "unchanged") out.push({ index, writes });
+      changes.push(held ? { ...(change as Blocked), held } : (change as Change));
     }
     if (added && !sameDocument(staged.doc, candidate))
       return invalid(problem(say`The proposed draft result changed.`));

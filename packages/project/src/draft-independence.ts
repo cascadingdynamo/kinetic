@@ -3,8 +3,8 @@
  * earlier change was left out, or the creator edited since. It goes in only when every value that
  * differs is shown to say nothing about it, so whatever nobody thought of is held back:
  *
- * 1. Its operation is one whose effect tells all it read (`SHOWN`), and Kinetic knows what each
- *    value it writes and each value that differs is (`kindsOf`).
+ * 1. No file changed, its operation is one whose effect tells all it read (`SHOWN`), and Kinetic
+ *    knows what each value it writes and each value that differs is (`kindsOf`).
  * 2. Nothing it writes, or its undo puts back, differs.
  * 3. Nothing it names differs: a clip, track, modifier, key, asset or group.
  * 4. Each difference is of a kind listed as saying nothing about each value it writes (`FREE`).
@@ -45,8 +45,8 @@ export interface Ran {
   inverse: OperationCall[];
 }
 
-/** Why a change is held back. `at`: the value that differs. */
-export type HeldBack =
+/** What a change can't be told independent of. `at`: the value that differs. */
+export type Dependence =
   /** It writes that value, or its undo puts it back. */
   | { why: "written"; at: Touched }
   /** It names what that value is about. */
@@ -54,9 +54,21 @@ export type HeldBack =
   /** That value may give what it writes another meaning. */
   | { why: "measured"; at: Touched }
   /** It would write something else than was proposed, or its undo would. */
-  | { why: "effect" }
+  | { why: "effect"; at?: Touched }
+  /** Its operation refuses it here, such as at a place that is taken. */
+  | { why: "refused"; at?: Touched }
   /** Kinetic can't tell what it depends on: a new operation, or a value it doesn't know. */
-  | { why: "unknown" };
+  | { why: "unknown"; at?: Touched };
+
+/** Why a change is held back, and whose doing it is: `leftOut`, `edited` or both. Without an `at`
+    these are all that differs, and Kinetic can't tell which of it is the reason. A clip that was
+    trimmed or split has its "duration" at `at`, one that only moved its "from". */
+export type HeldBack = Dependence & {
+  /** The changes of the draft that are out and wrote the value at `at`, by index. */
+  leftOut: number[];
+  /** The project's value at `at` was edited since the draft was made. */
+  edited: boolean;
+};
 
 /**
  * The operations whose effect, names and undo show all they read. A new one is held back whenever
@@ -143,8 +155,11 @@ const LOOKS: readonly Kind[] = [
   "group",
   "modifierOrder",
 ];
-/** In the clip a value is in: not how much of it shows, nor what is in it. */
-const SAME_CLIP: readonly Kind[] = [...LOOKS, "start", "place"];
+/** In the clip a value is in: not how much of it shows, what is in it, nor whether its track is
+    hidden or muted, for what puts it in the picture or the sound. */
+const SAME_SHOWN: readonly Kind[] = [...LOOKS, "start", "place"];
+/** The same for any other value: it may go into a clip whose track is hidden. */
+const SAME_CLIP: readonly Kind[] = [...SAME_SHOWN, "flag"];
 const CLIP: readonly Kind[] = [...SAME_CLIP, "extent", "content", "sound"];
 const ANY: readonly Kind[] = [
   ...TELLS,
@@ -152,7 +167,6 @@ const ANY: readonly Kind[] = [
   "rate",
   "length",
   "asset",
-  "flag",
   "layer",
   "layerOrder",
   "lane",
@@ -166,15 +180,16 @@ const free = (own: readonly Kind[], others: readonly Kind[], ...not: Kind[]) => 
 
 /**
  * For each kind of value written, the kinds of difference shown to say nothing about it: in the
- * same clip or track (`own`) and elsewhere (`others`). A kind that isn't listed holds it back. The
- * rate and assets are free here because frames get a row of their own and assets go by name.
+ * same clip or track (`own`, for a clip also its track's flags) and elsewhere (`others`). A kind
+ * that isn't listed holds it back. The rate and assets are free here because frames get a row of
+ * their own and assets go by name.
  */
-const FREE: Readonly<Record<Kind, { own: ReadonlySet<Kind>; others: ReadonlySet<Kind> }>> = {
-  words: free([...SAME_CLIP, "flag", "lane"], ANY),
+export const FREE: Readonly<Record<Kind, { own: ReadonlySet<Kind>; others: ReadonlySet<Kind> }>> = {
+  words: free([...SAME_CLIP, "lane"], ANY),
   background: free([], ANY),
   asset: free([], ANY),
-  // a check is muted for the clip as it was shown
-  checks: free(["words"], ["words", "length", "asset", "flag", "layer", "lane", ...CLIP]),
+  // a check is muted for what it found, and it may look at anything but a name
+  checks: free(["words"], ["words"]),
   // a flag is for every clip on its track
   flag: free([...LOOKS, "start", "flag"], ANY),
   // a size cuts off what is placed in pixels, a length what plays late
@@ -189,17 +204,17 @@ const FREE: Readonly<Record<Kind, { own: ReadonlySet<Kind>; others: ReadonlySet<
   layerOrder: free([], ANY, "layer", "layerOrder", "lane", "place"),
   lane: free(["words", "flag", "lane"], ANY, "layerOrder"),
   place: free([...LOOKS, "start"], ANY, "layerOrder"),
-  start: free(LOOKS, ANY, "length"),
-  extent: free(LOOKS, ANY, "length"),
+  start: free([...LOOKS, "flag"], ANY, "length"),
+  extent: free([...LOOKS, "flag"], ANY, "length"),
   content: free(SAME_CLIP, ANY, "size"),
   pixels: free(SAME_CLIP, ANY, "size"),
   sound: free(SAME_CLIP, ANY),
   look: free(SAME_CLIP, ANY),
-  switch: free(SAME_CLIP, ANY),
-  volume: free(SAME_CLIP, ANY),
+  switch: free(SAME_SHOWN, ANY),
+  volume: free(SAME_SHOWN, ANY),
   group: free(SAME_CLIP, ANY),
   modifierOrder: free(SAME_CLIP, ANY),
-  frames: free([...LOOKS, "place"], ANY, "rate"),
+  frames: free([...LOOKS, "place", "flag"], ANY, "rate"),
 };
 
 const SETTINGS: Readonly<Record<string, Kind>> = {
@@ -238,6 +253,12 @@ const MODIFIER: Readonly<Record<string, Kind>> = {
   id: "words",
   type: "content",
   enabled: "switch",
+};
+const MUTED: Readonly<Record<string, Kind>> = {
+  check: "checks",
+  clip: "checks",
+  file: "checks",
+  reason: "checks",
 };
 
 const kindIn = (table: Readonly<Record<string, Kind>>, name: string): Kind | undefined =>
@@ -315,8 +336,18 @@ export function kindsOf(doc: ProjectDoc, t: Value, ctx: OperationContext): (Kind
     if (a === "tracks" && b === "#order") return ["layerOrder"];
     if (t.path.at(-1) === "#order" && c !== "clips") return ["words"];
     if (a === "prefs") return ["words"];
-    if (a === "checks")
-      return [b === undefined || b === "muted" || b === "mutedFiles" ? "checks" : undefined];
+    if (a === "checks") {
+      const checks = read(doc, { path: ["checks"] });
+      const lists = b === undefined ? Object.keys(isObj(checks) ? checks : {}) : [b];
+      const known = lists.every(
+        (name) =>
+          (name === "muted" || name === "mutedFiles") &&
+          [isObj(checks) ? checks[name] : []]
+            .flat()
+            .every((entry) => !kindsIn(MUTED, entry).includes(undefined)),
+      );
+      return [known ? "checks" : undefined];
+    }
     if (b === undefined) return [undefined];
     if (a === "settings") return [kindIn(SETTINGS, b)];
     const table = a === "assets" ? ASSET : a === "tracks" ? TRACK : undefined;
@@ -353,7 +384,8 @@ function kindsInClip(
     const held = read(doc, { clip: id, path: ["transform"] });
     return (b === undefined ? Object.keys(isObj(held) ? held : {}) : [b]).map((k) =>
       Object.hasOwn(TRANSFORM_FIELDS, k)
-        ? SIZELESS.has(TRANSFORM_FIELDS[k as keyof typeof TRANSFORM_FIELDS].unit)
+        ? // a scale makes a clip as many pixels larger as a width does
+          k !== "scale" && SIZELESS.has(TRANSFORM_FIELDS[k as keyof typeof TRANSFORM_FIELDS].unit)
           ? "look"
           : "pixels"
         : undefined,
@@ -475,6 +507,9 @@ function retimed(
 
 const isValue = (t: Touched): t is Value => !("file" in t);
 const keyOf = (t: Touched) => JSON.stringify(t);
+/** The value `differs` holds when it is just one, also when it is in it twice. */
+export const onlyOne = (differs: readonly Value[]): Value | undefined =>
+  new Set(differs.map(keyOf)).size === 1 ? differs[0] : undefined;
 const isRate = (t: Touched) => touchesOverlap([t], [FPS]);
 
 /**
@@ -490,8 +525,11 @@ export function dependence(
   now: Ran,
   ctx: OperationContext,
   chosen?: Value,
-): HeldBack | null {
+): Dependence | null {
   if (!changed.length && !omitted.length) return null;
+  // a component's code or another file may change what anything looks like
+  const file = [...changed, ...omitted].find((t) => !isValue(t));
+  if (file) return { why: "measured", at: file };
   if (!SHOWN.has(call.type)) return { why: "unknown" };
   const wrote = changedSince(proposed.before, proposed.after);
   const values = wrote.filter(isValue).filter((t) => !isShiftMarker(t));
@@ -544,8 +582,12 @@ export function dependence(
 
   const framed = planned.length > reach.length;
   const parts = values.map((w) => {
-    // a clip taken out is measured by nothing: its undo puts it back as it was
-    const gone = w.clip !== undefined && read(after, { clip: w.clip, path: [] }) === undefined;
+    // a clip taken out is measured by nothing, nor are its muted checks, which go with it: its
+    // undo puts them back as they were
+    const gone =
+      w.clip === undefined
+        ? w.path[0] === "checks" && ["removeClip", "removeTrack"].includes(call.type)
+        : read(after, { clip: w.clip, path: [] }) === undefined;
     const kinds = new Set(gone ? [] : kindsOf(after, w, ctx));
     if (!gone && framed && withFrameRate([w], [before, after], ctx).length > 1) kinds.add("frames");
     return { w, kinds };
@@ -576,14 +618,26 @@ export function dependence(
       tracksOf(d).flatMap((t) => (t.clips.some((c) => c.id === clip) ? [t.id] : [])),
     );
   const isOwn = (w: Value, k: Kind, t: Value): boolean => {
-    if (w.clip !== undefined) return w.clip === t.clip;
-    if (t.clip === undefined)
-      return w.path[0] === "tracks" && t.path[0] === "tracks" && w.path[1] === t.path[1];
-    if (k === "checks") return names.has(t.clip);
+    if (t.clip === undefined && t.path[0] !== "tracks") return false;
+    if (w.clip !== undefined) {
+      if (t.clip !== undefined) return w.clip === t.clip;
+      return (
+        kindIn(TRACK, t.path[2] ?? "") === "flag" && trackOf(w.clip).some((id) => id === t.path[1])
+      );
+    }
+    if (t.clip === undefined) return w.path[0] === "tracks" && w.path[1] === t.path[1];
     return k === "flag" && trackOf(t.clip).some((id) => id === w.path[1]);
   };
   for (const t of differs) {
     const kinds = new Set([before, nowBefore].flatMap((d) => kindsOf(d, t, ctx)));
+    // a clip that came from a hidden or muted track, or went to one
+    if (kinds.has("place") && t.clip !== undefined) {
+      const flags = [before, nowBefore].map((d) => {
+        const on = tracksOf(d).find((x) => x.clips.some((c) => c.id === t.clip));
+        return [on?.hidden === true, on?.muted === true];
+      });
+      if (!sameDocument(flags[0], flags[1])) kinds.add("flag");
+    }
     const holds = parts.some(({ w, kinds: mine }) =>
       [...mine].some((k) => {
         const row = FREE[k as Kind][isOwn(w, k as Kind, t) ? "own" : "others"];
@@ -609,5 +663,7 @@ export function dependence(
           read(nowAfter, w),
         ) && sameDocument(orderAt(w, before), orderAt(w, nowBefore)),
     );
-  return same ? null : { why: "effect" };
+  if (same) return null;
+  const only = onlyOne(differs);
+  return { why: "effect", ...(only ? { at: only } : {}) };
 }

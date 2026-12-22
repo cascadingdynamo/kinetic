@@ -359,7 +359,12 @@ it("names nothing when a change needs two that are off", async () => {
   expect(review.steps[2]?.change).toEqual({
     status: "blocked",
     reason: "A required change was omitted.",
-    held: { why: "written", at: { clip: "title", path: ["props", "text"] } },
+    held: {
+      why: "written",
+      at: { clip: "title", path: ["props", "text"] },
+      leftOut: [0, 1],
+      edited: false,
+    },
   });
 });
 
