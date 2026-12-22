@@ -85,6 +85,7 @@ describe("kinetic mcp", () => {
       "end_late",
       "export",
       "find",
+      "import",
       "learn",
       "list_settings",
       "look",

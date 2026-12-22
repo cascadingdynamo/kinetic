@@ -479,6 +479,8 @@ describe("the guides for a first project", () => {
         "edit",
         "export",
         "find",
+        // copies files that are there, and makes none
+        "import",
         "learn",
         "list_settings",
         "look",

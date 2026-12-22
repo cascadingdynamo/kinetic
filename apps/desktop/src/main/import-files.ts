@@ -16,7 +16,7 @@
  *   person's own, so it stays.
  */
 import { basename, join, relative, resolve, sep } from "node:path";
-import { BUILTIN_MODIFIERS, fileNamed, type Sentence, say } from "@kinetic/engine";
+import { BUILTIN_MODIFIERS, fileNamed, quoted, type Sentence, say } from "@kinetic/engine";
 import {
   assetPathProblem,
   createOperationContext,
@@ -76,6 +76,13 @@ export interface ImportOptions {
   dir: string;
   /** Full paths. */
   files: readonly string[];
+  /** Where each of `files` may really be, when someone else than the user names them: this very
+      place, the one the user allowed, or null for any inside the project folder. A file whose real
+      path is another is refused, looked at both before it is opened and before it is copied. */
+  places?: readonly (string | null)[];
+  /** The assets of the draft that `write` adds to, read again at each call: they count in place of
+      the project's own. Undefined while there is no draft yet, null when that can't be told. */
+  drafted?(): Promise<readonly unknown[] | null | undefined>;
   /**
    * Writes `calls` (one `addAsset` for each new file) as one batch; the caller may add its own
    * after them, such as clips of `files`. Null once written, or why it was refused. It settles only
@@ -132,6 +139,17 @@ async function ofSource<T>(step: Promise<T>): Promise<T> {
     });
   }
 }
+
+const leadsTo = (real: string) =>
+  new Refused({
+    code: "import.otherPlace",
+    why: say`It leads to ${quoted(real)}. Import that path instead.`,
+  });
+const leadsOut = () =>
+  new Refused({
+    code: "path.outside",
+    why: say`It doesn't lead to a place inside the project folder.`,
+  });
 
 const changedMeanwhile = () =>
   new Refused({
@@ -387,15 +405,16 @@ class Import {
     }
   }
 
-  /** The places of every asset path project.json lists now, by `nameKey`: a missing file's too,
-      as a new file there would become that asset's. Null when it can't be read. */
+  /** The places of every asset path project.json and the draft list now, by `nameKey`: a missing
+      file's too, as a new file there would become that asset's. Null when either can't be read. */
   async #listedNow(): Promise<Set<string> | null> {
     const bytes = await this.io.readFile(join(this.#root, "project.json")).catch(() => null);
     const assets = bytes && writeDocumentOf(bytes)?.assets;
-    if (!Array.isArray(assets)) return null;
+    const drafted = await this.o.drafted?.();
+    if (!Array.isArray(assets) || drafted === null) return null;
     const listed = new Set<string>();
-    for (const a of assets) {
-      const path: unknown = a?.path;
+    for (const a of [...assets, ...(drafted ?? [])]) {
+      const path: unknown = (a as { path?: unknown } | null)?.path;
       if (typeof path !== "string") continue;
       let place = this.#places.get(path);
       if (place === undefined) {
@@ -411,7 +430,7 @@ class Import {
   }
 
   /** Removes the copies of an import that failed, each only while it is that very file and
-      project.json, read now, doesn't list it: the write may have landed all the same, and another
+      neither project.json nor the draft, read now, lists it: the write may have landed all the same, and another
       program may have added the file itself. One that stays is whole, and used again. */
   async removeCopies(): Promise<void> {
     if (this.copies.length === 0) return;
@@ -436,9 +455,13 @@ class Import {
     const trial = { asset: { type: "image", path: "assets/images/a.png" } };
     const plan = planWrite(bytes, [{ type: "addAsset", payload: trial }], this.#context);
     if ("problem" in plan) throw plan.refusal ? new Stopped(plan.refusal) : cannot(plan.reason);
+    const drafted = await o.drafted?.();
+    if (drafted === null) throw cannot(say`Kinetic can't read this request's draft.`);
     this.#listed = (await this.#listedNow()) ?? new Set();
-    const { assets } = plan.docs.before;
-    for (const a of Array.isArray(assets) ? assets : []) {
+    const listOf = (assets: unknown) => (Array.isArray(assets) ? assets : []);
+    const own = listOf(plan.docs.before.assets);
+    for (const a of own) if (typeof a?.id === "string") this.#ids.add(a.id);
+    for (const a of drafted ? listOf(drafted) : own) {
       if (typeof a?.id !== "string") continue;
       this.#ids.add(a.id);
       if (typeof a.path !== "string" || assetPathProblem(a.path) !== null) continue;
@@ -466,13 +489,20 @@ class Import {
 
   async #look(given: string, index: number): Promise<Source> {
     const { io, o } = this;
+    const place = o.places?.[index];
     let real: string;
     try {
+      // told by the links inside the project alone, so nothing outside it is looked at
+      if (place === null && (await this.#trace(resolve(given))).outside) throw leadsOut();
       refuseAsarFile(given);
       real = await ofSource(io.realpath(resolve(given)));
+      if (place === null && !isInside(this.#root, real)) throw leadsOut();
+      if (typeof place === "string" && real !== place) throw leadsTo(real);
       refuseAsarFile(real);
     } catch (e) {
       if (e instanceof AsarPathError) throw new Refused({ code: "import.asar", why: e.why });
+      if (e instanceof LinkReadError)
+        throw new Refused({ code: "import.unreadable", why: say`${e.why}.` });
       throw e;
     }
     const entry = await ofSource(io.lstat(real));
@@ -483,7 +513,7 @@ class Import {
       });
     if (!entry.isFile())
       throw new Refused({ code: "import.notFile", why: say`It is not a regular file.` });
-    const file = await ofSource(io.open(real, "read"));
+    const file = await this.#open(real, index);
     try {
       const stamp = await ofSource(file.stamp());
       const size = Number(stamp.size);
@@ -554,9 +584,31 @@ class Import {
     return known;
   }
 
+  /** Opens a file to import. Where its place matters, that is looked at on both sides of the
+      opening: a folder on the way may have become a link since. Its reads then go to this file,
+      whatever is put at the path later.
+      shortcut: a link put there and taken away again within the opening isn't seen; some network
+      drives give a file a new id at each look, so its id can't tell. */
+  async #open(real: string, index: number): Promise<OpenFile> {
+    const still = async () => {
+      if (!this.o.places) return;
+      const now = await ofSource(this.io.realpath(real));
+      if (now !== real) throw this.o.places[index] === null ? leadsOut() : leadsTo(now);
+    };
+    await still();
+    const file = await ofSource(this.io.open(real, "read"));
+    try {
+      await still();
+      return file;
+    } catch (e) {
+      await file.close().catch(() => {});
+      throw e;
+    }
+  }
+
   /** Opens the file again; it must be the version that was looked at. */
   async #reopen(s: Source): Promise<OpenFile> {
-    const file = await ofSource(this.io.open(s.real, "read"));
+    const file = await this.#open(s.real, s.index);
     try {
       if (!sameVersion(s.stamp, await ofSource(file.stamp()))) throw changedMeanwhile();
       return file;

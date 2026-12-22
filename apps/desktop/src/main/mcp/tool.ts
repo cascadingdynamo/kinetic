@@ -7,11 +7,12 @@
 import type { Sentence } from "@kinetic/engine";
 import type { OperationCall, OperationContext, Refusal, Touched } from "@kinetic/project";
 import type { z } from "zod";
-import type { AgentAccessCategory } from "../../shared/agent-access.js";
+import type { AccessRefusal, AgentAccessCategory } from "../../shared/agent-access.js";
 import type { DraftKey } from "../agent-drafts.js";
 import type { getSetting, listSettings, SettingChange, SettingWritten } from "../agent-settings.js";
 import type { WorkMode } from "../agent-work-mode.js";
 import type { ApplyResult, applyCalls, Unseen } from "../cli-apply.js";
+import type { ImportedFile, RefusedFile } from "../import-files.js";
 import type { LoadedProject } from "../project-folder.js";
 import type { FullPairs, NoFullPairs, RenderHost } from "../render-host.js";
 import type { Approval } from "./approval.js";
@@ -42,6 +43,9 @@ export interface Asked {
    * said yes to anything it puts no question any more, so never under the write lock.
    */
   allowed(action: Action): Promise<Refusal | null>;
+  /** Why the call goes on without `also`'s category (`also.partly`): the refusal of each part that
+      needs it. */
+  without?: AccessRefusal;
   /** Aborts when the call is stopped, and when it ends. */
   signal: AbortSignal;
   /** Only for `set_setting`, whose setting decides: no category is asked before it. */
@@ -67,6 +71,16 @@ export interface Drafted {
   };
 }
 
+/** What an import brought in, with each file as the agent named it. */
+export interface Imported {
+  files: ImportedFile[];
+  refused: RefusedFile[];
+  /** The project was changed. */
+  saved: boolean;
+  /** The request's draft, when the assets are in one (#401): its version. */
+  draft?: string;
+}
+
 /** What each category lets a tool do. Both look at the paths again, follow the links as they are
     now, ask again (`Asked`), and stop with the call (a write that has started ends whole). */
 export interface Powers extends Record<Exclude<AgentAccessCategory, "outsideFiles">, unknown> {
@@ -83,6 +97,20 @@ export interface Powers extends Record<Exclude<AgentAccessCategory, "outsideFile
       "label" | "dryRun" | "request"
     >,
   ): Promise<ApplyResult | Drafted>;
+  /** Brings files into the project in `dir` as one change by this client's agent, or into the
+      request's draft; a tool gets it by `power`. A file outside the project's folder needs that
+      category too, and nobody looks at one before the user's yes. Files that can't come in are
+      `refused`; a refusal when none did. */
+  importing(
+    dir: string,
+    files: readonly string[],
+    /** `request`, `mode`: as `editing` takes them. */
+    o: {
+      request: string;
+      mode?: WorkMode;
+      onProgress?: (done: number, total: number) => void;
+    },
+  ): Promise<Imported | (Refusal & { fix?: Sentence; wrong?: Sentence[] })>;
   /** Exports the project in `dir` to `outFile`: a new file, or with `overwrite` a video this server
       made, inside the project's folder unless the user also allows files outside it. */
   exporting(
@@ -246,7 +274,12 @@ export interface ToolDeclaration<I extends z.ZodObject, O extends z.ZodObject> {
   also?: {
     category: AgentAccessCategory;
     when(input: z.output<I>, context: Pick<ToolContext, "project" | "isOutside">): Promise<boolean>;
+    /** Only a part of the call may need it. Where the user can't allow it here, the rest goes on
+        without it and the power refuses that part (`Asked.without`). */
+    partly?: true;
   };
+  /** The power it gets in place of the one named like its category. */
+  power?: "importing";
   /** What the agent reads to choose it. */
   description: string;
   /** Strict (`z.strictObject`), every member described. */

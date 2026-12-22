@@ -229,6 +229,11 @@ describe.skipIf(process.platform === "win32")("the server", () => {
             edit(`${MARK}.refused`, {}),
             { ...edit("moveClip", { clip: MARK }), read_id: MARK },
           ],
+          import: [
+            { files: [`${MARK}.png`], request_id: MARK },
+            { files: [`${MARK}.png`, `../${MARK}/a.png`], request_id: MARK },
+            { files: [`${MARK}\0`], request_id: MARK },
+          ],
           list_settings: [{}, { query: MARK }, { setting_id: MARK }, { cursor: MARK }],
           set_setting: [
             { setting_id: MARK, value: MARK },

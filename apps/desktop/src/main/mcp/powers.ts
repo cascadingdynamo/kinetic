@@ -11,6 +11,7 @@ import path, { basename, relative } from "node:path";
 import {
   BUILTIN_COMPONENTS,
   BUILTIN_MODIFIERS,
+  dotted,
   exportWarnings,
   projectLength,
   quoted,
@@ -44,8 +45,9 @@ import {
 import { SETTING_NOT_IN_DRAFT, type WorkMode, workModeOf } from "../agent-work-mode.js";
 import { type ApplyResult, applyCalls, type Planned, readCalls } from "../cli-apply.js";
 import { readDraftView, readViewOf } from "../draft-view.js";
+import { type ImportOptions, importFiles, type RefusedFile } from "../import-files.js";
 import { type LoadedProject, loadProjectFolder } from "../project-folder.js";
-import type { ChangeDocs } from "../project-write.js";
+import { type ChangeDocs, writeDocumentOf } from "../project-write.js";
 import type { RenderHost } from "../render-host.js";
 import { hashOf, revisionOf } from "../revision-of.js";
 import { questionAbout } from "../setting-question.js";
@@ -114,6 +116,19 @@ const NO_REQUEST_ID: Refusal & { fix: Sentence } = {
   code: "arguments.missing",
   message: say`A draft needs a request_id.`,
   fix: say`Give request_id.`,
+};
+
+const BAD_PATH: Refusal & { fix: Sentence } = {
+  code: "import.badPath",
+  message: say`One of \`files\` holds a NUL character: a path must have none.`,
+  field: "files",
+  fix: say`Give its path without that character.`,
+};
+const CANT_SHOW: Refusal & { fix: Sentence } = {
+  code: "import.cantShow",
+  message: say`Kinetic must ask the user first, and its question can't show the paths of \`files\` exactly: they are too long, or a name has characters it can't show.`,
+  field: "files",
+  fix: say`Give fewer files in one call. For a name with unusual characters, ask the user to rename the file.`,
 };
 
 const listOf = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter(isObj) : []);
@@ -208,6 +223,57 @@ function changesOf({ before, after }: ChangeDocs): string {
   return parts.length > 0 ? `${parts.join(", ")} and ${last}` : last;
 }
 
+/** The most of the files' full paths, in characters, that one question shows: never cut, as a yes
+    covers exactly what was shown. */
+const MAX_ASKED = 4000;
+
+/** What an import does, as the end of "wants to", with every path in full. `place`: where a file
+    outside the project is; null for one inside, named from the project's folder. Null when a path
+    can't be shown as it is: `quoted` drops hidden characters, so another path could look the same. */
+function importOf(
+  project: string,
+  files: readonly { full: string; place: string | null }[],
+  draft: boolean,
+): string | null {
+  const pathsOf = (all: readonly string[]) => {
+    const shown = [...new Set(all)].map((p) => quotePath(p, Number.POSITIVE_INFINITY));
+    const last = shown.pop() as string;
+    return shown.length > 0 ? `${shown.join(", ")} and ${last}` : last;
+  };
+  const count = (all: readonly string[]) => {
+    const n = new Set(all).size;
+    return n === 1 ? "1 file" : `${n} files`;
+  };
+  const outside = files.flatMap((f) => (f.place === null ? [] : [f.place]));
+  const inside = files.flatMap((f) => (f.place === null ? [relative(project, f.full)] : []));
+  const into = `${quote(basename(project))}${draft ? ", for a draft to review" : ""}`;
+  const own = inside.length > 0 && `${count(inside)} in the project's folder`;
+  const exact = (p: string) =>
+    quotePath(p, Number.POSITIVE_INFINITY).slice(1, -1) === p.replace(/\s/gu, " ");
+  if (![...outside, ...inside].every(exact)) return null;
+  const wants =
+    outside.length === 0
+      ? `use ${own} as assets of ${into}: ${pathsOf(inside)}`
+      : `copy ${count(outside)} from outside the project into ${into}: ${pathsOf(outside)}${own ? `; and to use ${own}: ${pathsOf(inside)}` : ""}`;
+  return wants.length > MAX_ASKED ? null : wants;
+}
+
+/** The refusal of an import that brought nothing in: the only reason there is, or all of them. */
+function noneCameIn(refused: readonly RefusedFile[]) {
+  const [first] = refused as [RefusedFile, ...RefusedFile[]];
+  if (refused.every((r) => r.refusal === first.refusal))
+    return { field: "files", ...first.refusal };
+  return {
+    code: "import.none",
+    message: say`None of the ${refused.length} \`files\` could be imported: the list says what to change.`,
+    field: "files",
+    fix: say`Nothing was added. Correct what the list says of each file, then call again.`,
+    wrong: refused.map(whyNot),
+  };
+}
+const whyNot = ({ file, refusal }: RefusedFile) =>
+  say`${quotePath(file, 200)}, ${dotted(refusal.code)}: ${refusal.message}`;
+
 /** `turn`: the call's place among the edits, when it is one. */
 export function powersOf(
   projects: readonly string[],
@@ -291,7 +357,7 @@ export function powersOf(
   };
   const forAgent = (
     agent: `agent:${string}`,
-    { categories, allowed, signal, setting: own }: Asked,
+    { categories, allowed, signal, setting: own, without }: Asked,
     turn?: Turn,
   ): Powers => ({
     async editing(dir, given, operations, { readId, label, dryRun, request, mode }) {
@@ -436,6 +502,122 @@ export function powersOf(
       });
       if (r.ok && r.written && drafted) direct.add(directKey(project, own.agent, drafted));
       return r;
+    },
+    async importing(dir, files, { request, mode, onProgress }) {
+      await turn?.wait(signal);
+      const project = await resolveProject(projects, dir);
+      if (typeof project !== "string") return project;
+      const own = { agent: agentOf(agent) as string, request: requestOf(request) };
+      const key = { agent: own.agent, id: draftIdOf(request) };
+      const decided = await modeOf(project, own.agent, key.id, mode);
+      if (isRefusal(decided)) return decided;
+      const inDraft = decided.mode === "draft";
+      const seenAs = await view(agent, project, request);
+      if (isRefusal(seenAs)) return seenAs;
+
+      // told by the text and the links inside the project: before the yes nobody looks at a place
+      // outside it, and no answer says anything about what is there
+      const refused: RefusedFile[] = [];
+      const given: { file: string; full: string; place: string | null }[] = [];
+      for (const file of files) {
+        if (file.includes("\0")) {
+          refused.push({ file, refusal: BAD_PATH });
+          continue;
+        }
+        const place = await wayOut(project, file).catch(asarRefused("files"));
+        if (isRefusal(place)) refused.push({ file, refusal: place });
+        else if (place !== null && !categories.includes("outsideFiles"))
+          refused.push({ file, refusal: without ?? outsideRefusal(file, "files") });
+        else given.push({ file, full: path.resolve(project, file), place });
+      }
+      if (given.length === 0) return noneCameIn(refused);
+
+      // one for the reading and the write, so that one yes covers both
+      const action: Action = {
+        ask: async () => {
+          const wants = importOf(project, given, inDraft);
+          if (wants === null) return CANT_SHOW;
+          return { wants, exact: { project, mode: decided.mode, given, ...own } };
+        },
+      };
+      const first = await allowed(action);
+      if (first) return first;
+      const still = async () => {
+        const now = await resolveProject(projects, project);
+        return typeof now === "string" ? allowed(action) : now;
+      };
+
+      let saved = false;
+      let draft = seenAs.draft?.revision;
+      const operations = createOperationContext();
+      const write: ImportOptions["write"] = async (calls) => {
+        const r = await seen.of(project).adding((check) =>
+          applyCalls(project, calls, operations, {}, signal, {
+            ...own,
+            seen: check,
+            allowed: still,
+          }),
+        );
+        if (!r.ok) return r.refusal;
+        saved = r.written;
+        if (saved) direct.add(directKey(project, own.agent, key.id));
+        return null;
+      };
+      const stage: ImportOptions["write"] = async (calls) => {
+        // the last refusal the settings gave while the draft was saved
+        let no: Refusal | null = null;
+        try {
+          // read again: copying can take long, and the project may have changed meanwhile
+          const now = await readDraft(project, key);
+          const open = await readDraftView(project, key, now?.revision ?? null, operations);
+          const r = await open.stage(calls, {
+            allowed: async () => {
+              no = await still();
+              return no === null;
+            },
+          });
+          if ("problem" in r) return r.refusal;
+          draft = r.revision ?? undefined;
+          return null;
+        } catch (e) {
+          if (!(e instanceof DraftError)) throw e;
+          return (e.code === "denied" && no) || draftRefusal(e.code);
+        }
+      };
+      const r = await importFiles({
+        dir: project,
+        files: given.map((g) => g.full),
+        places: given.map((g) => g.place),
+        signal,
+        ...(onProgress ? { progress: onProgress } : {}),
+        ...(inDraft
+          ? {
+              write: stage,
+              drafted: async () => {
+                const now = await view(agent, project, request);
+                if (isRefusal(now)) return null;
+                return now.draft ? listOf(writeDocumentOf(now.draft.bytes)?.assets) : undefined;
+              },
+            }
+          : { write }),
+      });
+      const nameOf = new Map(given.map((g) => [g.full, g.file]));
+      const named = <T extends { file: string }>(f: T): T => ({
+        ...f,
+        file: nameOf.get(f.file) ?? f.file,
+      });
+      refused.push(...r.refused.map(named));
+      if (r.ok)
+        return {
+          files: r.files.map(named),
+          refused,
+          saved,
+          ...(inDraft && draft !== undefined ? { draft } : {}),
+        };
+      // the files' own reasons, or one that stopped them all
+      if (r.refusal.code === "import.none" || r.refused.some((f) => f.refusal === r.refusal))
+        return noneCameIn(refused);
+      return { ...r.refusal, ...(refused.length > 0 ? { wrong: refused.map(whyNot) } : {}) };
     },
     async exporting(dir, outFile, { overwrite = false, onProgress, compareFrames }) {
       type Target = { loaded: LoadedProject; file: string; as: "new" | "replace" };

@@ -24,6 +24,7 @@ import type { LoadedProject } from "../../src/main/project-folder.js";
 import { CORE_SETTINGS } from "../../src/shared/settings/core.js";
 import { describeComponents } from "../../src/worker/describe-components.js";
 import { agentWordProblems } from "../agent-words.js";
+import { pngFile } from "../helpers/media-files.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
 /** Valid, as a play range keeps what it doesn't know, and too long to give back. */
@@ -107,6 +108,11 @@ const REFUSALS: Record<string, Record<string, object>> = {
     },
     "setting.oldValueTooLong": { setting_id: "kinetic.preview.playRange", reset: true },
   },
+  // those of import-files.ts, which its callers share: mcp-import.test.ts
+  import: {
+    "import.badPath": { files: ["a\0b.png"], request_id: "r" },
+    "import.none": { files: ["nope.png", "there.mp4"], request_id: "r" },
+  },
   // its refusals are the operations' and the server's: mcp-edit.test.ts
   edit: {},
 };
@@ -121,6 +127,7 @@ const PLAIN: Record<string, object> = {
     dry_run: true,
   },
   set_setting: { setting_id: "kinetic.editing.timeFormat", value: "frames" },
+  import: { files: ["photo.png"], request_id: "photo" },
 };
 
 let base: string;
@@ -128,6 +135,7 @@ beforeAll(() => {
   base = realTempDir("kinetic-tools-");
   writeManyClips(base);
   writeFileSync(join(base, "there.mp4"), "the user's");
+  writeFileSync(join(base, "photo.png"), pngFile(30, 20));
   mkdirSync(join(base, "techniques", "empty"), { recursive: true });
   mkdirSync(join(base, ".kinetic"), { recursive: true });
   writeFileSync(
@@ -350,16 +358,17 @@ it("no description sends an agent to a tool that isn't there", () => {
   const names = listTools().map((t) => t.name);
   for (const { name, description } of listTools())
     for (const [, named] of description.matchAll(
-      /\b(?:call|use|with) (find|learn|edit|check|look|export|list_settings|set_setting)\b/gi,
+      /\b(?:call|use|with) (find|learn|edit|check|look|export|import|list_settings|set_setting)\b/gi,
     ))
       expect(names, name).toContain(named);
 });
 
 /** Refusals of the server itself, which no tool brings about alone: mcp-run-tool.test.ts,
-    mcp-approval.test.ts, mcp-export-approval.test.ts, mcp-projects.test.ts, mcp-seen.test.ts and
-    mcp-edit-draft.test.ts (an edit's, and a draft's reads) have them. */
+    mcp-approval.test.ts, mcp-export-approval.test.ts, mcp-projects.test.ts, mcp-seen.test.ts,
+    mcp-edit-draft.test.ts (an edit's, and a draft's reads) and mcp-import.test.ts (paths its
+    question can't show) have them. */
 const OF_THE_SERVER =
-  /^(approval|arguments|call|conflict|path|tool)\.|^project\.(gone|linksOut|needed|notReachable)$|^read\.(expired|refresh|draft|draftChanged|draftView|otherDraft)$/;
+  /^(approval|arguments|call|conflict|path|tool)\.|^project\.(gone|linksOut|needed|notReachable)$|^read\.(expired|refresh|draft|draftChanged|draftView|otherDraft)$|^import\.cantShow$/;
 
 it("every refusal in the code is listed above", () => {
   const dir = fileURLToPath(new URL("../../src/main/mcp/", import.meta.url));

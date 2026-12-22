@@ -242,6 +242,7 @@ describe("under the write lock", () => {
     const powers: CallContext["powers"] = ({ allowed }) => ({
       exporting: vi.fn(),
       setting: vi.fn(),
+      importing: vi.fn(),
       editing: async () => {
         const action = { ask };
         said.push(await allowed(action));
@@ -286,6 +287,7 @@ describe("under the write lock", () => {
     const powers: CallContext["powers"] = (asking) => ({
       exporting: vi.fn(),
       setting: vi.fn(),
+      importing: vi.fn(),
       editing: async (...given) => {
         // as applyCalls does for each try
         const often = {
@@ -695,6 +697,7 @@ describe("one use", () => {
     const powers: CallContext["powers"] = ({ allowed }) => ({
       editing: vi.fn(),
       setting: vi.fn(),
+      importing: vi.fn(),
       exporting: async () => {
         const first = allowed({ ask: asks("a") });
         if (!both) return (await first) as Refusal;

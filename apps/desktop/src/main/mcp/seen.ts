@@ -274,6 +274,48 @@ export class ProjectReads implements Reads {
     return this.withNext(readId ? expired(readId) : MISSING, readId, calls, ctx);
   }
 
+  /** Runs a write that only adds, so what the agent has seen doesn't matter: `apply` gets a check
+      that finds nothing unseen. It counts as this server's own, never as another's change. */
+  async adding(apply: (seen: SeenCheck) => Promise<ApplyResult>): Promise<ApplyResult> {
+    const own = this.ownWrite();
+    let r: ApplyResult | undefined;
+    try {
+      r = await apply({
+        unseen: () => {
+          own.notLanded();
+          return { changed: [], unshown: [] };
+        },
+        refusal: (conflicts) => changedSince(conflicts),
+        writing: own.writing,
+      });
+      return r;
+    } finally {
+      own.ended(r);
+    }
+  }
+
+  /** The record of one write of this server's, from just before its rename to its end. */
+  private ownWrite() {
+    let mine: { next: Buffer; taken?: boolean } | undefined;
+    // what was taken for a write that never landed is the same change made by someone else
+    const notLanded = () => {
+      if (mine && this.pending === mine) this.pending = undefined;
+      if (mine?.taken) this.forget();
+      mine = undefined;
+    };
+    const writing: SeenCheck["writing"] = ({ bytes, next }) => {
+      this.adopt(bytes);
+      mine = this.pending = { next };
+    };
+    const ended = (r: ApplyResult | undefined) => {
+      if (!(r?.ok && r.written)) notLanded();
+      if (!mine || this.pending !== mine) return;
+      this.adopt(mine.next);
+      this.pending = undefined;
+    };
+    return { notLanded, writing, ended };
+  }
+
   /**
    * Runs an edit decided from `readId`: `apply` writes `calls` with the check it is given. Refused
    * without an id, with one the server doesn't know, and where it would replace an unseen value;
@@ -291,13 +333,7 @@ export class ProjectReads implements Reads {
     const refuse = async (refusal: Refusal) =>
       refused(await this.withNext(refusal, readId, calls, ctx));
     if (chain !== null && !known) return refuse(readId ? expired(readId) : MISSING);
-    let mine: { next: Buffer; taken?: boolean } | undefined;
-    // what was taken for a write that never landed is the same change made by someone else
-    const notLanded = () => {
-      if (mine && this.pending === mine) this.pending = undefined;
-      if (mine?.taken) this.forget();
-      mine = undefined;
-    };
+    const own = this.ownWrite();
     let ours: Refusal | undefined;
     let found: Buffer | undefined;
     let r: ApplyResult | undefined;
@@ -305,7 +341,7 @@ export class ProjectReads implements Reads {
       r = await apply({
         unseen: (now) => {
           // asked again: the try before this one never landed, so nothing on disk is this server's
-          notLanded();
+          own.notLanded();
           found = now.bytes;
           const unseen = chain && this.unseenAt(chain, now);
           if (!unseen) ours = expired(readId ?? "");
@@ -323,18 +359,11 @@ export class ProjectReads implements Reads {
               : changedSince(conflicts);
           return ours;
         },
-        writing: ({ bytes, next }) => {
-          this.adopt(bytes);
-          mine = this.pending = { next };
-        },
+        writing: own.writing,
       });
     } finally {
       // also when it threw
-      if (!(r?.ok && r.written)) notLanded();
-    }
-    if (mine && this.pending === mine) {
-      this.adopt(mine.next);
-      this.pending = undefined;
+      own.ended(r);
     }
     if (!ours || r.ok || r.refusal.code !== ours.code) return r;
     return refuse(found ? await this.withWriter(ours, found) : ours);

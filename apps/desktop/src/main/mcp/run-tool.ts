@@ -100,6 +100,17 @@ const FIXES: Readonly<Record<string, string>> = {
     "Ask the user to correct .kinetic/prefs.json in the project, or to move it aside to start from the defaults. Then try again.",
   "setting.projectUnusable": SEE_PROBLEMS,
   "setting.writeFailed": "Tell the user what the system reported. Then try again.",
+  "import.diskFull": "Nothing was added. Ask the user to free some disk space. Then try again.",
+  "import.disk": `Nothing was added. ${DISK}`,
+  "import.folderOutside":
+    "Nothing was added. Tell the user: Kinetic copies only into the project folder.",
+  "import.project": SEE_PROBLEMS,
+  "import.changed": "Nothing was added. Wait until the other program has finished, then try again.",
+  "import.canceled": "Import again if the user still wants it.",
+  "import.notFound": "Give the file's path in full. If you don't know it, ask the user.",
+  "import.otherPlace": "Give the path the message names: Kinetic may ask the user about that one.",
+  "import.unreadable":
+    "Tell the user what the system reported: they must be able to open the file.",
   "project.write.noProject": "Ask the user: this server's project folder must hold project.json.",
   "project.write.unreadable": SEE_PROBLEMS,
   "project.write.hasErrors": SEE_PROBLEMS,
@@ -356,7 +367,15 @@ export async function runTool(
         : false;
       // a guess could leave out what the user must allow
       if (typeof second !== "boolean") throw new Error(`${tool.name}: also.when gave no yes or no`);
-      const categories = also && second ? [category, also.category] : [category];
+      let categories = also && second ? [category, also.category] : [category];
+      let without: AccessRefusal | undefined;
+      if (also?.partly && second) {
+        const alone = await gate([also.category]);
+        if (alone.access === "blocked" || (alone.access === "ask" && !form)) {
+          without = alone.refusal;
+          categories = [category];
+        }
+      }
       const setting = async () => {
         const answer = await gate(categories);
         // last: it may have ended while the settings were read
@@ -398,7 +417,9 @@ export async function runTool(
         return first.refusal === STOPPED ? stopped() : refused(first.refusal);
       if (no) return refused(no);
       // only what was allowed or can be asked about is ever in the handler's hands
-      can = { [category]: powers({ categories, allowed, signal })[category] };
+      const asked = { categories, allowed, signal, ...(without ? { without } : {}) };
+      const power = tool.power ?? category;
+      can = { [power]: powers(asked)[power] };
     } else if (tool.name === SET_SETTING) {
       if (no) return refused(no);
       const question = (what: { wants: string; exact: unknown }) => {
