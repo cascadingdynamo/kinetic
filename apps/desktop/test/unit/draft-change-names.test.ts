@@ -255,7 +255,7 @@ describe("a change's name", () => {
       expect(row("removeClip", { clip: "box" })).toBe(`Remove ${name}`);
       // as the History and the Timeline say it
       expect(touchedName({ clip: "new", path: [] }, names)).toBe(`Clip “${name}”`);
-      expect(clipName(added, components)).toBe(name);
+      expect(clipName(added, components, [])).toBe(name);
     },
   );
 

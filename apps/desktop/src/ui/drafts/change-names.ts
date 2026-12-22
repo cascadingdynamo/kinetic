@@ -6,13 +6,13 @@
  */
 import { type PropDef, plain } from "@kinetic/engine";
 import { CLIP_LABELS, type OperationCall, sameDocument, zoneText } from "@kinetic/project";
-import { clipName } from "../../shared/clip-name.js";
 import { clipsBefore, isObj, keyBefore, type Obj, str } from "../../shared/names-before.js";
 import { listText, t, type UiText, userText } from "../../shared/strings/index.js";
 import { formatTime, type TimeFormat } from "../../shared/time-format.js";
 import { easingName } from "../editing/easing-names.js";
 import { labelName } from "../editing/label-names.js";
 import {
+  clipNameIn,
   entryName,
   knownAsset,
   knownClip,
@@ -196,7 +196,7 @@ const PARTS: Record<string, Parts> = {
   addClip: (p, src) => {
     const { id: _, ...clip } = isObj(p.clip) ? p.clip : {};
     if ([clip.name, clip.component, clip.asset].every((v) => !str(v))) return undefined;
-    const said = { name: clipName(clip, src.names.components), time: timeOf(clip.from, src) };
+    const said = { name: clipNameIn(src.names, clip), time: timeOf(clip.from, src) };
     const track = trackOf(p, src);
     const added =
       track === undefined

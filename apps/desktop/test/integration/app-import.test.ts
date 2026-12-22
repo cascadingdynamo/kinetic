@@ -160,6 +160,9 @@ describe("importing files", () => {
     expect(tracks.filter((x) => x.kind === "audio").map((x) => x.clips)).toMatchObject([
       [{ asset: ids[2], from, duration: 30 }],
     ]);
+    // a sound's clip reads as its file, not its asset's id
+    const shown = `[...document.querySelectorAll('${TL} .k-tlclip-name')].map((x) => x.textContent)`;
+    expect(await a.ui(shown)).toContain("voice.wav");
     expect(await a.ui(`${STORE}.selection.clips.length`)).toBe(3);
     // clips show themselves: no toast
     expect(await a.ui("window.__kineticTest.toasts().filter((x) => /import/i.test(x))")).toEqual(

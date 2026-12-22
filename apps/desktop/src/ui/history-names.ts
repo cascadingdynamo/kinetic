@@ -423,8 +423,11 @@ function oneSavedName(v: Touched, src: NameSource, before: unknown): UiText {
 /** A clip's name as the Timeline shows it; undefined when no document of `src` has the clip. */
 export function knownClip(src: NameSource, id: string | undefined): string | undefined {
   const clip = clipOf(src, id);
-  return clip && shownClipName(clip, src.components);
+  return clip && clipNameIn(src, clip);
 }
+/** `clip`'s name as the Timeline shows it, its sound's file looked up in `src`'s documents. */
+export const clipNameIn = (src: NameSource, clip: Obj): string =>
+  shownClipName(clip, src.components, [itemOf(src, "assets", str(clip.asset) ?? "")]);
 /** A track's name; undefined when no document of `src` has one for it. */
 export const knownTrack = (src: NameSource, id: string): string | undefined =>
   str(itemOf(src, "tracks", id)?.name) || undefined;

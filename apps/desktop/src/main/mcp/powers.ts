@@ -145,10 +145,10 @@ type Components = OperationContext["components"];
 
 /** The names the Timeline shows for some of `clips`, in brackets after their number: one that
     several have is there once, with how many. Nothing when none can be read. */
-function namesOf(clips: readonly Obj[], components: Components): string {
+function namesOf(clips: readonly Obj[], components: Components, assets: unknown): string {
   const counts = new Map<string, number>();
   for (const clip of clips) {
-    const name = quote(clipName(clip, components));
+    const name = quote(clipName(clip, components, assets));
     // one that draws nothing is only counted
     if (name.slice(1, -1).trim() !== "") counts.set(name, (counts.get(name) ?? 0) + 1);
   }
@@ -200,6 +200,7 @@ function changesOf({ before, after }: ChangeDocs, components: Components): strin
           ? namesOf(
               found.map((id) => from.clip.get(id) as Obj),
               components,
+              (verb === "add" ? after : before).assets,
             )
           : "";
       parts.push(`${verb} ${n} ${kind}${n === 1 ? "" : "s"}${names}`);
