@@ -59,7 +59,7 @@ const boxOf = (el: El) => (el.tag === "label" ? all(el).find(isBox) : undefined)
 const off = (el: El): boolean =>
   el.attrs.has("disabled") ||
   el.attrs.get("aria-disabled") === "true" ||
-  boxOf(el)?.attrs.has("disabled") === true;
+  boxOf(el)?.attrs.get("aria-disabled") === "true";
 /** The one chosen of a group: pressing it again does nothing, so it answers nothing, unless its
     owner asked for that press (`onRepeat`). */
 const chosen = (el: El) =>
@@ -107,7 +107,7 @@ const nameOf = (el: El) =>
         /^(aria-(pressed|checked|selected|expanded|disabled)|disabled|data-state)$/.test(k),
       )
       .map(([k, v]) => (v === "" ? k : `${k}=${v}`)),
-    ...(boxOf(el)?.attrs.has("disabled") ? ["disabled"] : []),
+    ...(boxOf(el)?.attrs.get("aria-disabled") === "true" ? ["disabled"] : []),
   ].join(" ");
 
 const COLOURS = ["background-color", "color", "border-color"] as const;

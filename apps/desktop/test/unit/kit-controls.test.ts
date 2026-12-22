@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { setLocale, userText as u } from "../../src/shared/strings/index.js";
 import { CardPicker, focusFellOut, heldAfterBlur } from "../../src/ui/look/kit/CardPicker.js";
+import { Checkbox } from "../../src/ui/look/kit/Checkbox.js";
 import { ColorField } from "../../src/ui/look/kit/ColorField.js";
 import { CARD_COLUMNS } from "../../src/ui/look/kit/card-grid-math.js";
 import { DialogFoot } from "../../src/ui/look/kit/DialogFoot.js";
@@ -107,6 +108,35 @@ describe("TextField combobox", () => {
     const html = field({ controls: "list-1", expanded: false });
     expect(html).toContain('aria-expanded="false"');
     expect(html).not.toContain("aria-activedescendant");
+  });
+});
+
+describe("Checkbox", () => {
+  const html = (props: object) =>
+    renderToStaticMarkup(
+      h(Checkbox, { label: u("Move Clip"), checked: true, onChange: () => {}, ...props }),
+    );
+
+  it("off, says so and keeps the keyboard, so its reason can be read there", () => {
+    const off = html({ disabled: true, title: u("Move Clip can't go in: the timing changed") });
+    expect(off).toContain('aria-disabled="true"');
+    expect(off).not.toMatch(/ disabled(=|\s|>)/);
+    // the reason is a description, not the browser's own tip, which no keyboard shows
+    expect(off).not.toContain(" title=");
+    expect(html({})).not.toContain("aria-disabled");
+  });
+
+  it("with or without a tip it is one element tree, so turning it on or off keeps the focus", () => {
+    const shape = (s: string) =>
+      s.replace(/<span id=.*?<\/span>/, "").replace(/ aria-disabled="true"/, "");
+    expect(shape(html({ title: u("Already in the project"), disabled: true }))).toBe(
+      shape(html({})),
+    );
+  });
+
+  it("shrink cuts a long label in its row", () => {
+    expect(html({ shrink: true })).toContain("k-checkbox--shrink");
+    expect(html({ shrink: true })).toContain("k-tip-anchor--shrink");
   });
 });
 

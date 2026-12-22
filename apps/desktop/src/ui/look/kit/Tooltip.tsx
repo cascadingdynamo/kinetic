@@ -57,12 +57,12 @@ function labelText(el: Element): string {
   return text;
 }
 
-/** The kit's three sources of a name, in priority order. */
+/** The kit's sources of a name, in priority order; a checkbox has its label's words. */
 function accessibleName(el: Element): string {
   const labels = el.ariaLabelledByElements
     ?.reduce((all, label) => `${all} ${labelText(label)}`, "")
     .trim();
-  return labels || el.getAttribute("aria-label")?.trim() || labelText(el);
+  return labels || el.getAttribute("aria-label")?.trim() || labelText(el.closest("label") ?? el);
 }
 
 const words = (s: string) => s.trim().replace(/\s+/g, " ");
