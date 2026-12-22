@@ -58,6 +58,8 @@ export class DraftError extends Error {
   constructor(
     readonly code:
       | "invalid"
+      | "notStorable"
+      | "badProject"
       | "unreadable"
       | "oversize"
       | "missing"
@@ -80,8 +82,16 @@ export function draftRefusal(code: DraftError["code"]): {
 } {
   const said = {
     invalid: [
-      say`This request's draft can't be replayed.`,
-      say`Tell the user. Use a new request_id for more changes.`,
+      say`This request's draft holds a change that isn't valid, so Kinetic can't show the draft or add to it. The project isn't the cause.`,
+      say`Tell the user: the draft is in Kinetic under Edit > Review Agent Drafts, and what happens to it is their choice. Use a new request_id for more changes.`,
+    ],
+    notStorable: [
+      say`This edit can't be stored in a draft, so nothing was added. If this request already has a draft, it is unchanged.`,
+      say`If a value you send is nested many levels deep, nest it less deeply. Otherwise send the calls one at a time to find the one at fault.`,
+    ],
+    badProject: [
+      say`project.json can't be read as a project, so Kinetic can't use a draft with it.`,
+      say`Call check without request_id: it says what is wrong. Correct project.json, or tell the user.`,
     ],
     unreadable: [
       say`This request's draft can't be read, so Kinetic won't edit for it, not even directly.`,
@@ -184,18 +194,20 @@ function encode(
   draft: Draft,
   interrupted?: Version["interrupted"],
 ) {
+  // with a mark it is the stored draft again, else a new edit
+  const bad = interrupted ? "invalid" : "notStorable";
   if (jsonBytes(draft, MAX_DRAFT_BYTES) > MAX_DRAFT_BYTES) throw new DraftError("oversize");
   // The project writer preserves negative zero even in an operation's payload.
   const head = JSON.stringify({ version: 1, generation: randomUUID(), agent, id, interrupted });
   const result = setMemberAt(head, ["draft"], draft);
-  if ("problem" in result) throw new DraftError("invalid");
+  if ("problem" in result) throw new DraftError(bad);
   const bytes = Buffer.from(result.text);
   if (bytes.length > MAX_DRAFT_BYTES + (interrupted ? MARK_BYTES : 0))
     throw new DraftError("oversize");
   try {
     decode(bytes, name);
   } catch {
-    throw new DraftError("invalid");
+    throw new DraftError(bad);
   }
   return bytes;
 }
@@ -521,10 +533,13 @@ export async function projectFileOf(dir: string, part: Partial<FileIo> = {}) {
 }
 
 /** `singleFile` of project.json, for everything a draft does with it. A second hard link is the
-    draft's own refusal `linked`: a write would split the two names without a word. */
+    draft's own refusal `linked`: a write would split the two names without a word. A missing one
+    is `badProject`. */
 export async function singleProject(dir: string, io: FileIo) {
   const file = await projectFileOf(dir, io);
-  const entry = await io.lstat(file);
+  const entry = await io.lstat(file).catch((e) => {
+    throw e?.code === "ENOENT" ? new DraftError("badProject") : e;
+  });
   if (entry.isFile() && "nlink" in entry && Number(entry.nlink) > 1) throw new DraftError("linked");
   return { file, ...(await singleFile(io, file)) };
 }

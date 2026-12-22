@@ -4,6 +4,8 @@
 
 **Built in v0.57.0.** The default in Settings > Agents, an agent's own choice of a draft, staging and replay, and the review with one History entry. New installations start with Edit Directly. A project keeps up to 8 drafts of at most 8 MiB each. **Not built yet:** the creator's choice for a single request. The [user guide](../../guide/mcp.md) describes what works today.
 
+**Held back after a trim, for now** (owner, 2026-12-21). A draft's change to a clip is held back once that clip was trimmed or split, or when its trim or split is left out. The review must say clearly why, and unrelated changes of the draft can still be accepted. This is a conservative limit of the implementation, not the desired permanent behavior: ideally, independent timing and property changes coexist. Telling a trim from a split is a later refinement, if real use shows needless refusals. No architecture is added for it now.
+
 **Proposal.** Everything below is the design from before the build, so it also describes the parts that are missing. It builds on [overlapping edits](2026-12-15-overlapping-edits-design.md). In all three [baseline rounds](../../../evals/mcp/baseline.json), `keep-the-users-change` passed with one refusal each. That tests a concurrent edit during direct work. It leaves open what happens when the creator edits again during review.
 
 Suppose a draft changes the title and its size. You rewrite the title while the agent works. Review starts with your words and the proposed size. Preview shows that combination. Accepting it and then choosing Undo Agent Change leaves your words intact both times.

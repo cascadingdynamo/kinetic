@@ -21,6 +21,8 @@ const ALLOWED: Record<string, string> = {
   "packages/project/src/serialize.ts": "the settings' key order when written",
   "packages/project/src/validate.ts":
     "a set length can end before a clip: checks the mode (a number or fit), not a length",
+  "packages/project/src/draft-independence.ts":
+    "names the setting whose change holds back a draft's clip timing, reads no length",
   "packages/project/src/operations/update-settings.ts": "the payload member that sets it",
   "packages/project/src/operations/restore-members.ts": "the settings members an undo puts back",
   "packages/project/src/operations/example-project.ts": "writes the example's set length",

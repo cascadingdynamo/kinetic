@@ -589,6 +589,19 @@ export async function applyCalls(
   };
 }
 
+/** The refusal a write of `calls` on project.json as `bytes` would give, with every check of a
+    write and nothing locked or written; null when it would pass. Ids are left for the write. */
+export function refusalOn(
+  bytes: Buffer,
+  calls: readonly OperationCall[],
+  ctx: OperationContext,
+  dir: string,
+): ApplyRefusal | null {
+  const own = { ...ctx, newId: createOperationContext().newId };
+  const plan = planWrite(bytes, calls, own, projectPrefProblem);
+  return "problem" in plan ? refusalOf(plan, calls, dir) : null;
+}
+
 /** What a dry run worked out: the bytes it read, the calls the write would run (a followed move)
     and the documents before and after them. */
 export interface Planned {
@@ -934,7 +947,7 @@ async function dryRun(
  * when the change was refused; else the problem's key as the code, the reason, the system's
  * error code and what to do.
  */
-function refusalOf(
+export function refusalOf(
   r: ProjectWriteRefusal,
   calls: readonly OperationCall[],
   dir: string,

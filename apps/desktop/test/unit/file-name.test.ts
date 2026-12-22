@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FILE_NAME_MAX, fileNameFits, fitFileName } from "../../src/shared/file-name.js";
+import { copyName, FILE_NAME_MAX, fileNameFits, fitFileName } from "../../src/shared/file-name.js";
 
 describe("fileNameFits (#215)", () => {
   it("counts UTF-8 bytes, not characters", () => {
@@ -39,5 +39,35 @@ describe("fitFileName (#257)", () => {
         const kept = got.slice(0, -".1234.tmp".length);
         expect(kept).toBe(ch.repeat([...kept].length)); // whole characters only
       }
+  });
+});
+
+describe("copyName", () => {
+  it.each([
+    ["photo.jpg", "photo.jpg"],
+    ["Mein Foto (1).jpeg", "Mein Foto (1).jpeg"],
+    ["日本.png", "日本.png"],
+    ["a:b?c.png", "a_b_c.png"],
+    ["a\\b.png", "a_b.png"],
+    ["line\nbreak.png", "line_break.png"],
+    ["NUL.png", "_NUL.png"],
+    ["com1", "_com1"],
+    ["photo.png. ", "photo.png"],
+    ["...", "file"],
+    ["pack.asar", "pack-asar"],
+    ["pack.ASAR.", "pack-ASAR"],
+    ["e\u0301.png", "\u00e9.png"],
+    ["\ud800.png", "\ufffd.png"],
+    [".hidden", ".hidden"],
+  ])("%j becomes %j", (name, copy) => {
+    expect(copyName(name)).toBe(copy);
+  });
+
+  it("numbers before the ending, and cuts a long name before both", () => {
+    expect(copyName("photo.jpg", 2)).toBe("photo-2.jpg");
+    expect(copyName("README", 3)).toBe("README-3");
+    const long = copyName(`${"é".repeat(200)}.jpeg`, 12);
+    expect(long).toMatch(/é-12\.jpeg$/);
+    expect(fileNameFits(long)).toBe(true);
   });
 });
