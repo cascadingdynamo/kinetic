@@ -301,11 +301,32 @@ describe("the question", () => {
     const r = await server.call(given(...files));
     expect(code(r)).toBe("import.cantShow");
     expect(r.asks).toBeUndefined();
-    // it would read as another file's; a space of another kind reads as one
-    const hidden = given(source("pho\u200bto.png"));
-    expect(code(await server.call(hidden))).toBe("import.cantShow");
+    // it would read as another file's, also when it is in the project
+    for (const c of "\u200b\u200c\u200d\ufe0f\u034f\ufeff\u2800\u3164\u202e\n\t") {
+      const r = await server.call(given(own("own.png"), source(`pho${c}to.png`)));
+      expect(code(r), JSON.stringify(c)).toBe("import.cantShow");
+      expect(code(await server.call(given(own(`o${c}wn.png`), source("photo.png"))))).toBe(
+        "import.cantShow",
+      );
+    }
+    // a space of another kind reads as one
     const mac = given(source("Screenshot 10.04\u202fPM.png"));
     expect((await server.call(mac)).asks?.question.text).toContain("10.04 PM.png");
+  });
+
+  it("shows an accent composed, however the name stores it, and imports the file asked about", async () => {
+    const input = given(source("Cafe\u0301.png"));
+    const asked = await server.call(input);
+    expect(asked.asks?.question.text).toContain("Caf\u00e9.png");
+    expect((await server.call(input, { asked })).data).toMatchObject({ saved: true });
+  });
+
+  it("is another one for a draft: a yes to a direct import isn't one to a draft, or back", async () => {
+    const input = given(source("photo.png"));
+    const asked = await server.call(input);
+    const r = await server.call({ ...input, mode: "draft" }, { asked });
+    expect(r.asks?.question.text).toContain("for a draft to review");
+    expect(copies()).toEqual([]);
   });
 
   it("a yes is for these files only, once, and a no brings in nothing", async () => {
@@ -546,6 +567,52 @@ describe("when something goes wrong", () => {
     expect(code(r)).toBe("import.otherPlace");
     expect(assets()).toEqual([]);
     expect(copies()).toEqual([]);
+  });
+
+  it("the user's no, or a project folder replaced, while files are copied stages nothing", async () => {
+    allowOutside();
+    const input = { ...given(source("photo.png")), mode: "draft" };
+    const profile = join(root, "profile", "settings.json");
+    const no = await server.call(input, {
+      progress: () =>
+        writeFileSync(profile, JSON.stringify({ version: 2, values: { [OUTSIDE]: "blocked" } })),
+    });
+    expect(code(no)).toBe("agentAccess.blocked");
+    const moved = await server.call(input, {
+      progress: () => {
+        if (existsSync(`${project}-old`)) return;
+        renameSync(project, `${project}-old`);
+        symlinkSync(`${project}-old`, project, "dir");
+      },
+    });
+    expect(code(moved)).toBe("import.project");
+    expect(await listDrafts(`${project}-old`)).toEqual([]);
+  });
+
+  it("each file is told by the name it was given, also when two names are one file", async () => {
+    const files = [
+      own("logo.png"),
+      "./logo.png",
+      join(project, "logo.png"),
+      "gone.png",
+      "./gone.png",
+    ];
+    const { data } = await server.call(given(...files));
+    expect(data.assets.map((a) => (a as { from_file?: string }).from_file)).toEqual(
+      files.slice(0, 3),
+    );
+    expect(data.refused.map((r) => r.file)).toEqual(files.slice(3));
+  });
+
+  it("the path to give next is never cut", async () => {
+    allowOutside();
+    const deep = join(from, ...Array.from({ length: 3 }, (_, i) => `${i}`.repeat(150)));
+    mkdirSync(deep, { recursive: true });
+    writeFileSync(join(deep, "photo.png"), PNG);
+    symlinkSync(join(deep, "photo.png"), join(from, "link.png"));
+    const { data } = await server.call(given(own("logo.png"), join(from, "link.png")));
+    expect(data.refused).toMatchObject([{ code: "import.otherPlace" }]);
+    expect(data.refused[0]?.message).toContain(join(deep, "photo.png"));
   });
 
   it("a stopped call leaves no copy and no edit", async () => {

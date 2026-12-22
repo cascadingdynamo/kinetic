@@ -107,7 +107,9 @@ function answerOf({ files, refused, saved, draft }: Imported): z.output<typeof o
     assets: files.map(assetOf),
     refused: refused.map(({ file, refusal }) => {
       const { code, message, fix } = refusal as typeof refusal & { fix?: string };
-      return { file, code, message: cutSentence(message, 300), ...(fix ? { fix } : {}) };
+      // this one ends in the path to give next, which must be whole
+      const said = code === "import.otherPlace" ? message : cutSentence(message, 300);
+      return { file, code, message: said, ...(fix ? { fix } : {}) };
     }),
   };
   const isNew = files.some((f) => !f.already);

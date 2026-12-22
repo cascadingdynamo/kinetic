@@ -238,6 +238,11 @@ describe("one question for all an export needs", () => {
     expect(asked).not.toMatch(/[“”]/);
   });
 
+  it("isn't put for a name with characters it can't show", async () => {
+    for (const c of ["\u200d", "\ufe0f", "\u034f"])
+      expect(text(await call({ out_file: `vid${c}eo.mp4` }))).toContain("export.cantShow");
+  });
+
   it("is a refusal, as before, for a client that shows no form", async () => {
     const answer = await call({ out_file: "../a.mp4" }, undefined, { form: undefined });
     expect(answer.asks).toBeUndefined();

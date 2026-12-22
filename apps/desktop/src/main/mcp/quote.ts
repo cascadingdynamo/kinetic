@@ -17,6 +17,18 @@ export function cutSentence(text: Sentence, max: number): Sentence {
   return fit === text ? text : shortened(text, fit.length - 1);
 }
 
+/** What a question can't show: characters that draw nothing or look like a space, line breaks, and
+    marks that turn the reading order. The spaces themselves are fine. */
+const UNSEEN = /[\p{DI}\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\u2800]/u;
+export const hasUnseen = (path: string): boolean => UNSEEN.test(path);
+
+/** Whether `quotePath` shows the whole of `path` as it is, so that another path can't look the
+    same. An accent looks the same however it is stored, and is shown composed. */
+export const isShownWhole = (path: string): boolean =>
+  !hasUnseen(path) &&
+  quotePath(path, Number.POSITIVE_INFINITY).slice(1, -1) ===
+    path.normalize("NFC").replace(/\p{Zs}/gu, " ");
+
 /** The same for a path: a long one loses its middle and keeps its file name, or the end of that. */
 export function quotePath(path: string, max = MAX_QUOTED): Quoted {
   const all = Array.from(plain(path));

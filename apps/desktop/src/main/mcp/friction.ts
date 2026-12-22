@@ -29,7 +29,7 @@ const CODES = new Set(
   arguments.wrongType asset.badPath asset.notFound asset.path batch.badLabel batch.empty
   batch.noPayload batch.notCall batch.notJson batch.notList call.stopped check.badRange
   clip.notFound clip.overlap conflict.baseUnknown conflict.changedSince export.badFrames export.badName
-  export.blocked export.cannotWrite export.exists export.inUse export.noFolder export.notMp4
+  export.blocked export.cannotWrite export.cantShow export.exists export.inUse export.noFolder export.notMp4
   export.notYours export.nothing find.badRange find.clipsOnly find.cursorElse find.cursorGone
   find.leftOut find.whichClip import.asar import.badPath import.cantShow import.canceled import.changed
   import.damaged import.disk import.diskFull import.empty import.folder import.folderOutside

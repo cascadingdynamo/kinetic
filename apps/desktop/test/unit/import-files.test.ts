@@ -739,6 +739,20 @@ describe("two imports at once", () => {
   });
 });
 
+describe("an asset that was there already", () => {
+  it("is never answered with when another program took it away meanwhile", async () => {
+    const [had, big] = [source("had.png", pngFile(5, 5)), source("big.png", BIG)];
+    const first = await bring([had]);
+    if (!first.ok) throw new Error("not imported");
+    const r = await bring([had, big], { progress: () => writeProject() });
+    expect(r).toMatchObject({ ok: false, refusal: { code: "import.changed" } });
+    expect(assets()).toEqual([]);
+    expect(names()).toEqual(["had.png"]);
+    // the file is still there, and comes in anew
+    expect(await bring([had, big])).toMatchObject({ ok: true, files: [{ already: false }, {}] });
+  });
+});
+
 describe("a file that was asked about", () => {
   /** Imports `file` as the user allowed `place`; null: only inside the project. */
   const allowed = (file: string, place: string | null, o: Partial<ImportOptions> = {}) =>
@@ -788,6 +802,100 @@ describe("a file that was asked about", () => {
       expect(opened).toEqual([]);
     }
     expect(names()).toEqual([]);
+  });
+
+  it("is never read from a folder that stands in for its own only while it opens", async () => {
+    const [file, secret] = [source("a.png"), join(root, "secret")];
+    const aside = `${from}-aside`;
+    mkdirSync(secret);
+    const at = new Date(1_700_000_000_000);
+    // the same size and time as well: then only the file's id tells
+    for (const other of [pngFile(99, 99), Buffer.concat([PNG]).fill(7, PNG.length - 4)])
+      for (const place of [file, null]) {
+        const mine = place === null ? put("a.png", PNG) : file;
+        const home = dirname(mine);
+        const away = place === null ? `${dir}-aside` : aside;
+        writeFileSync(join(secret, "a.png"), other);
+        for (const f of [mine, join(secret, "a.png")]) utimesSync(f, at, at);
+        const r = await allowed(mine, place, {
+          io: {
+            open: async (path, how) => {
+              if (path !== mine) return REAL_IO.open(path, how);
+              renameSync(home, away);
+              symlinkSync(secret, home, "dir");
+              const opened = await REAL_IO.open(path, how);
+              rmSync(home);
+              renameSync(away, home);
+              return opened;
+            },
+          },
+        });
+        expect(r).toMatchObject({ ok: false, refusal: { code: "import.changed" } });
+        expect(names()).toEqual([]);
+        expect(assets()).toEqual([]);
+      }
+  });
+
+  it("isn't even opened once its folder leads elsewhere", async () => {
+    const [file, secret, paths] = [source("a.png"), join(root, "secret"), [] as string[]];
+    mkdirSync(secret);
+    writeFileSync(join(secret, "a.png"), PNG);
+    const r = await allowed(file, file, {
+      io: {
+        lstat: async (path) => {
+          const entry = await REAL_IO.lstat(path);
+          rmSync(from, { recursive: true });
+          symlinkSync(secret, from, "dir");
+          return entry;
+        },
+        open: (path, how) => {
+          paths.push(path);
+          return REAL_IO.open(path, how);
+        },
+      },
+    });
+    expect(r).toMatchObject({ refusal: { code: "import.otherPlace" } });
+    expect(paths).toEqual([]);
+  });
+
+  it("comes in from a disk that gives a file no id, or another at each look", async () => {
+    const file = source("a.png");
+    let n = 0n;
+    for (const ino of [() => 0n, () => ++n]) {
+      const odd = (s: FileStamp) => ({ ...s, ino: ino() });
+      const r = await allowed(file, file, {
+        io: {
+          ...opened(
+            (p) => p === file,
+            (f) => ({ stamp: async () => odd(await f.stamp()) }),
+          ),
+          stamp: async (p) => (p === file ? odd(await REAL_IO.stamp(p)) : REAL_IO.stamp(p)),
+        },
+      });
+      expect(r).toMatchObject({ ok: true });
+    }
+  });
+
+  it("is the same file however its accents are stored, but never another one", async () => {
+    const [composed, apart] = ["Caf\u00e9.png", "Cafe\u0301.png"].map((n) => join(from, n)) as [
+      string,
+      string,
+    ];
+    writeFileSync(apart, PNG);
+    const alike = (await REAL_IO.stamp(composed).catch(() => null)) !== null;
+    expect(await allowed(apart, apart)).toMatchObject({ ok: true });
+    // a disk that finds it by either name, whatever this one does
+    const io: Partial<FileIo> = {
+      realpath: async (p) => (p === composed ? apart : REAL_IO.realpath(p)),
+      stamp: (p) => REAL_IO.stamp(p === composed ? apart : p),
+    };
+    expect(await allowed(composed, composed, { io })).toMatchObject({ ok: true });
+    if (alike) return;
+    // two names, two places: the one allowed is a link to the other
+    symlinkSync(apart, composed);
+    expect(await allowed(composed, composed)).toMatchObject({
+      refusal: { code: "import.otherPlace" },
+    });
   });
 
   it("is refused when its folder is swapped for a link before it opens, or before it is copied", async () => {

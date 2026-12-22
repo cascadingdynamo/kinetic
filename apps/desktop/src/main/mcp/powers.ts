@@ -67,7 +67,7 @@ import {
 import { inputsOf } from "./input-evidence.js";
 import { isObj, type Obj } from "./items.js";
 import { asarRefused, outsideRefusal, resolveProject } from "./projects.js";
-import { quote, quotePath } from "./quote.js";
+import { hasUnseen, isShownWhole, quote, quotePath } from "./quote.js";
 import type { SeenProjects } from "./seen.js";
 import type { Action, Asked, Drafted, Powers, ReadView, SettingsReader } from "./tool.js";
 
@@ -125,9 +125,15 @@ const BAD_PATH: Refusal & { fix: Sentence } = {
 };
 const CANT_SHOW: Refusal & { fix: Sentence } = {
   code: "import.cantShow",
-  message: say`Kinetic must ask the user first, and its question can't show the paths of \`files\` exactly: they are too long, or a name has characters it can't show.`,
+  message: say`Kinetic must ask the user first, and its question can't show the paths of \`files\` exactly: they are too long, or a name has characters it can't show, as some emoji have.`,
   field: "files",
-  fix: say`Give fewer files in one call. For a name with unusual characters, ask the user to rename the file.`,
+  fix: say`Give fewer files in one call. For a name with such characters, ask the user to rename the file, or to add it in Kinetic.`,
+};
+const CANT_SHOW_OUT: Refusal & { fix: Sentence } = {
+  code: "export.cantShow",
+  message: say`Kinetic must ask the user first, and its question can't show \`out_file\` exactly: it has characters that can't be seen.`,
+  field: "out_file",
+  fix: say`Give a path without them.`,
 };
 
 const listOf = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter(isObj) : []);
@@ -226,9 +232,7 @@ function importOf(
   const inside = files.flatMap((f) => (f.place === null ? [relative(project, f.full)] : []));
   const into = `${quote(basename(project))}${draft ? ", for a draft to review" : ""}`;
   const own = inside.length > 0 && `${count(inside)} in the project's folder`;
-  const exact = (p: string) =>
-    quotePath(p, Number.POSITIVE_INFINITY).slice(1, -1) === p.replace(/\s/gu, " ");
-  if (![...outside, ...inside].every(exact)) return null;
+  if (![...outside, ...inside].every(isShownWhole)) return null;
   const wants =
     outside.length === 0
       ? `use ${own} as assets of ${into}: ${pathsOf(inside)}`
@@ -493,15 +497,15 @@ export function powersOf(
       // outside it, and no answer says anything about what is there
       const refused: RefusedFile[] = [];
       const given: { file: string; full: string; place: string | null }[] = [];
-      for (const file of files) {
+      for (const [index, file] of files.entries()) {
         if (file.includes("\0")) {
-          refused.push({ file, refusal: BAD_PATH });
+          refused.push({ file, index, refusal: BAD_PATH });
           continue;
         }
         const place = await wayOut(project, file).catch(asarRefused("files"));
-        if (isRefusal(place)) refused.push({ file, refusal: place });
+        if (isRefusal(place)) refused.push({ file, index, refusal: place });
         else if (place !== null && !categories.includes("outsideFiles"))
-          refused.push({ file, refusal: without ?? outsideRefusal(file, "files") });
+          refused.push({ file, index, refusal: without ?? outsideRefusal(file, "files") });
         else given.push({ file, full: path.resolve(project, file), place });
       }
       if (given.length === 0) return noneCameIn(refused);
@@ -575,10 +579,10 @@ export function powersOf(
             }
           : { write }),
       });
-      const nameOf = new Map(given.map((g) => [g.full, g.file]));
-      const named = <T extends { file: string }>(f: T): T => ({
+      // as the agent named each; two names may lead to one file
+      const named = <T extends { file: string; index: number }>(f: T): T => ({
         ...f,
-        file: nameOf.get(f.file) ?? f.file,
+        file: given[f.index]?.file ?? f.file,
       });
       refused.push(...r.refused.map(named));
       if (r.ok)
@@ -610,6 +614,7 @@ export function powersOf(
       };
       const wanted = (project: string, { loaded, file, as }: Target, outside: boolean) => {
         const { bytes, componentCode: code } = loaded;
+        if (hasUnseen(outside ? file : relative(project, file))) return CANT_SHOW_OUT;
         if (!frames) {
           const length = lengthOf(loaded);
           if (typeof length !== "number") return length;
