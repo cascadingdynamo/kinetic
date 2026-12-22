@@ -367,8 +367,9 @@ describe("importing files", () => {
         props: { w: 48, h: 64 },
       });
       expect(await a.ui(`${DOC}.assets.map((x) => x.path)`)).toEqual(["assets/images/IMG_1.jpg"]);
-      expect(converting()).toEqual(before);
+      // the clip shows before the import has ended, which removes the folder and then answers
       await a.whenSettled();
+      expect(converting()).toEqual(before);
     },
   );
 
