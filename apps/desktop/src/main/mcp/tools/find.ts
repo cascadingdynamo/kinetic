@@ -541,8 +541,10 @@ export async function findPage(
   return all[0] as FoundPage;
 }
 
-/** Said by each read of a draft. */
-export const draftText = ({ projectChanged }: NonNullable<ReadView["draft"]>): Sentence =>
+/** Said by each read of a draft, `kinetic inspect --request` too. */
+export const draftText = ({
+  projectChanged,
+}: Pick<NonNullable<ReadView["draft"]>, "projectChanged">): Sentence =>
   sentences([
     say`This is your request's draft as you made it: its edits reach the project only when the user accepts them. ${CODE_NOT_IN_DRAFT}`,
     projectChanged &&

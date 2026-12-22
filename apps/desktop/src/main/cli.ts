@@ -80,6 +80,7 @@ import { frictionReport, frictionText } from "./mcp/friction.js";
 import { itemsOf, resolveItem } from "./mcp/items.js";
 import { appNotInstalled, isOutside, ownSetupBlock, resolveProjects } from "./mcp/projects.js";
 import { serveMcp } from "./mcp/server.js";
+import { draftText } from "./mcp/tools/find.js";
 import { type Lesson, lessonOf } from "./mcp/tools/learn.js";
 import { lookAt, input as lookInput } from "./mcp/tools/look.js";
 import { framesWithValues, NOT_IN_VALUES, valuesAt } from "./mcp/values.js";
@@ -507,11 +508,13 @@ class Cli {
         revision,
         tracks,
         components,
+        ...(draft ? { note: draftText(draft) } : {}),
       });
       return code;
     }
     const lines: Sentence[] = [];
     if (revision) lines.push(say`Revision: ${named(revision)}`);
+    if (draft) lines.push(say`note: ${draftText(draft)}`);
     if (project) {
       const s = project.settings;
       lines.push(

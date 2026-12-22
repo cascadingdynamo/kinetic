@@ -126,7 +126,7 @@ export async function readDraftView(
       const full = replayDraft(base, base, proposal, ctx);
       // its place is one in the whole draft, not in these calls
       if ("problem" in full) return notStaged({ problem: full.problem, refusal: full.refusal });
-      if (!sameDocument(full.doc, doc)) throw new DraftError("invalid");
+      if (!sameDocument(full.doc, doc)) throw new DraftError("notStorable");
       const draft = {
         base,
         steps: proposal,

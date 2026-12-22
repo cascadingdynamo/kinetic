@@ -538,17 +538,41 @@ describe("whose fault it is", () => {
     ]) {
       expect(code(answer)).toBe("draft.invalid");
       expect(answer.text).toMatch(/draft/);
-      expect(answer.text).not.toMatch(/project\.json/);
+      expect(answer.text).not.toMatch(/project\.json|discard/i);
     }
     // the project itself can still be read
     expect((await server.call({}, undefined, find)).isError).toBeUndefined();
   });
 
-  it("a project.json that can't be read is named, not the draft", async () => {
+  it("a new edit a draft can't store is named, not the stored draft, which stays", async () => {
+    let deep: unknown = 1;
+    for (let i = 0; i < 993; i++) deep = [deep];
+    const clip = { component: "Rect", from: 90, duration: 9, props: { deep } };
+    const calls = [{ type: "addClip", payload: { track: "main", clip } }];
+    const refused = async (more: object) => {
+      const r = await server.call(await editOf(0, { mode: "draft", calls, ...more }));
+      expect(code(r), r.text).toBe("draft.notStorable");
+      expect(r.text).toMatch(/less deeply/);
+      expect(r.text).not.toMatch(/discard/i);
+    };
+    for (const dry_run of [true, false]) await refused({ dry_run });
+    expect(await drafts()).toEqual([]);
     await server.call(await editOf(640, { mode: "draft" }));
-    writeFileSync(join(project, "project.json"), "{");
+    const before = await drafts();
+    const { read_id } = (await server.call({ request_id: "r1" }, undefined, find)).data;
+    for (const dry_run of [true, false]) await refused({ read_id, dry_run });
+    expect(await drafts()).toEqual(before);
+    expect((await server.call({ request_id: "r1" }, undefined, find)).isError).toBeUndefined();
+  });
+
+  it.each<[string, (file: string) => void]>([
+    ["isn't JSON", (file) => writeFileSync(file, "{")],
+    ["is missing", (file) => rmSync(file)],
+  ])("a project.json that %s is named, not the draft", async (_, spoil) => {
+    await server.call(await editOf(640, { mode: "draft" }));
+    spoil(join(project, "project.json"));
     const r = await server.call({ request_id: "r1" }, undefined, find);
-    expect(code(r)).toBe("draft.badProject");
+    expect(code(r), r.text).toBe("draft.badProject");
     expect(r.text).toMatch(/project\.json/);
   });
 });

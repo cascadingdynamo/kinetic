@@ -48,7 +48,7 @@ The first line, `Revision: <revision>` (JSON: `revision`), names this read of pr
 
 JSON fields with `--clip`: `clip` (as the MCP server's `find` tool lists it: `from_frame`, `to_frame`, `not_on_screen` and more), `frames` (each with `at_frame`, `props`, `transform`, `modifiers`, which leaves out those that are off, and `not_valid`, the values that can't be used, so that the default is drawn) and `note`. There is no `revision`.
 
-`--request <id>` (with `--as` when apply had it): once that request has a draft (`apply --draft`), inspect shows the draft instead of the project, and `revision` is the draft's version: the `--base` of the request's next apply. A request without a draft shows the project.
+`--request <id>` (with `--as` when apply had it): once that request has a draft (`apply --draft`), inspect shows the draft instead of the project, and `revision` is the draft's version: the `--base` of the request's next apply. A `note` then says that component code isn't in the draft, and when the project changed since the draft began. A request without a draft shows the project.
 
 | Argument | Required | Meaning |
 |---|---|---|
