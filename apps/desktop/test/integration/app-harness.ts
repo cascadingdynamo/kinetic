@@ -1047,8 +1047,9 @@ export async function needsFullSize(
 /**
  * Presses Tab until the keyboard focus is inside `selector` (the page's own menus and bars come
  * first in the tab order, so the count is not fixed). Waits for each press to land; fails if the
- * focus never gets there. Returns how many presses it took and the class of the first stop, so a
- * caller can pin the tab order before its target.
+ * focus never gets there. Settles first: a panel just shown takes the focus on a frame, and one that
+ * did so between two presses sent the walk round again. Returns how many presses it took and the
+ * class of the first stop, so a caller can pin the tab order before its target.
  */
 export async function tabInto(
   app: AppHarness,
@@ -1059,6 +1060,7 @@ export async function tabInto(
     app.ui(`!!document.activeElement?.closest(${JSON.stringify(selector)})`) as Promise<boolean>;
   // Which element has the focus, as an identity (not a description: sibling buttons look alike).
   const mark = () => app.ui("window.__tabMark = document.activeElement; true");
+  await app.settle();
   // One full cycle of the page's tabbable elements, counted once (tab-limit.ts).
   const tabbable = (await app.ui(
     `document.querySelectorAll(${JSON.stringify(TABBABLE)}).length`,

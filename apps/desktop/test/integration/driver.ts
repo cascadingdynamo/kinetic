@@ -117,9 +117,10 @@ app.whenReady().then(async () => {
         };
       }
       case "render-stopped": {
+        const p = await loadProjectFolder(c.dir);
+        // from where the stop's own time counts: building the components takes a second on a slow machine
         const started = Date.now();
         try {
-          const p = await loadProjectFolder(c.dir);
           await host.renderFrame(p, c.frame, AbortSignal.timeout(c.afterMs));
           return { ok: true };
         } catch (e) {

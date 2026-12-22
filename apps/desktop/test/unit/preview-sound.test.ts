@@ -143,6 +143,9 @@ describe("the player", () => {
     meant: [left: Float32Array, right: Float32Array];
   }
   let outputs: Out[] = [];
+  /** Those not closed yet, and the most there were at any time. */
+  const unclosed = new Set<Out>();
+  let mostOpen = 0;
   let sent: Sent[] = [];
   let reports: Map<string, SoundFailure>[] = [];
   let missing: boolean[] = [];
@@ -168,6 +171,8 @@ describe("the player", () => {
       meant: [new Float32Array(LENGTH), new Float32Array(LENGTH)],
     };
     outputs.push(o);
+    unclosed.add(o);
+    mostOpen = Math.max(mostOpen, unclosed.size);
     let [last, played] = [now, 0];
     const time = () => {
       if (o.moves && !o.resting) played += now - last;
@@ -202,6 +207,7 @@ describe("the player", () => {
         o.resting = false;
       },
       close: () => {
+        unclosed.delete(o);
         time();
         o.moves = false;
       },
@@ -265,6 +271,8 @@ describe("the player", () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
     now = 5000;
     outputs = [];
+    unclosed.clear();
+    mostOpen = 0;
     sent = [];
     reports = [];
     missing = [];
@@ -287,6 +295,9 @@ describe("the player", () => {
     expectAsMeant();
     player.close();
     vi.useRealTimers();
+    // here, as the player catches what `open` throws
+    expect(mostOpen).toBeLessThanOrEqual(1);
+    expect(unclosed.size).toBe(0);
   });
 
   it("plays the mix from the anchor's frame on, and the picture follows what is heard", async () => {
@@ -921,6 +932,29 @@ describe("the player", () => {
     plugged();
     await run(100);
     expect(missing).toEqual([true, false, true, false]);
+  });
+
+  it("plugged in while the output rests, after nothing was heard for long: taken back", async () => {
+    device = false;
+    player.setSound(soundingOf(ONE), null);
+    player.anchor(from(0));
+    for (let i = 0; i < 6000; i += 5) {
+      for (const o of outputs) o.moves = false;
+      await run(5);
+    }
+    player.stop();
+    await run(1500);
+    expect(missing).toEqual([true]);
+    device = true;
+    plugged();
+    await run(100);
+    expect(missing).toEqual([true, false]);
+    // on an output opened anew
+    const before = outputs.length;
+    player.anchor(from(0));
+    await run(500);
+    expect(outputs).toHaveLength(before + 1);
+    expect(missing).toEqual([true, false]);
   });
 
   it("an output that takes 4 seconds to wake is waited for, without a warning", async () => {

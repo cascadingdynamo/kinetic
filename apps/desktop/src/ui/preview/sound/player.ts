@@ -11,7 +11,9 @@
  * - The next block never leaves a hole after what was given, and an edit never moves it later.
  * - Each turn of the timer gives all that is due before `LATEST`, with the sounds that are there.
  * So the sounds that are there have no gap while the timer comes within `LATEST` - `SOONEST`
- * (95 ms), and an edit, or a newer one, is heard `JOIN` after it at the latest.
+ * (95 ms) less the output's own buffer, as its time goes on by a whole buffer at once: with
+ * timers about 90 ms apart, 2048 samples gave gaps of 11 ms and 4096 gave 30 ms. An edit, or a
+ * newer one, is heard `JOIN` after it at the latest.
  */
 import {
   mixSound,
@@ -257,6 +259,8 @@ export class SoundPlayer {
     if (output !== this.output || (!there && this.resting)) return;
     const back = there && this.noDevice;
     this.noDevice = !there;
+    // what nothing was heard from had no device: the new one gets its own 5 seconds
+    if (back) this.unheard = false;
     this.tellMissing();
     if (!back) return;
     // what was opened without a device may never find one
