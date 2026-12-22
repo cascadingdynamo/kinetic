@@ -221,7 +221,7 @@ export function exportRange(
   return {
     ...range,
     code: "export.badRange",
-    fix: say`Give \`from_frame\` and \`to_frame\` inside it, or leave both out to export the whole project.`,
+    fix: say`Give \`from_frame\` and \`to_frame\` inside the project, or leave both out to export the whole project.`,
   };
 }
 

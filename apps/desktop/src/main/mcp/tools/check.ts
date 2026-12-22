@@ -160,11 +160,14 @@ export function rangeOf(
   const end = lastFrame(json);
   const [first, last] = [from_frame ?? 0, to_frame ?? end];
   if (first <= last && last <= end) return { first, last };
-  const field = first > end || (first > last && to_frame !== undefined) ? "from_frame" : "to_frame";
+  const beyond = [first, last].find((f) => f > end);
   return {
     code: "check.badRange",
-    message: say`Frames ${first} to ${last} aren't a range of this project: give frames from 0 to ${end}, the earlier one first.`,
-    field,
+    message:
+      beyond === undefined
+        ? say`\`from_frame\` ${first} is after \`to_frame\` ${last}: give the earlier frame first.`
+        : say`There is no frame ${beyond}: give frames from 0 to ${end}.`,
+    field: first <= end && last > end ? "to_frame" : "from_frame",
     fix: say`Give from_frame and to_frame from 0 to ${end}, or leave both out to check without drawing.`,
   };
 }

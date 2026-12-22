@@ -104,7 +104,7 @@ export const exportTool = defineTool({
   },
   description: [
     "Makes an MP4 video of the project as it is saved now: all of it, or only `from_frame` to `to_frame`. It can take minutes.",
-    "- With a range the file starts at its own frame 0; `exported` says which frames of the project it holds. All other frame numbers here are the project's. Marks the user set in the app don't count: give the range.",
+    "- With a range the file starts at its own frame 0; `exported` says which frames of the project it holds. All other frame numbers here are the project's. Marks the user set in the app don't count: give the range. Drawing starts at `from_frame`, so two things can look different from a full export: a component that keeps something from frame to frame, and a clip that freezes before the range (a full export shows a red box for it from there on).",
     `- ${NO_SOUND_YET}. \`warnings\` says how many audio clips were left out: tell the user.`,
     "- First see with look that it is right, and call check over all its frames: a video with a mistake costs a second export.",
     "- With `compare_frames`, use the returned `comparison_id` in look to see those frames as drawn and as decoded from this MP4, and with its `crop` a part at full size, where compression damage shows. A null id means the video was saved but the comparison is unavailable.",
@@ -133,14 +133,14 @@ export const exportTool = defineTool({
     });
     if (isRefusal(r)) return r;
     const { video: v, unlikeFrames: unlike, range } = r;
-    const noFull = r.noFull && noFullSize(r.noFull);
+    const noFull = r.noFull && noFullSize(r.noFull, range);
     const notes = range ? [`Frame 0 of the file is frame ${range.first} of the project.`] : [];
     if (compare_frames)
       notes.push(
         r.comparisonId
           ? `Call look with comparison_id to see the frame pairs, made smaller to fit. ${noFull ? `They aren't kept at full size, so crop is refused: ${noFull.why}.${noFull.again && ` For crop, ${noFull.again}.`}` : "Add crop to see a part at full size, with any compression damage."} This server keeps only the latest comparison per project and can drop older pictures for space.`
           : r.compareAgain
-            ? "The video was saved, but its frame comparison is unavailable. Another export with compare_frames may give one."
+            ? `The video was saved, but its frame comparison is unavailable. Another export with compare_frames${range ? " and the same range" : ""} may give one.`
             : "The video was saved, but its frame comparison is unavailable. Another export is unlikely to give one.",
       );
     const advice = r.problems.filter((p) => p.severity === "suggestion" && !p.muted).length;

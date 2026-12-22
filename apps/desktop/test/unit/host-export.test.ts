@@ -426,6 +426,33 @@ it("prints every frame before encoding it, for main's check of the file", async 
   expect([done.prints[0], done.prints[PRINT_BYTES]]).toEqual([1, 2]);
 });
 
+it("prints the frames of a range from the file's frame 0 on, on both sides", async () => {
+  canvases(layoutOf(2, video, 2));
+  give({ type: "export", jobId: 1, load, first: 7, video, ...limits });
+  const w = workers[0] as Worker;
+  w.loaded();
+  for (const frame of [7, 8]) {
+    await vi.advanceTimersByTimeAsync(0);
+    w.frame(frame);
+  }
+  await vi.advanceTimersByTimeAsync(0);
+  exportSamples.mockImplementation(
+    async ({ frames }: { frames: number[] }, visit: (f: number, s: object) => unknown) => {
+      const draw = (c: { drawImage(): void }) => c.drawImage();
+      for (const frame of frames) await visit(frame, { draw });
+    },
+  );
+  give({ type: "compare", jobId: 2, every: true, first: 7, video, size: 5 });
+  await vi.advanceTimersByTimeAsync(0);
+  const printed = replies.flatMap((r) =>
+    (r.type === "done" || r.type === "strip") && r.prints ? [r.prints] : [],
+  );
+  expect(printed.map((p) => [p.length, p[0], p[PRINT_BYTES]])).toEqual([
+    [2 * PRINT_BYTES, 1, 2],
+    [2 * PRINT_BYTES, 1, 2],
+  ]);
+});
+
 it("prints no frame of a video too long for main to check frame by frame", async () => {
   const print = printContext();
   vi.stubGlobal(

@@ -322,6 +322,25 @@ it.each([
   },
 );
 
+it("names the exported range where it says to export again", async () => {
+  const { view, server } = await compared([60]);
+  exportMp4.mockResolvedValueOnce({ ...blank([60]), full: { why: "lost", again: [60] } });
+  const range = { from_frame: 60, to_frame: 119 };
+  const input = { out_file: "b.mp4", compare_frames: [60], ...range };
+  const saved = (await runTool(exportTool, input, server)).structuredContent;
+  const same = "export again with `from_frame` 60, `to_frame` 119 and `compare_frames` [60]";
+  expect(saved?.note).toContain(same);
+  const { comparison_id } = saved ?? {};
+  const crop = { x: 0, y: 0, width: 50, height: 50 };
+  expect((await view({ comparison_id, crop })).text).toContain(same);
+  // followed, it is the same part again
+  await runTool(exportTool, { ...input, out_file: "c.mp4" }, server);
+  expect(exportMp4.mock.calls.at(-1)?.[6]).toEqual({ first: 60, last: 119 });
+  exportMp4.mockResolvedValueOnce({ problems: [], clipErrors: [], compareAgain: true });
+  const none = await runTool(exportTool, { ...input, out_file: "d.mp4" }, server);
+  expect(none.structuredContent?.note).toContain("compare_frames and the same range may");
+});
+
 it("keeps the pairs at full size for the server's latest comparison only", async () => {
   const seen = new SeenProjects();
   const { view } = await compared([0], { seen });
@@ -594,8 +613,8 @@ it("says nothing of a range without one", async () => {
 });
 
 it.each([
-  [{ from_frame: 9, to_frame: 3 }, "export.badRange", "Argument: from_frame"],
-  [{ from_frame: 300 }, "export.badRange", "from 0 to 299"],
+  [{ from_frame: 9, to_frame: 3 }, "export.badRange", "`from_frame` 9 is after `to_frame` 3"],
+  [{ from_frame: 300 }, "export.badRange", "no frame 300: give frames from 0 to 299"],
   [{ to_frame: 300 }, "export.badRange", "Argument: to_frame"],
   [{ from_frame: -1 }, "arguments.badValue", "from_frame"],
   [{ to_frame: 1.5 }, "arguments.wrongType", "to_frame"],
@@ -634,6 +653,14 @@ it("warns of the sound it leaves out, and only then", async () => {
     file: "a.mp4",
     warnings: [expect.stringContaining("1 audio clip is left out")],
   });
+  // it plays on frames 0 to 299: cut it, and only a range that reaches it is warned about
+  const cut = exampleProject() as { tracks: { kind: string; clips: { duration: number }[] }[] };
+  for (const t of cut.tracks) if (t.kind === "audio") for (const c of t.clips) c.duration = 60;
+  writeFileSync(join(dir, "project.json"), JSON.stringify(cut));
+  const warned = async (from_frame: number) =>
+    (await call({ out_file: `${from_frame}.mp4`, from_frame })).data?.warnings;
+  expect(await warned(59)).toHaveLength(1);
+  expect(await warned(60)).toEqual([]);
   const doc = exampleProject();
   const tracks = (doc.tracks as { kind: string }[]).filter((t) => t.kind !== "audio");
   writeFileSync(join(dir, "project.json"), JSON.stringify({ ...doc, tracks }));

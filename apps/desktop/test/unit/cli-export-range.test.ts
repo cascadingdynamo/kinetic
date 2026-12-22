@@ -40,10 +40,13 @@ afterEach(() => {
   rmSync(at.dir, { recursive: true, force: true });
 });
 
-function run(more: string[], { fps = 24, durationFrames = 48 as number | "fit" } = {}) {
+function run(
+  more: string[],
+  { fps = 24, durationFrames = 48 as number | "fit", tracks = [] as object[] } = {},
+) {
   printed = "";
   const settings = { width: 64, height: 64, fps, durationFrames, background: "#000000" };
-  const project = { schemaVersion: 3, settings, assets: [], tracks: [] };
+  const project = { schemaVersion: 3, settings, assets: [], tracks };
   writeFileSync(join(at.dir, "project.json"), JSON.stringify(project));
   const diagnostics = { log: () => {} } as unknown as Diagnostics;
   return runCli(["export", at.dir, "--out", join(at.dir, "a.mp4"), ...more], diagnostics);
@@ -58,6 +61,7 @@ it.each([
   expect(await run(given, { fps })).toBe(0);
   expect(exportMp4.mock.calls[0]?.[6]).toEqual({ first, last });
   const what = first === last ? `frame ${first}` : `frames ${first} to ${last}`;
+  expect(printed).toContain(`(${Math.round(seconds * 1000) / 1000} s of video)`);
   expect(printed).toContain(`${what} of the project: frame 0 of the file is frame ${first}.`);
   await run([...given, "--json"], { fps });
   expect(JSON.parse(printed.trim())).toMatchObject({ fromFrame: first, toFrame: last, seconds });
@@ -72,8 +76,8 @@ it("says and hands on nothing new without a range", async () => {
 });
 
 it.each([
-  [["--from", "9", "--to", "3"], 1, "aren't a range of this project"],
-  [["--from", "48"], 1, "from 0 to 47"],
+  [["--from", "9", "--to", "3"], 1, "--from 9 is after --to 3: give the earlier frame first."],
+  [["--from", "48"], 1, "There is no frame 48: give frames from 0 to 47."],
   [["--to", "48"], 1, "from 0 to 47"],
   [["--from", "-1"], 2, "--from must be a whole number"],
   [["--to", "1.5"], 2, "--to must be a whole number"],
@@ -86,6 +90,16 @@ it.each([
   expect(told).toMatchObject({ ok: false });
   if (code === 1) expect(told).toMatchObject({ refused: { code: "export.badRange" } });
   expect(exportMp4).not.toHaveBeenCalled();
+});
+
+it("warns only of the sound left out in the range", async () => {
+  const clip = { id: "c", asset: "a", from: 0, duration: 12, volume: 1 };
+  const tracks = [{ id: "t", name: "T", kind: "audio", clips: [clip] }];
+  expect(await run(["--from", "11"], { tracks })).toBe(0);
+  expect(printed).toContain("1 audio clip is left out");
+  await run(["--from", "12"], { tracks });
+  expect(printed).toContain("Wrote");
+  expect(printed).not.toContain("audio clip");
 });
 
 it("says an empty project has nothing to export, not that the range is wrong", async () => {

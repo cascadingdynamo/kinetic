@@ -1089,18 +1089,22 @@ it("reports the active export frame and discards its partial", async () => {
   );
 });
 
-it("names the project's frame when the page dies in a range", async () => {
-  page.run = (jobId) => {
-    page.says({ type: "loaded", jobId, components: {}, problems: [] });
-    page.says({ type: "slow-draw", jobId, draw });
-    page.gone();
-  };
-  const input = { ...scene, dir: page.profile };
-  const out = join(page.profile, "out.mp4");
-  await expect(
-    host.exportMp4(input, out, undefined, undefined, undefined, undefined, { first: 1, last: 2 }),
-  ).rejects.toThrow(`clip "a' b" ("Rect") at frame 1`);
-});
+it.each([0, 1])(
+  "names the project's frame when the page dies in a range, %i drawn",
+  async (done) => {
+    page.run = (jobId) => {
+      page.says({ type: "loaded", jobId, components: {}, problems: [] });
+      if (done) page.says({ type: "progress", jobId, done, total: 2 });
+      page.says({ type: "slow-draw", jobId, draw: { ...draw, frame: 1 + done } });
+      page.gone();
+    };
+    const input = { ...scene, dir: page.profile };
+    const out = join(page.profile, "out.mp4");
+    await expect(
+      host.exportMp4(input, out, undefined, undefined, undefined, undefined, { first: 1, last: 2 }),
+    ).rejects.toThrow(`clip "a' b" ("Rect") at frame ${1 + done}`);
+  },
+);
 
 it("checks for a crash in another process before publishing the completed video", async () => {
   const input = { ...scene, dir: page.profile };

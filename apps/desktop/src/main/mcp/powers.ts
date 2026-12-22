@@ -588,6 +588,7 @@ export function powersOf(
             comparisonId = seen.keepComparison(loaded.dir, {
               png: r.comparison,
               frames,
+              ...(part ? { range: part } : {}),
               fps,
               projectRevision: revisionOf(bytes),
               componentCode: inputsOf(loaded).code,

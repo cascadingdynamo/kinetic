@@ -162,7 +162,7 @@ kinetic export <dir> --out <file.mp4> [--from <n>] [--to <n>] [--as <name>] [--j
 
 Export the project, or a range of its frames, as an MP4 (H.264).
 
-With `--from` and `--to` the video holds only those frames, both included, each drawn as in an export of the whole project (only a component that keeps something from frame to frame in its own code can differ, as drawing starts at `--from`). The file starts at its own frame 0, which is the project's frame `--from`; the last line and the JSON fields `fromFrame` and `toFrame` say which frames it holds. Frame numbers in problems and clip errors are the project's. A range outside the project or the wrong way round is refused (exit 1) before anything is rendered, and marks set in the app are never followed.
+With `--from` and `--to` the video holds only those frames, both included, each drawn as in an export of the whole project. Drawing starts at `--from`, so two things can differ: a component that keeps something from frame to frame in its own code, and a clip that freezes before `--from`, which an export of the whole project shows as a placeholder from there on. The file starts at its own frame 0, which is the project's frame `--from`; the last line and the JSON fields `fromFrame` and `toFrame` say which frames it holds. Frame numbers in problems and clip errors are the project's. A range outside the project or the wrong way round is refused (exit 1) before anything is rendered, and marks set in the app are never followed.
 
 Exports have no sound yet. An export of a project whose audio clips should sound says how many it left out, as a `warning:` line (JSON: `warnings`, a list of texts). The video is still made, and a warning alone exits 0, as with validate.
 

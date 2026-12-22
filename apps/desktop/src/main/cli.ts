@@ -728,7 +728,7 @@ class Cli {
       });
     } else {
       await out(
-        say`Wrote ${fileNamed(outFile)} (${seconds ?? "?"} s of video) in ${renderSeconds} s`,
+        say`Wrote ${fileNamed(outFile)} (${seconds === null ? "?" : Math.round(seconds * 1000) / 1000} s of video) in ${renderSeconds} s`,
       );
       if (range)
         await out(
@@ -1048,7 +1048,6 @@ class Cli {
     }
   }
 
-  /** The project cannot be rendered at all: print its problems, exit 1. */
   /** Says why a tool refused, in the command line's words. */
   private async refusedByTool(refused: Refusal & { fix?: Sentence }, o: Options): Promise<number> {
     const refusal = sheetRefusal(refused);
@@ -1058,6 +1057,7 @@ class Cli {
     return EXIT.problems;
   }
 
+  /** The project cannot be rendered at all: print its problems, exit 1. */
   private async blocked(
     problems: Problem[],
     o: Options,

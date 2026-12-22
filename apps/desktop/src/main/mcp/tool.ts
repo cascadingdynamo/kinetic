@@ -148,6 +148,8 @@ export interface Chain extends Unseen {
 export interface ExportComparison {
   png: Uint8Array;
   frames: readonly number[];
+  /** The project's frames exported, when a range was asked for. */
+  range?: { first: number; last: number };
   fps: number;
   projectRevision: string;
   componentCode: string | null;

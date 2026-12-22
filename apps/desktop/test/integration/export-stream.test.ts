@@ -89,6 +89,7 @@ async function exportFixture(
     samples: number[];
     firstWrite: number;
     comparison?: string | null;
+    unlikeFrames: number[] | null;
   }>({
     cmd: "export",
     dir,
@@ -191,6 +192,7 @@ it.each([
     expect(decoded.expected).toHaveLength(last - first + 1);
     expect(new Set(decoded.expected).size).toBe(last - first + 1);
     expect(decoded.actual).toEqual(decoded.expected);
+    expect(fixture.unlikeFrames).toEqual([]);
   },
 );
 
