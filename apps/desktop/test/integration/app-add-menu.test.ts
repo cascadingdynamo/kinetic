@@ -39,7 +39,11 @@ const itemNamed = (name: string) => ({
   js: `[...document.querySelectorAll('${MENU} .k-menu-item')].find((x) =>
     x.querySelector(".k-menu-label").textContent === ${JSON.stringify(name)})`,
 });
-const open = (a: AppHarness) => a.waitFor(`document.activeElement === ${FIELD}`);
+/** Open with the keyboard in its field, and the project's components in it: the Preview's worker
+    describes them some time after the project opens, and an open menu gains them then. */
+const open = async (a: AppHarness) => {
+  await a.waitFor(`document.activeElement === ${FIELD} && !!${itemNamed("TitleSlam").js}`);
+};
 const closed = (a: AppHarness) => a.waitFor(`!document.querySelector('${MENU}')`);
 const BOXES = `({ head: document.querySelector('${TL} .k-tl-heads').getBoundingClientRect().toJSON(),
   lanes: document.querySelector('${TL} .k-tl-lanes').getBoundingClientRect().toJSON() })`;
@@ -152,9 +156,12 @@ describe("the Add menu", () => {
         `[...document.querySelectorAll('${TL} [data-clip] button')].map((x) => x.getAttribute("aria-label"))`,
       ),
     ).toEqual([expect.stringContaining("Rectangle"), expect.stringContaining("Rectangle")]);
+    await a.ui(`window.__kineticTest.api.runCommand("window.show.history").then(() => 0)`);
     await a.waitFor(
-      `window.__kineticTest.history.entries().some((e) => e.label === "command.clip.addRect")`,
+      `[...document.querySelectorAll('[data-panel-body=history] .k-history-name')]
+        .some((x) => x.textContent === "Add Rectangle")`,
     );
+    await a.whenSettled();
     expect(await a.ui(`!!document.querySelector('${TL} .k-tl-ghost')`)).toBe(false);
     // the clip that was there didn't move
     expect(await a.ui(`${DOC}.tracks[0].clips[0].from`)).toBe(0);
@@ -203,7 +210,9 @@ describe("a component from the menu, changed as a person would (#438)", () => {
   it("BarChart still shows its winner: another winner, a longer name, more rows and a longer clip", async () => {
     const a = await openTimeline(project(withFont([track("main")], 300)), false);
     await a.ui(`window.__kineticTest.api.runCommand("window.show.inspector").then(() => 0)`);
-    await a.ui(`window.__kineticTest.api.runCommand("clip.addComponent.BarChart").then(() => 0)`);
+    await clickOn(a, PLUS);
+    await open(a);
+    await clickOn(a, itemNamed("BarChart"));
     const CLIP = `${DOC}.tracks[0].clips[0]`;
     await a.waitFor(`${CLIP}?.component === "BarChart"`);
     const last = async () => {

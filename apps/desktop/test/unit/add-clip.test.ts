@@ -372,6 +372,24 @@ describe("Add a component", () => {
     expect(lastClip()?.props).toEqual({ words: "" });
   });
 
+  it("a project's own Rect keeps its name in the menu, the palette, on its clip and in the History", async () => {
+    await runCommand("clip.addRect");
+    const id = lastClip()?.id as string;
+    const name = () => currentTimelineModel().clips.get(id)?.name;
+    expect(name()).toBe("Rectangle");
+    setPageComponents(new Map([["Rect", { props: { w: p.number({ default: 9 }) } }]]));
+    // the clip that was there is that component now, and says so
+    expect(name()).toBe("Rect");
+    expect(labels(addMenuItems())).toContain("Rect");
+    expect(labels(addMenuItems())).not.toContain("Rectangle");
+    expect(getCommands().find((c) => c.id === "clip.addRect")?.title).toBe("Add Rect");
+    await runCommand("clip.addRect");
+    expect(batches[1]).toMatchObject({ labelText: "Add Rect" });
+    expect(batches[1]?.label).toBeUndefined();
+    setPageComponents(null);
+    expect(name()).toBe("Rectangle");
+  });
+
   it("gives the keyboard to the first words, else to the clip", async () => {
     setPageComponents(TABLE);
     inspector = true;

@@ -172,6 +172,7 @@ describe("api.project.clipSections", () => {
     const [content] = api.project.clipSections("box")?.content ?? [];
     expect(fieldOf(content, "w")).toBeUndefined();
     expect(fieldOf(content, "radius2")).toBeDefined();
+    expect(content?.words.title).toBe("Rect");
   });
 
   it("a section per modifier, in order, fields at their value paths", () => {

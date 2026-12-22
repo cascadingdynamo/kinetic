@@ -17,6 +17,7 @@ import {
 } from "@kinetic/project";
 import type { StarterFontAnswer } from "../../../shared/bridge.js";
 import { componentName } from "../../../shared/clip-name.js";
+import { isProjectComponent } from "../../../shared/component-table.js";
 import { replaceSelection } from "../../../shared/selection.js";
 import { type StringKey, t, userText } from "../../../shared/strings/index.js";
 import { type Command, registerCommand } from "../../commands/registry.js";
@@ -68,8 +69,8 @@ export const addCommandId = (name: string): string =>
 /** The project's own components by name, without one that takes the place of an `ADDABLE`. */
 export function projectComponents(): string[] {
   return [...(pageComponents() ?? [])]
-    .filter(([name, c]) => c !== BUILTIN_COMPONENTS.get(name) && !isAddable(name))
     .map(([name]) => name)
+    .filter((name) => isProjectComponent(pageComponents(), name) && !isAddable(name))
     .sort((a, b) => a.localeCompare(b));
 }
 
@@ -119,7 +120,6 @@ const propsOf = (component: string): Props =>
 /** What a new clip starts with: all its defaults, with Kinetic's Text and Caption sized for the
     video (its files come from the project). */
 function startingValues(component: string, doc: unknown): Record<string, unknown> {
-  const own = pageComponents()?.get(component);
   const { width, height } = videoSizeOf(doc);
   const size = Math.max(1, Math.round(Math.min(width, height) / 12));
   const values: Record<string, unknown> = Object.fromEntries(
@@ -127,7 +127,7 @@ function startingValues(component: string, doc: unknown): Record<string, unknown
       .filter(([, d]) => d.kind !== "asset" && d.default !== undefined)
       .map(([k, d]) => [k, d.default]),
   );
-  if (own && own !== BUILTIN_COMPONENTS.get(component)) return values;
+  if (isProjectComponent(pageComponents(), component)) return values;
   if (component === "Text")
     return { ...values, text: t("timeline.text.start"), size, maxWidth: Math.round(width * 0.8) };
   // the lower third: four fifths of the way down
@@ -222,7 +222,7 @@ export async function addComponent(component: string, place?: PointerPlace): Pro
   const kept = acceptedProps(project.load.project as ProjectDoc, props, callsWith);
   const written = applyBatch(callsWith(kept), {
     by: "you",
-    ...(isAddable(component)
+    ...(isAddable(component) && !isProjectComponent(pageComponents(), component)
       ? { label: COMMANDS[component].label }
       : { labelText: t("command.clip.addComponent", { name: component }) }),
   });
@@ -260,12 +260,14 @@ function builtInCommand(name: Addable): Command {
   return {
     id,
     get title() {
-      return title();
+      return isProjectComponent(pageComponents(), name)
+        ? t("command.clip.addComponent", { name: userText(name) })
+        : title();
     },
     get does() {
       return name === "Text"
         ? t("command.clip.addText.does")
-        : t("command.clip.addComponent.does", { name: componentName(name) });
+        : t("command.clip.addComponent.does", { name: componentName(name, pageComponents()) });
     },
     category: "Add",
     ...(name === "Text" ? { shortcut: "T" } : {}),

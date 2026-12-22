@@ -1,3 +1,4 @@
+import { type ComponentTable, isProjectComponent } from "./component-table.js";
 import { t, type UiText, userText } from "./strings/index.js";
 
 /** A value as text, unless it is empty or only spaces. */
@@ -9,8 +10,13 @@ export const assetName = (a: Readonly<Record<string, unknown>>): string =>
   textOf(a.path)?.split("/").at(-1) || String(a.id);
 
 /** A component's name for a person, wherever it shows (the Add menu, a clip, the Inspector):
-    Kinetic's own have words, a project's is its author's. */
-export function componentName(name: string): UiText<"menu"> | UiText<"data"> {
+    Kinetic's own have words, a project's is its author's, also when it is named like one of
+    Kinetic's (`components`: the open project's table, null while it isn't known). */
+export function componentName(
+  name: string,
+  components: ComponentTable | null = null,
+): UiText<"menu"> | UiText<"data"> {
+  if (isProjectComponent(components, name)) return userText(name);
   switch (name) {
     case "Text":
       return t("timeline.add.text");
@@ -27,9 +33,15 @@ export function componentName(name: string): UiText<"menu"> | UiText<"data"> {
 
 /** The Timeline, History and edit questions show an unnamed clip by its component's name
     or audio asset id. The clip id is the last resort. */
-export function clipName(c: Readonly<Record<string, unknown>>): string {
+export function clipName(
+  c: Readonly<Record<string, unknown>>,
+  components: ComponentTable | null = null,
+): string {
   const component = textOf(c.component);
   return (
-    textOf(c.name) ?? (component && componentName(component)) ?? textOf(c.asset) ?? String(c.id)
+    textOf(c.name) ??
+    (component && componentName(component, components)) ??
+    textOf(c.asset) ??
+    String(c.id)
   );
 }

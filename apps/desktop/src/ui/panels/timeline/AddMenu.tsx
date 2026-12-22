@@ -28,7 +28,7 @@ export function addMenuItems(place?: PointerPlace, lane?: TrackBox): MenuEntry[]
     const key = !place && command ? shortcutIn(command).shortcut : undefined;
     return {
       id,
-      label: componentName(name),
+      label: componentName(name, pageComponents()),
       ...(key ? { shortcut: formatShortcut(key) } : {}),
       ...(hint ? { disabled: true, hint } : {}),
       onSelect: () => void (place ? addComponent(name, place) : runCommand(id)),

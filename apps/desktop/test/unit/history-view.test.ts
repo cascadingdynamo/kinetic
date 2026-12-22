@@ -197,6 +197,14 @@ describe("History names clips as the Timeline does (#552)", () => {
     expect(touchedName({ clip: "c1", path: [] }, { earlier: [before] })).toBe(`Clip “${name}”`);
   });
 
+  it("a clip of the project's own Rect keeps that name", () => {
+    const doc = {
+      tracks: [{ id: "t1", kind: "visual", clips: [{ id: "c1", component: "Rect" }] }],
+    };
+    const components = new Map([["Rect", { props: {} }]]);
+    expect(touchedName({ clip: "c1", path: [] }, { doc, components })).toBe("Clip “Rect”");
+  });
+
   it("keeps a visual clip's name without retaining unrelated asset data", () => {
     const clip = { id: "c1", component: "Rect", asset: { metadata: ["side data"] } };
     const doc = { tracks: [{ id: "t1", kind: "visual", clips: [clip] }] };

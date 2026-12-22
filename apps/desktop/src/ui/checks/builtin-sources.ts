@@ -5,6 +5,7 @@
  */
 import type { ClipError } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
+import { componentName } from "../../shared/clip-name.js";
 import { codeFileRefusal } from "../../shared/code-files.js";
 import { ipcCode, ipcMessage } from "../../shared/project-error.js";
 import { t, type UiText, userText } from "../../shared/strings/index.js";
@@ -12,6 +13,7 @@ import { reportFailure } from "../command-errors.js";
 import { openSettings } from "../commands/overlays.js";
 import type { ApiCheck, KineticApi, Unregister } from "../extension-api/index.js";
 import { appendOutput } from "../output/log.js";
+import { pageComponents, subscribePageComponents } from "../page-components.js";
 import { allProblems, useStore } from "../store.js";
 import { projectCheckTitle } from "./check-titles.js";
 import { bindCodeLocation } from "./code-location.js";
@@ -144,7 +146,10 @@ function fromProject(p: Problem): ApiCheck {
 
 function fromClip(c: ClipError): ApiCheck {
   const at = c.location;
-  const frame = t("checks.clip.where", { component: userText(c.component), frame: c.frame });
+  const frame = t("checks.clip.where", {
+    component: componentName(c.component, pageComponents()),
+    frame: c.frame,
+  });
   const check: ApiCheck = {
     severity: "error",
     message: c.message,
@@ -183,11 +188,19 @@ export function registerBuiltInCheckSources(api: KineticApi): Unregister {
       get: () => useStore.getState().clipErrors.map(fromClip),
       subscribe: (onChange) => {
         let last = useStore.getState().clipErrors;
-        return useStore.subscribe((s) => {
+        const offStore = useStore.subscribe((s) => {
           if (s.clipErrors === last) return;
           last = s.clipErrors;
           onChange();
         });
+        // a component's shown name depends on the project's own
+        const offNames = subscribePageComponents(() => {
+          if (last.length > 0) onChange();
+        });
+        return () => {
+          offStore();
+          offNames();
+        };
       },
     });
     return () => {

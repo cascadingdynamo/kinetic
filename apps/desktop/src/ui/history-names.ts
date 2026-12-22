@@ -388,7 +388,7 @@ function oneSavedName(v: Touched, src: NameSource, before: unknown): UiText {
 /** Use the Timeline's name from the same document as the rest of this entry. */
 function clipName(src: NameSource, id: string): string {
   const clip = clipOf(src, id);
-  return clip ? shownClipName(clip) : id;
+  return clip ? shownClipName(clip, src.components) : id;
 }
 
 /** A track's name, else its id. */

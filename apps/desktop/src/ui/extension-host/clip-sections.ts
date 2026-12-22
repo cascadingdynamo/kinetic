@@ -135,7 +135,7 @@ export function clipSectionsOf(
       s,
       1,
       // a component's name is words Kinetic vouches for only when it knows the component
-      s.known ? { title: componentName(s.title) } : { title: s.title, fallback: true },
+      s.known ? { title: componentName(s.title, table) } : { title: s.title, fallback: true },
       (path) => propWords(component, path, components),
       own,
     ),
