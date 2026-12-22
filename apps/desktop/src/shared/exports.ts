@@ -59,6 +59,8 @@ export type ExportState = { id: number; name: string; project: string } & (
           (null: not checked). */
       failedClips: number;
       unlikeFrames: number | null;
+      /** Samples of the sound that were too loud and cut off at full level. */
+      cutSamples: number;
     }
   | { state: "failed"; problem: ExportProblem }
   /** By the user, or because the app was ending: when it runs on after all, it says so. */

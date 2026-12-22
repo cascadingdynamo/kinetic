@@ -6,10 +6,12 @@
  * file whose own code doesn't end makes the project unrenderable, with that file named. Any other phase that makes no
  * progress for `stallTimeoutMs` fails the job. A heartbeat tells main this page itself is alive.
  */
-import { type ClipError, quoted, say } from "@kinetic/engine";
+import { type ClipError, quoted, sampleAtFrame, say } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import { PRINT_BYTES, PRINT_CANVAS } from "../shared/frame-prints.js";
 import { SlowDraw } from "../shared/render-recovery.js";
+import { SoundFiles } from "../shared/sound-reader.js";
+import { exportSoundProblems } from "../shared/sound-words.js";
 import {
   type Expected,
   pictureOf,
@@ -33,6 +35,7 @@ import {
 import { type VideoEncoderBackend, WebCodecsMp4Encoder } from "./encoder.js";
 import { checkEncoder } from "./encoder-check.js";
 import { exportSamples, printer } from "./export-comparison.js";
+import { BadSoundsError, ExportMix } from "./export-mix.js";
 import type { HostApi } from "./host-api.js";
 
 const api = (window as unknown as { hostApi: HostApi }).hostApi;
@@ -98,6 +101,7 @@ class Run {
   private readonly watchdogErrors: ClipError[] = [];
   private problems: Problem[] | undefined;
   private encoder: VideoEncoderBackend | undefined;
+  private mix: ExportMix | undefined;
   private drawn: OffscreenCanvasRenderingContext2D | undefined;
   /** The prints of the frames drawn so far, for main's check of every frame of the file. */
   private prints: { print: ReturnType<typeof printer>; bytes: Uint8Array } | undefined;
@@ -173,6 +177,7 @@ class Run {
   private end(): void {
     if (this.ended) return;
     void this.encoder?.cancel().catch(() => {});
+    this.mix?.close();
     this.disarm();
     this.worker?.terminate();
     this.worker = undefined;
@@ -180,13 +185,13 @@ class Run {
     this.onEnd();
   }
 
-  private fatal(message: string, blocked = false, problem?: Problem): void {
+  private fatal(message: string, blocked = false, problems?: Problem[]): void {
     this.reply({
       type: "fatal",
       jobId: this.job.jobId,
       message,
       ...(blocked ? { blocked } : {}),
-      ...(problem ? { problem } : {}),
+      ...(problems ? { problems } : {}),
     });
     this.end();
   }
@@ -197,13 +202,9 @@ class Run {
     this.arm(ms, () => {
       const message = say`${quoted(file)} didn't finish loading in ${ms / 1000} s: a loop that never ends, or slow code outside draw`;
       log(this.job.jobId, "warn", "stopped a component that didn't finish loading", { file });
-      this.fatal(message, true, {
-        severity: "error",
-        code: "component-build",
-        message,
-        path: [],
-        file,
-      });
+      this.fatal(message, true, [
+        { severity: "error", code: "component-build", message, path: [], file },
+      ]);
     });
   }
 
@@ -320,6 +321,11 @@ class Run {
   }
 
   private encoderFailed(error: unknown) {
+    if (error instanceof BadSoundsError) {
+      const { assets } = this.job.load.project as { assets: { id: string; path: string }[] };
+      this.fatal(error.message, true, exportSoundProblems(assets, error.sounds));
+      return;
+    }
     this.fatal(
       say`The video encoder failed (${quoted(describe(error).message)}). Try the export again.`,
     );
@@ -364,7 +370,18 @@ class Run {
         throw new Error("The export was stopped");
     });
     try {
-      await this.encoder.start(job.video, job.software);
+      if (job.sound) {
+        this.mix = new ExportMix(
+          job.sound,
+          new SoundFiles((asset, at, length) => api.sound(job.jobId, asset, at, length)),
+        );
+        await this.mix.open();
+      }
+      const samples = job.sound?.length;
+      await this.encoder.start(job.video, {
+        ...(job.software ? { software: true } : {}),
+        ...(samples === undefined ? {} : { samples }),
+      });
       if (!this.ended) this.draw(job);
     } catch (error) {
       this.encoderFailed(error);
@@ -402,6 +419,16 @@ class Run {
         }
       }
       await encoder.addFrame(m.bitmap, this.next - job.first);
+      if (job.sound && this.mix) {
+        const { fps } = job.video;
+        const until = sampleAtFrame(this.next + 1, fps) - job.sound.start;
+        for (let more = true; more && !this.ended; ) {
+          this.stallGuard("mixing the sound");
+          const block = await this.mix.next(until);
+          if (block && !this.ended) await encoder.addSound(block.left, block.right);
+          more = block !== null;
+        }
+      }
     } catch (error) {
       this.encoderFailed(error);
       return;
@@ -418,7 +445,7 @@ class Run {
     }
     this.stallGuard("finishing the file");
     try {
-      await encoder.finish();
+      const { delay } = await encoder.finish();
       this.encoder = undefined;
       let drawn: Uint8Array | undefined;
       if (!this.ended && job.pairs && this.drawn) {
@@ -435,6 +462,9 @@ class Run {
         jobId: job.jobId,
         frames: done,
         clipErrors: [...this.errors.values()],
+        ...(this.mix
+          ? { sound: { delay, cut: this.mix.cut, broken: this.mix.brokenOff(job.video.fps) } }
+          : {}),
         ...(drawn ? { drawn } : {}),
         ...(this.prints ? { prints: this.prints.bytes } : {}),
       });
@@ -660,7 +690,11 @@ api.onJob((job) => {
     });
     const answer: Promise<HostReply> =
       job.type === "try-encoder"
-        ? checkEncoder(job.video, stop.signal).then((r) => ({ type: "encoder", jobId, ...r }))
+        ? checkEncoder(job.video, stop.signal, undefined, job.sound?.length).then((r) => ({
+            type: "encoder",
+            jobId,
+            ...r,
+          }))
         : (job.type === "strip"
             ? drawStrip(job.strip).then((png) => ({ png }))
             : compareExport(job, stop.signal)

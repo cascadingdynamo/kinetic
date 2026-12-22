@@ -12,7 +12,6 @@ import {
   BUILTIN_COMPONENTS,
   BUILTIN_MODIFIERS,
   dotted,
-  exportWarnings,
   projectLength,
   quoted,
   type Sentence,
@@ -46,7 +45,7 @@ import {
 import { SETTING_NOT_IN_DRAFT, type WorkMode, workModeOf } from "../agent-work-mode.js";
 import { type ApplyResult, applyCalls, type Planned, readCalls } from "../cli-apply.js";
 import { readDraftView, readViewOf } from "../draft-view.js";
-import { checkWarnings } from "../export-checks.js";
+import { checkWarnings, soundFacts } from "../export-checks.js";
 import type { RefusedFile } from "../import-files.js";
 import { type LoadedProject, loadProjectFolder } from "../project-folder.js";
 import type { ChangeDocs } from "../project-write.js";
@@ -763,10 +762,8 @@ export function powersOf(
         return {
           seconds: (part ? part.last - part.first + 1 : projectLength(json)) / fps,
           ...(part ? { range: part } : {}),
-          warnings: [
-            ...exportWarnings(json as Parameters<typeof exportWarnings>[0], part),
-            ...checkWarnings(r),
-          ],
+          warnings: checkWarnings(r),
+          sound: soundFacts(r.sound),
           problems: r.problems,
           clipErrors: r.clipErrors,
           ...(r.video ? { video: r.video } : {}),

@@ -20,7 +20,10 @@ vi.mock("mediabunny", async (original) => {
 it("differs only in the graphics hardware when it encodes in software", async () => {
   const video = { width: 1080, height: 1920, fps: 30, total: 3 };
   for (const software of [undefined, false, true])
-    await new WebCodecsMp4Encoder(async () => {}).start(video, software);
+    await new WebCodecsMp4Encoder(async () => {}).start(
+      video,
+      software === undefined ? {} : { software },
+    );
   const [plain, same, soft] = asked;
   expect(plain).toMatchObject({ codec: "avc" });
   expect(plain).not.toHaveProperty("hardwareAcceleration");

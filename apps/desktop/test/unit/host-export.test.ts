@@ -6,7 +6,8 @@ import type { HostJob, HostReply, ToWorker } from "../../src/worker/protocol.js"
 const encoder = vi.hoisted(() => ({
   start: vi.fn(async () => {}),
   addFrame: vi.fn(async () => {}),
-  finish: vi.fn(async () => {}),
+  addSound: vi.fn(async (_left: Float32Array, _right: Float32Array) => {}),
+  finish: vi.fn(async () => ({ delay: 2112 })),
   cancel: vi.fn(async () => {}),
 }));
 vi.mock("../../src/host/encoder.js", () => ({
@@ -16,6 +17,36 @@ vi.mock("../../src/host/encoder.js", () => ({
     }
   },
 }));
+
+/** The mix by itself: export-mix.test.ts. */
+const mix = vi.hoisted(() => ({
+  bad: undefined as [string, string][] | undefined,
+  broken: [] as object[],
+  closed: 0,
+}));
+vi.mock("../../src/host/export-mix.js", async (original) => {
+  const real = await original<typeof import("../../src/host/export-mix.js")>();
+  return {
+    ...real,
+    ExportMix: class {
+      cut = 7;
+      private done = 0;
+      constructor(readonly sound: { length: number }) {}
+      async open() {
+        if (mix.bad) throw new real.BadSoundsError(new Map(mix.bad) as never);
+      }
+      async next(until: number) {
+        if (this.done >= until) return null;
+        this.done += 1600;
+        return { left: new Float32Array(1600), right: new Float32Array(1600) };
+      }
+      brokenOff = () => mix.broken;
+      close() {
+        mix.closed++;
+      }
+    },
+  };
+});
 
 const exportSamples = vi.hoisted(() => vi.fn());
 vi.mock("../../src/host/export-comparison.js", async (original) => ({
@@ -112,7 +143,7 @@ it("tries the encoder without a worker, and exports in software when main says s
   give({ type: "export", jobId: 1, load, first: 0, video, software: true, ...limits });
   workers[0]?.loaded();
   await vi.advanceTimersByTimeAsync(0);
-  expect(encoder.start).toHaveBeenLastCalledWith(video, true);
+  expect(encoder.start).toHaveBeenLastCalledWith(video, { software: true });
 });
 
 it("reports malformed dimensions through project validation and finishes inspection", () => {
@@ -130,6 +161,62 @@ it("reports malformed dimensions through project validation and finishes inspect
     }),
   );
   expect(replies.at(-1)).toMatchObject({ type: "inspected" });
+});
+
+const item = { clipId: "a", asset: "s", start: 0, end: 4800, contentStart: 0, volume: 1 };
+const sound = { items: [item], start: 1600, length: 3200 };
+const assets = [
+  { id: "ok", type: "audio", path: "ok.wav" },
+  { id: "s", type: "audio", path: "s.wav" },
+];
+const heard = () => {
+  mix.closed = 0;
+  const loaded = { ...load, project: { ...load.project, assets } };
+  give({ type: "export", jobId: 1, load: loaded, first: 1, video, sound, ...limits });
+  return workers.at(-1) as Worker;
+};
+
+it("feeds the sound of each picture right after it, and says what was mixed", async () => {
+  mix.broken = [{ clipId: "a", asset: "s", frame: 2 }];
+  const w = heard();
+  w.loaded();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(encoder.start).toHaveBeenLastCalledWith(video, { samples: 3200 });
+  expect(encoder.addSound).not.toHaveBeenCalled();
+  for (const frame of [1, 2]) {
+    w.frame(frame);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(encoder.addFrame).toHaveBeenCalledTimes(frame);
+    expect(encoder.addSound).toHaveBeenCalledTimes(frame);
+  }
+  expect(replies.at(-1)).toMatchObject({
+    type: "done",
+    sound: { delay: 2112, cut: 7, broken: mix.broken },
+  });
+  expect(mix.closed).toBe(1);
+});
+
+it("stops before the first picture when a sound can't be opened, and names it", async () => {
+  mix.bad = [["s", "unreadable"]];
+  const w = heard();
+  w.loaded();
+  await vi.advanceTimersByTimeAsync(0);
+  mix.bad = undefined;
+  expect(encoder.start).not.toHaveBeenCalled();
+  expect(w.sent.some((m) => m.type === "bitmap")).toBe(false);
+  expect(replies.at(-1)).toMatchObject({
+    type: "fatal",
+    blocked: true,
+    problems: [
+      {
+        severity: "error",
+        code: "unreadable-asset-file",
+        path: ["assets", 1, "path"],
+        message: expect.stringContaining("s.wav"),
+      },
+    ],
+  });
+  expect(mix.closed).toBe(1);
 });
 
 it("reports the current component file to main while it loads", () => {
@@ -636,8 +723,8 @@ it("cancels while finalizing without publishing a late reply", async () => {
   let finish = () => {};
   encoder.finish.mockImplementationOnce(
     () =>
-      new Promise<void>((r) => {
-        finish = r;
+      new Promise<{ delay: number }>((r) => {
+        finish = () => r({ delay: 0 });
       }),
   );
   w.frame(1);

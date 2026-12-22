@@ -5,6 +5,8 @@
  */
 import { mixSound, resolveSound, type SoundReader, sampleAtFrame } from "@kinetic/engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ExportMix } from "../../src/host/export-mix.js";
+import { soundOf } from "../../src/main/export-checks.js";
 import { SoundError } from "../../src/shared/sound-reader.js";
 import { type SoundFailure, soundProblems } from "../../src/shared/sound-words.js";
 import { blocksTo, type SoundOutput } from "../../src/ui/preview/sound/output.js";
@@ -310,6 +312,43 @@ describe("the player", () => {
     const heardMix = mixOf(items, start + 240, RATE);
     expect(left?.slice(at, at + RATE)).toEqual(heardMix.left);
     expect(right?.slice(at, at + RATE)).toEqual(heardMix.right);
+  });
+
+  it.each([
+    [0, 119],
+    [47, 111],
+  ])("an export sounds like the Preview, frames %i to %i", async (first, last) => {
+    const { items, sources } = soundingOf(TWO);
+    player.setSound({ items, sources }, null);
+    player.anchor(from(first, { hi: last }));
+    await run(5000);
+    expectSeamless(sent);
+    const project = {
+      settings: { fps: 30, durationFrames: 300 },
+      tracks: TWO.map((t) => ({
+        kind: "audio",
+        clips: t.clips.map((c, i) => ({ id: `c${i}`, ...c })),
+      })),
+    };
+    const sound = soundOf(project, { first, last });
+    expect.assert(sound);
+    const name = (asset: string) => sources[asset as "a" | "b"];
+    const mix = new ExportMix(sound, {
+      facts: (asset) => FILES.facts(name(asset)),
+      samples: (asset, a, b) => FILES.samples(name(asset), a, b),
+      close: () => {},
+    });
+    await mix.open();
+    const encoded: number[][] = [[], []];
+    for (let b = await mix.next(sound.length); b; b = await mix.next(sound.length)) {
+      encoded[0]?.push(...b.left);
+      encoded[1]?.push(...b.right);
+    }
+    const played = (["left", "right"] as const).map((side) =>
+      sent.flatMap((b) => [...b.mix[side]]),
+    );
+    expect(played[0]).toHaveLength(sound.length);
+    for (const c of [0, 1]) expect(played[c]?.findIndex((x, i) => x !== encoded[c]?.[i])).toBe(-1);
   });
 
   it("a jump starts at its frame's sample, and nothing old is heard after it", async () => {

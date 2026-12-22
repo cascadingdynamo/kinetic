@@ -93,14 +93,26 @@ it.each([
   expect(exportMp4).not.toHaveBeenCalled();
 });
 
-it("warns only of the sound left out in the range", async () => {
-  const clip = { id: "c", asset: "a", from: 0, duration: 12, volume: 1 };
-  const tracks = [{ id: "t", name: "T", kind: "audio", clips: [clip] }];
-  expect(await run(["--from", "11"], { tracks })).toBe(0);
-  expect(printed).toContain("1 audio clip is left out");
-  await run(["--from", "12"], { tracks });
-  expect(printed).toContain("Wrote");
-  expect(printed).not.toContain("audio clip");
+it("says what went into the sound, in text and in --json, and warns where a clip breaks", async () => {
+  expect(await run([])).toBe(0);
+  expect(printed).toContain("\nIt has no sound track");
+  await run(["--json"]);
+  expect(JSON.parse(printed.trim())).toMatchObject({ ok: true, sound: null, warnings: [] });
+  const broken = [{ clipId: "c", asset: "a", frame: 7 }];
+  exportMp4.mockResolvedValue({
+    problems: [],
+    clipErrors: [],
+    sound: { clips: 3, cut: 12, broken },
+  });
+  expect(await run([])).toBe(0);
+  expect(printed).toContain("\nIt has the sound of 3 audio clips. 12 samples were too loud");
+  expect(printed).toMatch(/\nwarning: Audio clip "c" is silent .* frame 7 on/);
+  expect(await run(["--json"])).toBe(0);
+  expect(JSON.parse(printed.trim())).toMatchObject({
+    ok: true,
+    sound: { clips: 3, cut_samples: 12 },
+    warnings: [expect.stringContaining("frame 7")],
+  });
 });
 
 it("hands on Ctrl+C, and says that no file was written", async () => {

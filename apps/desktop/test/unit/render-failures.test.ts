@@ -509,7 +509,7 @@ it("one cause whose message holds a number, a path or a temporary name gets one 
 it("a reply built from shared references fails its job, never walked (#78)", async () => {
   const shared = countedShared(SHARED_LEVELS);
   page.message = "x";
-  page.extra = { problem: { code: "x", message: "y", junk: shared.value } };
+  page.extra = { problems: [{ code: "x", message: "y", junk: shared.value }] };
   const error = await host.renderFrame(project, 0).catch((e: unknown) => e);
   expect(shared.reads()).toBeLessThan(1000);
   expect(error).toMatchObject({ message: "The render worker sent a reply too large to use" });
@@ -1557,4 +1557,57 @@ it("names an export's missing folder before the project's, and before both a nam
   writeFileSync(join(page.profile, "file.asar"), "a file");
   const through = join(page.profile, "file.asar", "a.mp4");
   await expect(host.exportMp4(project, through)).rejects.toThrow("without “.asar”");
+});
+
+/** `scene` with a sound on its one frame. */
+const sounding = () => {
+  const clip = { id: "c", asset: "s", from: 0, duration: 1 };
+  const json = {
+    ...scene.json,
+    settings: { ...scene.json.settings, durationFrames: 1 },
+    assets: [{ id: "s", type: "audio", path: "s.wav" }],
+    tracks: [{ id: "a", name: "A", kind: "audio", clips: [clip] }],
+  };
+  writeFileSync(join(page.profile, "s.wav"), wavFile(10));
+  return { ...scene, dir: page.profile, json } as unknown as LoadedProject;
+};
+
+it("asks the page for the sound, checks the file for it and says what went into it", async () => {
+  const check = vi.spyOn(mp4, "checkMp4").mockResolvedValue();
+  const out = join(page.profile, "out.mp4");
+  let mixed: object | undefined = { delay: 2112, cut: 3, broken: [] };
+  const asked: unknown[] = [];
+  page.run = async (jobId, job) => {
+    if (job.type !== "export") return page.says({ type: "strip", jobId, png: null });
+    asked.push(job.sound);
+    page.says({ type: "loaded", jobId, problems: [], components: {} });
+    await page.chunk(jobId, 0, Buffer.from("video"));
+    page.says({ type: "progress", jobId, done: 1, total: 1 });
+    page.says({
+      type: "done",
+      jobId,
+      frames: 1,
+      clipErrors: [],
+      ...(mixed && { sound: mixed }),
+    } as never);
+  };
+  const r = await host.exportMp4(sounding(), out);
+  expect(asked).toEqual([
+    { start: 0, length: 1600, items: [expect.objectContaining({ clipId: "c", asset: "s" })] },
+  ]);
+  expect(check.mock.lastCall?.[3]).toMatchObject({ sound: { delay: 2112 } });
+  expect(r.sound).toEqual({ clips: 1, cut: 3, broken: [] });
+  // a page that forgot it is no silent video
+  mixed = undefined;
+  await expect(host.exportMp4(sounding(), out)).rejects.toThrow("unexpected reply");
+});
+
+it("refuses an export whose sound this computer can't encode, before a file is made", async () => {
+  page.encoder = { sound: "failed", errors: ["sound: no"] };
+  const out = join(page.profile, "none.mp4");
+  await expect(host.exportMp4(sounding(), out)).rejects.toMatchObject({
+    refusal: { code: "export.noEncoder", message: expect.stringContaining("AAC") },
+  });
+  expect(existsSync(out)).toBe(false);
+  page.encoder = undefined;
 });

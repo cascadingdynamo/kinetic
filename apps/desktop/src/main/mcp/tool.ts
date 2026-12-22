@@ -136,7 +136,9 @@ export interface Powers extends Record<Exclude<AgentAccessCategory, "outsideFile
         comparisonId?: string | null;
         /** Why `look` can't show parts of the comparison at full size. */
         noFull?: NoFullPairs;
-      } & Omit<Awaited<ReturnType<RenderHost["exportMp4"]>>, "comparison" | "full">)
+        /** What was mixed into it; null: it has no sound track. */
+        sound: { clips: number; cut_samples: number } | null;
+      } & Omit<Awaited<ReturnType<RenderHost["exportMp4"]>>, "comparison" | "full" | "sound">)
   >;
   /** Stores a setting's value, or removes it (null), as the setting's own level and, for one kept
       in project.json, the editing category allow. That one is an edit: after the edits before it,

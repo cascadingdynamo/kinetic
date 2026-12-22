@@ -7,6 +7,7 @@ import {
   type ClipError,
   type ClipSaid,
   type Sentence,
+  type SoundItem,
   say,
   type Transform,
 } from "@kinetic/engine";
@@ -183,6 +184,21 @@ export interface VideoSpec {
   total: number;
 }
 
+/** What an export of the project sounds like: `length` samples of the mix from sample `start`, and
+    the clips heard in them. */
+export interface ExportSound {
+  items: SoundItem[];
+  start: number;
+  length: number;
+}
+
+/** An audio clip that is silent from the project's `frame` on: no more of its sound could be read. */
+export interface BrokenSound {
+  clipId: string;
+  asset: string;
+  frame: number;
+}
+
 /** The most cells in one labelled strip, counting both sides of a comparison. */
 export const MAX_CELLS = 16;
 
@@ -291,6 +307,9 @@ export interface EncoderAnswer {
   software: boolean;
   /** Every encoder said no. Absent also when that stayed unclear. */
   failed?: true;
+  /** The same for the sound, when it was tried: it was encoded and decoded right, or it was not,
+      or that took too long. */
+  sound?: "works" | "failed" | "unclear";
   /** What went wrong in the tries, for the log. */
   errors: string[];
 }
@@ -304,13 +323,15 @@ export type HostJob =
       load: LoadPayload;
       first: number;
       video: VideoSpec;
+      /** Left out: nothing to hear, so the file gets no sound track. */
+      sound?: ExportSound;
       /** Encode without the graphics hardware (`EncoderAnswer`). */
       software?: true;
       pairs?: ExportPairs;
     } & JobLimits)
   /** Encodes a few frames as an export of `video` would. No project code runs, nothing is
       written; answered with `encoder`. */
-  | { type: "try-encoder"; jobId: number; video: VideoSpec }
+  | { type: "try-encoder"; jobId: number; video: VideoSpec; sound?: ExportSound }
   /** Decodes frames of a checked export: every one for its prints (`every`), else those of
       `pairs`, which it draws when given. */
   | {
@@ -391,11 +412,13 @@ export type HostReply =
       jobId: number;
       frames: number;
       clipErrors: ClipError[];
+      /** What was mixed: `delay` samples of the encoder's own silence come first in the file. */
+      sound?: { delay: number; cut: number; broken: BrokenSound[] };
       drawn?: Uint8Array;
       prints?: Uint8Array;
     }
-  /** `problem`: what makes it unrenderable, when the worker didn't live to say so. */
-  | { type: "fatal"; jobId: number; message: string; blocked?: boolean; problem?: Problem };
+  /** `problems`: what makes it unrenderable, when the worker didn't say so. */
+  | { type: "fatal"; jobId: number; message: string; blocked?: boolean; problems?: Problem[] };
 
 /** IPC channels between main and the host page (the diagnostics channel lives in diagnostics/). */
 export const JOB_CHANNEL = "render-host:job";

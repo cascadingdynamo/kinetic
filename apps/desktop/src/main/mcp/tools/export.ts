@@ -2,7 +2,7 @@
  * `export`: makes the project's video. Which file it may write is decided in export-file.ts, behind
  * `context.can.exporting`; a file outside the project needs the user's second yes (`also`).
  */
-import { NO_SOUND_YET, say } from "@kinetic/engine";
+import { say } from "@kinetic/engine";
 import { isRefusal } from "@kinetic/project";
 import { z } from "zod";
 import { MAX_CELLS } from "../../frame-strip.js";
@@ -54,10 +54,10 @@ const output = z.strictObject({
       height: z.int(),
       fps: z.int(),
       frames: z.int(),
-      sound_track: z.boolean(),
       frames_unlike_drawn: z.array(z.int()).nullable(),
     })
     .optional(),
+  sound: z.strictObject({ clips: z.int(), cut_samples: z.int() }).nullable(),
   comparison_id: z.string().nullable().optional(),
   note: z.string().optional(),
   warnings: z.array(z.string()),
@@ -70,6 +70,7 @@ const output = z.strictObject({
     .strictObject({
       problems: z.int().optional(),
       clip_errors: z.int().optional(),
+      warnings: z.int().optional(),
       frames_unlike_drawn: z.int().optional(),
     })
     .optional(),
@@ -78,7 +79,7 @@ const output = z.strictObject({
 /** `all` within the budget: what doesn't fit is counted. */
 function short(all: z.output<typeof output>): z.output<typeof output> {
   const out = { ...all };
-  for (const key of ["problems", "clip_errors"] as const)
+  for (const key of ["problems", "clip_errors", "warnings"] as const)
     for (let n = all[key].length; n > 0 && sizeOf(out) > MAX_ANSWER.concise; ) {
       n = Math.floor(n * 0.9);
       Object.assign(out, { [key]: all[key].slice(0, n) });
@@ -105,7 +106,7 @@ export const exportTool = defineTool({
   description: [
     "Makes an MP4 video of the project as it is saved now: all of it, or only `from_frame` to `to_frame`. It can take minutes.",
     "- With a range the file starts at its own frame 0; `exported` says which frames of the project it holds. All other frame numbers here are the project's. Marks the user set in the app don't count: give the range. Drawing starts at `from_frame`, so two things can look different from a full export: a component that keeps something from frame to frame, and a clip that freezes before the range (a full export shows a red box for it from there on).",
-    `- ${NO_SOUND_YET}. \`warnings\` says how many audio clips were left out: tell the user.`,
+    "- The sound is the Preview's mix, without solo. `sound` says what went into it: `clips`, and `cut_samples`, how many samples were too loud and cut off at full level. After many, tell the user or lower volumes with setAudioClip and export again. It is null when nothing is heard: the video then has no sound track. `warnings` names each clip that is silent from some frame on because its file broke there.",
     "- First see with look that it is right, and call check over all its frames: a video with a mistake costs a second export.",
     "- With `compare_frames`, use the returned `comparison_id` in look to see those frames as drawn and as decoded from this MP4, and with its `crop` a part at full size, where compression damage shows. A null id means the video was saved but the comparison is unavailable.",
     "- Kinetic never replaces a file of the user's, nor one the project uses. If the name is taken, the refusal may suggest another.",
@@ -156,8 +157,6 @@ export const exportTool = defineTool({
               height: v.height,
               fps: v.fps,
               frames: v.total,
-              // checkMp4 accepts no track besides the video
-              sound_track: false,
               frames_unlike_drawn: unlike ? unlike.slice(0, UNLIKE_LISTED) : null,
             },
           }
@@ -165,6 +164,7 @@ export const exportTool = defineTool({
       ...(unlike && unlike.length > UNLIKE_LISTED
         ? { left_out: { frames_unlike_drawn: unlike.length - UNLIKE_LISTED } }
         : {}),
+      sound: r.sound,
       ...(compare_frames ? { comparison_id: r.comparisonId ?? null } : {}),
       ...(notes.length ? { note: notes.join(" ") } : {}),
       warnings: r.warnings,

@@ -9,20 +9,14 @@
 import type { BigIntStats } from "node:fs";
 import { lstat, stat } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
-import {
-  BUILTIN_COMPONENTS,
-  BUILTIN_MODIFIERS,
-  exportWarnings,
-  projectLength,
-  say,
-} from "@kinetic/engine";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, projectLength, say } from "@kinetic/engine";
 import { isRefusal, type Project, type Refusal, validateProject } from "@kinetic/project";
 import { BrowserWindow, dialog, type IpcMainInvokeEvent, type WebContents } from "electron";
 import type { ExportPlace, ExportProblem, ExportStart, ExportState } from "../shared/exports.js";
 import { isDeviceName } from "../shared/file-name.js";
 import type { AppState } from "../shared/state-schema.js";
 import type { LoadPayload } from "../worker/protocol.js";
-import { checkSpace, checkWarnings } from "./export-checks.js";
+import { checkSpace, checkWarnings, soundOf } from "./export-checks.js";
 import { CannotWriteError, removeLeftover } from "./export-partial.js";
 import type { createJobs } from "./jobs.js";
 import { buildLoadPayload } from "./load-payload.js";
@@ -339,7 +333,11 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
     }
     asked = undefined;
     const { width, height, fps } = shape.settings;
-    await checkSpace(out, { width, height, fps, total: range.last - range.first + 1 });
+    await checkSpace(
+      out,
+      { width, height, fps, total: range.last - range.first + 1 },
+      soundOf(shape, range) !== undefined,
+    );
 
     const places = (h.state.get().exportPlaces ?? []).filter((p) => p.project !== dir);
     const id = ++last;
@@ -458,9 +456,10 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
         frames: total,
         ...{ fps, width, height },
         bytes: r.video?.bytes ?? 0,
-        warnings: [...exportWarnings(o.shape, range), ...checkWarnings(r)],
+        warnings: checkWarnings(r),
         failedClips: new Set(r.clipErrors.map((c) => c.clipId)).size,
         unlikeFrames: r.unlikeFrames?.length ?? null,
+        cutSamples: r.sound?.cut ?? 0,
       };
     } catch (error) {
       if (stopped.aborted)

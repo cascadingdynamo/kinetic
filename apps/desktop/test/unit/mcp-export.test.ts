@@ -522,21 +522,18 @@ it("counts the escaped file name and leaves room for the comparison and omitted 
   const most = Number.MAX_SAFE_INTEGER;
   const last = (n: number) => Array.from({ length: n }, (_, i) => most - n + i);
   const doc = exampleProject();
-  const tracks = doc.tracks as { kind: string; clips: object[] }[];
-  const [sound] = tracks.filter((t) => t.kind === "audio").flatMap((t) => t.clips);
-  const clips = Array.from({ length: 1000 }, (_, i) => ({
-    ...sound,
-    id: `s${i}`,
-    from: most - 1000 + i,
-    duration: 1,
-  }));
   const settings = { ...(doc.settings as object), durationFrames: most };
-  const many = [...tracks, { id: "many", name: "Many", kind: "audio", clips }];
-  writeFileSync(join(dir, "project.json"), JSON.stringify({ ...doc, settings, tracks: many }));
+  writeFileSync(join(dir, "project.json"), JSON.stringify({ ...doc, settings }));
+  const broken = Array.from({ length: 100 }, (_, i) => ({
+    clipId: `${i}${"\u2028".repeat(200)}`,
+    asset: "\u2029".repeat(200),
+    frame: most,
+  }));
   exportMp4.mockResolvedValue({
     comparison: Uint8Array.of(1),
     space: { free: most, estimate: most },
     software: true,
+    sound: { clips: most, cut: most, broken },
     // the longest note
     full: { why: "busy", again: last(8) },
     video: { width: most, height: most, fps: 240, total: most, bytes: most },
@@ -564,12 +561,17 @@ it("counts the escaped file name and leaves room for the comparison and omitted 
     file: out_file,
     comparison_id: expect.any(String),
     note: expect.stringContaining("look"),
-    warnings: ["audio", "Space", "graphics hardware"].map((w) => expect.stringContaining(w)),
+    sound: { clips: most, cut_samples: most },
     video: { frames_unlike_drawn: last(1000).slice(0, 20) },
     problems: [],
     suggestions: { count: 100 },
     clip_errors: [],
-    left_out: { problems: 100, clip_errors: 100, frames_unlike_drawn: 980 },
+    left_out: {
+      problems: 100,
+      clip_errors: 100,
+      warnings: expect.any(Number),
+      frames_unlike_drawn: 980,
+    },
   });
   expect(saved.text.length).toBe(sizeOf(saved.data));
   expect(saved.text.length).toBeLessThanOrEqual(MAX_ANSWER.concise);
@@ -600,7 +602,6 @@ it("tells what the saved file holds and which frames aren't as drawn", async () 
       height: 1080,
       fps: 30,
       frames: 600,
-      sound_track: false,
       frames_unlike_drawn: unlike.slice(0, 20),
     },
     left_out: { frames_unlike_drawn: 5 },
@@ -672,24 +673,19 @@ it("compares by the project's frame numbers in a range", async () => {
   });
 });
 
-it("warns of the sound it leaves out, and only then", async () => {
-  // the example has one sound
-  expect((await call({ out_file: "a.mp4" })).data).toMatchObject({
-    file: "a.mp4",
-    warnings: [expect.stringContaining("1 audio clip is left out")],
+it("says what went into the sound, and names a clip that broke", async () => {
+  expect((await call({ out_file: "a.mp4" })).data).toMatchObject({ sound: null, warnings: [] });
+  const broken = [{ clipId: "voice", asset: "v", frame: 75 }];
+  exportMp4.mockResolvedValue({
+    problems: [],
+    clipErrors: [],
+    sound: { clips: 2, cut: 5, broken },
   });
-  // it plays on frames 0 to 299: cut it, and only a range that reaches it is warned about
-  const cut = exampleProject() as { tracks: { kind: string; clips: { duration: number }[] }[] };
-  for (const t of cut.tracks) if (t.kind === "audio") for (const c of t.clips) c.duration = 60;
-  writeFileSync(join(dir, "project.json"), JSON.stringify(cut));
-  const warned = async (from_frame: number) =>
-    (await call({ out_file: `${from_frame}.mp4`, from_frame })).data?.warnings;
-  expect(await warned(59)).toHaveLength(1);
-  expect(await warned(60)).toEqual([]);
-  const doc = exampleProject();
-  const tracks = (doc.tracks as { kind: string }[]).filter((t) => t.kind !== "audio");
-  writeFileSync(join(dir, "project.json"), JSON.stringify({ ...doc, tracks }));
-  expect((await call({ out_file: "b.mp4" })).data).toMatchObject({ warnings: [] });
+  const { data } = await call({ out_file: "b.mp4" });
+  expect(data).toMatchObject({
+    sound: { clips: 2, cut_samples: 5 },
+    warnings: [expect.stringMatching(/"voice" is silent .* frame 75 on/)],
+  });
 });
 
 it("closes long quoted values in problems and clip errors within the JSON budget", async () => {

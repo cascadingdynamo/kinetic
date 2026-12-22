@@ -1,4 +1,4 @@
-/** Kinetic's words for a sound the Preview can't play, as problems of the project's asset. */
+/** Kinetic's words for a sound the Preview or an export can't read, as problems of its asset. */
 import { quoted, type Sentence, say } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import type { SoundProblem } from "./sound-reader.js";
@@ -49,6 +49,24 @@ export function soundProblems(
     ];
   });
 }
+
+/** What stops an export, by asset id, in the project's order. */
+export const exportSoundProblems = (
+  assets: readonly { id: string; path: string }[],
+  sounds: ReadonlyMap<string, SoundProblem>,
+): Problem[] =>
+  assets.flatMap((asset, index): Problem[] => {
+    const problem = sounds.get(asset.id);
+    if (!problem) return [];
+    return [
+      {
+        severity: "error",
+        code: problem === "missing" ? "missing-asset-file" : "unreadable-asset-file",
+        message: say`The export can't use ${quoted(asset.path)}: ${why({ problem })} (asset ${quoted(asset.id)})`,
+        path: ["assets", index, "path"],
+      },
+    ];
+  });
 
 /** This computer has nothing to hear the Preview on. Its own words, as no asset is to blame. */
 export const noOutputProblem = (): Problem => ({

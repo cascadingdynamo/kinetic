@@ -72,6 +72,7 @@
     "bundler-electron.test.ts": 1,
     "cli.test.ts": 124,
     "component-ink.test.ts": 3,
+    "export-sound.test.ts": 90,
     "export-stream.test.ts": 21,
     "golden.test.ts": 1,
     "mcp-approval.test.ts": 51,

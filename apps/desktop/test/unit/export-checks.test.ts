@@ -9,6 +9,9 @@ import {
   checkWarnings,
   estimatedBytes,
   noEncoder,
+  soundFacts,
+  soundLine,
+  soundOf,
 } from "../../src/main/export-checks.js";
 import { PARTIAL_TAG } from "../../src/main/export-partial.js";
 import { freeBytes } from "../../src/main/free-space.js";
@@ -99,4 +102,51 @@ it("says that an odd size is the project's, not the computer's", () => {
   const both = noEncoder({ ...video, width: 1081, height: 1921 }).refusal;
   expect(both.fix).toBe("Make the project's width and height even numbers. Then export again.");
   expect(noEncoder(video).refusal.message).toContain("1080 × 1920 px at 30 fps");
+});
+
+it("counts the sound's own bytes: 1.4 MB a minute", () => {
+  expect(estimatedBytes(video, true) - estimatedBytes(video)).toBeCloseTo(1.44e6, -1);
+});
+
+const heard = (clips: object[], track: object = {}, durationFrames: number | "fit" = 30) =>
+  ({
+    settings: { fps: 30, durationFrames },
+    tracks: [{ kind: "audio", clips, ...track }],
+  }) as never;
+const clip = (extra: object = {}) => ({ id: "a", asset: "x", from: 0, duration: 5, ...extra });
+
+it("gives an export the clips heard in its frames, from the first frame's sample", () => {
+  const sounds = heard([clip(), clip({ id: "b", from: 9 })]);
+  const ids = (first: number, last: number) =>
+    soundOf(sounds, { first, last })?.items.map((i) => i.clipId);
+  expect(soundOf(sounds)).toMatchObject({ start: 0, length: 48_000, items: [{}, {}] });
+  expect(soundOf(sounds, { first: 4, last: 6 })).toMatchObject({ start: 6400, length: 4800 });
+  expect([ids(0, 8), ids(4, 4), ids(4, 9), ids(13, 29)]).toEqual([["a"], ["a"], ["a", "b"], ["b"]]);
+  expect([ids(5, 8), ids(14, 29)]).toEqual([undefined, undefined]);
+});
+
+it.each([
+  ["without clips", heard([])],
+  ["with its sound muted", heard([clip()], { muted: true })],
+  ["with its sound disabled", heard([clip({ enabled: false })])],
+  ["with its volume at 0", heard([clip({ volume: 0 })])],
+  ["with its sound after the end", heard([clip({ from: 30 })])],
+])("gives a project %s no sound track", (_, silent) => {
+  expect(soundOf(silent)).toBeUndefined();
+});
+
+it("says what went into the sound, and names what broke", () => {
+  const sound = { clips: 2, cut: 1, broken: [{ clipId: "a", asset: "x", frame: 75 }] };
+  expect(soundFacts(sound)).toEqual({ clips: 2, cut_samples: 1 });
+  expect(soundLine(soundFacts(sound))).toBe(
+    "It has the sound of 2 audio clips. 1 sample was too loud and cut off at full level.",
+  );
+  expect(soundLine(soundFacts({ ...sound, clips: 1, cut: 0 }))).toBe(
+    "It has the sound of 1 audio clip.",
+  );
+  expect(soundFacts(null)).toBeNull();
+  expect(soundLine(null)).toContain("no sound track");
+  const [told, ...more] = checkWarnings({ sound });
+  expect(more).toEqual([]);
+  for (const word of ['"a"', '"x"', "frame 75"]) expect(told).toContain(word);
 });
