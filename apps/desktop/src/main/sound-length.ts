@@ -4,7 +4,7 @@
  * Here a claimed count is only multiplied, and never believed past what the file's size can hold.
  * Tests hold the answers to mediabunny's.
  */
-import { READABLE_SOUNDS } from "../shared/readable-sounds.js";
+import { READABLE_SOUNDS, type ReadableSound } from "../shared/readable-sounds.js";
 import { Damaged, type Header, PIECE } from "./header-reader.js";
 
 /** Seconds; "codec": coded in a way Kinetic can't play; "video": it has a picture track; null: not
@@ -13,8 +13,9 @@ type Length = number | "codec" | "video" | null;
 
 /** Pieces read for a sound: many hours in fragments of a few seconds. */
 const MOST_PIECES = 16_384;
-/** Pieces of an MP3 gone through frame by frame, about 1 GB: 6 hours at 320 kbit/s, 17 at 128. */
-const MOST_WALKED = 15_000;
+/** Places in an MP3 where its frames break off, each searched for the next: a tag every 10 s for
+    14 hours, or damage. */
+const MOST_BREAKS = 5_000;
 
 async function wav(h: Header): Promise<Length> {
   if (h.size < 12) return null;
@@ -26,7 +27,8 @@ async function wav(h: Header): Promise<Length> {
   const open = (n: number) => n === 0 || n === 0xffffffff;
   const all = head.readUInt32LE(4);
   let end = open(all) ? h.size : Math.min(all + 8, h.size);
-  let wide: number | undefined;
+  let unfinished = open(all);
+  let wide = 0;
   let rate = 0;
   let block = 0;
   for (let at = 12; at + 8 <= end; ) {
@@ -36,7 +38,9 @@ async function wav(h: Header): Promise<Length> {
     at += 8;
     if (type === "ds64" && kind === "RF64") {
       const sizes = await h.bytes(at, 16);
-      end = Math.min(Number(sizes.readBigUInt64LE(0)) + 8, h.size);
+      const whole = Number(sizes.readBigUInt64LE(0));
+      unfinished = whole === 0;
+      end = unfinished ? h.size : Math.min(whole + 8, h.size);
       wide = Number(sizes.readBigUInt64LE(8));
     } else if (type === "fmt ") {
       if (size < 16) throw new Damaged();
@@ -54,8 +58,9 @@ async function wav(h: Header): Promise<Length> {
       if (rate === 0 || block === 0) throw new Damaged();
     } else if (type === "data") {
       if (block === 0) throw new Damaged();
-      const said = wide ?? size;
-      const bytes = open(size) && !wide ? end - at : Math.min(said, end - at);
+      // a finished file may say 0 and mean it
+      const unsaid = !wide && open(size) && (size !== 0 || unfinished);
+      const bytes = unsaid ? end - at : Math.min(wide || size, end - at);
       return Math.floor(bytes / block) / rate;
     }
     at += size + (size & 1);
@@ -85,13 +90,10 @@ function mp3Frame(b: Buffer, at = 0) {
   if (!version || !step || !kbits) return null;
   const rate = Math.round(version[0] * step);
   const mono = fourth >> 6 === 3;
-  const bytes = (rated: number) => (version[1] * rated * 125) / rate;
   return {
     rate,
     samples: version[1],
-    size: Math.floor(bytes(kbits)) + ((third >> 1) & 1),
-    /** The size at the lowest bit rate there is. */
-    least: Math.floor(bytes(id === 3 ? 32 : 8)),
+    size: Math.floor((version[1] * kbits * 125) / rate) + ((third >> 1) & 1),
     // where an encoder writes its facts: behind the first frame's own, which vary in size
     info: id === 3 ? (mono ? 21 : 36) : mono ? 13 : 21,
     /** The same for every frame of one sound. */
@@ -131,7 +133,8 @@ const [XING, INFO, VBRI] = [0x58696e67, 0x496e666f, 0x56425249];
 /**
  * An MP3 has its length nowhere for certain: a count may be missing, 0 or wrong, and a bit rate
  * may vary. So this goes from frame to frame as a player does, through the whole file, which an
- * import reads anyway to copy it.
+ * import reads anyway to copy it. The reading is bounded by the file's size, and one with more than
+ * `MOST_BREAKS` is refused.
  */
 async function mp3(h: Header): Promise<Length> {
   const first = await nextMp3Frame(h, 0, 4096);
@@ -139,24 +142,14 @@ async function mp3(h: Header): Promise<Length> {
     if (h.size >= 3 && (await h.bytes(0, 3)).toString("latin1") === "ID3") throw new Damaged();
     return null;
   }
-  const { rate, samples, least, stream } = first.frame;
+  h.mostPieces += 2 * Math.ceil(h.size / PIECE);
+  const { rate, samples, stream } = first.frame;
   const facts = Buffer.from(await h.bytes(first.at, Math.min(first.frame.size, h.size - first.at)));
-  const { leadIn, count } = encoderFacts(facts, first.frame.info);
+  const leadIn = encoderLeadIn(facts, first.frame.info);
   let at = first.at;
   let frames = 0;
-  let smallest = Number.POSITIVE_INFINITY;
-  for (let left = MOST_WALKED; at + 4 <= h.size; left--) {
-    if (left <= 0) {
-      // Too long to go through: the count, if the rest can hold it; else as if the rest had only
-      // frames of the smallest size so far. That is up to 1% too long for a constant bit rate,
-      // and more for a varying one (up to ten times, at 320 kbit/s with silences).
-      const rest = h.size - at;
-      frames =
-        count >= frames && (count - frames) * least <= rest
-          ? count
-          : frames + Math.ceil(rest / smallest);
-      break;
-    }
+  let breaks = 0;
+  while (at + 4 <= h.size) {
     // a byte early, for the frame before being a byte short
     const from = Math.max(first.at, at - 1);
     const piece = await h.bytes(from, Math.min(PIECE, h.size - from));
@@ -178,33 +171,28 @@ async function mp3(h: Header): Promise<Length> {
       const [xing, vbri] = [word(at - from + frame.info), word(at - from + 36)];
       const sound = xing !== XING && xing !== INFO && vbri !== VBRI;
       at += frame.size;
-      if (!sound || at > h.size) continue;
-      frames++;
-      smallest = Math.min(smallest, frame.size);
+      if (sound && at <= h.size) frames++;
     }
     if (!lost) continue;
+    if (++breaks > MOST_BREAKS) throw new Damaged();
     // something else: a tag, the start of another file, damage; what follows it may play
     const next = await nextMp3Frame(h, at, PIECE, stream);
     if (!next) break;
     at = next.at;
-    left -= 3;
   }
   return (frames * samples - leadIn) / rate;
 }
 
-/** What LAME's kind of header says: samples of lead-in, and frames of sound (0: not given). */
-function encoderFacts(b: Buffer, at: number): { leadIn: number; count: number } {
+/** The samples of lead-in that LAME's kind of header gives. Its count of frames isn't believed. */
+function encoderLeadIn(b: Buffer, at: number): number {
   const word = b.length >= at + 12 ? b.readUInt32BE(at) : 0;
-  if (word !== XING && word !== INFO) return { leadIn: 0, count: 0 };
+  if (word !== XING && word !== INFO) return 0;
   const flags = b.readUInt32BE(at + 4);
   // a count, a size, a table and a quality stand before the encoder's name, each if its flag is set
   const lame = at + 8 + [4, 4, 100, 4].reduce((n, size, i) => n + (flags & (1 << i) ? size : 0), 0);
   const named = /^(LAME|Lavf|Lavc)/.test(b.toString("latin1", lame, lame + 4));
-  return {
-    // what every decoder adds itself, and what the encoder says it added
-    leadIn: named && lame + 24 <= b.length ? 529 + (b.readUInt16BE(lame + 21) >> 4) : 0,
-    count: flags & 1 ? b.readUInt32BE(at + 8) : 0,
-  };
+  // what every decoder adds itself, and what the encoder says it added
+  return named && lame + 24 <= b.length ? 529 + (b.readUInt16BE(lame + 21) >> 4) : 0;
 }
 
 interface Box {
@@ -468,20 +456,19 @@ async function m4a(h: Header, audioOnly: boolean): Promise<Length> {
   return end / track.scale + (track.shift || -leadIn / track.scale);
 }
 
-const READERS: Record<
-  (typeof READABLE_SOUNDS)[number]["name"],
-  (h: Header, audioOnly: boolean) => Promise<Length>
-> = {
+const READERS: Record<ReadableSound, (h: Header, audioOnly: boolean) => Promise<Length>> = {
   WAV: wav,
   MP3: mp3,
   M4A: m4a,
 };
 
-/** The length of a sound that is one of `READABLE_SOUNDS`. `audioOnly`: a picture track in it is
-    its cover. */
+/** The length of a sound that is one of `READABLE_SOUNDS`. An M4A can still lie: it says itself how
+    long each sample lasts, so one of a few KB may claim millions of seconds. Whoever places a clip
+    by this length must cap it (a project has no longest length to cap it by here). `audioOnly`: a
+    picture track in it is its cover. */
 export async function soundLength(h: Header, audioOnly: boolean): Promise<Length> {
   h.mostPieces = MOST_PIECES;
-  for (const { name } of READABLE_SOUNDS) {
+  for (const name of READABLE_SOUNDS) {
     const length = await READERS[name](h, audioOnly);
     if (length !== null) return length;
   }

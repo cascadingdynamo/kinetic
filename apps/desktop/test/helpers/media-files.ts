@@ -1,8 +1,8 @@
 /** Small media files made in code, for tests of what a header says. */
 import { crc32, deflateSync } from "node:zlib";
 
-const u16 = (n: number) => Buffer.from([n >> 8, n & 255]);
-const u32 = (n: number) => {
+export const u16 = (n: number) => Buffer.from([n >> 8, n & 255]);
+export const u32 = (n: number) => {
   const b = Buffer.alloc(4);
   b.writeUInt32BE(n);
   return b;
@@ -76,7 +76,7 @@ const riff = (form: string, ...parts: Buffer[]) => {
   size.writeUInt32LE(body.length);
   return Buffer.concat([Buffer.from("RIFF"), size, body]);
 };
-const le = (n: number, bytes: number) => {
+export const le = (n: number, bytes: number) => {
   const b = Buffer.alloc(bytes);
   b.writeUIntLE(n, 0, bytes);
   return b;
@@ -156,6 +156,37 @@ export function wavFile(seconds: number, rate = 8000): Buffer {
   );
 }
 
+/** A WAV of these chunks. `kind`: RF64 for one over 4 GB, whose real sizes stand in a chunk. A
+    number: the size a chunk claims. */
+export function wavOf(kind: "RIFF" | "RF64", ...chunks: [string, Buffer, number?][]): Buffer {
+  const parts = chunks.map(([type, data, claims]) =>
+    Buffer.concat([
+      Buffer.from(type),
+      le(claims ?? data.length, 4),
+      data,
+      Buffer.alloc(data.length & 1),
+    ]),
+  );
+  const file = riff("WAVE", ...parts);
+  if (kind === "RF64") file.write("RF64\xff\xff\xff\xff", "latin1");
+  return file;
+}
+/** The format chunk of 16-bit sound, 8000 samples each second; `long`: in the longer way. */
+export const wavFormat = (long = false): [string, Buffer] => [
+  "fmt ",
+  Buffer.concat([
+    ...[le(long ? 0xfffe : 1, 2), le(1, 2), le(8000, 4), le(16000, 4), le(2, 2), le(16, 2)],
+    ...(long ? [le(22, 2), le(16, 2), le(4, 4), le(1, 2), Buffer.alloc(14)] : []),
+  ]),
+];
+
+/** Frames of any kind, by their first four bytes and their size. */
+export const mp3Raw = (head: number, size: number, frames: number): Buffer => {
+  const frame = Buffer.alloc(size);
+  frame.writeUInt32BE(head);
+  return Buffer.concat(Array<Buffer>(frames).fill(frame));
+};
+
 const MP3_KBITS = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
 /** A frame at 44.1 kHz: 1152 samples, whatever its kbit/s. `mark`: text where an encoder's facts
     stand, with the number of frames it claims. */
@@ -175,6 +206,14 @@ export function mp3Frame(kbits = 128, mark?: "Xing" | "Info" | "VBRI", claims = 
 export const mp3File = (frames: number, kbits = 128): Buffer =>
   Buffer.concat(Array<Buffer>(frames).fill(mp3Frame(kbits)));
 
+/** `head`, `time`: the content of its `tfhd` in place of the usual, and of a `tfdt`. */
+interface Fragment {
+  count: number;
+  table?: boolean;
+  head?: Buffer;
+  time?: Buffer;
+}
+
 /** An M4A of one sound track, whose samples last 960 each. `fragments`: runs of samples after it,
     each with its count and, when given, a table of that many lengths. */
 export function m4aBoxes(o: {
@@ -190,7 +229,12 @@ export function m4aBoxes(o: {
   claims?: number;
   /** The samples its table of lengths gives, if not as many as it holds. */
   claimsSamples?: number;
-  fragments?: { count: number; table?: boolean }[];
+  /** The content of the table of sizes and of the edit list, in place of the usual. */
+  sizes?: { type: "stsz" | "stz2"; data: Buffer };
+  edits?: Buffer;
+  /** Its `moov` has a size of 64 bits. */
+  wide?: boolean;
+  fragments?: Fragment[];
 }): Buffer {
   const rate = 48000;
   const total = (o.seconds ?? 0) * rate + (o.leadIn ?? 0);
@@ -210,12 +254,15 @@ export function m4aBoxes(o: {
         ),
     box("stsc", u32(0), u32(1), u32(1), u32(samples), u32(1)),
     box("stco", u32(0), u32(1), u32(0)),
-    box("stsz", u32(0), u32(0), u32(samples), ...Array<Buffer>(samples).fill(u32(4))),
+    o.sizes
+      ? box(o.sizes.type, o.sizes.data)
+      : box("stsz", u32(0), u32(0), u32(samples), ...Array<Buffer>(samples).fill(u32(4))),
   ];
   const track = (id: number, kind: string, entry: Buffer) =>
     box(
       "trak",
       box("tkhd", u32(1), u32(0), u32(0), u32(id), Buffer.alloc(68)),
+      ...(o.edits ? [box("edts", box("elst", o.edits))] : []),
       ...(o.leadIn && !o.apple
         ? [box("edts", box("elst", u32(0), u32(1), u32(0), u32(o.leadIn), u32(0x10000)))]
         : []),
@@ -259,22 +306,29 @@ export function m4aBoxes(o: {
   );
   const items = [box("hdlr", Buffer.alloc(25)), box("ilst", note)];
   const meta = o.quickTime ? box("meta", ...items) : box("meta", u32(0), ...items);
-  const run = (f: { count: number; table?: boolean }) =>
+  const run = (f: Fragment) =>
     box(
       "moof",
       box("mfhd", u32(0), u32(1)),
       box(
         "traf",
-        box("tfhd", u32(0x020000), u32(1)),
+        box("tfhd", f.head ?? Buffer.concat([u32(0x020000), u32(1)])),
+        ...(f.time ? [box("tfdt", f.time)] : []),
         f.table
           ? box("trun", u32(0x100), u32(f.count), ...Array<Buffer>(f.count).fill(u32(960)))
           : box("trun", u32(0), u32(f.count)),
       ),
     );
+  const moov = (...parts: Buffer[]) => {
+    const all = box("moov", ...parts);
+    const size = u32(all.length + 8);
+    return o.wide
+      ? Buffer.concat([u32(1), all.subarray(4, 8), u32(0), size, all.subarray(8)])
+      : all;
+  };
   return Buffer.concat([
     ftyp(o.video ? "isom" : "M4A ", "isom"),
-    box(
-      "moov",
+    moov(
       box("mvhd", u32(0), u32(0), u32(0), u32(1000), u32(0), Buffer.alloc(80)),
       ...(o.video ? [track(2, "vide", box("avc1", Buffer.alloc(78)))] : []),
       track(1, "soun", mp4a),

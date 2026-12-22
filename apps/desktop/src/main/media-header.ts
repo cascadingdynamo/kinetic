@@ -34,7 +34,7 @@ const damaged: MediaProblem = {
   why: say`The file is damaged or incomplete. Get it again, then import that.`,
 };
 const soundNames = joined(
-  READABLE_SOUNDS.map(({ name }) => say`${name}`),
+  READABLE_SOUNDS.map((name) => say`${name}`),
   ", ",
 );
 const unreadableSound: MediaProblem = {
