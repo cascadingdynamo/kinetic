@@ -1,7 +1,7 @@
 /**
  * The one ending sequence of a window session (owner rule: quit, close and restart all end the
- * same way). `endRun` stops the agents' work, has the page save what it holds (its pending
- * layout autosave, its settings writes not answered yet: `savePage`, bounded; a gone or crashed
+ * same way). `endRun` stops the agents' work, cancels the running jobs (`stopJobs`), has the page
+ * save what it holds (its pending layout autosave, its settings writes not answered yet: `savePage`, bounded; a gone or crashed
  * page isn't waited for), then saves (the last writes, bounded: `finishQuitWrites`), flushes the
  * log and marks the session clean. Every way out runs it, and
  * adds only its own exit:
@@ -26,6 +26,9 @@ export interface EndRunSteps {
   now?: () => number;
   /** Stops the agents' work (a no-op until M3's agent work lands). */
   stopAgents: () => Promise<void>;
+  /** Cancels the running jobs (`jobs.ts`: imports) and waits until they have cleaned up after
+      themselves, beside the page's saves and within the same bound. Never throws. */
+  stopJobs?: (boundMs: number) => Promise<unknown>;
   /** The page saves what it holds within `boundMs` (`savePage`, page-ending.ts): false when it
       couldn't. */
   savePage: (boundMs: number) => Promise<boolean>;
@@ -146,7 +149,9 @@ export function makeEndRun(steps: EndRunSteps): EndRun {
           await steps.stopAgents();
           // the page hands its saves to main (it doesn't wait for main's disk): the shown
           // deadline is all it gets, so a hung page costs that and no more
+          const jobs = steps.stopJobs?.(left());
           const pageSaved = await unlessBack(steps.savePage(left()));
+          if (jobs) await Promise.race([jobs, back]);
           // the writes' floor is half the bound, whatever came before them took. M3: the agents'
           // stop gets its own bounded slice before the deadline starts (it isn't part of it).
           const shownMs = Math.max(left(), steps.boundMs / 2);
