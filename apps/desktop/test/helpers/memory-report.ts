@@ -49,7 +49,9 @@ function spread(values: readonly number[], digits = 0): string {
 }
 
 function cell(runs: readonly PhaseResult[], kind: Kind | "total"): string {
-  const at = (when: "before" | "peak" | "settled") => runs.flatMap((r) => r[when]?.[kind] ?? []);
+  // a run can lack a figure (NaN, null once saved): seen in export, whose processes end meanwhile
+  const at = (when: "before" | "peak" | "settled") =>
+    runs.map((r) => r[when]?.[kind]).filter((n): n is number => Number.isFinite(n));
   const middle = (v: number[]) => (v.length ? median(v).toFixed(0) : "–");
   const peak = kind === "total" ? spread(at("peak")) : middle(at("peak"));
   return `${middle(at("before"))} / **${peak}** / ${middle(at("settled"))}`;

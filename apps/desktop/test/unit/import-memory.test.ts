@@ -251,4 +251,20 @@ describe("the report", () => {
     expect(text).toContain("| preview | 0 of 2 ok: out of time after 5 min | – |");
     expect(text).toContain("**77 (77–77)**");
   });
+
+  it("leaves out a figure a run lacks, and shows a dash when every run lacks it", () => {
+    const run = (page: number, total: number): CaseResult["runs"][number] => {
+      const peak = { main: Number.NaN, page, renderHost: 5, gpu: 3, other: 4, total };
+      return { load: 1, phases: [{ phase: "export", result: "ok", peak }] };
+    };
+    const runs = [run(Number.NaN, 100), run(200, 300), run(400, Number.NaN)];
+    const cases = [{ name: "1 × 12 MP PNG", width: 4000, height: 3000, runs }];
+    const text = markdown({ computer: "A Mac", started: "now", options: {}, cases });
+    expect(text).toContain(
+      "| – / **–** / – | – / **300** / – | – / **5** / – | – / **3** / – | – / **4** / – | – / **200 (100–300)** / – |",
+    );
+    // saved as JSON, a figure that isn't there is null
+    const saved = JSON.parse(JSON.stringify({ computer: "A Mac", started: "now", cases }));
+    expect(markdown(saved)).toBe(text);
+  });
 });
