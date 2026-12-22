@@ -496,16 +496,21 @@ describe("a draft edit beside the same edit made directly", () => {
   });
 
   it("stays in the budget, and says what it left out", async () => {
-    const calls = Array.from({ length: 500 }, (_, i) =>
-      call("addAsset", { asset: { id: `picture-${i}`, type: "image", path: `pictures/${i}.png` } }),
+    // long ids fill the answer: the time grows faster than the number of calls
+    const calls = Array.from({ length: 60 }, (_, i) =>
+      call("addAsset", {
+        asset: { id: `${i}-${"long-id-".repeat(20)}`, type: "image", path: `${i}.png` },
+      }),
     );
-    const { draft } = await both(calls);
+    const read_id = await server.look();
+    const draft = await server.call({ read_id, request_id: "r1", mode: "draft", calls });
     expect(draft.text.length).toBeLessThanOrEqual(MAX_ANSWER.concise);
     const { created, left_out } = draft.data as {
       created: object[];
       left_out: { created: number };
     };
-    expect(created.length + left_out.created).toBe(500);
+    expect(created.length).toBeGreaterThan(20);
+    expect(created.length + left_out.created).toBe(60);
   });
 });
 
