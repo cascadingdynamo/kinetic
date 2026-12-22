@@ -72,7 +72,13 @@ import {
 import { importJson, importText, runImport } from "./cli-import.js";
 import { runSettings } from "./cli-settings.js";
 import { readDraftView, readViewOf } from "./draft-view.js";
-import { checkWarnings, ExportRefusedError, soundFacts, soundLine } from "./export-checks.js";
+import {
+  checkWarnings,
+  ExportRefusedError,
+  SOUNDS_STOPPED,
+  soundFacts,
+  soundLine,
+} from "./export-checks.js";
 import { CannotWriteError } from "./export-partial.js";
 import { KeptHost } from "./kept-host.js";
 import { userPath } from "./launch-args.js";
@@ -728,7 +734,13 @@ class Cli {
         } else await err(message);
         return STOP_EXIT[stop.by];
       }
-      if (e instanceof RenderBlockedError) return this.blocked(e.problems, o, { type: "error" });
+      if (e instanceof RenderBlockedError)
+        return this.blocked(
+          e.problems,
+          o,
+          { type: "error" },
+          e.sounds ? SOUNDS_STOPPED : undefined,
+        );
       if (e instanceof ExportRefusedError) return this.refusedByTool(e.refusal, o);
       if (e instanceof NothingToExportError || e instanceof CannotWriteError)
         throw new CommandError(e.said);
@@ -1132,10 +1144,11 @@ class Cli {
     problems: Problem[],
     o: Options,
     extra: Record<string, unknown> = {},
+    title = say`The project cannot be rendered:`,
   ): Promise<number> {
     if (o.json) await outJson({ ...extra, ok: false, problems, clipErrors: [] });
     else {
-      await err(say`The project cannot be rendered:`);
+      await err(title);
       await report(problems);
     }
     return EXIT.problems;

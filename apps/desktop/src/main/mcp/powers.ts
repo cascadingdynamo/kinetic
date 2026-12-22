@@ -59,6 +59,7 @@ import {
   badName,
   blocked,
   dropOwnSecondName,
+  errorsOf,
   exportFile,
   exportRange,
   failureOf,
@@ -578,10 +579,8 @@ export function powersOf(
         // it would only fail after the answer; the render window draws nothing without these either
         const valid = validateProject(json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
         if (code === null || valid.project === null) {
-          const why = [...(valid.project ? [] : valid.problems), ...problems].find(
-            (p) => p.severity === "error",
-          );
-          return blocked(why?.message ?? say`It has errors.`);
+          const why = errorsOf([...(valid.project ? [] : valid.problems), ...problems]);
+          return blocked(why.length > 0 ? why : [say`It has errors.`]);
         }
         return projectLength(valid.project) || NOTHING_TO_EXPORT;
       };

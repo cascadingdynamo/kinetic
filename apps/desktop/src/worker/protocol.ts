@@ -307,8 +307,8 @@ export interface EncoderAnswer {
   software: boolean;
   /** Every encoder said no. Absent also when that stayed unclear. */
   failed?: true;
-  /** The same for the sound, when it was tried: it was encoded and decoded right, or it was not,
-      or that took too long. */
+  /** The same for the sound, when it was tried: it was encoded and decoded right, or it was not, or
+      that stays open (it took too long, or what was encoded couldn't be decoded). */
   sound?: "works" | "failed" | "unclear";
   /** The export must encode its sound with the encoder that comes with Kinetic. */
   soundAddOn?: true;
@@ -420,8 +420,16 @@ export type HostReply =
       drawn?: Uint8Array;
       prints?: Uint8Array;
     }
-  /** `problems`: what makes it unrenderable, when the worker didn't say so. */
-  | { type: "fatal"; jobId: number; message: string; blocked?: boolean; problems?: Problem[] };
+  /** `problems`: what makes it unrenderable, when the worker didn't say so. `sounds`: they are the
+      sounds that stop an export, and nothing else is wrong. */
+  | {
+      type: "fatal";
+      jobId: number;
+      message: string;
+      blocked?: boolean;
+      problems?: Problem[];
+      sounds?: boolean;
+    };
 
 /** IPC channels between main and the host page (the diagnostics channel lives in diagnostics/). */
 export const JOB_CHANNEL = "render-host:job";

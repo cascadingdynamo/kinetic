@@ -35,7 +35,7 @@ import {
 import { type VideoEncoderBackend, WebCodecsMp4Encoder } from "./encoder.js";
 import { checkEncoder } from "./encoder-check.js";
 import { exportSamples, printer } from "./export-comparison.js";
-import { BadSoundsError, ExportMix } from "./export-mix.js";
+import { BadSoundsError, ExportMix, placesFor } from "./export-mix.js";
 import type { HostApi } from "./host-api.js";
 
 const api = (window as unknown as { hostApi: HostApi }).hostApi;
@@ -102,6 +102,10 @@ class Run {
   private problems: Problem[] | undefined;
   private encoder: VideoEncoderBackend | undefined;
   private mix: ExportMix | undefined;
+  /** The export waits for a sound now. */
+  private hearing = false;
+  /** Pieces of sounds that main hasn't answered yet. */
+  private asked = 0;
   private drawn: OffscreenCanvasRenderingContext2D | undefined;
   /** The prints of the frames drawn so far, for main's check of every frame of the file. */
   private prints: { print: ReturnType<typeof printer>; bytes: Uint8Array } | undefined;
@@ -168,14 +172,28 @@ class Run {
     this.arm(ms, () => this.fatal(`rendering made no progress for ${ms} ms while ${phase}`));
   }
 
-  /** The same for one sound, by name: its disk may be gone. */
-  private soundGuard(asset: string): void {
-    this.arm(this.job.stallTimeoutMs, () =>
-      this.encoderFailed(new BadSoundsError(new Map([[asset, "slow"]]))),
-    );
+  /** The same for one sound, but not while main reads: it limits each read from the disk itself. */
+  private soundGuard(): void {
+    if (this.asked > 0) this.disarm();
+    else this.stallGuard("reading a sound");
+    this.hearing = true;
+  }
+
+  private async askSound(asset: string, position: number, length: number) {
+    // it can also be for a sound that nobody waits for any more: then other work has the timer
+    const guard = () => this.hearing && this.soundGuard();
+    this.asked++;
+    guard();
+    try {
+      return await api.sound(this.job.jobId, asset, position, length);
+    } finally {
+      this.asked--;
+      guard();
+    }
   }
 
   private disarm(): void {
+    this.hearing = false;
     clearTimeout(this.timer);
     this.timer = undefined;
     this.notice.clear();
@@ -192,13 +210,14 @@ class Run {
     this.onEnd();
   }
 
-  private fatal(message: string, blocked = false, problems?: Problem[]): void {
+  private fatal(message: string, blocked = false, problems?: Problem[], sounds = false): void {
     this.reply({
       type: "fatal",
       jobId: this.job.jobId,
       message,
       ...(blocked ? { blocked } : {}),
       ...(problems ? { problems } : {}),
+      ...(sounds ? { sounds } : {}),
     });
     this.end();
   }
@@ -334,6 +353,7 @@ class Run {
         error.message,
         true,
         exportSoundProblems(assets, error.sounds, this.job.stallTimeoutMs / 1000),
+        true,
       );
       return;
     }
@@ -384,8 +404,12 @@ class Run {
       if (job.sound) {
         this.mix = new ExportMix(
           job.sound,
-          new SoundFiles((asset, at, length) => api.sound(job.jobId, asset, at, length)),
-          (asset) => this.soundGuard(asset),
+          new SoundFiles(
+            (asset, at, length) => this.askSound(asset, at, length),
+            undefined,
+            placesFor(job.sound),
+          ),
+          () => this.soundGuard(),
         );
         await this.mix.open();
         this.stallGuard("starting the encoder");

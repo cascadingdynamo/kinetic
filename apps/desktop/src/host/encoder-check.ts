@@ -135,6 +135,8 @@ async function trySound(
   const { stop, stopped } = limited(signal, ms);
   const target = new BufferTarget();
   const output = new Output({ format: new Mp4OutputFormat(), target });
+  // a decoder that fails says nothing about the encoder
+  let decoding = false;
   const run = async () => {
     const { source, seen, add } = soundSource(addOn);
     output.addAudioTrack(source);
@@ -147,6 +149,7 @@ async function trySound(
     if (heard < length || heard > length + 2 * AAC_PACKET)
       throw new Error(`The sound came back with ${heard} samples instead of ${length}`);
     const sides = given.map(() => new Float32Array(heard));
+    decoding = true;
     const input = new Input({
       source: new BufferSource(target.buffer as ArrayBuffer),
       formats: ALL_FORMATS,
@@ -166,6 +169,7 @@ async function trySound(
     } finally {
       input.dispose();
     }
+    decoding = false;
     checkSides(sides);
   };
   try {
@@ -174,7 +178,7 @@ async function trySound(
   } catch (e) {
     void output.cancel().catch(() => {});
     const error = `sound: ${e instanceof Error ? e.message : String(e)}`;
-    return { is: stop.aborted ? "unclear" : "failed", error };
+    return { is: stop.aborted || decoding ? "unclear" : "failed", error };
   }
 }
 

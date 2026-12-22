@@ -19,7 +19,7 @@ vi.mock("../../src/main/render-host.js", () => {
     NothingToExportError,
   };
 });
-const { NothingToExportError } = await import("../../src/main/render-host.js");
+const { NothingToExportError, RenderBlockedError } = await import("../../src/main/render-host.js");
 const { runCli } = await import("../../src/main/cli.js");
 const { noSpace } = await import("../../src/main/export-checks.js");
 
@@ -160,4 +160,25 @@ it("says an empty project has nothing to export, not that the range is wrong", a
   expect(await run(["--from", "5"], { durationFrames: "fit" })).toBe(1);
   expect(printed).toContain("nothing to export");
   expect(printed).not.toContain("range");
+});
+
+it("names every sound that stops it, and doesn't say the project can't be drawn", async () => {
+  const problems = ["a", "b"].map((name) => ({
+    severity: "error",
+    code: "unreadable-asset-file",
+    message: `Sound ${name} is slow`,
+    path: [],
+  }));
+  const stopped = Object.assign(new (RenderBlockedError as unknown as new () => Error)(), {
+    problems,
+  });
+  exportMp4.mockRejectedValue(stopped);
+  expect(await run([])).toBe(1);
+  expect(printed).toContain("The project cannot be rendered:");
+  Object.assign(stopped, { sounds: true });
+  expect(await run([])).toBe(1);
+  expect(printed).toMatch(/can't use.*\n[\s\S]*Sound a is slow[\s\S]*Sound b is slow/);
+  expect(printed).not.toContain("cannot be rendered");
+  await run(["--json"]);
+  expect(JSON.parse(printed.trim())).toMatchObject({ type: "error", ok: false, problems });
 });

@@ -1,12 +1,12 @@
 /** Kinetic's words for a sound the Preview or an export can't read, as problems of its asset. */
-import { quoted, type Sentence, say } from "@kinetic/engine";
+import { quoted, type Sentence, say, shortened } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import type { SoundProblem } from "./sound-reader.js";
 import { ownText } from "./strings/index.js";
 
 /** Why a sound isn't heard, or from sample `at` of its `rate` on. `slow`: no answer for `seconds`. */
 export interface SoundFailure {
-  problem: SoundProblem | "slow";
+  problem: SoundProblem;
   at?: number;
   rate?: number;
   seconds?: number;
@@ -52,11 +52,21 @@ export function soundProblems(
   });
 }
 
-/** What stops an export, by asset id, in the project's order. `seconds`: how long it waited for one
-    that is `slow`. */
+/** What helps when a sound stops an export, for whoever reads it: a person, or an agent that `check`
+    can't tell of a file that was slow or changed. */
+const HELPS: Record<SoundProblem, Sentence> = {
+  slow: say`export again once its drive answers`,
+  changed: say`export again`,
+  missing: say`put it back or import it anew`,
+  unreadable: say`replace it with one that plays`,
+  broken: say`replace it with one that plays`,
+};
+
+/** What stops an export, by asset id, in the project's order, each with what helps. `seconds`: how
+    long it waited for one that is `slow`. */
 export const exportSoundProblems = (
   assets: readonly { id: string; path: string }[],
-  sounds: ReadonlyMap<string, SoundProblem | "slow">,
+  sounds: ReadonlyMap<string, SoundProblem>,
   seconds: number,
 ): Problem[] =>
   assets.flatMap((asset, index): Problem[] => {
@@ -66,7 +76,8 @@ export const exportSoundProblems = (
       {
         severity: "error",
         code: problem === "missing" ? "missing-asset-file" : "unreadable-asset-file",
-        message: say`The export can't use ${quoted(asset.path)}: ${why({ problem, seconds })} (asset ${quoted(asset.id)})`,
+        // names are cut, or a limit on the whole would cut off what helps
+        message: say`The export can't use ${shortened(say`${quoted(asset.path)}`, 100)} (asset ${shortened(say`${quoted(asset.id)}`, 60)}): ${why({ problem, seconds })}, so ${HELPS[problem]}`,
         path: ["assets", index, "path"],
       },
     ];

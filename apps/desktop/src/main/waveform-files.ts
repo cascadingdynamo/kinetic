@@ -9,7 +9,14 @@ import { setTimeout as pause } from "node:timers/promises";
 import type { WaveformKey } from "../shared/bridge.js";
 import type { SoundPiece } from "../shared/sound-piece.js";
 import { MAX_WAVEFORM_MB } from "../shared/waveform-limits.js";
-import { diskOf, inTurn as diskTurn, lookInTurn, noteDisk } from "./disk-turns.js";
+import {
+  diskOf,
+  inTurn as diskTurn,
+  gave,
+  lookInTurn,
+  noteDisk,
+  unlessSilent,
+} from "./disk-turns.js";
 import type { LoadedProject } from "./project-folder.js";
 import {
   audioFilesOf,
@@ -22,6 +29,9 @@ import {
 const MAX_BYTES = MAX_WAVEFORM_MB * 1_000_000;
 /** Bytes of a waveform's file read in one turn. */
 const CHUNK = 1_048_576;
+/** Bytes of a sound that an export reads in one go: so little that only a disk that is as good as
+    gone gives none of them within the export's limit. */
+const SMALL_READ = 65_536;
 /** Longer than one step of the clock that files get their times from: 15.6 ms on Windows, up to 10 on
     Linux. Two writes within a step leave the same times, so a version counts once it is this old. */
 const CLOCK_STEP_MS = 20;
@@ -163,16 +173,42 @@ export class WaveformFiles {
   }
 
   /** Part of a sound for playing or exporting it, without the waveform's limits on the whole file.
-      `root` is the project's folder. A token that isn't one of its current files' has changed. */
-  piece(root: string, token: unknown, position: unknown, length: unknown): Promise<SoundPiece> {
+      `root` is the project's folder. A token that isn't one of its current files' has changed.
+      `limit`: the milliseconds after which a disk that gives nothing makes the answer `slow`. Left
+      out (the Preview, which goes on without a late sound), it waits without an end. */
+  async piece(
+    root: string,
+    token: unknown,
+    position: unknown,
+    length: unknown,
+    limit?: number,
+  ): Promise<SoundPiece> {
     const disk = (typeof token === "string" && this.disks.get(token)) || "none";
+    const most = limit === undefined ? Number.POSITIVE_INFINITY : SMALL_READ;
+    const how = { most, gave: () => gave(disk) };
+    const read = async (): Promise<{ piece: SoundPiece }> => ({
+      piece: await this.pieceInTurn(disk, root, token, position, length, how),
+    });
+    const answer = limit === undefined ? await read() : await unlessSilent(disk, limit, read);
+    return answer ? answer.piece : { reason: "slow" };
+  }
+
+  private pieceInTurn(
+    disk: string,
+    root: string,
+    token: unknown,
+    position: unknown,
+    length: unknown,
+    how: Parameters<typeof readSoundPiece>[7],
+  ): Promise<SoundPiece> {
     return inTurn(disk, async () => {
       if (this.closed) return null;
       const file = typeof token === "string" ? this.files.get(token) : undefined;
       if (file === undefined) return { reason: "changed" };
       if (file === null) return { reason: "read" };
       const [key, { checks, ended }] = [token as string, this];
-      const piece = await readSoundPiece(root, file, key, checks, ended.signal, position, length);
+      const { signal } = ended;
+      const piece = await readSoundPiece(root, file, key, checks, signal, position, length, how);
       if (this.closed) return null;
       return this.files.has(key) ? piece : { reason: "changed" };
     });
@@ -185,11 +221,17 @@ export async function exportSounds(p: LoadedProject) {
   const files = new WaveformFiles();
   const tokens = new Map(Object.entries(await files.refresh(audioFilesOf(p))));
   return {
-    async piece(asset: unknown, position: unknown, length: unknown): Promise<SoundPiece> {
+    /** `limit`: as in `WaveformFiles.piece`. */
+    async piece(
+      asset: unknown,
+      position: unknown,
+      length: unknown,
+      limit: number,
+    ): Promise<SoundPiece> {
       const token = tokens.get(asset as string);
       return token === undefined
         ? { reason: "missing" }
-        : files.piece(p.dir, token, position, length);
+        : files.piece(p.dir, token, position, length, limit);
     },
     close: () => files.close(),
   };

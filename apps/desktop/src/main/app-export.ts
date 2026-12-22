@@ -20,8 +20,10 @@ import { checkSpace, checkWarnings, soundOf } from "./export-checks.js";
 import { CannotWriteError, removeLeftover } from "./export-partial.js";
 import type { createJobs } from "./jobs.js";
 import { buildLoadPayload } from "./load-payload.js";
+import { MAX_REFUSAL } from "./mcp/budgets.js";
 import {
   blocked,
+  errorsOf,
   exportRange,
   failureOf,
   NOTHING_TO_EXPORT,
@@ -30,6 +32,7 @@ import {
 import { isAbsent, whyNotWrite } from "./output-guard.js";
 import { loadProjectFolder } from "./project-folder.js";
 import type { RenderHost } from "./render-host.js";
+import { unlessStopped } from "./unless-stopped.js";
 import { type ExportSounds, exportSounds } from "./waveform-files.js";
 
 /** The page hears of progress at most this often. */
@@ -99,10 +102,13 @@ export function videoName(typed: string, platform = process.platform): string | 
 }
 
 /** With what is wrong in the project, which a refusal gives apart. */
-const told = ({ code, message, wrong = [] }: Refusal & { wrong?: string[] }): ExportProblem => ({
-  code,
-  message: [message, ...wrong].join(" "),
-});
+const told = ({ code, message, wrong = [] }: Refusal & { wrong?: string[] }): ExportProblem => {
+  let [text, n] = [`${message} ${wrong[0] ?? ""}`.trimEnd(), 1];
+  // as long as an agent's refusal, with room for the count
+  while (n < wrong.length && text.length + (wrong[n]?.length ?? 0) < MAX_REFUSAL - 50)
+    text += `; ${wrong[n++]}`;
+  return { code, message: n < wrong.length ? `${text}; and ${wrong.length - n} more` : text };
+};
 /** `out`: the video's path, whose folder is never said, since agents can read Output. */
 const problemOf = (error: unknown, out?: string): ExportProblem => {
   if (error instanceof CannotWriteError) {
@@ -167,19 +173,6 @@ const rangeIn = (range: unknown): { first: number; last: number } | undefined =>
   if (!frame(first) || !frame(last)) throw new Error("exports:start: range expects two frames");
   return { first, last };
 };
-
-/** `work`, or an AbortError as soon as `signal` stops it. */
-async function unlessStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
-  const stopped = Promise.withResolvers<never>();
-  const stop = () => stopped.reject(signal.reason);
-  signal.throwIfAborted();
-  signal.addEventListener("abort", stop, { once: true });
-  try {
-    return await Promise.race([work, stopped.promise]);
-  } finally {
-    signal.removeEventListener("abort", stop);
-  }
-}
 
 /** Registers the handlers, and removes what an export left that a crash cut off. */
 export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } {
@@ -308,11 +301,11 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
       project.json === null
         ? { project: null, problems: [] }
         : validateProject(project.json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
-    const wrong = [...project.problems, ...(shape ? [] : problems)].find(
-      (p) => p.severity === "error",
-    );
-    if (!saved || !shape || wrong)
-      return { ok: false, problem: told(blocked(wrong?.message ?? say`Its files have errors.`)) };
+    const wrong = errorsOf([...project.problems, ...(shape ? [] : problems)]);
+    if (!saved || !shape || wrong.length > 0) {
+      const why = wrong.length > 0 ? wrong : [say`Its files have errors.`];
+      return { ok: false, problem: told(blocked(why)) };
+    }
     const length = projectLength(shape);
     if (length === 0) return problem(NOTHING_TO_EXPORT.code, NOTHING_TO_EXPORT.message);
     const { first, last: end } = wanted ?? { first: 0, last: length - 1 };

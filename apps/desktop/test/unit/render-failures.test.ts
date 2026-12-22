@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { quoted, say } from "@kinetic/engine";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { checkWarnings, estimatedBytes } from "../../src/main/export-checks.js";
 import * as partial from "../../src/main/export-partial.js";
@@ -22,11 +23,15 @@ import { FailedCalls } from "../../src/main/failed-calls.js";
 import { layoutOf } from "../../src/main/frame-strip.js";
 import * as space from "../../src/main/free-space.js";
 import { failureOf } from "../../src/main/mcp/export-file.js";
+import { refusalText } from "../../src/main/mcp/run-tool.js";
+import { exportTool } from "../../src/main/mcp/tools/export.js";
 import * as mp4 from "../../src/main/mp4-check.js";
 import type { LoadedProject } from "../../src/main/project-folder.js";
 import { RenderHost } from "../../src/main/render-host.js";
 import { PreviewRecovery, RenderRecovery, recoveryFile } from "../../src/main/render-recovery.js";
+import * as waves from "../../src/main/waveform-files.js";
 import { PRINT_BYTES } from "../../src/shared/frame-prints.js";
+import { exportSoundProblems } from "../../src/shared/sound-words.js";
 import { MAX_REPLY_BYTES } from "../../src/shared/worker-messages.js";
 import {
   CHUNK_CHANNEL,
@@ -1664,4 +1669,78 @@ it("refuses an export whose sound this computer can't encode, before a file is m
   });
   expect(existsSync(out)).toBe(false);
   page.encoder = undefined;
+});
+
+it("is stopped while the sounds are looked up, though their disk never answers", async () => {
+  page.encoder = { sound: "works" };
+  const looking = vi.spyOn(waves, "exportSounds").mockReturnValue(new Promise(() => {}));
+  page.run = vi.fn();
+  const stop = new AbortController();
+  const out = join(page.profile, "out.mp4");
+  const running = host.exportMp4(sounding(), out, undefined, stop.signal);
+  running.catch(() => {});
+  await vi.waitFor(() => expect(looking).toHaveBeenCalled());
+  stop.abort();
+  await expect(running).rejects.toMatchObject({ name: "AbortError" });
+  expect(page.run).not.toHaveBeenCalled();
+  expect(existsSync(`${out}.partial`)).toBe(false);
+  page.encoder = undefined;
+});
+
+/** What an agent is told when these sounds stop the export. */
+const stoppedBy = async (sounds: [string, Parameters<typeof exportSoundProblems>[1]][]) => {
+  page.encoder = { sound: "works" };
+  const assets = sounds.map(([id]) => ({ id, path: `assets/${id}.wav` }));
+  const bad = new Map(sounds.flatMap(([, problems]) => [...problems]));
+  const problems = exportSoundProblems(assets, bad, 30);
+  page.run = (jobId) => {
+    page.says({ type: "loaded", jobId, problems: [], components: {} });
+    page.says({ type: "fatal", jobId, message: "no", blocked: true, sounds: true, problems });
+  };
+  const out = join(page.profile, "out.mp4");
+  const error = await host.exportMp4(sounding(), out).catch((e: unknown) => e);
+  page.encoder = undefined;
+  const refusal = failureOf(error);
+  expect.assert(refusal !== null);
+  return refusalText(exportTool as never, refusal);
+};
+
+it("names every sound that stops an export, each with what helps", async () => {
+  const kinds = ["slow", "changed", "missing", "unreadable"] as const;
+  const text = await stoppedBy(kinds.map((kind) => [kind, new Map([[kind, kind]])]));
+  const [, told = ""] = text.split("What is wrong:\n");
+  const lines = told.split("\n");
+  expect(lines).toHaveLength(4);
+  expect(lines[0]).toMatch(/slow\.wav.*30 seconds.*export again/i);
+  expect(lines[1]).toMatch(/changed\.wav.*export again/i);
+  for (const line of lines.slice(2)) expect(line).not.toMatch(/export again/i);
+  expect(lines[2]).toMatch(/missing\.wav.*gone/);
+  expect(lines[3]).toMatch(/unreadable\.wav.*can't be read as a sound/);
+  expect(text).toMatch(/\nFix: .*each sound.*check/);
+  expect(text).not.toContain("Fix what is wrong first");
+});
+
+it("keeps a long list of such sounds, and long names, in the limits, advice included", async () => {
+  const names = Array.from({ length: 300 }, (_, i) => `${i}-${"long".repeat(50)}`);
+  const text = await stoppedBy(names.map((name) => [name, new Map([[name, "slow" as const]])]));
+  expect(text.length).toBeLessThanOrEqual(8000);
+  expect(text).toMatch(/\n- and \d+ more$/);
+  for (const line of text.split("\n- ").slice(1, -1)) expect(line).toMatch(/export again/i);
+});
+
+it("names all that is wrong when a project can't be drawn, as three missing files", async () => {
+  const problems = ["a", "b", "c"].map((name) => ({
+    severity: "error" as const,
+    code: "missing-asset-file" as const,
+    message: say`${quoted(name)} is gone`,
+    path: [],
+  }));
+  const error = await host
+    .exportMp4({ ...forExport(), problems }, join(page.profile, "out.mp4"))
+    .catch((e: unknown) => e);
+  expect(failureOf(error)).toMatchObject({
+    code: "export.blocked",
+    wrong: ['"a" is gone', '"b" is gone', '"c" is gone'],
+    fix: expect.stringContaining("Call check"),
+  });
 });

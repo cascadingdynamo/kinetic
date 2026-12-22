@@ -365,6 +365,11 @@ describe("what doesn't start", () => {
     expect(await start()).toMatchObject({
       problem: { code: "export.blocked", message: expect.stringContaining("#RRGGBB") },
     });
+    const gone = ["a", "b"].map((id) => ({ id, type: "audio", path: `${id}.wav` }));
+    save(dir, {}, { assets: gone });
+    expect(await start()).toMatchObject({
+      problem: { message: expect.stringMatching(/a\.wav.*; .*b\.wav/) },
+    });
   });
 
   it("one without room, or whose name a folder has", async () => {
@@ -794,6 +799,34 @@ export default defineComponent({ name: "dot-${word}", props: {}, draw() {} });`;
     host.loads = async () => {};
     await exported({ name: "b" });
     expect(pieces[1]).toMatchObject({ seconds: 200 / 8000 });
+  });
+
+  it("names every sound that stops it, within a limit", async () => {
+    await place();
+    const say = (n: number) => async (job: Extract<HostJob, { type: "export" }>) => {
+      const { jobId } = job;
+      host.says({ type: "loaded", jobId, components: {}, problems: [] });
+      const problems = Array.from({ length: n }, (_, i) => ({
+        severity: "error",
+        code: "unreadable-asset-file",
+        message: `Sound ${i} ${"is slow".repeat(10)}`,
+        path: [],
+      }));
+      host.says({ type: "fatal", jobId, message: "no", blocked: true, sounds: true, problems });
+    };
+    host.run = say(40);
+    const failed = async () => {
+      const end = await exported();
+      expect.assert(end.state === "failed");
+      expect(end.problem.code).toBe("export.blocked");
+      return end.problem.message;
+    };
+    const all = await failed();
+    for (let i = 0; i < 40; i++) expect(all).toContain(`Sound ${i} `);
+    host.run = say(400);
+    const some = await failed();
+    expect(some.length).toBeLessThanOrEqual(8000);
+    expect(some).toMatch(/; and \d+ more$/);
   });
 
   it("is one version of it, also when another program saves it while it is read", async () => {

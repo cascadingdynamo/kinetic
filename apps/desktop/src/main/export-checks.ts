@@ -50,6 +50,9 @@ export function soundOf(
   return items.length > 0 ? { items, start, length: end - start } : undefined;
 }
 
+/** What the lines that name the sounds (`exportSoundProblems`) stand under. */
+export const SOUNDS_STOPPED = say`The export can't use all of the project's sounds, so there is no video.`;
+
 /** What went into a video's sound track. */
 export interface MixedInto {
   /** Audio clips. */

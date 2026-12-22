@@ -15,8 +15,9 @@ import { takeTurns } from "./take-turns.js";
 
 /** Decoded sound kept, over all files: about 170 stretches of 48 kHz stereo. */
 const MAX_DECODED = 64 * 1_048_576;
-/** Files kept open, each with a worker (a few MB) and 1 MB undecoded. Asks for more wait their turn. */
-const MAX_OPEN = 16;
+/** Files kept open unless who makes a `SoundFiles` says otherwise, each with a worker (a few MB) and
+    1 MB undecoded. Asks for more wait their turn. */
+export const MAX_OPEN = 16;
 /** Asks to main at a time for one file. */
 const MAX_ASKS = 2;
 /** The worker's own computing for one answer, in ticks of 0.1 s: 5 s, and one more for each MB of
@@ -28,9 +29,10 @@ const STUCK_TICKS = 100;
 
 /**
  * `missing`: no file there. `changed`: not the file the project was read with. `unreadable`: it
- * can't be opened as a sound. `broken`: it opened, but can't be read from sample `at` on.
+ * can't be opened as a sound. `broken`: it opened, but can't be read from sample `at` on. `slow`: its
+ * disk gives nothing any more (main says so to an export only).
  */
-export type SoundProblem = "missing" | "changed" | "unreadable" | "broken";
+export type SoundProblem = "missing" | "changed" | "unreadable" | "broken" | "slow";
 
 export class SoundError extends Error {
   constructor(
@@ -65,7 +67,7 @@ const startWorker = (): SoundWorker => new Worker("sound-worker.js", { type: "mo
 
 /** Why main gave no bytes. */
 class NoPiece extends Error {
-  constructor(readonly problem: "missing" | "changed" | "unreadable") {
+  constructor(readonly problem: Exclude<SoundProblem, "broken">) {
     super(`No piece: ${problem}`);
   }
 }
@@ -281,6 +283,7 @@ export class SoundFiles {
   constructor(
     private readonly ask: AskSound,
     private readonly start: () => SoundWorker = startWorker,
+    private readonly places = MAX_OPEN,
   ) {}
 
   /** Opens a sound and decodes its first packet: `missing`, `changed` or `unreadable` otherwise. */
@@ -385,7 +388,7 @@ export class SoundFiles {
     let file = this.files.get(sound);
     if (!file) {
       const open = [...this.files.values()].filter((other) => other.open);
-      if (open.length >= MAX_OPEN) {
+      if (open.length >= this.places) {
         const [idle, stuck] = [open.find((other) => other.idle), open.find((other) => other.stuck)];
         if (idle) this.drop(idle);
         else if (stuck) stuck.giveWay();

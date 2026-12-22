@@ -14,7 +14,20 @@ const page = vi.hoisted(() => ({
   now: "",
   sound: [] as string[],
   tried: [] as (boolean | undefined)[],
+  decoder: "works",
 }));
+vi.mock("mediabunny", async (original) => {
+  const real = await original<typeof import("mediabunny")>();
+  return {
+    ...real,
+    AudioSampleSink: class extends real.AudioSampleSink {
+      override samples(...range: [number?, number?]) {
+        if (page.decoder === "breaks") throw new Error("the decoder broke");
+        return super.samples(...range);
+      }
+    },
+  };
+});
 vi.mock("../../src/host/encoder.js", async (original) => ({
   ...(await original<object>()),
   soundSource: (addOn?: boolean) => {
@@ -153,4 +166,20 @@ it.each<[string, string, object]>([
   expect(answer).toEqual({ software: false, ...expected });
   expect(errors).toHaveLength(addOn === "works" ? 1 : 2);
   for (const error of errors) expect(error).toMatch(/^sound: /);
+});
+
+it.each<[string, string, object]>([
+  // what they made can't be decoded: that is no no
+  ["works", "works", { sound: "unclear" }],
+  ["works", "refuses", { sound: "unclear" }],
+  ["refuses", "works", { sound: "unclear", soundAddOn: true }],
+  ["refuses", "refuses", { sound: "failed" }],
+])("a decoder that fails: the computer's own %s, Kinetic's %s", async (own, addOn, expected) => {
+  Object.assign(page, { hardware: "works", sound: [own, addOn], tried: [], decoder: "breaks" });
+  const checking = checkEncoder(video, new AbortController().signal, 500, 48_000);
+  const { errors, ...answer } = await checking.finally(() => {
+    page.decoder = "works";
+  });
+  expect(answer).toEqual({ software: false, ...expected });
+  expect(errors).toHaveLength(2);
 });

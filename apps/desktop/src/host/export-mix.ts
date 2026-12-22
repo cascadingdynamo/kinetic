@@ -2,17 +2,40 @@
  * The sound of one export, mixed by the engine's one mix (`mixSound`, as the Preview's) a second at
  * a time. The mix is the same whatever the blocks, and longer ones open many sounds less often.
  * Unlike the Preview it always waits for a sound, and it reads one at a time: on a slow disk, many
- * at once would take each other's places in `SoundFiles`, which then gives healthy files up.
+ * at once would take each other's places in `SoundFiles`, which then gives healthy files up. How
+ * long one may take is main's to say, which sees each read from the disk.
  */
 import { mixSound, SOUND_RATE, type SoundReader, sampleAtFrame, soundNeeds } from "@kinetic/engine";
-import { SoundError, type SoundFiles, type SoundProblem } from "../shared/sound-reader.js";
+import {
+  MAX_OPEN,
+  SoundError,
+  type SoundFiles,
+  type SoundProblem,
+} from "../shared/sound-reader.js";
 import type { BrokenSound, ExportSound } from "../worker/protocol.js";
 
 const BLOCK = SOUND_RATE;
+/** shortcut: with more sounds than this at once, files are opened anew every second again; raise it
+    if projects need it (each worker takes 20 to 60 MB, measured in Node). */
+const MOST_PLACES = 64;
+
+/** How many files to keep open for `sound`: all that two blocks in a row need. The one used longest
+    ago closes first, so none that the next block needs does. */
+export function placesFor({ items, start }: ExportSound): number {
+  let most = MAX_OPEN;
+  for (const first of items) {
+    // the most are needed where a sound begins in the second of the two
+    const block = Math.floor((first.start - start) / BLOCK) - 1;
+    const from = start + Math.max(0, block) * BLOCK;
+    const needed = items.filter((i) => i.start < from + 2 * BLOCK && i.end > from);
+    most = Math.max(most, new Set(needed.map((i) => i.asset)).size);
+  }
+  return Math.min(most, MOST_PLACES);
+}
 
 /** Sounds that stop the export: they can't be opened, or aren't the project's any more. */
 export class BadSoundsError extends Error {
-  constructor(readonly sounds: ReadonlyMap<string, SoundProblem | "slow">) {
+  constructor(readonly sounds: ReadonlyMap<string, SoundProblem>) {
     super("The export's sounds can't be read");
     this.name = "BadSoundsError";
   }
@@ -31,15 +54,15 @@ export class ExportMix {
   constructor(
     private readonly sound: ExportSound,
     private readonly files: Pick<SoundFiles, "facts" | "samples" | "close">,
-    /** Told of each asset before it is read, so that a wait can be limited and blamed on it. */
-    private readonly reading: (asset: string) => void = () => {},
+    /** Told before each sound is read, so that a wait can be limited for it alone. */
+    private readonly reading: () => void = () => {},
   ) {}
 
   /** Opens every sound, so that one that can't be stops the export before its first frame. */
   async open(): Promise<void> {
     const bad = new Map<string, SoundProblem>();
     for (const asset of new Set(this.sound.items.map((item) => item.asset))) {
-      this.reading(asset);
+      this.reading();
       try {
         this.rates.set(asset, (await this.files.facts(asset)).rate);
       } catch (e) {
@@ -86,11 +109,12 @@ export class ExportMix {
     const good = () => this.broken.get(asset) ?? Number.POSITIVE_INFINITY;
     // each round that fails ends earlier than the one before
     for (let end = Math.min(to, good()); from < end; end = Math.min(to, good())) {
-      this.reading(asset);
+      this.reading();
       try {
         return await this.files.samples(asset, from, end);
       } catch (e) {
         if (!(e instanceof SoundError)) throw e;
+        if (e.problem === "slow") throw new BadSoundsError(new Map([[asset, "slow"]]));
         if (e.problem === "missing" || e.problem === "changed")
           throw new BadSoundsError(new Map([[asset, "changed"]]));
         this.broken.set(asset, Math.min(end - 1, e.at ?? from));

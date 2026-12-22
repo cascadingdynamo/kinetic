@@ -2,7 +2,7 @@
     gives its output. The encoded file: integration/export-sound.test.ts. */
 import { mixSound, resolveSound, SOUND_RATE, sampleAtFrame, soundNeeds } from "@kinetic/engine";
 import { afterEach, expect, it, vi } from "vitest";
-import { BadSoundsError, ExportMix } from "../../src/host/export-mix.js";
+import { BadSoundsError, ExportMix, placesFor } from "../../src/host/export-mix.js";
 import { type AskSound, SoundError, type SoundFiles } from "../../src/shared/sound-reader.js";
 import { pieceOf, soundsOf, wavFile } from "../helpers/sound-bytes.js";
 
@@ -30,8 +30,8 @@ afterEach(() => {
   vi.useRealTimers();
   for (const sounds of open.splice(0)) sounds.close();
 });
-const filesOf = (files: Record<string, Buffer>, instead?: AskSound) => {
-  const made = soundsOf(files, instead);
+const filesOf = (files: Record<string, Buffer>, instead?: AskSound, places?: number) => {
+  const made = soundsOf(files, instead, undefined, places);
   open.push(made.sounds);
   return made;
 };
@@ -242,13 +242,13 @@ async function passing<T>(work: Promise<T>): Promise<T> {
   return work;
 }
 
-it("gives no sound up on a slow disk because others are read, and says which it waits for", async () => {
+it("gives no sound up on a slow disk because others are read, and says when it begins one", async () => {
   const { names, asked, sounds, sound } = slowDisk();
   const told: string[] = [];
-  const mix = new ExportMix(sound, sounds, (asset) => {
-    // one at a time: whoever limits the wait limits it for this one alone
-    expect(asked.at(-1)).toBe(told.at(-1));
-    told.push(asset);
+  const mix = new ExportMix(sound, sounds, () => {
+    // one at a time: the one before has been read
+    told.push(names[told.length % names.length] as string);
+    expect(asked.at(-1)).toBe(told.at(-2));
   });
   await passing(mix.open());
   expect(told).toEqual(names);
@@ -268,7 +268,7 @@ it("stops opening sounds once it is closed", async () => {
 });
 
 it("stops when a sound changes or goes while the video is made", async () => {
-  for (const reason of ["changed", "missing"] as const) {
+  for (const reason of ["changed", "missing", "slow"] as const) {
     let gone = false;
     const { sounds } = filesOf({}, async (_, at, n) =>
       gone ? { reason } : pieceOf(FILES.a, at, n),
@@ -283,18 +283,65 @@ it("stops when a sound changes or goes while the video is made", async () => {
     })();
     const error = await rest.catch((e: unknown) => e);
     expect.assert(error instanceof BadSoundsError);
-    expect([...error.sounds]).toEqual([["a", "changed"]]);
+    expect([...error.sounds]).toEqual([["a", reason === "slow" ? "slow" : "changed"]]);
   }
 });
 
-it("mixes 40 sounds at once without opening each for every picture", async () => {
+it("goes on to name the others when one is slow or has changed", async () => {
+  const reasons = { a: "slow", b: "changed", c: "read" } as const;
+  const { sounds } = filesOf({}, async (name) => ({ reason: reasons[name as "a"] }));
+  const clips = ["a", "b", "c"].map((asset) => ({ asset, from: 0, duration: 30 }));
+  const error = await new ExportMix(soundOf(project(30, clips), 0, 29), sounds)
+    .open()
+    .catch((e: unknown) => e);
+  expect.assert(error instanceof BadSoundsError);
+  expect([...error.sounds]).toEqual([
+    ["a", "slow"],
+    ["b", "changed"],
+    ["c", "unreadable"],
+  ]);
+});
+
+it("counts the files that two seconds in a row need, whatever comes before and after", () => {
+  const places = (clips: Clip[]) => placesFor(soundOf(project(30, clips, 9000), 0, 8999));
+  const at = (from: number, n: number, name = `${from}-`) =>
+    Array.from({ length: n }, (_, i) => ({ asset: `${name}${i}`, from, duration: 30 }));
+  expect(places(at(0, 3))).toBe(16);
+  expect(places(at(0, 40))).toBe(40);
+  // the same sound twice takes one place
+  expect(places([...at(0, 40), ...at(0, 40)])).toBe(40);
+  expect(places([...at(0, 30), ...at(30, 25), ...at(300, 40)])).toBe(55);
+  // each takes a worker, so there is an end
+  expect(places(at(0, 500))).toBe(64);
+});
+
+it("opens each of many sounds once more at most, also while they come and go", async () => {
+  const small = wavFile(8000 * 9);
+  // 40 at any time: every second one ends and another begins
+  const clips = Array.from({ length: 46 }, (_, i) => ({
+    asset: `s${i}`,
+    from: 30 * Math.max(0, i - 39),
+    duration: 30 * (i < 6 ? i + 1 : 9),
+    volume: 0.02,
+  }));
+  const sound = soundOf(project(30, clips), 0, 209);
+  const { sounds, seen } = filesOf(
+    Object.fromEntries(clips.map(({ asset }) => [asset, small])),
+    undefined,
+    placesFor(sound),
+  );
+  await exported(new ExportMix(sound, sounds), sound.length, 30);
+  expect(seen.started).toBeLessThanOrEqual(2 * 46);
+  expect(seen.mostWorkers).toBeLessThanOrEqual(41);
+});
+
+it("mixes 40 sounds at once without opening one twice", async () => {
   const names = Array.from({ length: 40 }, (_, i) => `s${i}`);
   const small = wavFile(8000 * 3);
-  const { sounds, seen } = filesOf(Object.fromEntries(names.map((n) => [n, small])));
   const clips = names.map((asset) => ({ asset, from: 0, duration: 90, volume: 0.02 }));
   const sound = soundOf(project(30, clips), 0, 89);
+  const files = Object.fromEntries(names.map((n) => [n, small]));
+  const { sounds, seen } = filesOf(files, undefined, placesFor(sound));
   await exported(new ExportMix(sound, sounds), sound.length, 30);
-  expect(seen.mostWorkers).toBeLessThanOrEqual(16);
-  // once to begin with, then at most twice for each second
-  expect(seen.started).toBeLessThanOrEqual(40 * 7);
+  expect(seen).toMatchObject({ started: 40, mostWorkers: 40 });
 });

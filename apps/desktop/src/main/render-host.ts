@@ -103,6 +103,7 @@ import { newerProjectHeader } from "./project-upgrade.js";
 import { RenderRecovery, recoveryFile, verifiedDraw } from "./render-recovery.js";
 import { RENDER_HOST_ALLOWED, RENDER_HOST_SCHEME, requestScheme } from "./request-filter.js";
 import { registerSchemes } from "./schemes.js";
+import { unlessStopped } from "./unless-stopped.js";
 import { type ExportSounds, exportSounds } from "./waveform-files.js";
 
 declare const __APP_VERSION__: string | undefined;
@@ -154,7 +155,12 @@ export class NothingToExportError extends Error {
     marked with its reason (`markMuted` with the project's document), as every other answer's. */
 export class RenderBlockedError extends Error {
   readonly problems: Problem[];
-  constructor(problems: Problem[], doc: unknown) {
+  /** `sounds`: its errors are the sounds that stopped an export; the project itself can be drawn. */
+  constructor(
+    problems: Problem[],
+    doc: unknown,
+    readonly sounds = false,
+  ) {
     const first = problems.find((p) => p.severity === "error");
     super(`The project cannot be rendered: ${first?.message ?? "unknown problem"}`);
     this.name = "RenderBlockedError";
@@ -561,7 +567,11 @@ export class RenderHost {
     wc.ipc.handle(
       SOUND_CHANNEL,
       async (_e, id: number, asset: unknown, position: unknown, length: unknown) =>
-        (current() && (await this.pending.get(id)?.sounds?.piece(asset, position, length))) || null,
+        (current() &&
+          (await this.pending
+            .get(id)
+            ?.sounds?.piece(asset, position, length, this.limits.stallTimeoutMs))) ||
+        null,
     );
     wc.ipc.on(DIAGNOSTICS_CHANNEL, (_e, msg: unknown) => {
       if (current()) this.relay.accept(msg, (id) => this.pending.has(id));
@@ -888,6 +898,7 @@ export class RenderHost {
             ? new RenderBlockedError(
                 [...p.loadProblems, ...p.problems, ...(msg.problems ?? [])],
                 p.doc,
+                msg.sounds,
               )
             : // without a place: it would be this line, whatever failed in the page (failed-calls.ts)
               Object.assign(new Error(msg.message), { stack: `Error: ${msg.message}` }),
@@ -1472,7 +1483,8 @@ export class RenderHost {
         {
           onProgress,
           stream,
-          sounds: saved?.sounds ?? (await exportSounds(p)),
+          // a disk that is gone can keep this for good
+          sounds: saved?.sounds ?? (await unlessStopped(exportSounds(p), signal)),
           onFull: full?.keep("drawn"),
         },
       );
