@@ -216,10 +216,14 @@ async function requireFolder(folder: string, io: FileIo) {
   if (!(await available(folder, io))) throw new TargetChanged();
 }
 
+async function draftFiles(folder: string, io: FileIo) {
+  return (await io.readdir(folder)).filter((s) => /^[a-f0-9]{64}\.json$/i.test(s)).sort();
+}
+
 async function names(folder: string, io: FileIo) {
-  const files = (await io.readdir(folder)).filter((s) => /^[a-f0-9]{64}\.json$/i.test(s));
+  const files = await draftFiles(folder, io);
   if (files.length > MAX_DRAFTS) throw new DraftError("full");
-  return files.sort();
+  return files;
 }
 
 async function requireRoom(folder: string, io: FileIo) {
@@ -336,6 +340,13 @@ async function endByName(folder: string, name: string, ending: Ending | null, io
   );
   aged.sort((a, b) => a.at - b.at || a.s.localeCompare(b.s));
   for (const { s } of aged.slice(0, ended.length - MAX_ENDED)) await io.rm(join(folder, s));
+}
+
+/** The files of the drafts that wait, readable or not, without reading any: for a count. */
+export async function waitingDrafts(dir: string, part: Partial<FileIo> = {}): Promise<string[]> {
+  const io = ioOf(part);
+  const folder = folderOf(dir);
+  return (await available(folder, io)) ? draftFiles(folder, io) : [];
 }
 
 export async function listDrafts(dir: string, part: Partial<FileIo> = {}) {

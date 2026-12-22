@@ -66,6 +66,7 @@ import {
   draftRefusal,
   listDrafts,
   projectFileOf,
+  waitingDrafts,
 } from "./agent-drafts.js";
 import { type FileIo, REAL_IO } from "./atomic-file.js";
 import { setCloseHeld } from "./close-hold.js";
@@ -847,6 +848,9 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
             if (!opened || session !== next) early.push(c);
             else publishOutside(c, wc);
           },
+          onDrafts: () => {
+            if (session === next) draftsChanged();
+          },
         },
       );
     } catch (e) {
@@ -946,6 +950,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       ...(preview?.attach(payload) ?? payload),
       localPrefs: { ...loaded.prefs.values() },
     });
+    draftsChanged();
     for (const c of early.splice(0)) publishOutside(c, wc);
     await services.settings.state
       .update(({ recent }) => ({
@@ -979,6 +984,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const win = services.getWindow?.();
     return win && !win.isDestroyed() ? win.webContents : undefined;
   };
+  /** The page asks `drafts:waiting` again: another project is open, or its drafts may differ. */
+  const draftsChanged = () => uiContents()?.send("drafts:changed");
   const preview =
     services.recovery &&
     new PreviewRecovery(services.recovery, (id, state) =>
@@ -1255,6 +1262,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     snapshots = undefined;
     browser = undefined;
     lastPayload = undefined;
+    draftsChanged();
     await services.settings.state.update({ lastProject: undefined }).catch(() => {});
     // a reload under way may hold the folder's files, or its write lock (a move would keep it)
     if (old) await inTime(old.whenRead());
@@ -1402,6 +1410,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
             : {}),
         },
       );
+      if (draft) draftsChanged(); // not left to the watch, as for a discard
       if ("problem" in r) {
         services.diagnostics?.log("warn", "A project change wasn't saved", {
           types: calls.map((c) => c.type),
@@ -1462,6 +1471,10 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     requireUi(e, "drafts:list");
     return session ? listDrafts(session.dir, services.io ?? {}) : [];
   });
+  handle("drafts:waiting", async (e) => {
+    requireUi(e, "drafts:waiting");
+    return session ? waitingDrafts(session.dir, services.io ?? {}) : [];
+  });
   handle("drafts:review", (e, agent: unknown, id: unknown, revision: unknown, choices: unknown) => {
     requireUi(e, "drafts:review");
     const key = draftKeyOf(agent, id);
@@ -1512,6 +1525,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const { revision: seen } = reviewAskOf(revision, []);
     return forDraft(async (dir) => {
       await discardForCreator(dir, key, seen, services.io ?? {});
+      draftsChanged();
       return { ok: true as const };
     });
   });
@@ -1520,6 +1534,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     requireUi(e, "drafts:discardUnreadable");
     return forDraft(async (dir) => {
       await discardUnreadableDraft(dir, file, services.io ?? {});
+      draftsChanged();
       return { ok: true as const };
     });
   });

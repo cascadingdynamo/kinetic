@@ -12,6 +12,11 @@ export const drafts = {
     slot: "description",
     note: "Command palette hint for Review Agent Drafts.",
   },
+  "drafts.waiting": {
+    text: "{count, plural, one {# agent draft} other {# agent drafts}} to review",
+    slot: "status",
+    note: "Status bar badge: its tooltip, its name and what a screen reader hears as a draft arrives. A click opens Agent Drafts.",
+  },
   "drafts.title": {
     text: "Agent Drafts",
     slot: "title",
