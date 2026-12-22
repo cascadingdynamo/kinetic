@@ -218,7 +218,7 @@ describe("what is said", () => {
   it("a failure by its code, with main's words in Output only", () => {
     tell(failed());
     expect(toasts()).toEqual([
-      ["Couldn't export teaser.mp4. Check the drive, then export again.", "bad"],
+      ["Couldn't export teaser.mp4. Close it if it's open, or try another folder.", "bad"],
     ]);
     expect(listOutput().map((e) => [e.level, e.text])).toEqual([["error", "EIO"]]);
   });

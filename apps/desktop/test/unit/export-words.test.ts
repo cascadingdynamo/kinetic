@@ -26,6 +26,21 @@ it("has words for a code it doesn't know, which point at Output", () => {
   });
 });
 
+it("says of each reason a place is refused what is true, and what helps", () => {
+  const said = (code: string) => {
+    const { what, fix } = problemWords(`export.${code}`);
+    return `${what} ${fix}`;
+  };
+  expect(["inUse", "notHere", "cannotCheck"].map(said)).toEqual([
+    "The project uses this file. Try another name.",
+    "The video can't go here. Try another name or folder.",
+    "Kinetic couldn't check the files. Try again, or see Output.",
+  ]);
+  expect(failureWords("export.cannotWrite").fix).toBe(
+    "Close it if it's open, or try another folder.",
+  );
+});
+
 it("says how long frames last, without rounding to 60 seconds", () => {
   expect(videoTime(120, 30)).toBe("4 s");
   expect(videoTime(299, 30)).toBe("9.97 s");
@@ -51,7 +66,7 @@ it("has its own words for an export that had started, and points at Output for t
   const all = ["noSpace", "cannotWrite", "nameTaken", "noEncoder", "blocked", "new"];
   expect(all.map((c) => failureWords(`export.${c}`).what)).toEqual([
     "The drive is full.",
-    "Kinetic couldn't write to the folder.",
+    "Kinetic couldn't save the video.",
     "Another file is in the way.",
     "This computer can't make a video of this size.",
     "The project has errors.",

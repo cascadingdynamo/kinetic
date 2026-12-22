@@ -179,14 +179,14 @@ export const exportStatus = {
     note: 'Follows "The drive is full."',
   },
   "export.failed.write": {
-    text: "Kinetic couldn't write to the folder.",
+    text: "Kinetic couldn't save the video.",
     slot: "errorWhat",
-    note: "Why a running export failed: the drive was unplugged, or the folder can't be written to. The next sentence says what to do.",
+    note: "Why a running export failed: the video it replaces is open in another app, the folder can't be written to, or the drive was unplugged. The next sentence says what to do.",
   },
   "export.failed.write.fix": {
-    text: "Check the drive, then export again.",
+    text: "Close it if it's open, or try another folder.",
     slot: "errorFix",
-    note: 'Follows "Kinetic couldn\'t write to the folder."',
+    note: "Follows \"Kinetic couldn't save the video.\", or alone \"Couldn't export teaser.mp4.\" 'It' is the video that is there already.",
   },
   "export.failed.taken": {
     text: "Another file is in the way.",

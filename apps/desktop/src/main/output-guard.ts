@@ -137,36 +137,51 @@ export async function whyNotThrough(file: string, dir: string): Promise<Sentence
   }
 }
 
+/** Why an output may not be written to a file. `used`: the project needs the file of that name, so
+    another name will do. `retry`: a check failed, so any name may be refused. */
+interface OutputProblem {
+  why: Sentence;
+  used: boolean;
+  retry: boolean;
+}
+
 /** Why an output may not be written to `file`, as the message for the user; null when it may. */
-export async function whyNotWrite(file: string, project: Project): Promise<Sentence | null> {
+export const whyNotWrite = async (file: string, project: Project): Promise<Sentence | null> =>
+  (await outputRefusal(file, project))?.why ?? null;
+
+/** `outputProblem` with `whyNotWrite`'s message as its `why`. */
+export async function outputRefusal(file: string, project: Project): Promise<OutputProblem | null> {
   let problem: Awaited<ReturnType<typeof outputProblem>>;
   try {
     problem = await outputProblem(file, project);
   } catch (error) {
-    return asarOutput(file)(error);
+    return { why: asarOutput(file)(error), used: false, retry: false };
   }
   if (!problem) return null;
-  const fix = problem.retry ? CHECK_OUTPUT_FOLDERS : say`Choose another name for the output.`;
-  return say`cannot write ${fileNamed(file)}: ${problem.why}. ${fix}`;
+  const other = problem.used
+    ? say`Choose another name for the output.`
+    : say`Choose another name or folder for the output.`;
+  const fix = problem.retry ? CHECK_OUTPUT_FOLDERS : other;
+  return { ...problem, why: say`cannot write ${fileNamed(file)}: ${problem.why}. ${fix}` };
 }
 
 /** Keep the reason free of paths. A failed check needs a retry with the same name. Throws
     `AsarPathError` for a file, or a project.json, that goes through an archive. */
-export async function outputProblem(
-  file: string,
-  project: Project,
-): Promise<{ why: Sentence; retry: boolean } | null> {
+export async function outputProblem(file: string, project: Project): Promise<OutputProblem | null> {
   try {
     const why = await outputConflict(file, project);
-    return why === null ? null : { why, retry: false };
+    return why === null ? null : { why, used: why === OWN || why === MISSING, retry: false };
   } catch (error) {
     let why: Sentence;
     if (error instanceof LinkReadError) why = say`Kinetic cannot check a project link`;
     else if (error instanceof Unverified) why = error.why;
     else throw error;
-    return { why, retry: true };
+    return { why, used: false, retry: true };
   }
 }
+
+const OWN = say`the project needs the file that is there`;
+const MISSING = say`the project has an asset of that name, whose file is missing`;
 
 async function outputConflict(file: string, project: Project): Promise<Sentence | null> {
   const also = resolve(project.dir);
@@ -203,30 +218,28 @@ async function outputConflict(file: string, project: Project): Promise<Sentence 
       const asset = await traceLinks(root, path, links).catch(unusable);
       if (asset === "asar") continue; // no output goes there either
       const at = asset.outside ? undefined : (await placeOf(dirname(asset.path)))?.real;
-      if (names.includes(folded(at ? join(at, basename(asset.path)) : asset.path)))
-        return say`the project has an asset of that name, whose file is missing`;
+      if (names.includes(folded(at ? join(at, basename(asset.path)) : asset.path))) return MISSING;
     }
     return null;
   }
-  const own = say`the project needs the file that is there`;
   // A link that leads out could name the same file another way. Never overwrite on a guess.
   const uncertain = say`a project link prevents checking whether this file is safe to replace`;
   if (beyond !== null) return uncertain;
-  if (CODE.test(basename(there.real)) && (await within(folder, project.dir))) return own;
+  if (CODE.test(basename(there.real)) && (await within(folder, project.dir))) return OWN;
   // by where it is too, as given and in fact: a link may lead out of them, or a folder in them
   // not be readable
   for (const name of [CODE_FOLDER, "techniques"]) {
     const source = join(also, name);
     if ((await outside(source)) !== null) return uncertain;
-    for (const at of [dirname(target), folder]) if (await within(at, source)) return own;
+    for (const at of [dirname(target), folder]) if (await within(at, source)) return OWN;
   }
   for (const path of await ownFiles(project)) {
     const leads = isInside(also, path) ? await outside(path).catch(unusable) : "asar";
     if (leads === "asar") {
       // The project cannot use it, by its name alone. Keep protecting the name.
-      if (names.includes(folded(path))) return own;
+      if (names.includes(folded(path))) return OWN;
     } else if (leads !== null) return uncertain;
-    else if (same(there, await placeOf(path))) return own;
+    else if (same(there, await placeOf(path))) return OWN;
   }
   return null;
 }

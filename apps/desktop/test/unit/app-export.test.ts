@@ -438,8 +438,41 @@ describe("what doesn't start", () => {
     writeFileSync(out(), "asset");
     save(dir, {}, { assets: [{ id: "a", type: "audio", path: "teaser.mp4" }] });
     await place();
-    expect(await start({ replace: true })).toMatchObject({ problem: { code: "export.inUse" } });
+    const r = await start({ replace: true });
+    expect(r).toMatchObject({ problem: { code: "export.inUse" } });
     expect(video().toString()).toBe("asset");
+    // agents can read Output
+    expect(JSON.stringify(r)).toContain("teaser.mp4");
+    expect(JSON.stringify(r)).not.toContain("My Film");
+  });
+
+  it("one into Kinetic's own folder, or while the project can't be checked, for that reason", async () => {
+    // quoted in a sentence, this folder's name is spelled another way
+    const own = join(dir, ".kinetic", "Cafe\u0301  cut");
+    mkdirSync(own, { recursive: true });
+    await place();
+    showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [own] });
+    await call("exports:chooseFolder", SESSION);
+    const r = await start();
+    expect(r).toMatchObject({ problem: { code: "export.notHere" } });
+    expect(JSON.stringify(r)).toContain("teaser.mp4");
+    expect(JSON.stringify(r)).not.toMatch(/My Film|cut/);
+
+    await place();
+    showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [dir] });
+    await call("exports:chooseFolder", SESSION);
+    writeFileSync(out(), "old video");
+    let reads = 0;
+    let half = Number.POSITIVE_INFINITY;
+    disk.reading = async (path) => {
+      if (path.endsWith("project.json") && ++reads === half) writeFileSync(path, "{");
+    };
+    expect(await start()).toMatchObject({ exists: true });
+    // the last look at it is the check of its assets
+    [reads, half] = [0, reads];
+    const stopped = await start();
+    expect(stopped).toMatchObject({ problem: { code: "export.cannotCheck" } });
+    expect(JSON.stringify(stopped)).not.toContain(root);
   });
 
   it("one that isn't asked by the app's own page", async () => {
