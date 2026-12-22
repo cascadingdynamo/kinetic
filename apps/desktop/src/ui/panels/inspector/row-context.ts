@@ -12,6 +12,14 @@ export function litBy(clips: readonly SelectedClip[], keyframes: readonly string
     clips.some((c) => keysOf(valueIn(c.clip, path)).some((k) => chosen.has(k.id)));
 }
 
+/** An asset to choose: `path` tells it from another with the same file name, else it is absent. */
+export interface RowAsset {
+  id: string;
+  type: string;
+  name: string;
+  path?: string | undefined;
+}
+
 /** What every row reads: the selected clips, the playhead and the project's findings. */
 export interface RowContext {
   clips: readonly SelectedClip[];
@@ -19,7 +27,7 @@ export interface RowContext {
   length: number;
   problems: readonly Problem[];
   /** The project's assets, for an asset value's list. */
-  assets: readonly { id: string; type: string }[];
+  assets: readonly RowAsset[];
   /** The playhead now, read when an edit is made (`frame` follows it only while a value is
       animated, so still clips don't redraw in playback). */
   playhead(): number;

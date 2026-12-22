@@ -42,6 +42,7 @@ import { silencedBy, trackShown } from "../../../shared/solo.js";
 import { listText, t, userText } from "../../../shared/strings/index.js";
 import type { TimeFormat } from "../../../shared/time-format.js";
 import { CommandButton } from "../../commands/CommandButton.js";
+import { runCommand } from "../../commands/registry.js";
 import { keySchema } from "../../editing/key-schema.js";
 import {
   applyBatch,
@@ -55,12 +56,14 @@ import {
   KeyframeIcon,
   LockIcon,
   MagnetIcon,
+  PlusIcon,
   SelectionIcon,
   SoloIcon,
   SpeakerIcon,
   SpeakerOffIcon,
 } from "../../look/icons.js";
 import { Badge, BadgeSlot } from "../../look/kit/Badge.js";
+import { Button } from "../../look/kit/Button.js";
 import { EmptyState } from "../../look/kit/EmptyState.js";
 import { hostWindow } from "../../look/kit/host-window.js";
 import { IconButton } from "../../look/kit/IconButton.js";
@@ -104,7 +107,7 @@ import {
 import { setTrackFlag } from "./track-toggles.js";
 import { EDGE_PX, KEY_PX, useLanesPointer } from "./use-lanes-pointer.js";
 import { useTimelineModel } from "./use-model.js";
-import { setTimelineViewport } from "./viewport-handle.js";
+import { setTimelineViewport, timelineViewport } from "./viewport-handle.js";
 import { useWave } from "./waveform/use-wave.js";
 
 /** The zoom's limits, in pixels a frame: out to the whole length (fit; before the box is measured,
@@ -250,16 +253,16 @@ function TimelineBody() {
   // Fit every lane would shrink, so the view keeps its scale and place instead (zoomed in by as
   // much; Zoom to Fit gives the whole again). Before paint: the rescaled view is never drawn.
   // Frame 0 sits at the box's left edge at Fit and zoomed in alike (the kit's Fit on axis x), so
-  // nothing moves.
-  const shownView = useRef({ view, size: vp.size, scale });
+  // nothing moves. With no clips there was nothing to hold still: the first one is fitted whole.
+  const shownView = useRef({ view, size: vp.size, scale, clips: model.clips.size });
   useLayoutEffect(() => {
     const was = shownView.current;
-    if (grew === 0 || was.scale !== "fit" || !(was.view.scale > 0)) return;
+    if (grew === 0 || was.clips === 0 || was.scale !== "fit" || !(was.view.scale > 0)) return;
     setScale(was.view.scale);
     setCenter({ x: (was.size.w / 2 - was.view.offset.x) / was.view.scale, y: 0 });
   }, [grew]);
   useLayoutEffect(() => {
-    shownView.current = { view, size: vp.size, scale };
+    shownView.current = { view, size: vp.size, scale, clips: model.clips.size };
   });
   // not the playhead: playing redraws only the ruler, the line and the clips it meets
   const scene = useMemo(
@@ -357,6 +360,14 @@ function TimelineBody() {
           const id = getProjectSelection().keyframes.at(-1);
           if (id) openMenu(id);
         },
+        focusClip: (id) => {
+          // the clip's button: its box can't take the focus
+          const el = body.current?.querySelector<HTMLElement>(
+            `[data-clip="${CSS.escape(id)}"] button`,
+          );
+          el?.focus({ preventScroll: true });
+          return !!el;
+        },
       }),
     [vp.zoomBy, vp.stepBy, fitAll, openMenu],
   );
@@ -447,6 +458,7 @@ function TimelineBody() {
     <div className="k-panel k-tl" data-panel-body="timeline">
       <div className="k-tl-top">
         <div className="k-tl-corner">
+          <CommandButton id="clip.addText" icon={<PlusIcon />} size="row" />
           {/* the magnet's state stays in view (a lasting state); N is its key */}
           <CommandButton id="timeline.magnet" icon={<MagnetIcon />} pressed={magnet} size="sm" />
           <IconButton
@@ -569,13 +581,42 @@ function TimelineBody() {
             )}
           </Viewport>
         </div>
-        {empty && (
-          // over the lanes, not after them: it shows where the tracks would be, with no scroll
-          <div className="k-tl-empty">
-            <EmptyState title={t("timeline.noTracks")} />
-          </div>
-        )}
+        {model.clips.size === 0 && model.unread === 0 && <NoClips />}
       </div>
+    </div>
+  );
+}
+
+/** The empty state, over the lanes and not after them, so it adds no scroll and nothing moves when
+    it goes. Only its button takes the pointer: empty tracks' lanes stay clickable under it. */
+function NoClips() {
+  const root = useRef<HTMLDivElement>(null);
+  // pressed from the keyboard, the button leaves with the first clip: the clip takes the focus,
+  // unless something has it by then (the Inspector's Text field, when it is there to take it)
+  useLayoutEffect(() => {
+    const el = root.current;
+    return () => {
+      if (!el?.contains(el.ownerDocument.activeElement)) return;
+      const { ownerDocument: doc } = el;
+      hostWindow(el).requestAnimationFrame(() => {
+        if (doc.activeElement !== doc.body) return;
+        const clip = getProjectSelection().clips.at(-1);
+        if (clip) timelineViewport()?.focusClip?.(clip);
+      });
+    };
+  }, []);
+  return (
+    <div className="k-tl-empty" ref={root}>
+      <EmptyState
+        title={t("timeline.noClips")}
+        actions={
+          <span className="k-tl-empty-add">
+            <Button onMouseDown={keepFocus} onClick={() => void runCommand("clip.addText")}>
+              {t("command.clip.addText")}
+            </Button>
+          </span>
+        }
+      />
     </div>
   );
 }

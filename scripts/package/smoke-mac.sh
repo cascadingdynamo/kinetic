@@ -38,7 +38,7 @@ version="$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.pl
 # A broken signature makes macOS call a downloaded app damaged, with no way to open it.
 codesign --verify --deep --strict "$app" || fail "the app's signature is broken"
 for f in LICENSE THIRD_PARTY_NOTICES.md LICENSE.electron.txt LICENSES.chromium.html \
-  templates/example/project.json; do
+  templates/example/project.json fonts/Inter-Bold.ttf fonts/LICENSE.txt; do
   [ -s "$app/Contents/Resources/$f" ] || fail "no $f in the app"
 done
 

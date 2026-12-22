@@ -7,6 +7,7 @@
  */
 
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -250,6 +251,7 @@ beforeEach(async () => {
       },
     }),
     settingsNotices: [],
+    resourceRoot: join(import.meta.dirname, "../../../.."),
     getWindow: () => ({ isDestroyed: () => false, webContents: wc }) as never,
     restart: async (open) => {
       await restartSave(open);
@@ -815,6 +817,44 @@ describe("waveform work belongs to one project open (#340)", () => {
     await call("project:cacheWrite", name, Uint8Array.of(8), b);
     expect(await call("project:cacheRead", name, reopened)).toEqual(bytes);
     expect(await call("project:audioBytes", "tone", b)).toBeNull();
+  });
+});
+
+describe("project:copyStarterFont and the open project", () => {
+  async function open() {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    const p = sent.filter((m) => m.channel === "project:payload").at(-1)?.data;
+    return (p as { sessionId: number }).sessionId;
+  }
+  const copied = () => existsSync(join(project, "assets"));
+
+  it("copies the font into the project the page asked for", async () => {
+    const owner = await open();
+    expect(await call("project:copyStarterFont", owner)).toEqual({
+      path: "assets/fonts/Inter-Bold.ttf",
+    });
+    expect(copied()).toBe(true);
+  });
+
+  it("copies nothing for an earlier open of the same folder", async () => {
+    const before = await open();
+    await open();
+    expect(await call("project:copyStarterFont", before)).toEqual({ problem: "closed" });
+    expect(copied()).toBe(false);
+  });
+
+  it("copies nothing into a project closing as it waits behind a write", async () => {
+    const owner = await open();
+    const write = call("project:applyBatch", [set(1)], { by: "you" });
+    await writeStarted(1);
+    const copy = call("project:copyStarterFont", owner);
+    await turn();
+    const closing = call("project:close");
+    await turn();
+    writes[0]?.finish();
+    await Promise.all([write, closing]);
+    expect(await copy).toEqual({ problem: "closed" });
+    expect(copied()).toBe(false);
   });
 });
 

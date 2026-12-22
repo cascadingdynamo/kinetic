@@ -12,6 +12,8 @@ import type { Text } from "./text.js";
 export interface SelectOption<T extends string> {
   value: T;
   label: Text<"label">;
+  /** Its accessible name, when its label alone looks like another's. */
+  fullName?: Text<"label"> | undefined;
   /** Shown, not choosable. */
   disabled?: boolean | undefined;
 }
@@ -80,7 +82,7 @@ export function Select<T extends string>({
             </option>
           )}
           {options.map((o) => (
-            <option key={o.value} value={o.value} disabled={o.disabled}>
+            <option key={o.value} value={o.value} disabled={o.disabled} aria-label={o.fullName}>
               {o.label}
             </option>
           ))}

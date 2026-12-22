@@ -11,6 +11,8 @@
  *   (Task 38): Delete and Close Gap (Shift+Delete) and ripple trim the start or the end to
  *   the playhead (Q and W, as in Premiere), each moving the later clips of the track with it.
  *
+ * - Add: Add Text (T, `add-text.ts`), with or without the panel.
+ *
  * The keys come from what ADR 0005's commands leave free: the plain arrows step frames, Ctrl
  * pans the Preview and = and - zoom it, so the Timeline's moves take Alt. Each edit is the
  * geometry's call (`model/edits.ts`, the same answer a drag gets) written as one batch: one
@@ -24,6 +26,7 @@ import { getProjectSelection, setProjectSelection } from "../../selection.js";
 import { soloedNow, turnOffSolo } from "../../solo.js";
 import { selectionAfterSplit } from "../../split-selection.js";
 import { useStore } from "../../store.js";
+import { addTextCommand } from "./add-text.js";
 import { magnetOn, setMagnet } from "./magnet.js";
 import { clipMetaCommands } from "./meta-commands.js";
 import { editPoint } from "./model/edit-points.js";
@@ -124,6 +127,7 @@ export function registerTimelineCommands(): () => void {
     ),
   ];
   const offs = [
+    addTextCommand(),
     ...defs,
     magnet(),
     soloOff(),

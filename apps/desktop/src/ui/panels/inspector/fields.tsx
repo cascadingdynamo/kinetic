@@ -11,7 +11,15 @@
  * own, indented under the value's name; each edits the whole value with the member changed.
  */
 import { CLIP_LABELS, type ClipLabel, type OperationCall, type Problem } from "@kinetic/project";
-import { type CSSProperties, type ReactNode, useId, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type ReactNode,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { oneLine } from "../../../shared/one-line.js";
 import { t, userText } from "../../../shared/strings/index.js";
 import { type ClipMeta, labelCalls, labelState } from "../../editing/clip-meta.js";
@@ -36,10 +44,11 @@ import { Button } from "../../look/kit/Button.js";
 import { ColorField, type ColorPart } from "../../look/kit/ColorField.js";
 import { type DraftWatch, useDraftGuard } from "../../look/kit/draft-guard.js";
 import { Fieldset } from "../../look/kit/Fieldset.js";
+import { hostWindow } from "../../look/kit/host-window.js";
 import { IconButton } from "../../look/kit/IconButton.js";
 import { InlineNumber } from "../../look/kit/InlineNumber.js";
 import { Menu } from "../../look/kit/Menu.js";
-import { Select } from "../../look/kit/Select.js";
+import { Select, type SelectOption } from "../../look/kit/Select.js";
 import { TextField } from "../../look/kit/TextField.js";
 import { Toggle } from "../../look/kit/Toggle.js";
 import { Tooltip } from "../../look/kit/Tooltip.js";
@@ -71,7 +80,8 @@ import {
 import { KeyCell, KeySlot } from "./key-cell.js";
 import { clipsOwner, useMenuFor } from "./menu-for.js";
 import { indexPath } from "./modifiers-model.js";
-import type { RowContext } from "./row-context.js";
+import type { RowAsset, RowContext } from "./row-context.js";
+import { takeTextFocus } from "./text-focus.js";
 
 export type { RowContext } from "./row-context.js";
 
@@ -398,6 +408,22 @@ export function TextRow({
 }) {
   const id = useId();
   const row = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  // a clip just added: its words take the keyboard, and Esc goes back to the clip
+  // (only while the row still shows that clip: the selection may change with the focus in here)
+  const back = useRef<{ clip: string | undefined; go: () => boolean } | undefined>(undefined);
+  // after every draw: the row may already be here, for the text clip selected before
+  useLayoutEffect(() => {
+    const asked = takeTextFocus(edits.ids, edits.path);
+    const el = input.current;
+    if (!asked || !el) return;
+    // a frame later: the menu or palette it was run from has given the focus back by then
+    hostWindow(el).requestAnimationFrame(() => {
+      el.focus();
+      el.select();
+      back.current = { clip: edits.ids[0], go: asked };
+    });
+  });
   const [draft, setDraft] = useState<string | null>(null);
   const [watch, stale] = useStaleMark(edits, name);
   const guard = useDraftGuard(
@@ -420,6 +446,7 @@ export function TextRow({
     <div ref={row} className={rowClass(true, true)}>
       <NameCell id={id} name={name} />
       <TextField
+        inputRef={input}
         label={name}
         labelledBy={id}
         value={draft ?? (mixed ? "" : value)}
@@ -430,9 +457,14 @@ export function TextRow({
           setDraft(v);
         }}
         onEnter={() => write(false)}
-        onBlur={() => write(true)}
+        onBlur={() => {
+          back.current = undefined;
+          write(true);
+        }}
         onEscape={() => {
-          if (draft === null) return false;
+          const to = back.current;
+          if (draft === null)
+            return to !== undefined && String(edits.ids) === to.clip ? to.go() : false;
           drop();
           return true;
         }}
@@ -442,8 +474,56 @@ export function TextRow({
   );
 }
 
+/** An asset value's list, by file name; two with the same one are told apart by their paths, in
+    the accessible names and the chosen one's tooltip. An id the list doesn't hold is still shown,
+    as it is. */
+function AssetSelect({
+  name,
+  labelledBy,
+  value,
+  mixed,
+  disabled,
+  assets,
+  onChange,
+}: {
+  name: Text<"label">;
+  labelledBy: string;
+  value: string;
+  mixed: boolean;
+  disabled?: boolean;
+  assets: readonly RowAsset[];
+  onChange: (value: string) => void;
+}) {
+  const options: SelectOption<string>[] = assets.map((a) => ({
+    value: a.id,
+    label: userText(a.name),
+    ...(a.path === undefined ? {} : { fullName: userText(a.path) }),
+  }));
+  const chosen = options.find((o) => o.value === value);
+  if (!mixed && value !== "" && !chosen) options.unshift({ value, label: userText(value) });
+  const full = mixed ? undefined : chosen?.fullName;
+  return (
+    <Tooltip
+      title={full ?? name}
+      disabled={full === undefined}
+      describe={full !== undefined}
+      shrink
+    >
+      <Select
+        label={name}
+        labelledBy={labelledBy}
+        value={value}
+        mixed={mixed}
+        disabled={disabled === true}
+        options={options}
+        onChange={onChange}
+      />
+    </Tooltip>
+  );
+}
+
 /** A choice row of the host's own (the audio clip's asset): one of `options` for every clip,
-    the mixed mark when they differ; an id the list doesn't hold is still shown, as it is. */
+    the mixed mark when they differ. */
 export function ChoiceRow({
   name,
   values,
@@ -454,24 +534,21 @@ export function ChoiceRow({
   name: Text<"label">;
   /** Each selected clip's value. */
   values: readonly string[];
-  options: readonly string[];
+  options: readonly RowAsset[];
   findings: readonly Problem[];
   onPick: (value: string) => void;
 }) {
   const id = useId();
   const s = shared(values);
-  const v = values[0] ?? "";
-  const list = options.map((o) => ({ value: o, label: userText(o) }));
-  if (!s.mixed && v !== "" && !options.includes(v)) list.unshift({ value: v, label: userText(v) });
   return (
     <div className="k-insp-row k-insp-row--named">
       <NameCell id={id} name={name} />
-      <Select
-        label={name}
+      <AssetSelect
+        name={name}
         labelledBy={id}
-        value={v}
+        value={values[0] ?? ""}
         mixed={s.mixed}
-        options={list}
+        assets={options}
         onChange={onPick}
       />
       <KeySlot />
@@ -565,26 +642,18 @@ function control(
           onChange={set}
         />
       );
-    case "asset": {
-      const options = ctx.assets
-        .filter((a) => def.assetKind === undefined || a.type === def.assetKind)
-        .map((a) => ({ value: a.id, label: userText(a.id) }));
-      const v = String(value ?? "");
-      // an id the project doesn't hold is still shown, as it is
-      if (!mixed && v !== "" && !options.some((o) => o.value === v))
-        options.unshift({ value: v, label: userText(v) });
+    case "asset":
       return (
-        <Select
-          label={name}
+        <AssetSelect
+          name={name}
           labelledBy={nameId}
-          value={v}
+          value={String(value ?? "")}
           mixed={mixed}
           disabled={disabled}
-          options={options}
+          assets={ctx.assets.filter((a) => def.assetKind === undefined || a.type === def.assetKind)}
           onChange={set}
         />
       );
-    }
     case "color": {
       const shownColors = colors(values);
       const parts = colorMixed(shownColors);
