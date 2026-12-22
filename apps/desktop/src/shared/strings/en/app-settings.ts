@@ -319,7 +319,7 @@ export const appSettings = {
   "settings.preview.muted.title": {
     text: "Mute Preview Sound",
     slot: "label",
-    note: "Name of the setting that remembers on this computer that the Preview's sound is off; listed in the settings doc and in the message when it can't be saved, changed only with the speaker button under the Preview.",
+    note: "Settings row label (a switch), the same words as the command and the speaker button under the Preview: the Preview plays without sound on this computer. Also in the message when it can't be saved.",
   },
   "settings.preview.safeZones.lastSet.title": {
     text: "Chosen Safe Zones",

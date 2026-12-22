@@ -273,11 +273,12 @@ export function registerPlaybackCommands(): () => void {
         return t("command.playback.mute.does");
       },
       category: "Playback",
+      keywords: ["unmute", "audio", "volume"],
       whileReviewing: "elsewhere",
       checked: () => getValue(PREVIEW_MUTED_ID) === true,
       run: async () => {
         await saveSetting(
-          coreSetting(PREVIEW_MUTED_ID, "json"),
+          coreSetting(PREVIEW_MUTED_ID, "boolean"),
           getValue(PREVIEW_MUTED_ID) !== true,
         );
       },

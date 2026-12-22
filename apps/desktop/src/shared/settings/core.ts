@@ -334,15 +334,15 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     since: SINCE,
   }),
   defineSetting({
-    // no row (json): the Preview's speaker button is where it changes. Never in the project or an
-    // export; agents can't touch it, as with solo.
+    // the Preview's speaker button changes it too. Never in the project or an export; agents
+    // can't touch it, as with solo.
     id: PREVIEW_MUTED_ID,
     section: "preview",
     scope: "machine",
-    kind: { type: "json" },
+    kind: { type: "boolean" },
     default: false,
-    schema: z.boolean(),
     title: "settings.preview.muted.title",
+    keywords: ["unmute", "audio", "volume"],
     applies: "live",
     agent: "blocked",
     since: "0.67.0",

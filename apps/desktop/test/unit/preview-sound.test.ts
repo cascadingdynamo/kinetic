@@ -5,12 +5,16 @@
  */
 import { mixSound, resolveSound, type SoundReader, sampleAtFrame } from "@kinetic/engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PREVIEW_MUTED_ID } from "../../src/shared/settings/core.js";
 import { SoundError } from "../../src/shared/sound-reader.js";
 import { type SoundFailure, soundProblems } from "../../src/shared/sound-words.js";
 import { blocksTo, type SoundOutput } from "../../src/ui/preview/sound/output.js";
 import { HeardTime, PlayClock } from "../../src/ui/preview/sound/play-clock.js";
 import { type Played, partsAt, playedLength } from "../../src/ui/preview/sound/played.js";
 import { type Sent, SoundPlayer } from "../../src/ui/preview/sound/player.js";
+import { createPreviewSound } from "../../src/ui/preview/sound/preview-sound.js";
+import { loadSettings } from "../../src/ui/settings/registry.js";
+import type { StoreState } from "../../src/ui/store.js";
 import { FakeWebAudio } from "../helpers/fake-web-audio.js";
 
 /** Called for each mix, so a test can let it take time. */
@@ -23,6 +27,13 @@ vi.mock("@kinetic/engine", async (load) => {
   };
   return { ...engine, mixSound };
 });
+
+/** The output the project's own sound opens, in place of the computer's. */
+const computer = vi.hoisted(() => ({ open: (_changed: () => void): unknown => undefined }));
+vi.mock("../../src/ui/preview/sound/output.js", async (load) => ({
+  ...(await load<typeof import("../../src/ui/preview/sound/output.js")>()),
+  openSoundOutput: (_silent: boolean, changed: () => void) => computer.open(changed),
+}));
 
 const RATE = 48_000;
 
@@ -412,6 +423,43 @@ describe("the player", () => {
     expect(sent.length).toBeGreaterThan(0);
     player.setMuted(false);
     expect(outputs[1]?.muted.map(([on]) => on)).toEqual([true, false]);
+  });
+
+  it("muted before a project opens, nothing is heard once it plays", async () => {
+    const kept = { user: {}, machine: { [PREVIEW_MUTED_ID]: true } as Record<string, unknown> };
+    const settings = { all: async () => structuredClone(kept), onChanged: () => () => {} };
+    vi.stubGlobal("window", {
+      kinetic: { app: {}, project: {}, settings, window: { setZoom: async () => {} } },
+    });
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    computer.open = open;
+    try {
+      await loadSettings();
+      const preview = createPreviewSound();
+      const show = (project: unknown, doc: unknown) =>
+        preview.sync({ opens: 1, project } as StoreState, doc, null);
+      show(null, undefined);
+      const project = { load: {}, fps: 30, length: 300, waveSources: { a: "file-a" } };
+      show(project, {});
+      player = preview.player;
+      player.watch = (b) => sent.push(b);
+      player.setFiles(FILES);
+      const clips = [{ id: "c", asset: "a", from: 0, duration: 300, volume: 1 }];
+      show(project, {
+        settings: { fps: 30, durationFrames: 300 },
+        tracks: [{ id: "t", name: "t", kind: "audio", clips }],
+      });
+      player.anchor(from(0));
+      await run(500);
+      expect(sent.length).toBeGreaterThan(0);
+      // silenced before it was given anything
+      expect(outputs.map((o) => o.muted)).toEqual([[[true, 0]]]);
+    } finally {
+      kept.machine = {};
+      await loadSettings();
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("a jump starts at its frame's sample, and nothing old is heard after it", async () => {
