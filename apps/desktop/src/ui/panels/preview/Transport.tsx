@@ -69,6 +69,7 @@ import {
 } from "../../values/index.js";
 import { useRangeBrackets } from "../play-range.js";
 import { usePlayheadScrub } from "../playhead-scrub.js";
+import { ExportButton } from "./ExportButton.js";
 import { useVideoSize } from "./format.js";
 import { frameType, PLAYHEAD } from "./frame-kind.js";
 import { usePreviewUi } from "./playback.js";
@@ -462,6 +463,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
       commandItem("view.previewFullscreen", fullscreen),
     );
   }
+  if (fit.export === "menu") overflow.push(commandItem("file.export"));
   const moreName = t("preview.more", { count: overflow.length });
   useLayoutEffect(() => {
     if (at && at.fit !== fit) setAt(null);
@@ -541,6 +543,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
               label={fullscreen}
             />
           </div>
+          <ExportButton shows={fit.export} />
           <div
             className="k-transport-more"
             data-navigation-only={fit.tools || undefined}

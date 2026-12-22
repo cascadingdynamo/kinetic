@@ -44,6 +44,8 @@ export interface TextFieldProps {
   /** Shown instead of the hint, and marks the field invalid; a pair is said on the one line. */
   error?: Text<"errorWhat" | "errorFix"> | ErrorPair | undefined;
   disabled?: boolean;
+  /** Shown, reached and copied, not typed in (a folder another control chooses). */
+  readOnly?: boolean;
   /** Commit on Enter (the field keeps its value); that Enter's keydown is cancelled, so it has no keypress. */
   onEnter?: () => void;
   /** Focus left the field. */
@@ -99,6 +101,7 @@ export function TextField({
   hint,
   error,
   disabled,
+  readOnly,
   onEnter,
   onBlur,
   onEscape,
@@ -156,6 +159,7 @@ export function TextField({
       value={value}
       placeholder={mixed ? MIXED_MARK : placeholder}
       disabled={disabled}
+      readOnly={readOnly}
       maxLength={maxLength}
       data-start={(!framed && start !== undefined) || undefined}
       data-end={(!framed && end !== undefined) || undefined}

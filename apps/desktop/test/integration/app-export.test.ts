@@ -1,7 +1,8 @@
 /**
- * Exporting in the real window (design 2026-12-21, Task 4), through the page's bridge, as there is
- * no dialog yet: a real render host beside the open project draws and encodes the project as it
- * was when the export began, and quitting asks before it stops one.
+ * Exporting in the real window (design 2026-12-21): a real render host beside the open project
+ * draws and encodes the project as it was when the export began, quitting asks before it stops
+ * one, and the Export Video dialog makes a video with the keyboard alone, asks before it replaces
+ * one, and exports a marked range. The system's folder dialog isn't opened here.
  */
 import { existsSync, readdirSync } from "node:fs";
 import { open } from "node:fs/promises";
@@ -10,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import { checkMp4 } from "../../src/main/mp4-check.js";
 import type { ExportStart, ExportState } from "../../src/shared/exports.js";
 import { INTEGRATION_TIMEOUT_MS } from "../helpers/test-timeouts.js";
-import { type AppHarness, FRAMES_WAIT_MS } from "./app-harness.js";
+import { type AppHarness, clickOn, FRAMES_WAIT_MS, press } from "./app-harness.js";
 import { timelineProject } from "./timeline-project.js";
 import { STORE, timelineWindows } from "./timeline-window.js";
 
@@ -84,5 +85,82 @@ describe("exporting from the app", () => {
     await a.waitFor(`${QUESTION} === "Stop the export and quit?"`);
     await a.endsBy(answer("Stop and Quit"));
     expect(readdirSync(dir).filter((f) => f.startsWith("teaser"))).toEqual([]);
+  });
+});
+
+const DIALOG = `document.querySelector('dialog[open]')`;
+const FACTS = `(${DIALOG}?.querySelector('[data-export-facts]')?.textContent ?? null)`;
+const listen = (a: AppHarness) => a.ui(`(${EXPORTS}.onState((s) => { window.__export = s; }), 0)`);
+const done = async (a: AppHarness, id: number) => {
+  await a.waitFor(`window.__export?.id === ${id} && window.__export.state !== "running"`, waits);
+  return (await a.ui("window.__export")) as ExportState;
+};
+
+describe("the Export Video dialog", () => {
+  it("opens filled in, and Enter makes the video; again, it asks before it replaces it", {
+    timeout: INTEGRATION_TIMEOUT_MS + 2 * FRAMES_WAIT_MS,
+  }, async () => {
+    const dir = film(30);
+    const a = await openTimeline(dir);
+    await listen(a);
+    press(a, "e", ["control"]);
+    await a.waitFor(`${QUESTION} === "Export Video"`);
+    // the name has the keyboard, and all of it is selected
+    const name = (await a.ui(
+      "(() => { const f = document.activeElement; return f.value.slice(f.selectionStart, f.selectionEnd); })()",
+    )) as string;
+    expect(name).not.toBe("");
+    expect(await a.ui(FACTS)).toMatch(/^1 s, 30 frames, .* px, 30 fps$/);
+    press(a, "Enter");
+    await a.waitFor(`${DIALOG} === null`);
+    expect(await done(a, 1)).toMatchObject({ state: "done", name: `${name}.mp4`, frames: 30 });
+
+    await clickOn(a, "[data-export]:not([data-out]) button");
+    await a.waitFor(`${QUESTION} === "Export Video"`);
+    press(a, "Enter");
+    const question = `[...document.querySelectorAll('dialog[open] .k-dialog-title')].some((t) => t.textContent === ${JSON.stringify(`Replace ${name}.mp4?`)})`;
+    await a.waitFor(question);
+    await a.ui(
+      `([...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent.trim() === "Replace").click(), 0)`,
+    );
+    await a.waitFor(`${DIALOG} === null`);
+    expect(await done(a, 2)).toMatchObject({ state: "done", name: `${name}.mp4` });
+    expect(readdirSync(dir).filter((f) => f.endsWith(".mp4"))).toEqual([`${name}.mp4`]);
+  });
+
+  it("exports a marked range once it is chosen, and nothing moves meanwhile", {
+    timeout: INTEGRATION_TIMEOUT_MS + FRAMES_WAIT_MS,
+  }, async () => {
+    const a = await openTimeline(film(60));
+    await listen(a);
+    await a.ui(
+      `window.__kineticTest.settings.setValue("kinetic.preview.playRange", { in: 10, out: 19 }).then(() => 0)`,
+    );
+    press(a, "e", ["control"]);
+    await a.waitFor(`${QUESTION} === "Export Video"`);
+    // forgotten marks never cut a video short
+    expect(await a.ui(FACTS)).toContain("60 frames");
+    const box = `(() => { const r = document.querySelector('[data-export-start]').getBoundingClientRect(); return [r.x, r.y]; })()`;
+    const before = await a.ui(box);
+    await clickOn(a, "dialog[open] [data-value=marked]");
+    await a.waitFor(`${FACTS}?.startsWith("Frames 10–19, 0.33 s")`);
+    expect(await a.ui(box)).toEqual(before);
+    await clickOn(a, "[data-export-start]");
+    await a.waitFor(`${DIALOG} === null`);
+    expect(await done(a, 1)).toMatchObject({ state: "done", frames: 10 });
+  });
+
+  it("says that a name can't be used where it is typed, and Escape closes it", {
+    timeout: INTEGRATION_TIMEOUT_MS,
+  }, async () => {
+    const a = await openTimeline(film(30));
+    press(a, "e", ["control"]);
+    await a.waitFor(`${QUESTION} === "Export Video"`);
+    press(a, "/");
+    await a.waitFor(`document.activeElement.value === "/"`);
+    press(a, "Enter");
+    await a.waitFor(`document.activeElement.getAttribute("aria-invalid") === "true"`);
+    press(a, "Escape");
+    await a.waitFor(`${DIALOG} === null`);
   });
 });

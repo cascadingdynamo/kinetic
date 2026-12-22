@@ -4,6 +4,7 @@
  */
 import { registerShortcutListOverlay } from "../commands/ShortcutList.js";
 import { registerDraftReviewOverlay } from "../drafts/DraftReviewDialog.js";
+import { registerExportOverlay } from "../exporting/ExportDialog.js";
 import { registerNewProjectOverlay } from "../new-project/NewProjectDialog.js";
 import { registerPaletteOverlay } from "../palette/Palette.js";
 import { registerStartPanelOverlay } from "../panels/StartPanel.js";
@@ -18,6 +19,7 @@ export function registerBuiltInOverlays(): () => void {
     registerStartPanelOverlay(),
     registerShortcutListOverlay(),
     registerNewProjectOverlay(),
+    registerExportOverlay(),
     registerSnapshotsOverlay(),
     registerDraftReviewOverlay(),
     registerZoneEditorOverlay(),

@@ -1,7 +1,272 @@
-/** Exporting from the app: the questions around a running export. */
+/** Exporting from the app: the dialog, and the questions around a running export. */
 import type { StringEntry } from "../types.js";
 
 export const exporting = {
+  "command.file.export": {
+    text: "Export Video…",
+    slot: "menu",
+    note: "Command (Ctrl+E) of the File menu, and the tooltip of the Preview's Export button: opens the dialog that makes an MP4 of the project.",
+  },
+  "command.file.export.does": {
+    text: "Makes an MP4 of the project",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Export Video….",
+  },
+  "export.running": {
+    text: "An export is running",
+    slot: "description",
+    note: "Why Export Video… can't run: only one export runs at a time.",
+  },
+  "export.empty": {
+    text: "No clips to export",
+    slot: "description",
+    note: "Why Export Video… can't run in a project without clips. Like 'No clips to play'.",
+  },
+  "export.button": {
+    text: "Export",
+    slot: "button",
+    note: "Button in the Preview's controls that opens the Export Video dialog, and that dialog's main button, which starts the export.",
+  },
+  "export.title": {
+    text: "Export Video",
+    slot: "title",
+    note: "Title of the dialog that Export Video… opens.",
+  },
+  "export.cancel": {
+    text: "Cancel",
+    slot: "button",
+    note: "Closes the Export Video dialog without exporting.",
+  },
+  "export.name": {
+    text: "Name",
+    slot: "label",
+    note: "Field of the Export Video dialog: the video's file name. '.mp4' stands at its end.",
+  },
+  "export.folder": {
+    text: "Folder",
+    slot: "label",
+    note: "Field of the Export Video dialog that shows the folder the video goes to. Choose… beside it changes it.",
+  },
+  "export.folder.choose": {
+    text: "Choose…",
+    slot: "button",
+    note: "Beside the Folder field of the Export Video dialog: opens the system's folder dialog.",
+  },
+  "export.folder.title": {
+    text: "Choose Folder",
+    slot: "title",
+    note: "Title of the system's folder dialog, opened from the Export Video dialog.",
+  },
+  "export.part": {
+    text: "Part",
+    slot: "title",
+    note: "Label of a choice in the Export Video dialog: Whole Video or Marked Range.",
+  },
+  "export.part.aria": {
+    text: "Part",
+    slot: "aria",
+    note: "Accessible name of the choice between Whole Video and Marked Range in the Export Video dialog; the same word as its label.",
+  },
+  "export.part.whole": {
+    text: "Whole Video",
+    slot: "label",
+    note: "Choice under Part in the Export Video dialog.",
+  },
+  "export.part.marked": {
+    text: "Marked Range",
+    slot: "label",
+    note: "Choice under Part in the Export Video dialog: only the frames between the in and out marks.",
+  },
+  "export.part.none": {
+    text: "Mark a range with {in} and {out} first",
+    slot: "tooltip",
+    note: "Tooltip of Marked Range while no range is marked. {in} and {out}: the keys of Mark In and Mark Out.",
+  },
+  "export.time.seconds": {
+    text: "{s} s",
+    slot: "description",
+    note: "A video's length under a minute, in seconds: '4 s', '9.97 s'.",
+  },
+  "export.time.minutes": {
+    text: "{m} min {s} s",
+    slot: "description",
+    note: "A video's length from a minute on: '2 min 5 s'.",
+  },
+  "export.facts.whole": {
+    text: "{time}, {frames, plural, one {# frame} other {# frames}}, {w} × {h} px, {fps} fps",
+    slot: "description",
+    note: "Line in the Export Video dialog for the whole video. {time}: its length ('10 s'), {w} and {h}: its size, {fps}: frames per second.",
+  },
+  "export.facts.marked": {
+    text: "Frames {first}–{last}, {time}, {w} × {h} px, {fps} fps",
+    slot: "description",
+    note: "Line in the Export Video dialog for a marked range. {first} and {last}: its frames, both exported. The rest as for the whole video.",
+  },
+  "export.solo": {
+    text: "Solo is ignored: the export includes every track that isn't hidden or muted",
+    slot: "notice",
+    note: "Warning in the Export Video dialog while a track is soloed, since the Preview then shows less than the video will.",
+  },
+  "export.space.short": {
+    text: "Space may run short",
+    slot: "notice",
+    note: "In the Export Video dialog's footer, before the export starts: the drive may not have room for the whole video, but it can still be tried.",
+  },
+  "export.replace.title": {
+    text: "Replace {name}?",
+    slot: "confirm",
+    note: "Question when a file with the video's name is in the folder. {name}: 'teaser.mp4'.",
+  },
+  "export.replace.body": {
+    text: "The file that is there now will be lost.",
+    slot: "description",
+    note: "Under 'Replace teaser.mp4?'.",
+  },
+  "export.replace.action": {
+    text: "Replace",
+    slot: "button",
+    note: "Danger button of 'Replace teaser.mp4?'.",
+  },
+  "export.name.bad": {
+    text: "A file can't have this name.",
+    slot: "errorWhat",
+    note: "Under the Name field of the Export Video dialog. The next sentence says what to do.",
+  },
+  "export.name.bad.fix": {
+    text: "Leave out slashes and a dot at the start.",
+    slot: "errorFix",
+    note: 'Follows "A file can\'t have this name."',
+  },
+  "export.problem.running": {
+    text: "An export is running.",
+    slot: "errorWhat",
+    note: "In the Export Video dialog's footer, why the export didn't start. The next sentence says what to do.",
+  },
+  "export.problem.running.fix": {
+    text: "Wait until it is done.",
+    slot: "errorFix",
+    note: 'Follows "An export is running."',
+  },
+  "export.problem.unsaved": {
+    text: "The project isn't saved yet.",
+    slot: "errorWhat",
+    note: "In the Export Video dialog's footer, why the export didn't start. The next sentence says what to do.",
+  },
+  "export.problem.unsaved.fix": {
+    text: "Try again in a moment.",
+    slot: "errorFix",
+    note: 'Follows "The project isn\'t saved yet."',
+  },
+  "export.problem.folder": {
+    text: "The folder isn't there.",
+    slot: "errorWhat",
+    note: "In the Export Video dialog's footer, why the export didn't start. The next sentence says what to do.",
+  },
+  "export.problem.folder.fix": {
+    text: "Choose another folder.",
+    slot: "errorFix",
+    note: 'Follows "The folder isn\'t there."',
+  },
+  "export.problem.write": {
+    text: "Kinetic can't write there.",
+    slot: "errorWhat",
+    note: "In the Export Video dialog's footer, why the export didn't start. The next sentence says what to do.",
+  },
+  "export.problem.write.fix": {
+    text: "Choose another folder.",
+    slot: "errorFix",
+    note: 'Follows "Kinetic can\'t write there."',
+  },
+  "export.problem.taken": {
+    text: "A folder has this name.",
+    slot: "errorWhat",
+    note: "In the Export Video dialog's footer, why the export didn't start. The next sentence says what to do.",
+  },
+  "export.problem.taken.fix": {
+    text: "Choose another name.",
+    slot: "errorFix",
+    note: 'Follows "A folder has this name."',
+  },
+  "export.problem.inUse": {
+    text: "The project uses this file.",
+    slot: "errorWhat",
+    note: "In the Export Video dialog's footer, why the export didn't start. The next sentence says what to do.",
+  },
+  "export.problem.inUse.fix": {
+    text: "Choose another name.",
+    slot: "errorFix",
+    note: 'Follows "The project uses this file."',
+  },
+  "export.problem.empty": {
+    text: "There are no clips.",
+    slot: "errorWhat",
+    note: "In the Export Video dialog's footer, why the export didn't start. The next sentence says what to do.",
+  },
+  "export.problem.empty.fix": {
+    text: "Add a clip first.",
+    slot: "errorFix",
+    note: 'Follows "There are no clips."',
+  },
+  "export.problem.blocked": {
+    text: "The project has errors.",
+    slot: "errorWhat",
+    note: "In the Export Video dialog's footer, why the export didn't start. The next sentence says what to do.",
+  },
+  "export.problem.blocked.fix": {
+    text: "Fix those in Live Checks.",
+    slot: "errorFix",
+    note: 'Follows "The project has errors."',
+  },
+  "export.problem.range": {
+    text: "The marks don't fit the video.",
+    slot: "errorWhat",
+    note: "In the Export Video dialog's footer, why the export didn't start. The next sentence says what to do.",
+  },
+  "export.problem.range.fix": {
+    text: "Mark the range again.",
+    slot: "errorFix",
+    note: 'Follows "The marks don\'t fit the video."',
+  },
+  "export.problem.closed": {
+    text: "The project was closed.",
+    slot: "errorWhat",
+    note: "In the Export Video dialog's footer, why the export didn't start. The next sentence says what to do.",
+  },
+  "export.problem.closed.fix": {
+    text: "Open it again.",
+    slot: "errorFix",
+    note: 'Follows "The project was closed."',
+  },
+  "export.problem.other": {
+    text: "The export didn't start.",
+    slot: "errorWhat",
+    note: "In the Export Video dialog's footer, why the export didn't start. The next sentence says what to do.",
+  },
+  "export.problem.other.fix": {
+    text: "See why in Output.",
+    slot: "errorFix",
+    note: 'Follows "The export didn\'t start."',
+  },
+  "export.problem.space": {
+    text: "Not enough space.",
+    slot: "errorWhat",
+    note: "In the Export Video dialog's footer, why the export can't start: the drive is too full. The next sentence says what to do.",
+  },
+  "export.problem.space.fix": {
+    text: "Free up space on that drive.",
+    slot: "errorFix",
+    note: 'Follows "Not enough space." when the missing amount isn\'t known.',
+  },
+  "export.problem.space.fixGB": {
+    text: "Free up {gb} GB.",
+    slot: "errorFix",
+    note: 'Follows "Not enough space." {gb}: how many gigabytes are missing.',
+  },
+  "export.problem.space.fixMB": {
+    text: "Free up {mb} MB.",
+    slot: "errorFix",
+    note: 'Follows "Not enough space." {mb}: how many megabytes are missing.',
+  },
   "export.notSaved": {
     text: "The project has changes that aren't saved, so nothing was exported",
     slot: "console",

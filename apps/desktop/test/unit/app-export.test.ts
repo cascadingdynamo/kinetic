@@ -252,6 +252,24 @@ afterEach(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
+describe("room for the video", () => {
+  const room = (total = 1800) =>
+    call("exports:room", SESSION, { width: 1080, height: 1920, fps: 30, total });
+  it("is said for the folder shown: enough, maybe short, or too little to start", async () => {
+    expect(await room()).toBeNull(); // no folder shown yet
+    await place();
+    disk.free = 1e9;
+    expect(await room()).toBeNull();
+    disk.free = 510e6;
+    expect(await room()).toMatchObject({ refused: false });
+    disk.free = 400e6;
+    const short = (await room()) as { missing: number; refused: boolean };
+    expect(short.refused).toBe(true);
+    expect(short.missing).toBeGreaterThan(100e6);
+    await expect(call("exports:room", SESSION, { width: 1080 })).rejects.toThrow("expects");
+  });
+});
+
 describe("a first export", () => {
   it("goes to the project's folder under its name, and says how far it is", async () => {
     expect(await place()).toEqual({ folder: dir, name: "My Film" });

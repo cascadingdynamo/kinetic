@@ -16,7 +16,7 @@
     "app-drag.test.ts": 286,
     "app-ending-window.test.ts": 104,
     "app-english-uk.test.ts": 39,
-    "app-export.test.ts": 40,
+    "app-export.test.ts": 80,
     "app-focus-rebuild.test.ts": 303,
     "app-go-to-frame.test.ts": 411,
     "app-harness.test.ts": 608,

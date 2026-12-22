@@ -29,6 +29,7 @@ import {
   EditIcon,
   ErrorIcon,
   ExpandIcon,
+  ExportIcon,
   ExtensionIcon,
   EyeIcon,
   EyeOffIcon,
@@ -1295,6 +1296,9 @@ export function KitShowcase({
           </Tile>
           <Tile name="EditIcon">
             <EditIcon />
+          </Tile>
+          <Tile name="ExportIcon">
+            <ExportIcon />
           </Tile>
           <Tile name="KeepOnTopIcon">
             <KeepOnTopIcon />

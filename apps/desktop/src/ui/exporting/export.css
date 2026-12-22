@@ -1,0 +1,18 @@
+/* The Export Video dialog (exporting/ExportDialog.tsx): only what is its own. */
+.k-export-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--k-space-2);
+}
+.k-export-row > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.k-export-facts {
+  color: var(--k-dim);
+  font-variant-numeric: tabular-nums;
+}
+/* room for the two lines of the solo warning, held while there is none */
+.k-export-warning {
+  min-height: calc(2lh);
+}

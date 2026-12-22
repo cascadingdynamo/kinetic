@@ -29,6 +29,11 @@ afterAll(() => {
 
 const find = (query: string) => searchEntries(query).map((e) => String(e.title));
 
+it("finds Export Video by the words people use for it", () => {
+  for (const q of ["export", "render", "movie", "mp4", "save video", "SAVE VID"])
+    expect(find(q).slice(0, 3), q).toContain("Export Video…");
+});
+
 describe("the palette's search", () => {
   it.each<[kind: string, query: string, first: string]>([
     ["an exact word", "split", "Split Clips at Playhead"],
@@ -84,7 +89,7 @@ describe("the palette's search", () => {
   });
 
   // the last ones name things Kinetic has under other words, or not yet: no match is the honest answer
-  it.each(["scene", "dup", "paly", "banana", "xyz", "split banana", "undo", "render", "magnet"])(
+  it.each(["scene", "dup", "paly", "banana", "xyz", "split banana", "undo", "magnet"])(
     "%j finds nothing",
     (query) => {
       expect(find(query)).toEqual([]);

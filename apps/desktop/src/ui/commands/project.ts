@@ -6,6 +6,7 @@
 
 import { MAX_RECENT } from "../../shared/recent-projects.js";
 import { t, userText } from "../../shared/strings/index.js";
+import { exportCommand } from "../exporting/export-command.js";
 import { retrySave, unsavedCount } from "../history.js";
 import { registerCommandFamily } from "../palette/commands-provider.js";
 import {
@@ -66,6 +67,7 @@ export function registerProjectCommands(): () => void {
       opens: true,
       run: () => setOverlay("snapshots", { in: MAIN_WINDOW }),
     },
+    exportCommand(),
     {
       id: "file.close",
       get title() {

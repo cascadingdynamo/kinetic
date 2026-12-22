@@ -2,7 +2,7 @@
  * The main window's least size (#78). Main sets it (`MAIN_MIN`, main/window-host.ts, scaled by
  * Interface Size), and at that page area nothing of the shell is past the window's edge: every
  * dock group, the menu bar's titles and the status bar's items are inside it, and the page does
- * not scroll. In the status bar no item, the version included, runs past its own side's end into
+ * not scroll. The Preview's controls, Export among them, stay inside their bar. In the status bar no item, the version included, runs past its own side's end into
  * the other side's.
  */
 import { afterAll, beforeAll, expect, it } from "vitest";
@@ -39,6 +39,12 @@ const OUTSIDE = `(() => { const out = [];
     const side = e.closest('.k-statusbar-left, .k-statusbar-right').getBoundingClientRect();
     if (r.left < side.left - 0.5 || r.right > Math.min(side.right, innerWidth) + 0.5)
       out.push('status item ' + (e.textContent || (e.closest('[data-status]')?.dataset.status ?? '?')));
+  }
+  const row = document.querySelector('[data-transport-bar]')?.getBoundingClientRect();
+  if (row) for (const b of document.querySelectorAll('[data-transport-bar] button')) {
+    const r = b.getBoundingClientRect();
+    if (b.checkVisibility({ visibilityProperty: true }) && (r.left < row.left - 0.5 || r.right > row.right + 0.5))
+      out.push('preview control ' + b.getAttribute('aria-label'));
   }
   const se = document.scrollingElement;
   if (se.scrollWidth > innerWidth || se.scrollHeight > innerHeight) out.push('page scrolls ' + se.scrollWidth + 'x' + se.scrollHeight);

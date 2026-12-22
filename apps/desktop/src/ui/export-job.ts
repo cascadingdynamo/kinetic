@@ -4,6 +4,7 @@
  */
 import type { ExportAsk, ExportStart, ExportState } from "../shared/exports.js";
 import { t } from "../shared/strings/index.js";
+import { commandStatesChanged } from "./commands/registry.js";
 import { changesAnsweredInTime, unsavedCount } from "./history.js";
 import { notifyAll } from "./listeners.js";
 import { confirm } from "./look/kit/confirm.js";
@@ -23,8 +24,11 @@ export function connectExports(): () => void {
   const { exports } = window.kinetic;
   let heard = false;
   const take = (state: ExportState | null) => {
+    const was = exportRunning();
     current = state;
     notifyAll(listeners, "export listener");
+    // Export Video… can't run meanwhile
+    if (was !== exportRunning()) commandStatesChanged();
   };
   const off = exports.onState((state) => {
     heard = true;

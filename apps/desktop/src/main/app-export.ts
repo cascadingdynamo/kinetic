@@ -18,11 +18,18 @@ import {
 } from "@kinetic/engine";
 import { isRefusal, type Project, validateProject } from "@kinetic/project";
 import { BrowserWindow, dialog, type IpcMainInvokeEvent, type WebContents } from "electron";
-import type { ExportPlace, ExportProblem, ExportStart, ExportState } from "../shared/exports.js";
+import type {
+  ExportPlace,
+  ExportProblem,
+  ExportRoom,
+  ExportStart,
+  ExportState,
+} from "../shared/exports.js";
 import { isDeviceName } from "../shared/file-name.js";
 import type { AppState } from "../shared/state-schema.js";
-import { checkSpace, checkWarnings } from "./export-checks.js";
+import { checkSpace, checkWarnings, estimatedBytes } from "./export-checks.js";
 import { CannotWriteError, removeLeftover } from "./export-partial.js";
+import { freeBytes, RESERVE } from "./free-space.js";
 import type { createJobs } from "./jobs.js";
 import { buildLoadPayload } from "./load-payload.js";
 import {
@@ -201,6 +208,20 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
     if (r.canceled || !folder || h.folderOf(sessionId) !== dir) return null;
     shown = { sessionId, folder };
     return folder;
+  });
+
+  // only what the dialog warns of: the start checks for itself
+  h.handle("exports:room", async (e, sessionId, video): Promise<ExportRoom | null> => {
+    h.requireUi(e, "exports:room");
+    const { width, height, fps, total } = (video ?? {}) as Record<string, unknown>;
+    const size = (n: unknown): n is number => Number.isFinite(n) && (n as number) > 0;
+    if (!size(width) || !size(height) || !size(fps) || !size(total))
+      throw new Error("exports:room expects a video's size, rate and frames");
+    const folder = folderFor(sessionId);
+    const free = folder === undefined ? undefined : await freeBytes(folder);
+    if (free === undefined) return null;
+    const missing = estimatedBytes({ width, height, fps, total }) + RESERVE - free;
+    return missing > 0 ? { missing, refused: free < RESERVE } : null;
   });
 
   h.handle("exports:start", async (e, ask): Promise<ExportStart> => {

@@ -7,6 +7,14 @@ export interface ExportPlace {
   name: string;
 }
 
+/** How the room on the folder's disk falls short of what the video may take; null when it doesn't. */
+export interface ExportRoom {
+  /** Bytes to free before there is surely enough. */
+  missing: number;
+  /** True when an export can't start. False: it may still fit, since simple videos are small. */
+  refused: boolean;
+}
+
 export interface ExportAsk {
   sessionId: number;
   /** The file's name, with or without `.mp4`; never a path. The folder is the one last shown
