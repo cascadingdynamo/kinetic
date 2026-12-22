@@ -139,71 +139,6 @@ export const appSettings = {
     slot: "label",
     note: "Tab Position choice: a vertical strip of file tabs to the left of the code.",
   },
-  "settings.agents.editing.title": {
-    text: "Agent Edits",
-    slot: "label",
-    note: "Settings row label, Agents: whether an AI agent may change a project through Kinetic's commands (Kinetic can't control what it does to files itself). Its choices are Allowed, Ask First and Blocked.",
-  },
-  "settings.agents.editing.description": {
-    text: "Whether agents can change projects through Kinetic. Ask First needs a yes in your AI app's form, or Allowed here.",
-    slot: "description",
-    note: "Tooltip of Agent Edits in Settings. With Ask First an AI app connected over MCP can show Kinetic's form, with the choices Allow Once (one change) and Don't Allow; that name stays in English. Without a form, and on the command line, the agent's change is refused and the agent is told to ask the user. A yes in the chat changes nothing.",
-  },
-  "settings.agents.exporting.title": {
-    text: "Agent Exports",
-    slot: "label",
-    note: "Settings row label, Agents: whether an AI agent may export a project as a video file through Kinetic's commands. Its choices are Allowed, Ask First and Blocked.",
-  },
-  "settings.agents.exporting.description": {
-    text: "Whether agents can export videos through Kinetic. Ask First needs a yes in your AI app's form, or Allowed here.",
-    slot: "description",
-    note: "Tooltip of Agent Exports in Settings. With Ask First an AI app connected over MCP can show Kinetic's form, with the choices Allow Once (one export) and Don't Allow; that name stays in English. Without a form, and on the command line, the agent's export is refused and the agent is told to ask the user. A yes in the chat changes nothing.",
-  },
-  "settings.agents.outsideFiles.title": {
-    text: "Files Outside the Project",
-    slot: "label",
-    note: "Settings row label, Agents: whether an AI agent may save a file outside the project's folder through Kinetic's commands and tools, such as an exported video (Kinetic can't control what it does with files itself). Its choices are Allowed, Ask First and Blocked.",
-  },
-  "settings.agents.outsideFiles.description": {
-    text: "Whether agents can save outside a project through Kinetic. Ask First needs a yes in your AI app's form, or Allowed here.",
-    slot: "description",
-    note: "Tooltip of Files Outside the Project in Settings. It applies beside Agent Exports, and only to what goes through Kinetic. With Ask First an AI app connected over MCP can show Kinetic's form, with the choices Allow Once (one file) and Don't Allow; that name stays in English. Without a form, and on the command line, the agent's export is refused and the agent is told to ask the user. A yes in the chat changes nothing.",
-  },
-  "settings.agents.workMode.title": {
-    text: "Agent Work",
-    slot: "label",
-    note: "Settings row label, Agents: how an AI agent's request runs unless the agent asks for a draft. Its choices are Edit Directly and Prepare Draft.",
-  },
-  "settings.agents.workMode.description": {
-    text: "Whether agents change your project at once or prepare a draft for you to review. An agent can always choose a draft.",
-    slot: "description",
-    note: "Tooltip of Agent Work in Settings. Edit Directly: the agent's changes go into the project as it makes them. Prepare Draft: they wait in a draft until the creator accepts it, and an agent can't switch a request back to direct editing.",
-  },
-  "settings.agents.workMode.direct": {
-    text: "Edit Directly",
-    slot: "label",
-    note: "Choice of Agent Work in Settings: an agent's changes go into the project at once.",
-  },
-  "settings.agents.workMode.draft": {
-    text: "Prepare Draft",
-    slot: "label",
-    note: "Choice of Agent Work in Settings: an agent's changes wait in a draft for the creator's review.",
-  },
-  "settings.agents.access.allowed": {
-    text: "Allowed",
-    slot: "label",
-    note: "Choice of every row in Settings, Agents: agents may do it without asking.",
-  },
-  "settings.agents.access.ask": {
-    text: "Ask First",
-    slot: "label",
-    note: "Choice of every row in Settings, Agents: the agent is stopped and told to ask the user first.",
-  },
-  "settings.agents.access.blocked": {
-    text: "Blocked",
-    slot: "label",
-    note: "Choice of every row in Settings, Agents: agents may not do it.",
-  },
   // Copy AI App Setup (ui/settings/ai-setup.ts)
   "command.app.copyAiSetup": {
     text: "Copy AI App Setup",
@@ -295,11 +230,6 @@ export const appSettings = {
     text: "{count, plural, one {# setting had an unusable value; it uses its default} other {# settings had unusable values; they use their defaults}}",
     slot: "toast",
     note: "Warning toast at start: stored settings were invalid; each uses its default and the stored value is kept. {count}: how many settings.",
-  },
-  "settings.notice.agentsChoose": {
-    text: "Choose again what agents can do in Settings > Agents",
-    slot: "toast",
-    note: "Warning toast: at least one row of Settings, Agents has no usable choice, because Kinetic repaired or couldn't read the settings file and can't tell what the user chose, or the file holds a value it doesn't know. AI agents can't do what those rows cover until the user chooses again. Settings and Agents are the names of the window and its section.",
   },
   "settings.notice.saveFailed": {
     text: "Couldn't save settings; unsaved changes revert on restart",

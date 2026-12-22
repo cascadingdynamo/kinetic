@@ -135,10 +135,15 @@ export const NOT_ON_SCREEN = [
 const sourceOf = (c: ComponentInfo) =>
   c.source === "builtin" ? "built-in" : cut(c.file ?? "project");
 
+/** The most clips an asset names as its users; `used_by` counts them all. */
+const MAX_USERS = 5;
+
 /** Every item of `project`, in its order. `components`: as the render window describes them. */
 export function itemsOf(
   project: Project,
   components: Readonly<Record<string, ComponentInfo>> = {},
+  /** The clips that use each asset (`clipsByAsset`). */
+  users: ReadonlyMap<string, readonly string[]> = new Map(),
 ): Item[] {
   const { fps } = project.settings;
   const assets = new Map(project.assets.map((a) => [a.id, a.path]));
@@ -245,11 +250,21 @@ export function itemsOf(
     ...clips,
     ...project.assets.map((asset): Item => {
       const name = cut(asset.path);
+      const clips = users.get(asset.id) ?? [];
       return {
         kind: "asset",
         id: asset.id,
         name: asset.path,
-        short: { kind: "asset", id: cut(asset.id), name, type: asset.type },
+        short: {
+          kind: "asset",
+          id: cut(asset.id),
+          name,
+          type: asset.type,
+          used_by: clips.length,
+          ...(clips.length > 0
+            ? { used_by_clips: clips.slice(0, MAX_USERS).map((c) => cut(c)) }
+            : {}),
+        },
         values: [
           ...(name === asset.path ? [] : [member(["other", "path"], asset.path)]),
           ...othersOf(asset, ["id", "type", "path"]),

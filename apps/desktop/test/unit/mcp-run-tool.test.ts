@@ -56,7 +56,7 @@ const context = (o: Partial<CallContext> = {}): CallContext => ({
   signal: new AbortController().signal,
   renderer: () => Promise.reject(new Error("none here")),
   gate: allowed,
-  powers: () => ({ editing: vi.fn(), exporting: vi.fn(), setting: vi.fn() }),
+  powers: () => ({ editing: vi.fn(), exporting: vi.fn(), importing: vi.fn(), setting: vi.fn() }),
   settings: { list: vi.fn(), get: vi.fn() },
   report: () => {},
   ...o,
@@ -208,7 +208,7 @@ describe("access", () => {
     let asked: Asked | undefined;
     const powers: CallContext["powers"] = (a) => {
       asked = a;
-      return { editing: vi.fn(), exporting: vi.fn(), setting: vi.fn() };
+      return { editing: vi.fn(), exporting: vi.fn(), importing: vi.fn(), setting: vi.fn() };
     };
     const tool = { ...edit, run: async () => run(asked as Asked) } as Tool;
     const answer = await runTool(tool, OK, context({ ...o, powers }));
@@ -302,7 +302,7 @@ describe("access", () => {
     const rows = (exporting: string, outsideFiles: string) => {
       const values = {
         "kinetic.agents.exporting": exporting,
-        "kinetic.agents.outsideFiles": outsideFiles,
+        "kinetic.agents.outsideFiles": outsideFiles === "allowed" ? "readAndSave" : outsideFiles,
       };
       const gate: CallContext["gate"] = async (asked) => agentAccess(asked, { values });
       return { gate };
@@ -336,7 +336,7 @@ describe("access", () => {
       let asked: Asked | undefined;
       const powers: CallContext["powers"] = (a) => {
         asked = a;
-        return { editing: vi.fn(), exporting: vi.fn(), setting: vi.fn() };
+        return { editing: vi.fn(), exporting: vi.fn(), importing: vi.fn(), setting: vi.fn() };
       };
       await runTool(
         { ...two, run: async () => ({ applied: 1 }) } as Tool,

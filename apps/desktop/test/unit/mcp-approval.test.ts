@@ -34,6 +34,7 @@ let seen: SeenProjects;
 let readId: string | undefined;
 let server: ReturnType<typeof serving>;
 const exportMp4 = vi.fn<PowerHost["exportMp4"]>();
+const checkExport = vi.fn<PowerHost["checkExport"]>(async () => ({ software: false }));
 
 beforeEach(() => {
   project = join(freshDir(), "Moon Mail");
@@ -88,7 +89,7 @@ const look = async () => {
 const PROFILE = { userDataDir: "/none", settings: [] };
 /** The powers of one server. */
 const serving = (projects: string[]) =>
-  powersOf(projects, async () => ({ exportMp4 }), seen, PROFILE);
+  powersOf(projects, async () => ({ exportMp4, checkExport }), seen, PROFILE);
 const powersFor = (asked: Asked, powers = server) => powers("agent:Test Client", asked);
 
 const gate: CallContext["gate"] = async (category) => agentAccess(category, { values });
@@ -242,6 +243,7 @@ describe("under the write lock", () => {
     const powers: CallContext["powers"] = ({ allowed }) => ({
       exporting: vi.fn(),
       setting: vi.fn(),
+      importing: vi.fn(),
       editing: async () => {
         const action = { ask };
         said.push(await allowed(action));
@@ -286,6 +288,7 @@ describe("under the write lock", () => {
     const powers: CallContext["powers"] = (asking) => ({
       exporting: vi.fn(),
       setting: vi.fn(),
+      importing: vi.fn(),
       editing: async (...given) => {
         // as applyCalls does for each try
         const often = {
@@ -322,6 +325,20 @@ describe("what is asked", () => {
     expect(form(await call(edit, wide())).question.text).toContain(
       "wants to change video settings in",
     );
+  });
+
+  it("is nothing where another project would read the same in it", async () => {
+    const [first, twin] = ["x\"'y", 'x"\u2019y'].map((n) => join(project, "..", n));
+    for (const p of [first, twin] as string[]) cpSync(OK, p, { recursive: true });
+    project = first as string;
+    server = serving([project, twin as string]);
+    await look();
+    for (const mode of ["direct", "draft"]) {
+      const answer = await call(edit, { ...wide(), mode });
+      expect(answer.asks).toBeUndefined();
+      expect(text(answer)).toContain("path.unusable");
+    }
+    expect(width()).not.toBe(110);
   });
 
   it("names every kind of thing an edit touches", async () => {
@@ -695,6 +712,7 @@ describe("one use", () => {
     const powers: CallContext["powers"] = ({ allowed }) => ({
       editing: vi.fn(),
       setting: vi.fn(),
+      importing: vi.fn(),
       exporting: async () => {
         const first = allowed({ ask: asks("a") });
         if (!both) return (await first) as Refusal;

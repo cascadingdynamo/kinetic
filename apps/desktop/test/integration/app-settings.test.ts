@@ -1876,7 +1876,7 @@ describe("what agents may do (Settings > Agents, #103)", () => {
       await pick(s, EXPORTING, "Ask First");
       await inUse(app, EXPORTING, "ask");
       await pick(s, OUTSIDE, "Allowed");
-      await inUse(app, OUTSIDE, "allowed");
+      await inUse(app, OUTSIDE, "readAndSave");
 
       // settings export carries them all
       await app.ui("window.__kineticTest.api.runCommand('app.settings.export').then(() => 0)");
@@ -1884,7 +1884,7 @@ describe("what agents may do (Settings > Agents, #103)", () => {
       expect(JSON.parse(readFileSync(file, "utf8")).values).toEqual({
         [EDITING]: "blocked",
         [EXPORTING]: "ask",
-        [OUTSIDE]: "allowed",
+        [OUTSIDE]: "readAndSave",
       });
 
       // the row's reset brings the default back, and only there

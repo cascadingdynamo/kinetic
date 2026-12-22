@@ -160,11 +160,14 @@ export function rangeOf(
   const end = lastFrame(json);
   const [first, last] = [from_frame ?? 0, to_frame ?? end];
   if (first <= last && last <= end) return { first, last };
-  const field = first > end || (first > last && to_frame !== undefined) ? "from_frame" : "to_frame";
+  const beyond = [first, last].find((f) => f > end);
   return {
     code: "check.badRange",
-    message: say`Frames ${first} to ${last} aren't a range of this project: give frames from 0 to ${end}, the earlier one first.`,
-    field,
+    message:
+      beyond === undefined
+        ? say`\`from_frame\` ${first} is after \`to_frame\` ${last}: give the earlier frame first.`
+        : say`There is no frame ${beyond}: give frames from 0 to ${end}.`,
+    field: first <= end && last > end ? "to_frame" : "from_frame",
     fix: say`Give from_frame and to_frame from 0 to ${end}, or leave both out to check without drawing.`,
   };
 }
@@ -362,8 +365,8 @@ const foundOf = (p: Problem, clip: ReturnType<typeof clipOf>): Found => ({
   ...(p.muted ? { reason: cut(p.muted.reason, 300) } : {}),
 });
 
-const span = (first: number, last: number) =>
-  first === last ? `frame ${first}` : `frames ${first} to ${last}`;
+export const span = (first: number, last: number) =>
+  first === last ? say`frame ${first}` : say`frames ${first} to ${last}`;
 
 /** How a warning or suggestion is known again in `json`, the project it is about: by where it is,
     with ids for places in a list (`stablePath`), and from its clip on, so one that moved isn't new.

@@ -216,6 +216,31 @@ describe("removeAsset and a prop without a table", () => {
   });
 });
 
+describe("removeAsset and a prop at its default", () => {
+  const Wall = defineComponent<unknown>({
+    name: "Wall",
+    props: { pictures: p.list(p.asset({ kind: "image" }), { default: ["pic"] }) },
+    draw: () => {},
+  });
+  const remove = (props: Obj) => {
+    const d = editingDoc();
+    const t1 = (d.tracks as { clips: Obj[] }[])[0] as { clips: Obj[] };
+    for (const c of t1.clips) if (c.props && typeof c.props === "object") (c.props as Obj).img = "";
+    t1.clips.push({ id: "w1", component: "Wall", from: 300, duration: 10, props });
+    return applyOperation(
+      d as ProjectDoc,
+      { type: "removeAsset", payload: { asset: "pic" } },
+      createOperationContext(new Map([["Wall", Wall]])),
+    );
+  };
+  it("refuses an asset a clip draws by its component's default, until the clip sets another", () => {
+    expect(remove({})).toMatchObject({
+      problem: 'Asset "pic" is used by clip "w1". Change or remove that clip first.',
+    });
+    expect(remove({ pictures: [] })).not.toHaveProperty("problem");
+  });
+});
+
 describe("Task 17 review, round 3: a list with many changed items", () => {
   it("replaceClips nudging 65 of 100 clips reprints none of the 35 others (p4)", () => {
     const clips = Array.from(

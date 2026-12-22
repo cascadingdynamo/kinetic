@@ -157,16 +157,20 @@ JSON fields: `out`, `frames` (`at_frame` and `seconds` of each cell, in order), 
 ## export
 
 ```
-kinetic export <dir> --out <file.mp4> [--as <name>] [--json]
+kinetic export <dir> --out <file.mp4> [--from <n>] [--to <n>] [--as <name>] [--json]
 ```
 
-Export the whole project as an MP4 (H.264).
+Export the project, or a range of its frames, as an MP4 (H.264).
+
+With `--from` and `--to` the video holds only those frames, both included, each drawn as in an export of the whole project. Drawing starts at `--from`, so two things can differ: a component that keeps something from frame to frame in its own code, and a clip that freezes before `--from`, which an export of the whole project shows as a placeholder from there on. The file starts at its own frame 0, which is the project's frame `--from`; the last line and the JSON fields `fromFrame` and `toFrame` say which frames it holds. Frame numbers in problems and clip errors are the project's. A range outside the project or the wrong way round is refused (exit 1) before anything is rendered, and marks set in the app are never followed.
 
 Exports have no sound yet. An export of a project whose audio clips should sound says how many it left out, as a `warning:` line (JSON: `warnings`, a list of texts). The video is still made, and a warning alone exits 0, as with validate.
 
 Shows `Rendering <done>/<total>` while it works when stdout is a terminal. With `--json` it prints one JSON object per line: `{"type":"progress","done","total"}` while rendering, then a final `{"type":"done","ok","problems","clipErrors","warnings","out","seconds","renderSeconds"}` (`seconds` is the video's length, `renderSeconds` how long the export took), or `{"type":"error",...}` if no file was written.
 
 Kinetic streams the video to `<out>.partial`, checks it, then renames it. An error loading the project, a component or an asset stops the export. A clip that throws or times out during drawing gets a placeholder in the video. Both cases exit 1. A component disabled after a renderer crash blocks export while the project uses it. Change the component code or ask the user to retry in Live Checks. An `--out` that render-frame refuses is refused before anything is rendered. Ctrl+C (SIGINT), SIGTERM or SIGHUP (a closed terminal or, on Windows, a closed console window) stops the export and removes `<out>.partial`. With `--json` the last line is then `{"type":"error",...}`.
+
+Before anything is written, Kinetic checks two things. With under 500 MB free on the drive of `--out` the export is refused (`export.noSpace`); with little more than that it goes on with a `warning:` line, and it stops if the drive gets down to 500 MB while it writes. And it encodes a few test frames at the project's size and rate: if the graphics hardware can't, the export encodes without it, and if that fails too it is refused (`export.noEncoder`). A drive that doesn't say how much is free, or an encoder that gives no clear answer, stops nothing. With `--json` a refusal is the last line, with its code in `refused`.
 
 An export that was killed outright (SIGKILL, Task Manager) leaves `<out>.partial`; the next export to the same file removes it first. Only a `.partial` that an export marked as its own is removed, once that export's process is gone: if `<out>.partial` is some other file, or another export to the same file is running, the export stops before rendering (exit 1). So does an output name too long to leave room for those names beside it (`<out>.partial` and its moved-aside copy must fit 255 bytes too, so the name may take at most 217 UTF-8 bytes).
 
@@ -176,13 +180,15 @@ An agent gives `--as <name>`, as with apply; a person exporting leaves it out. W
 |---|---|---|
 | `<dir>` | yes | The project folder (holds project.json). |
 | `--out <file.mp4>` | yes | Where to write the MP4. |
+| `--from <n>` | no | The first frame to export. Without it: from the start. |
+| `--to <n>` | no | The last frame to export, included. Without it: to the end. |
 | `--as <name>` | no | The agent exporting: an agent always gives it, a person leaves it out. |
 | `--json` | no | Print machine-readable JSON on stdout instead of text. |
 
 | Exit code | Meaning |
 |---|---|
 | 0 | written, no errors |
-| 1 | the project has errors, a clip failed, the file cannot be written, or the user doesn't let agents export |
+| 1 | the project has errors, a clip failed, the frames aren't a range of it, the file cannot be written, there is no room or no working encoder, or the user doesn't let agents export |
 | 2 | usage error |
 | 70 | unexpected crash (a crash report was written) |
 | 130 | stopped by Ctrl+C (SIGINT); no file was written |
@@ -235,6 +241,43 @@ Every apply is an agent's, so it follows "Agent Edits" in Settings > Agents, a d
 | 130 | stopped by Ctrl+C (SIGINT); a write already started ends whole |
 | 143 | stopped by SIGTERM; a write already started ends whole |
 | 129 | stopped by SIGHUP (terminal or console window closed); a write already started ends whole |
+
+## import
+
+```
+kinetic import <dir> <file>... [--request <id> [--draft]] [--as <name>] [--json]
+```
+
+Bring pictures, sounds and fonts into a project as assets.
+
+Copies each file into the project's `assets` folder, never replacing a file there and never changing the original, and adds all of them to project.json as one change. A file inside the project folder is used where it is. A file the project has already isn't added again: the answer gives the asset it has. An asset shows or plays nothing until a clip uses it: add one with [apply](#apply); `kinetic learn guide:import` shows how.
+
+Each file that can't come in is refused with its own reason, and the others still come in: then it exits 1, like a copy that skipped a file. A full disk, a refused change or a stop adds nothing at all, and the copies made are removed. Ctrl+C (SIGINT), SIGTERM or SIGHUP stops it so; a change already being written ends whole.
+
+JSON fields: `ok` (false when any file was refused), `written` (whether project.json changed), `assets` (each `id`, `name`, `path`, `kind`, `fromFile` and `alreadyThere`, with `width`, `height` and `transparency` of a picture or `seconds` of a sound, and `note` when there is something to know about it), `refusedFiles` (each `file`, `code`, `message` and maybe `fix`) and `snapshot` (as with apply). When nothing came in, also `refused` and `error`, as every refused command.
+
+Every import is an agent's, as every apply is, also without `--as` (it is then noted as `kinetic apply`): a command can't tell a person from an agent. It follows "Agent Edits" in Settings > Agents, and each file outside the project folder "Files Outside the Project" too (a path that leaves it by `..` or a link is outside). Ask First refuses (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can't be read (`agentAccess.unreadable`): Agent Edits refuses the whole command, Files Outside the Project only the files outside, and Kinetic then doesn't look whether they are there. A path that leads to another place through a link is refused (`import.otherPlace`) with the real one, also when that setting is Allowed.
+
+`--request <id>` names the agent's request, as with apply. `--draft` puts the assets in that request's draft, and so does every import while the user chose Prepare Draft for Agent Work, or of a request that has a draft: the files are copied, the project stays as it is, and the JSON has `draft` (the draft's version) and `note`. After an import read the project again (`kinetic inspect`) before the next `apply --base`.
+
+| Argument | Required | Meaning |
+|---|---|---|
+| `<dir>` | yes | The project folder (holds project.json). |
+| `<file>` | yes | The files to bring in. |
+| `--as <name>` | no | The agent importing, shown in the app's History (default: kinetic apply). |
+| `--request <id>` | no | The request this import is one step of. |
+| `--draft` | no | With --request: put the assets in the request's draft, not the project. |
+| `--json` | no | Print machine-readable JSON on stdout instead of text. |
+
+| Exit code | Meaning |
+|---|---|
+| 0 | every file is in the project |
+| 1 | a file, or all of them, didn't come in |
+| 2 | usage error |
+| 70 | unexpected crash (a crash report was written) |
+| 130 | stopped by Ctrl+C (SIGINT) |
+| 143 | stopped by SIGTERM |
+| 129 | stopped by SIGHUP (terminal or console window closed) |
 
 ## settings
 

@@ -80,6 +80,7 @@ export {
   sameTarget,
 } from "./muted.js";
 export { lockedTrackOfRefusal, registryOf } from "./operations/clips.js";
+export { clipsByAsset } from "./operations/clips-by-asset.js";
 export {
   type AddAssetPayload,
   type AddClipPayload,

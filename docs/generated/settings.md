@@ -55,7 +55,7 @@ Applies: `live` takes effect at once, `restart` from the next launch. Row reset:
 |---|---|---|---|---|---|---|---|
 | Agent Edits | `kinetic.agents.editing` | user | one of: Allowed (`allowed`), Ask First (`ask`), Blocked (`blocked`) | Allowed (`allowed`) | live |  | blocked |
 | Agent Exports | `kinetic.agents.exporting` | user | one of: Allowed (`allowed`), Ask First (`ask`), Blocked (`blocked`) | Allowed (`allowed`) | live |  | blocked |
-| Files Outside the Project | `kinetic.agents.outsideFiles` | user | one of: Allowed (`allowed`), Ask First (`ask`), Blocked (`blocked`) | Ask First (`ask`) | live |  | blocked |
+| Files Outside the Project | `kinetic.agents.outsideFiles` | user | one of: Allowed (`readAndSave`), Ask First (`ask`), Blocked (`blocked`) | Ask First (`ask`) | live |  | blocked |
 | Agent Work | `kinetic.agents.workMode` | user | one of: Edit Directly (`direct`), Prepare Draft (`draft`) | Edit Directly (`direct`) | live |  | blocked |
 
 ## Output (App tab)

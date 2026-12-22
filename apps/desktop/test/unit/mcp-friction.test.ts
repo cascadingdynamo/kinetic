@@ -14,7 +14,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { exampleProject } from "@kinetic/project";
@@ -234,6 +234,11 @@ describe.skipIf(process.platform === "win32")("the server", () => {
             edit(`${MARK}.refused`, {}),
             { ...edit("moveClip", { clip: MARK }), read_id: MARK },
           ],
+          import: [
+            { files: [`${MARK}.png`], request_id: MARK },
+            { files: [`${MARK}.png`, `../${MARK}/a.png`], request_id: MARK },
+            { files: [`${MARK}\0`], request_id: MARK },
+          ],
           list_settings: [{}, { query: MARK }, { setting_id: MARK }, { cursor: MARK }],
           set_setting: [
             { setting_id: MARK, value: MARK },
@@ -449,15 +454,20 @@ describe("what a line may hold", () => {
 
   it("knows every refusal in the source", () => {
     const root = fileURLToPath(new URL("../../../../", import.meta.url));
-    const files = ["packages/project/src", "apps/desktop/src/main/mcp"].flatMap((dir) =>
-      readdirSync(join(root, dir), { recursive: true, encoding: "utf8" })
+    const main = join(root, "apps/desktop/src/main");
+    const [project, mcp] = [join(root, "packages/project/src"), join(main, "mcp")].map((dir) =>
+      readdirSync(dir, { recursive: true, encoding: "utf8" })
         .filter((f) => f.endsWith(".ts"))
-        .map((f) => join(root, dir, f)),
+        .map((f) => join(dir, f)),
+    ) as [string[], string[]];
+    // and the files of main that the server imports
+    const used = mcp.flatMap((file) =>
+      [...readFileSync(file, "utf8").matchAll(/ from "(\.[^"]+)\.js"/g)]
+        .map((m) => join(dirname(file), `${m[1]}.ts`))
+        .filter((f) => dirname(f) === main),
     );
-    files.push(
-      ...["cli-apply", "agent-settings"].map((f) => join(root, `apps/desktop/src/main/${f}.ts`)),
-    );
-    const codes = files.flatMap((file) =>
+    expect(used).toContain(join(main, "export-checks.ts"));
+    const codes = [...new Set([...project, ...mcp, ...used])].flatMap((file) =>
       [
         ...readFileSync(file, "utf8").matchAll(
           /(?:\bcode(?::|\s*=)|\b(?:notFound|whole)\()\s*"([a-z]\w*(?:\.\w+)+)"/g,

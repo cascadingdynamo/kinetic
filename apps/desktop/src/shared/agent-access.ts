@@ -24,48 +24,61 @@ const CATEGORIES = {
     since: "0.32.0",
     default: "allowed",
   },
-  // asked beside another category, when that one's file lies outside the project
+  // asked beside another category, when that one's file lies outside the project. It covered saving
+  // only at first: an "allowed" from then counts as Ask First, and Allowed has a new value
   outsideFiles: {
     title: "settings.agents.outsideFiles.title",
     description: "settings.agents.outsideFiles.description",
     since: "0.35.0",
     default: "ask",
+    allowed: "readAndSave",
+    replaced: { allowed: "ask" },
   },
 } as const satisfies Record<
   string,
-  { title: StringKey; description: StringKey; since: string; default: AgentAccess }
+  {
+    title: StringKey;
+    description: StringKey;
+    since: string;
+    default: AgentAccess;
+    /** What Allowed is stored as, where that isn't "allowed". */
+    allowed?: string;
+    replaced?: Readonly<Record<string, AgentAccess>>;
+  }
 >;
 
+type Entry = { title: StringKey; description: StringKey; since: string; default: AgentAccess };
 export type AgentAccessCategory = keyof typeof CATEGORIES;
 export const AGENT_ACCESS_CATEGORIES = Object.keys(CATEGORIES) as AgentAccessCategory[];
 
 /** The Settings section that holds the categories, and how agents' requests run (#401). */
 export const AGENTS_SECTION = "agents";
 
-const OPTIONS: { value: AgentAccess; title: StringKey }[] = [
-  { value: "allowed", title: "settings.agents.access.allowed" },
+const optionsOf = (allowed: string): { value: string; title: StringKey }[] => [
+  { value: allowed, title: "settings.agents.access.allowed" },
   { value: "ask", title: "settings.agents.access.ask" },
   { value: "blocked", title: "settings.agents.access.blocked" },
 ];
 
 /** Each category's setting, made from its entry. */
 export const AGENT_ACCESS_SETTINGS = Object.fromEntries(
-  AGENT_ACCESS_CATEGORIES.map((category) => [
-    category,
-    defineSetting({
+  AGENT_ACCESS_CATEGORIES.map((category) => {
+    const { allowed = "allowed", ...entry }: { allowed?: string } & Entry = CATEGORIES[category];
+    const def = defineSetting({
       // never rename a category: what the user stored is under the old id, so a renamed one would
       // read as not set, which is its default
       id: `kinetic.agents.${category}`,
       section: AGENTS_SECTION,
       scope: "user",
-      kind: { type: "enum", options: OPTIONS },
+      kind: { type: "enum", options: optionsOf(allowed) },
       keywords: ["ai", "access", "permission"],
       applies: "live",
       // an agent never changes its own access
       agent: "blocked",
-      ...CATEGORIES[category],
-    }),
-  ]),
+      ...entry,
+    });
+    return [category, def];
+  }),
 ) as Record<AgentAccessCategory, EnumSetting>;
 
 /** The user's stored settings by id, or why they can't be told (`settings.json is damaged`).
@@ -149,7 +162,8 @@ export function agentAccess(
     const def = AGENT_ACCESS_SETTINGS[category];
     const raw = stored.values[def.id];
     const { value, bad } = resolveValue(def, raw, Object.hasOwn(stored.values, def.id));
-    return { category, raw, level: bad ? "unreadable" : (value as AgentAccess) };
+    const level = bad ? "unreadable" : value === "ask" || value === "blocked" ? value : "allowed";
+    return { category, raw, level } as const;
   });
   const at = (level: AgentAccess | "unreadable") => levels.filter((l) => l.level === level);
   const names = (rows: typeof levels) => named(rows.map((r) => r.category));

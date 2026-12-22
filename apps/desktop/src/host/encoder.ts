@@ -3,7 +3,6 @@
  * Frames come in as an ImageBitmap plus an integer frame index; the output is written in chunks.
  */
 import {
-  canEncodeVideo,
   Mp4OutputFormat,
   Output,
   QUALITY_HIGH,
@@ -15,7 +14,8 @@ import {
 import type { VideoSpec } from "../worker/protocol.js";
 
 export interface VideoEncoderBackend {
-  start(o: VideoSpec): Promise<void>;
+  /** `software`: without the graphics hardware. */
+  start(o: VideoSpec, software?: boolean): Promise<void>;
   /** Encodes the bitmap as frame `frameIndex` (integer, from 0). */
   addFrame(bitmap: ImageBitmap, frameIndex: number): Promise<void>;
   /** Finalizes the file and waits for its writes. */
@@ -32,10 +32,8 @@ export class WebCodecsMp4Encoder implements VideoEncoderBackend {
 
   constructor(private readonly write: (position: number, bytes: Uint8Array) => Promise<void>) {}
 
-  async start(o: VideoSpec): Promise<void> {
-    if (!(await canEncodeVideo("avc", { width: o.width, height: o.height }))) {
-      throw new Error(`H.264 encoding at ${o.width}x${o.height} is not supported on this machine`);
-    }
+  /** What `checkEncoder` tries and what the export uses are both set here, and only here. */
+  async start(o: VideoSpec, software = false): Promise<void> {
     if (this.cancelled) return;
     this.fps = o.fps;
     const output = new Output({
@@ -51,6 +49,7 @@ export class WebCodecsMp4Encoder implements VideoEncoderBackend {
       codec: "avc",
       bitrate: QUALITY_HIGH,
       keyFrameInterval: 1,
+      ...(software ? { hardwareAcceleration: "prefer-software" as const } : {}),
     });
     output.addVideoTrack(source, { frameRate: o.fps, maximumPacketCount: o.total });
     this.output = output;

@@ -29,9 +29,14 @@ const CODES = new Set(
   arguments.wrongType asset.badPath asset.notFound asset.path batch.badLabel batch.empty
   batch.noPayload batch.notCall batch.notJson batch.notList call.stopped check.badRange
   clip.notFound clip.overlap conflict.baseUnknown conflict.changedSince export.badFrames export.badName
-  export.blocked export.cannotWrite export.exists export.inUse export.noFolder export.notMp4
-  export.notYours export.nothing find.badRange find.clipsOnly find.cursorElse find.cursorGone
-  find.leftOut find.whichClip item.ambiguous item.notFound key.notFound learn.cursorGone
+  export.badRange export.blocked export.cannotWrite export.cantShow export.exists export.inUse
+  export.noEncoder export.noFolder export.noSpace export.notMp4 export.notYours export.nothing
+  find.badRange find.clipsOnly find.cursorElse find.cursorGone find.leftOut find.whichClip
+  import.asar import.badPath import.canceled import.cantShow import.changed import.damaged
+  import.disk import.diskFull import.empty import.folder import.folderOutside
+  import.fontCollection import.heic import.none import.notFile import.notFound import.otherPlace
+  import.project import.raw import.svg import.tooLarge import.unreadable import.unreadableSound
+  import.unsupported import.video item.ambiguous item.notFound key.notFound learn.cursorGone
   learn.topicOrQuery learn.unknownTopic learn.unreadable look.badCrop look.badFrame look.badRange
   look.beforeGone look.cantDraw look.cantFollow look.comparisonAlone look.comparisonGone
   look.cropTooLarge look.noFullSize

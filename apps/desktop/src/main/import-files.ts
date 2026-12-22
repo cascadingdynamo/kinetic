@@ -38,6 +38,7 @@ import {
 import { pidAlive } from "./export-partial.js";
 import { reasonOf } from "./keyed-file.js";
 import { isInside } from "./library.js";
+import { pathToGive } from "./mcp/quote.js";
 import { type MediaFacts, mediaFacts } from "./media-header.js";
 import { LOCAL_DIR } from "./project-local.js";
 import { planWrite, writeDocumentOf } from "./project-write.js";
@@ -52,8 +53,9 @@ const FOLDERS = {
 
 /** One file that is in the project now. */
 export type ImportedFile = {
-  /** The file as the caller named it. */
+  /** The file as the caller named it, and its place among those named. */
   file: string;
+  index: number;
   /** Its asset's id, and its path in the project. */
   asset: string;
   path: string;
@@ -63,7 +65,9 @@ export type ImportedFile = {
 
 export interface RefusedFile {
   file: string;
-  refusal: Refusal;
+  /** Its place among the files named. */
+  index: number;
+  refusal: Refusal & { fix?: Sentence };
 }
 
 export type ImportResult =
@@ -76,6 +80,13 @@ export interface ImportOptions {
   dir: string;
   /** Full paths. */
   files: readonly string[];
+  /** Where each of `files` may really be, when someone else than the user names them: this very
+      place, the one the user allowed, or null for any inside the project folder. A file whose real
+      path is another is refused, looked at both before it is opened and before it is copied. */
+  places?: readonly (string | null)[];
+  /** The assets of the draft that `write` adds to, read again at each call: they count in place of
+      the project's own. Undefined while there is no draft yet, null when that can't be told. */
+  drafted?(): Promise<readonly unknown[] | null | undefined>;
   /**
    * Writes `calls` (one `addAsset` for each new file) as one batch; the caller may add its own
    * after them, such as clips of `files`. Null once written, or why it was refused. It settles only
@@ -132,6 +143,17 @@ async function ofSource<T>(step: Promise<T>): Promise<T> {
     });
   }
 }
+
+const leadsTo = (real: string) =>
+  new Refused({
+    code: "import.otherPlace",
+    why: say`It leads to ${pathToGive(real)}. Import that path instead.`,
+  });
+const leadsOut = () =>
+  new Refused({
+    code: "path.outside",
+    why: say`It doesn't lead to a place inside the project folder.`,
+  });
 
 const changedMeanwhile = () =>
   new Refused({
@@ -198,17 +220,21 @@ export async function importFiles(o: ImportOptions): Promise<ImportResult> {
   const io = ioOf(o.io);
   const copies: Copy[] = [];
   const refused: RefusedFile[] = [];
-  const refuse = (file: string, { code, why }: Refused["problem"]) =>
+  const refuse = (index: number, { code, why }: Refused["problem"]) => {
+    const file = o.files[index] ?? "";
     refused.push({
       file,
+      index,
       refusal: { code, message: say`Couldn't import ${fileNamed(basename(file))}. ${why}` },
     });
+  };
   let saving = false;
   const run = new Import(o, io, copies, refuse);
   try {
     const files = await run.bringIn();
     if (files.length === 0) return { ok: false, refusal: noneOf(refused), refused };
     // by asset: the same file given twice is one
+    await run.stillThere();
     const fresh = new Map(files.filter((f) => !f.already).map((f) => [f.asset, f]));
     if (fresh.size > 0) {
       const calls = [...fresh.values()].map(
@@ -217,7 +243,6 @@ export async function importFiles(o: ImportOptions): Promise<ImportResult> {
           payload: { asset: { id: f.asset, type: f.kind, path: f.path } },
         }),
       );
-      await run.stillThere();
       o.signal?.throwIfAborted();
       saving = true;
       const refusal = await o.write(calls, files);
@@ -266,8 +291,12 @@ class Import {
   /** Each folder's names by `nameKey`, as listed once and kept up to date. */
   readonly #names = new Map<string, Map<string, string[]>>();
   readonly #added: { at: string; stamp: FileStamp }[] = [];
+  /** Assets that were there before and that the answer names. */
+  readonly #reused = new Set<Known>();
   /** The places project.json listed at the start, by `nameKey`. */
   #listed = new Set<string>();
+  /** The asset ids there were at the last look (`#listedNow`). */
+  #idsNow = new Set<unknown>();
   /** Where each asset path leads, by path. */
   readonly #places = new Map<string, string>();
 
@@ -275,7 +304,7 @@ class Import {
     readonly o: ImportOptions,
     readonly io: FileIo,
     readonly copies: Copy[],
-    readonly refuse: (file: string, problem: Refused["problem"]) => void,
+    readonly refuse: (index: number, problem: Refused["problem"]) => void,
   ) {}
 
   /** Every file that can be used, in the order given, copied where it has to be. */
@@ -290,18 +319,21 @@ class Import {
           await fn(item);
         } catch (e) {
           if (!(e instanceof Refused)) throw e;
-          this.refuse(o.files[index(item)] ?? "", e.problem);
+          this.refuse(index(item), e.problem);
         }
       }
     };
-    const answer = (s: Source, k: Known, already: boolean) =>
+    const answer = (s: Source, k: Known, already: boolean) => {
+      if (already) this.#reused.add(k);
       found.set(s.index, {
         file: o.files[s.index] ?? "",
+        index: s.index,
         asset: k.id,
         path: k.path,
         already,
         ...s.facts,
       });
+    };
 
     const sources: Source[] = [];
     await each(
@@ -371,31 +403,37 @@ class Import {
     return [...found].sort(([a], [b]) => a - b).map(([, f]) => f);
   }
 
-  /** The files to add are still what was looked at, right before they are listed, and no other
-      edit listed one meanwhile. */
+  /** The files to add are still what was looked at, right before they are listed, no other edit
+      listed one meanwhile, and none took away an asset that the answer names. */
   async stillThere(): Promise<void> {
+    const changed = (at: string) =>
+      new Stopped({
+        code: "import.changed",
+        message: say`Another program changed ${fileNamed(basename(at))} in the project during the import. Import again.`,
+      });
     const listed = await this.#listedNow();
+    for (const { id, path } of this.#reused) if (!this.#idsNow.has(id)) throw changed(path);
     for (const { at, stamp } of this.#added) {
       const now = await this.io.stamp(at).catch(() => null);
       const place = nameKey(at);
       const theirs = !listed || (listed.has(place) && !this.#listed.has(place));
-      if (theirs || !now || !sameVersion(stamp, now))
-        throw new Stopped({
-          code: "import.changed",
-          message: say`Another program changed ${fileNamed(basename(at))} in the project during the import. Import again.`,
-        });
+      if (theirs || !now || !sameVersion(stamp, now)) throw changed(at);
     }
   }
 
-  /** The places of every asset path project.json lists now, by `nameKey`: a missing file's too,
-      as a new file there would become that asset's. Null when it can't be read. */
+  /** The places of every asset path project.json and the draft list now, by `nameKey`: a missing
+      file's too, as a new file there would become that asset's. Null when either can't be read. */
   async #listedNow(): Promise<Set<string> | null> {
     const bytes = await this.io.readFile(join(this.#root, "project.json")).catch(() => null);
     const assets = bytes && writeDocumentOf(bytes)?.assets;
-    if (!Array.isArray(assets)) return null;
+    const drafted = await this.o.drafted?.();
+    this.#idsNow = new Set();
+    if (!Array.isArray(assets) || drafted === null) return null;
+    // a draft's assets count in place of the project's, as at the start
+    for (const a of drafted ?? assets) this.#idsNow.add((a as { id?: unknown } | null)?.id);
     const listed = new Set<string>();
-    for (const a of assets) {
-      const path: unknown = a?.path;
+    for (const a of [...assets, ...(drafted ?? [])]) {
+      const path: unknown = (a as { path?: unknown } | null)?.path;
       if (typeof path !== "string") continue;
       let place = this.#places.get(path);
       if (place === undefined) {
@@ -411,7 +449,7 @@ class Import {
   }
 
   /** Removes the copies of an import that failed, each only while it is that very file and
-      project.json, read now, doesn't list it: the write may have landed all the same, and another
+      neither project.json nor the draft, read now, lists it: the write may have landed all the same, and another
       program may have added the file itself. One that stays is whole, and used again. */
   async removeCopies(): Promise<void> {
     if (this.copies.length === 0) return;
@@ -436,9 +474,13 @@ class Import {
     const trial = { asset: { type: "image", path: "assets/images/a.png" } };
     const plan = planWrite(bytes, [{ type: "addAsset", payload: trial }], this.#context);
     if ("problem" in plan) throw plan.refusal ? new Stopped(plan.refusal) : cannot(plan.reason);
+    const drafted = await o.drafted?.();
+    if (drafted === null) throw cannot(say`Kinetic can't read this request's draft.`);
     this.#listed = (await this.#listedNow()) ?? new Set();
-    const { assets } = plan.docs.before;
-    for (const a of Array.isArray(assets) ? assets : []) {
+    const listOf = (assets: unknown) => (Array.isArray(assets) ? assets : []);
+    const own = listOf(plan.docs.before.assets);
+    for (const a of own) if (typeof a?.id === "string") this.#ids.add(a.id);
+    for (const a of drafted ? listOf(drafted) : own) {
       if (typeof a?.id !== "string") continue;
       this.#ids.add(a.id);
       if (typeof a.path !== "string" || assetPathProblem(a.path) !== null) continue;
@@ -466,13 +508,21 @@ class Import {
 
   async #look(given: string, index: number): Promise<Source> {
     const { io, o } = this;
+    const place = o.places?.[index];
     let real: string;
     try {
+      // told by the links inside the project alone, so nothing outside it is looked at
+      if (place === null && (await this.#trace(resolve(given))).outside) throw leadsOut();
       refuseAsarFile(given);
       real = await ofSource(io.realpath(resolve(given)));
+      if (place === null && !isInside(this.#root, real)) throw leadsOut();
+      if (typeof place === "string" && real !== place && !(await this.#sameName(place, real)))
+        throw leadsTo(real);
       refuseAsarFile(real);
     } catch (e) {
       if (e instanceof AsarPathError) throw new Refused({ code: "import.asar", why: e.why });
+      if (e instanceof LinkReadError)
+        throw new Refused({ code: "import.unreadable", why: say`${e.why}.` });
       throw e;
     }
     const entry = await ofSource(io.lstat(real));
@@ -483,7 +533,7 @@ class Import {
       });
     if (!entry.isFile())
       throw new Refused({ code: "import.notFile", why: say`It is not a regular file.` });
-    const file = await ofSource(io.open(real, "read"));
+    const file = await this.#open(real, index);
     try {
       const stamp = await ofSource(file.stamp());
       const size = Number(stamp.size);
@@ -498,6 +548,15 @@ class Import {
     } finally {
       await file.close().catch(() => {});
     }
+  }
+
+  /** Whether `real` is the allowed `place` with its accents stored another way, as a Mac keeps the
+      name a file was made with and finds it by either. On a disk that keeps the two apart they are
+      two files, or one is a link: then only the very path allowed will do. */
+  async #sameName(place: string, real: string): Promise<boolean> {
+    if (place.normalize("NFC") !== real.normalize("NFC")) return false;
+    const [a, b] = await Promise.all([place, real].map((p) => ofSource(this.io.stamp(p))));
+    return a !== undefined && b !== undefined && a.plain && sameFile(a, b);
   }
 
   /** The asset that already is this file, or holds the same bytes. */
@@ -554,9 +613,40 @@ class Import {
     return known;
   }
 
+  /** Opens a file to import. Where its place matters, that is looked at on both sides of the
+      opening, and the file opened must be the one at that place: a folder on the way may have
+      become a link, also for a moment only. Its reads then go to this file, whatever is put at the
+      path later. A disk whose open file has no id, or another at each look, is told by the
+      version alone.
+      shortcut: Node can't say where an open file is, so each look goes by its path. */
+  async #open(real: string, index: number): Promise<OpenFile> {
+    const still = async () => {
+      if (!this.o.places) return;
+      const now = await ofSource(this.io.realpath(real));
+      if (now !== real) throw this.o.places[index] === null ? leadsOut() : leadsTo(now);
+    };
+    await still();
+    const file = await ofSource(this.io.open(real, "read"));
+    try {
+      await still();
+      if (this.o.places) {
+        const [mine, again] = [await ofSource(file.stamp()), await ofSource(file.stamp())];
+        const there = await ofSource(this.io.stamp(real));
+        // the open file's own id: nobody can change that one by swapping what is at the path
+        const hasId = sameFile(mine, again);
+        if (!sameVersion(mine, there) || (hasId && !sameFile(mine, there)))
+          throw changedMeanwhile();
+      }
+      return file;
+    } catch (e) {
+      await file.close().catch(() => {});
+      throw e;
+    }
+  }
+
   /** Opens the file again; it must be the version that was looked at. */
   async #reopen(s: Source): Promise<OpenFile> {
-    const file = await ofSource(this.io.open(s.real, "read"));
+    const file = await this.#open(s.real, s.index);
     try {
       if (!sameVersion(s.stamp, await ofSource(file.stamp()))) throw changedMeanwhile();
       return file;

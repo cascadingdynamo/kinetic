@@ -17,10 +17,14 @@ import {
 } from "@kinetic/engine";
 import {
   CURRENT_SCHEMA_VERSION,
+  clipsByAsset,
   countChanged,
+  createOperationContext,
   isRefusal,
   migrate,
+  type OperationContext,
   type Project,
+  type ProjectDoc,
   type Refusal,
   type Touched,
   validateProject,
@@ -201,7 +205,13 @@ const output = z.strictObject({
         transform: map.optional(),
         modifiers: z.array(map).optional(),
       }),
-      z.strictObject({ kind: z.literal("asset"), ...common, type: z.string() }),
+      z.strictObject({
+        kind: z.literal("asset"),
+        ...common,
+        type: z.string(),
+        used_by: z.int(),
+        used_by_clips: z.array(z.string()).optional(),
+      }),
       z.strictObject({
         kind: z.literal("component"),
         ...common,
@@ -307,14 +317,15 @@ async function nextPage(
   return page;
 }
 
-/** What each component takes, and whether all of them built; null when none could be read. */
+/** What each component takes, and their table, null unless all of them built; null when none could
+    be read. */
 async function componentsOf(
   loaded: LoadedProject,
   context: Pick<ToolContext, "renderer">,
-): Promise<{ info: Record<string, ComponentInfo>; built: boolean } | null> {
+): Promise<{ info: Record<string, ComponentInfo>; table: OperationContext["components"] } | null> {
   try {
     const { components, problems } = await (await context.renderer()).inspect(loaded);
-    return { info: components, built: tableAfterLoad(problems, components) !== null };
+    return { info: components, table: tableAfterLoad(problems, components) };
   } catch {
     // broken component code: the project can still be read. The render window logged why
     return null;
@@ -380,13 +391,17 @@ function narrowed(
 function itemsFor(
   given: Input,
   project: Project,
-  components: Record<string, ComponentInfo>,
+  loaded: Awaited<ReturnType<typeof componentsOf>> | undefined,
   unseen: readonly Touched[],
 ): Item[] | Refused {
   const ofClips = OF_CLIPS.some((k) => given[k] !== undefined);
   const { kind } = given;
   const kinds: ItemKind[] = kind ? [kind] : ofClips ? ["clip"] : [...ITEM_KINDS];
-  const all = itemsOf(project, components);
+  const users = clipsByAsset(
+    project as unknown as ProjectDoc,
+    createOperationContext(loaded?.table ?? null),
+  );
+  const all = itemsOf(project, loaded?.info ?? {}, users);
   if (!given.changed_by_others)
     return narrowed(kind === "project" ? [projectItem(project)] : all, given, kinds);
   // a removed clip is nowhere, so a place leaves it out
@@ -412,7 +427,7 @@ export function shownBy(
   doc: object,
   unseen: readonly Touched[],
 ): Touched[] | null {
-  const items = itemsFor(given, doc as Project, {}, unseen);
+  const items = itemsFor(given, doc as Project, undefined, unseen);
   return isRefusal(items)
     ? null
     : // its cursors go nowhere
@@ -499,7 +514,7 @@ export async function findPage(
     ((isDetailed(given) || values_at_frames !== undefined) && (!kind || kind === "clip"));
   const components = needed ? await componentsOf(loaded, context) : undefined;
   // from the file itself: loading drops a prop called `__proto__`
-  const found = itemsFor(given, doc as unknown as Project, components?.info ?? {}, [
+  const found = itemsFor(given, doc as unknown as Project, components, [
     ...unseen.changed,
     ...unseen.unshown,
   ]);
@@ -619,7 +634,7 @@ function answersOf(
           "This project's components don't load, so none are listed here and clips don't say what they take.",
         ]
       : []),
-    ...(components?.built === false
+    ...(components?.table === null
       ? [
           "Some of this project's components don't build, so they can be missing here: check says why.",
         ]
@@ -712,6 +727,7 @@ export const find = defineTool({
     "How to read the answer:",
     "- Time is whole frames. A clip lasts from `from_frame` to `to_frame`, both included: to_frame - from_frame + 1 frames. `where` says the same in minutes and seconds. It is on screen then, unless `not_on_screen` says why not.",
     "- Tracks come in drawing order: a later one covers an earlier one. Each says how many clips it has. Clips come track by track, in project order. `locked`, `hidden`, `muted` and `enabled` are there only when they differ from usual.",
+    "- An asset says how many clips use it (`used_by`) and names the first 5 (`used_by_clips`). With `used_by` 0 nothing uses it, so removeAsset takes it.",
     "- A prop that is not in `props` has its component's default.",
     "- A prop that moves has `keys`: each has the `value` at `at_frame`, a frame of the video, and the `easing` with which it moves to the next key (none: linear). An object of the project's own that has `keys` is inside `other`.",
     "- Items of kind `values`: each holds what is the same at all its `at_frames`, so put together those that have your frame. Defaults and values without keys are there too, modifiers that are off aren't. `not_valid` names what can't be used, so its default is drawn. Motion written inside a component's code isn't in them.",

@@ -80,6 +80,7 @@ export {
   propValueSchema,
 } from "./props.js";
 export {
+  asciiJson,
   capitalized,
   dotted,
   fileNamed,

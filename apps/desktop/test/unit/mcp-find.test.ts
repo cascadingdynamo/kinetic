@@ -9,7 +9,14 @@ import {
   type Sentence,
   say,
 } from "@kinetic/engine";
-import { isRefusal, type Problem, type Refusal, type Touched } from "@kinetic/project";
+import {
+  applyOperation,
+  createOperationContext,
+  isRefusal,
+  type Problem,
+  type Refusal,
+  type Touched,
+} from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { manyClips, writeManyClips } from "../../../../evals/mcp/many-clips.js";
 import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
@@ -132,7 +139,7 @@ describe("the overview", () => {
         enabled: false,
         not_on_screen: ["disabled"],
       },
-      { kind: "asset", id: "inter", name: "assets/Inter.ttf", type: "font" },
+      { kind: "asset", id: "inter", name: "assets/Inter.ttf", type: "font", used_by: 0 },
     ]);
     expect(answer.items).toContainEqual({
       kind: "component",
@@ -169,6 +176,57 @@ describe("the overview", () => {
     const { answer } = await page();
     expect(answer.project).toMatchObject({ length_frames: 60, length_follows_clips: true });
     expect(answer.items[1]).toMatchObject({ id: "song", asset_id: "s", asset_name: "a/s.wav" });
+  });
+
+  it("reads a list longer than a call takes arguments", async () => {
+    const texts = Array.from({ length: 200_000 }, () => "a");
+    texts[0] = "bold";
+    write(
+      doc([visual("v", "Texts", [clip("a", 0, { component: "Gone", props: { texts } })])], {
+        assets: [{ id: "bold", type: "font", path: "a/bold.ttf" }],
+      }),
+    );
+    expect((await page({ kind: "asset" })).answer.items).toMatchObject([{ used_by: 1 }]);
+    expect((await page({ text: "bold", kind: "clip" })).answer.items).toMatchObject([{ id: "a" }]);
+  });
+
+  it("says which clips use an asset, and removeAsset agrees on each", async () => {
+    const shadow = { id: "m1", type: "Shadow", props: {} };
+    const project = doc(
+      [
+        visual("v", "Texts", [
+          clip("a", 0, { props: { font: "inter" }, modifiers: [shadow] }),
+          clip("b", 90, { props: { font: "inter", text: "bold" } }),
+        ]),
+        ...[1, 2, 3, 4, 5, 6, 7].map((n) => ({
+          id: `t${n}`,
+          name: `Sound ${n}`,
+          kind: "audio",
+          clips: [{ id: `song${n}`, asset: "s", from: 0, duration: 60 }],
+        })),
+      ],
+      {
+        assets: [
+          { id: "inter", type: "font", path: "a/inter.ttf" },
+          // its id is only a text of clip b
+          { id: "bold", type: "font", path: "a/bold.ttf" },
+          { id: "s", type: "audio", path: "a/s.wav" },
+        ],
+      },
+    );
+    write(project);
+    const { items } = (await page({ kind: "asset" })).answer;
+    expect(items).toMatchObject([
+      { id: "inter", used_by: 2, used_by_clips: ["a", "b"] },
+      { id: "bold", used_by: 0 },
+      { id: "s", used_by: 7, used_by_clips: ["song1", "song2", "song3", "song4", "song5"] },
+    ]);
+    expect(items[1]).not.toHaveProperty("used_by_clips");
+    for (const { id, used_by } of items as unknown as { id: string; used_by: number }[]) {
+      const call = { type: "removeAsset", payload: { asset: id } };
+      const r = applyOperation(project as never, call, createOperationContext());
+      expect("problem" in r, id).toBe(used_by > 0);
+    }
   });
 
   it("goes on without the components when they don't load, and says so", async () => {
