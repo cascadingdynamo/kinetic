@@ -33,6 +33,8 @@ let project = "";
 let from = "";
 let out = "";
 let err = "";
+/** Runs while the files are copied, when the progress is shown. */
+let copying = () => {};
 beforeEach(() => {
   at.dir = realTempDir("kinetic-cli-import-");
   project = join(at.dir, "project");
@@ -57,6 +59,7 @@ beforeEach(() => {
   vi.spyOn(process.stdout, "write").mockImplementation(
     keep((t) => {
       out += t;
+      if (t.includes("Copying")) copying();
     }),
   );
   vi.spyOn(process.stderr, "write").mockImplementation(
@@ -66,6 +69,7 @@ beforeEach(() => {
   );
 });
 afterEach(() => {
+  copying = () => {};
   vi.restoreAllMocks();
   rmSync(at.dir, { recursive: true, force: true });
 });
@@ -97,9 +101,64 @@ const copies = () => {
 const settings = (values: Record<string, string>) =>
   writeFileSync(join(at.dir, "settings.json"), JSON.stringify({ version: 2, values }));
 
-describe("a person's import", () => {
-  it("brings the files in as one change, asking nothing whatever agents may do", async () => {
-    settings({ [EDITS]: "blocked", [OUTSIDE]: "blocked", [WORK_MODE_ID]: "draft" });
+/** Both rows Allowed. */
+const allow = () => settings({ [EDITS]: "allowed", [OUTSIDE]: "readAndSave" });
+
+describe("without --as, an agent's all the same, as with kinetic apply", () => {
+  it.each([
+    [{ [EDITS]: "blocked", [OUTSIDE]: "readAndSave" }, "agentAccess.blocked"],
+    [{ [EDITS]: "ask", [OUTSIDE]: "readAndSave" }, "agentAccess.ask"],
+    [{ [EDITS]: "nonsense", [OUTSIDE]: "readAndSave" }, "agentAccess.unreadable"],
+    [{ [EDITS]: "allowed", [OUTSIDE]: "blocked" }, "agentAccess.blocked"],
+    [{ [EDITS]: "allowed" }, "agentAccess.ask"],
+    [{ [EDITS]: "allowed", [OUTSIDE]: "nonsense" }, "agentAccess.unreadable"],
+    [
+      { [EDITS]: "allowed", [OUTSIDE]: "readAndSave", [WORK_MODE_ID]: "draft" },
+      "workMode.noRequest",
+    ],
+  ])("%j refuses a file outside, and copies nothing", async (values, code) => {
+    settings(values);
+    const file = source("photo.png");
+    for (const as of [[], ["--as", "Claude"]]) {
+      expect(await json(file, ...as)).toMatchObject({ code: 1, refused: { code } });
+      expect(copies()).toEqual([]);
+      expect(assets()).toEqual([]);
+    }
+  });
+
+  it.each([
+    ["to the project", []],
+    ["to a draft", ["--request", "r1", "--draft"]],
+  ])("the settings are asked again when it is saved %s", async (_, more) => {
+    const tty = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
+    Object.defineProperty(process.stdout, "isTTY", { value: true, configurable: true });
+    try {
+      for (const change of [{ [EDITS]: "blocked" }, { [OUTSIDE]: "blocked" }]) {
+        allow();
+        copying = () => settings({ [EDITS]: "allowed", [OUTSIDE]: "readAndSave", ...change });
+        expect(await run(source("photo.png"), ...more)).toBe(1);
+        expect(err).toContain("agentAccess.blocked");
+        expect(assets()).toEqual([]);
+        expect(copies()).toEqual([]);
+        expect(await listDrafts(project)).toEqual([]);
+      }
+    } finally {
+      if (tty) Object.defineProperty(process.stdout, "isTTY", tty);
+      else Reflect.deleteProperty(process.stdout, "isTTY");
+    }
+  });
+
+  it("a request goes on from kinetic apply's without --as", async () => {
+    allow();
+    const r = await json(source("photo.png"), "--request", "r1", "--draft");
+    expect(r).toMatchObject({ code: 0, written: false, draft: expect.any(String) });
+    expect(await listDrafts(project)).toMatchObject([{ agent: "kinetic apply" }]);
+  });
+});
+
+describe("an import", () => {
+  beforeEach(allow);
+  it("brings the files in as one change", async () => {
     const r = await json(source("photo.png"), source("hit.wav", wavFile(1)));
     expect(r).toMatchObject({
       code: 0,
@@ -164,7 +223,7 @@ describe("a person's import", () => {
   });
 
   it("says what its options need", async () => {
-    expect(await run("a.png", "--request", "r1")).toBe(2);
+    expect(await run("a.png", "--draft")).toBe(2);
     expect(await run("a.png", "--as", "Claude", "--draft")).toBe(2);
     expect(await run()).toBe(2);
   });

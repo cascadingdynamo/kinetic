@@ -239,7 +239,7 @@ Every apply is an agent's, so it follows "Agent Edits" in Settings > Agents, a d
 ## import
 
 ```
-kinetic import <dir> <file>... [--as <name> [--request <id> [--draft]]] [--json]
+kinetic import <dir> <file>... [--request <id> [--draft]] [--as <name>] [--json]
 ```
 
 Bring pictures, sounds and fonts into a project as assets.
@@ -250,7 +250,7 @@ Each file that can't come in is refused with its own reason, and the others stil
 
 JSON fields: `ok` (false when any file was refused), `written` (whether project.json changed), `assets` (each `id`, `name`, `path`, `kind`, `fromFile` and `alreadyThere`, with `width`, `height` and `transparency` of a picture or `seconds` of a sound, and `note` when there is something to know about it), `refusedFiles` (each `file`, `code`, `message` and maybe `fix`) and `snapshot` (as with apply). When nothing came in, also `refused` and `error`, as every refused command.
 
-An agent gives `--as <name>`; a person importing leaves it out, and nothing is asked, as they named the files themselves. With it the import follows "Agent Edits" in Settings > Agents, and each file outside the project folder "Files Outside the Project" too (a path that leaves it by `..` or a link is outside). Ask First refuses (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can't be read (`agentAccess.unreadable`): Agent Edits refuses the whole command, Files Outside the Project only the files outside, and Kinetic then doesn't look whether they are there. A path that leads to another place through a link is refused (`import.otherPlace`) with the real one, also when that setting is Allowed.
+Every import is an agent's, as every apply is, also without `--as` (it is then noted as `kinetic apply`): a command can't tell a person from an agent. It follows "Agent Edits" in Settings > Agents, and each file outside the project folder "Files Outside the Project" too (a path that leaves it by `..` or a link is outside). Ask First refuses (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can't be read (`agentAccess.unreadable`): Agent Edits refuses the whole command, Files Outside the Project only the files outside, and Kinetic then doesn't look whether they are there. A path that leads to another place through a link is refused (`import.otherPlace`) with the real one, also when that setting is Allowed.
 
 `--request <id>` names the agent's request, as with apply. `--draft` puts the assets in that request's draft, and so does every import while the user chose Prepare Draft for Agent Work, or of a request that has a draft: the files are copied, the project stays as it is, and the JSON has `draft` (the draft's version) and `note`. After an import read the project again (`kinetic inspect`) before the next `apply --base`.
 
@@ -258,8 +258,8 @@ An agent gives `--as <name>`; a person importing leaves it out, and nothing is a
 |---|---|---|
 | `<dir>` | yes | The project folder (holds project.json). |
 | `<file>` | yes | The files to bring in. |
-| `--as <name>` | no | The agent importing: an agent always gives it, a person leaves it out. |
-| `--request <id>` | no | With --as: the request this import is one step of. |
+| `--as <name>` | no | The agent importing, shown in the app's History (default: kinetic apply). |
+| `--request <id>` | no | The request this import is one step of. |
 | `--draft` | no | With --request: put the assets in the request's draft, not the project. |
 | `--json` | no | Print machine-readable JSON on stdout instead of text. |
 

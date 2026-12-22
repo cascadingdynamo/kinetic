@@ -4,7 +4,6 @@
  * own in `OWN`; with neither, nothing is asked and only the user changes it (a test holds that no
  * setting of Kinetic's own is left without).
  */
-import { basename } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { LAYOUT_PRESETS_ID, RUNS_KEPT_ID, SNAPSHOTS_KEPT_ID } from "../shared/settings/core.js";
 import type { AnySettingDef } from "../shared/settings/types.js";
@@ -23,6 +22,8 @@ interface Asked {
   change: SettingChange;
   /** The project folder, for a setting kept in one. */
   project?: string;
+  /** What the question calls it (`projectNamed`). */
+  projectName?: string;
   /** The old value is too long for the answer to give it back. */
   lost: boolean;
 }
@@ -117,12 +118,12 @@ export const canAskAbout = ({ id, kind }: AnySettingDef): boolean =>
 
 /** The end of "wants to", without its last full stop; null when a value can't be said whole. */
 export async function questionAbout(asked: Asked): Promise<string | null> {
-  const { def, was, change, project, lost } = asked;
+  const { def, was, change, project, projectName, lost } = asked;
   const next = change ? change.value : def.default;
   const [from, to] = [wordsFor(def, was), wordsFor(def, next)];
   if (from === null || to === null) return null;
   const title = quote(english(def.title));
-  const where = project === undefined ? "Kinetic's settings" : quote(basename(project));
+  const where = projectName ?? "Kinetic's settings";
   const what = change
     ? `set ${title} from ${from} to ${to} in ${where}`
     : `reset ${title} from ${from} to its default, ${to}, in ${where}`;

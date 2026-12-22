@@ -177,9 +177,9 @@ export function refusalText(tool: Tool, refusal: ToolRefusal): string {
     `Fix: ${oneLine(cut(fixFor(code, tool) ?? own, 700))}`,
     ...(code.startsWith("arguments.") ? [`Example: ${jsonLine(tool.example)}`] : []),
   ].join("\n");
-  const list = (title: string, values: readonly unknown[]) => {
+  const list = (title: string, values: readonly unknown[], max = 500) => {
     const more = (n: number) => `\n- and ${n} more`;
-    const lines = values.slice(0, MAX_LISTED).map((v) => `\n- ${cut(jsonLine(v), 500)}`);
+    const lines = values.slice(0, MAX_LISTED).map((v) => `\n- ${cut(jsonLine(v), max)}`);
     let added = `\n${title}:`;
     let n = 0;
     const room = MAX_REFUSAL - text.length - more(values.length).length - 1;
@@ -189,7 +189,8 @@ export function refusalText(tool: Tool, refusal: ToolRefusal): string {
     text += n < values.length ? added + more(values.length - n) : added;
   };
   const { accepted, conflicts, wrong } = refusal;
-  if (wrong !== undefined) list("What is wrong", wrong);
+  // whole: a reason can hold the path to give next
+  if (wrong !== undefined) list("What is wrong", wrong, MAX_REFUSAL);
   if (conflicts?.length)
     list(
       code === "read.refresh" ? "Not shown to you as it is now" : "Changed since you read it",

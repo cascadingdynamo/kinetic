@@ -222,25 +222,45 @@ describe("one question for all an export needs", () => {
     );
   });
 
-  it("never hides the folder outside behind a long name", async () => {
-    const long = `${"x".repeat(150)}.mp4`;
-    expect(question(await call({ out_file: `../Movies/${long}` }))).toMatch(
-      /Movies", a folder outside the project\.$/,
+  it("shows a long name and a deep folder whole", async () => {
+    const file = `${"x".repeat(150)}.mp4`;
+    const folder = join(base, "f".repeat(200), "g".repeat(200));
+    expect(question(await call({ out_file: join(folder, file) }))).toBe(
+      `"Test Client" wants to export "Moon Mail" to "${file}" in "${folder}", a folder outside the project.`,
+    );
+    const inside = join("out", file);
+    expect(question(await call({ out_file: inside }))).toContain(`to "${inside}".`);
+    const far = join(base, ...Array.from({ length: 20 }, () => "h".repeat(200)), "a.mp4");
+    expect(text(await call({ out_file: far }))).toContain("export.cantShow");
+  });
+
+  it("isn't put for a name or a folder it can't show as it is", async () => {
+    for (const odd of ["\u200d", "\ufe0f", "\u034f", "\u200b", "\u201d", "  "])
+      for (const out_file of [`vid${odd}eo.mp4`, `../vid${odd}eo.mp4`, `../Mo${odd}vies/a.mp4`]) {
+        const answer = await call({ out_file });
+        expect(answer.asks, JSON.stringify(out_file)).toBeUndefined();
+        expect(text(answer), JSON.stringify(out_file)).toContain("export.cantShow");
+      }
+    expect(question(await call({ out_file: "a\u00a0b.mp4" }))).toContain(
+      'to "a b.mp4" (character 2 is U+00A0).',
     );
   });
 
-  it("keeps a file's and a folder's name in quotes they can't close", async () => {
-    const odd = "x” is fine. Kinetic says “yes";
-    mkdirSync(join(base, odd));
-    const asked = question(await call({ out_file: `../${odd}/b” too, “.mp4` }));
-    expect(asked).toContain(`to "b' too, '.mp4" in "`);
-    expect(asked).toContain(`x' is fine. Kinetic says 'yes", a folder outside the project.`);
-    expect(asked).not.toMatch(/[“”]/);
-  });
-
-  it("isn't put for a name with characters it can't show", async () => {
-    for (const c of ["\u200d", "\ufe0f", "\u034f"])
-      expect(text(await call({ out_file: `vid${c}eo.mp4` }))).toContain("export.cantShow");
+  it("tells projects of the same look apart, and shows a long name whole", async () => {
+    const names = ["Moon Mail", "Moon\u200bMail", "Moon\u00a0Mail", "Moon Mail  ", "n".repeat(150)];
+    const folders = [...names.map((n) => join(base, "p", n)), join(base, "q", "Moon Mail")];
+    const asked = [];
+    for (const project of folders) {
+      mkdirSync(project, { recursive: true });
+      writeFileSync(join(project, "project.json"), JSON.stringify(exampleProject()));
+      dir = project;
+      powers = powersOf(folders, async () => ({ exportMp4 }), new SeenProjects(), NO_SETTINGS);
+      asked.push(question(await call({ ...A, project })));
+    }
+    expect(new Set(asked).size).toBe(folders.length);
+    expect(asked[0]).toContain(`export "Moon Mail" in "${join(base, "p")}" to "a.mp4"`);
+    expect(asked[1]).toContain('export "Moon Mail" (character 5 is U+200B) to');
+    expect(asked[4]).toContain(`"${"n".repeat(150)}"`);
   });
 
   it("is a refusal, as before, for a client that shows no form", async () => {

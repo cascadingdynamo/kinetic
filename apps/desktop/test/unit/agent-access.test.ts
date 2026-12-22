@@ -105,7 +105,7 @@ describe("the categories", () => {
       ],
       ["apply", [{ category: "editing" }]],
       // and each file outside the project by itself: cli-import.test.ts
-      ["import", [{ category: "editing", onlyWith: "as" }]],
+      ["import", [{ category: "editing" }]],
     ]);
   });
 

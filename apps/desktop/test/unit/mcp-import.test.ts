@@ -310,9 +310,21 @@ describe("the question", () => {
         "import.cantShow",
       );
     }
-    // a space of another kind reads as one
-    const mac = given(source("Screenshot 10.04\u202fPM.png"));
-    expect((await server.call(mac)).asks?.question.text).toContain("10.04 PM.png");
+  });
+
+  it("says which space is one of another kind, as a Mac's screenshot has", async () => {
+    const asks = async (name: string) =>
+      (await server.call(given(source(name)))).asks?.question.text;
+    const names = [" ", "\u00a0", "\u202f", "\u2000", "\u2002", "\u3000"].map(
+      (c) => `a b${c}c.png`,
+    );
+    const texts = await Promise.all(names.map(asks));
+    expect(texts[0]).toMatch(/\/a b c\.png"\.$/);
+    const at = join(from, "a b").length + 1;
+    expect(texts[1]).toMatch(new RegExp(`/a b c\\.png" \\(character ${at} is U\\+00A0\\)\\.$`));
+    expect(new Set(texts).size).toBe(names.length);
+    const file = join(from, names[2] as string);
+    expect((await withYes(given(file))).data).toMatchObject({ saved: true });
   });
 
   it("shows an accent composed, however the name stores it, and imports the file asked about", async () => {
@@ -328,6 +340,16 @@ describe("the question", () => {
     const r = await server.call({ ...input, mode: "draft" }, { asked });
     expect(r.asks?.question.text).toContain("for a draft to review");
     expect(copies()).toEqual([]);
+  });
+
+  it("asks again when Agent Work became Prepare Draft since: the yes was to a direct import", async () => {
+    const input = given(source("photo.png"));
+    const asked = await server.call(input);
+    values[WORK_MODE_ID] = "draft";
+    const r = await server.call(input, { asked });
+    expect(r.asks?.question.text).toContain("for a draft to review");
+    expect(copies()).toEqual([]);
+    expect(await listDrafts(project)).toEqual([]);
   });
 
   it("names a Mac's /tmp, /var and /etc by where they lead, by text alone", () => {
@@ -644,6 +666,35 @@ describe("when something goes wrong", () => {
     expect(data.refused).toMatchObject([{ code: "import.otherPlace" }]);
     expect(data.refused[0]?.message).toContain(join(deep, "photo.png"));
   });
+
+  it("nor when every file is refused", async () => {
+    allowOutside();
+    const links = [1, 2, 3].map((n) => {
+      const deep = join(from, `${n}`.repeat(200), "d".repeat(200), "e".repeat(200));
+      mkdirSync(deep, { recursive: true });
+      const real = join(deep, `photo${n}.png`);
+      writeFileSync(real, PNG);
+      symlinkSync(real, join(from, `${n}.png`));
+      return { link: join(from, `${n}.png`), real };
+    });
+    const r = await server.call(given(...links.map((l) => l.link)));
+    expect(code(r)).toBe("import.none");
+    for (const { real } of links) expect(r.text).toContain(real);
+  });
+
+  it.each(["pho\u200bto.png", "pho\u00a0to.png", "x\u{e0001}.png", 'a"b.png'])(
+    "the path to give next names %j exactly, as JSON",
+    async (name) => {
+      if (process.platform === "win32" && name.includes('"')) return;
+      allowOutside();
+      const real = source(name);
+      symlinkSync(real, join(from, "link.png"));
+      const { data, text } = await server.call(given(own("logo.png"), join(from, "link.png")));
+      const said = /leads to (".*") \(as JSON\)\. Import/.exec(data.refused[0]?.message ?? "")?.[1];
+      expect(said, text).toMatch(/^[ -~]*$/);
+      expect(JSON.parse(said as string)).toBe(real);
+    },
+  );
 
   it("a stopped call leaves no copy and no edit", async () => {
     allowOutside();

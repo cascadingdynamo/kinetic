@@ -290,6 +290,19 @@ const refusedLine = (refusal: Refusal, problems: Problem[] = []) => ({
   error: refusal.message,
 });
 
+/** Who changes a project from the command line, and for which request (`apply`, `import`): without
+    `--as` an agent all the same, as a command can't tell a person from one. */
+function editorOf(o: Options): { agent: string; request?: string; draft: boolean } {
+  const agent = typeof o.as === "string" ? o.as : DEFAULT_AGENT;
+  if (agentBy(agent) === null) throw new UsageError(say`--as must be ${AGENT_NAME_RULE}`);
+  const request = typeof o.request === "string" ? o.request : undefined;
+  if (request !== undefined && !AGENT_NAME.test(request))
+    throw new UsageError(say`--request must be ${AGENT_NAME_RULE}`);
+  const draft = o.draft === true;
+  if (draft && request === undefined) throw new UsageError(say`--draft needs --request`);
+  return { agent, draft, ...(request === undefined ? {} : { request }) };
+}
+
 /** Why the user's settings don't let an agent run `command` with these options, or null when they
     do, or when no agent runs it. */
 async function accessRefusal(
@@ -816,15 +829,7 @@ class Cli {
   }
 
   async import(pos: Record<string, string>, files: string[], o: Options): Promise<number> {
-    const text = (name: string) => (typeof o[name] === "string" ? o[name] : undefined);
-    const [as, request] = [text("as"), text("request")];
-    if (as !== undefined && agentBy(as) === null)
-      throw new UsageError(say`--as must be ${AGENT_NAME_RULE}`);
-    if (request !== undefined && !AGENT_NAME.test(request))
-      throw new UsageError(say`--request must be ${AGENT_NAME_RULE}`);
-    if (request !== undefined && as === undefined) throw new UsageError(say`--request needs --as`);
-    if (o.draft === true && request === undefined)
-      throw new UsageError(say`--draft needs --request`);
+    const editor = editorOf(o);
     const tty = !o.json && process.stdout.isTTY === true;
     let shown = false;
     const stop = untilStopped();
@@ -834,16 +839,8 @@ class Cli {
         userPath(pos.dir as string),
         files.map((f) => userPath(f)),
         {
-          ...(as === undefined
-            ? {}
-            : {
-                agent: {
-                  name: as,
-                  ...(request === undefined ? {} : { request }),
-                  draft: o.draft === true,
-                  stored: () => storedUserSettings(app.getPath("userData")),
-                },
-              }),
+          ...editor,
+          stored: () => storedUserSettings(app.getPath("userData")),
           signal: stop.signal,
           progress: (done, total) => {
             if (!tty || total === 0) return;
@@ -874,15 +871,9 @@ class Cli {
   }
 
   async apply(pos: Record<string, string>, o: Options): Promise<number> {
-    const agent = typeof o.as === "string" ? o.as : DEFAULT_AGENT;
-    if (agentBy(agent) === null) throw new UsageError(say`--as must be ${AGENT_NAME_RULE}`);
+    const { agent, request, draft } = editorOf(o);
     const dryRun = o["dry-run"] === true;
     const revision = typeof o.base === "string" ? o.base : undefined;
-    const request = typeof o.request === "string" ? o.request : undefined;
-    if (request !== undefined && !AGENT_NAME.test(request))
-      throw new UsageError(say`--request must be ${AGENT_NAME_RULE}`);
-    if (o.draft === true && request === undefined)
-      throw new UsageError(say`--draft needs --request`);
     const base = { problems: [], clipErrors: [] };
     let total = 0;
     const refused = async (refusal: ApplyRefusal) => {
@@ -897,7 +888,7 @@ class Cli {
     const saved = await draftOf(dir, key);
     if (saved && "code" in saved) return refused(saved);
     const decided = workModeOf({
-      ...(o.draft === true ? { asked: "draft" as const } : {}),
+      ...(draft ? { asked: "draft" as const } : {}),
       stored: await storedUserSettings(app.getPath("userData")),
       ...(saved ? { bound: "draft" as const } : {}),
     });

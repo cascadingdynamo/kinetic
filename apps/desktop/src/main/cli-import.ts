@@ -20,11 +20,7 @@ import { DraftError, draftRefusal, readDraft } from "./agent-drafts.js";
 import { type BroughtIn, bringIn, namedFiles } from "./agent-import.js";
 import { NO_REQUEST, workModeOf } from "./agent-work-mode.js";
 import { type ApplyResult, applyCalls, type SeenCheck } from "./cli-apply.js";
-import { importFiles } from "./import-files.js";
 import { assetOf } from "./mcp/tools/import.js";
-
-/** Who a person's import is noted as, like `kinetic apply` for a batch without `--as`. */
-const NO_AGENT = "kinetic import";
 
 type Done = BroughtIn & { snapshot?: Snapshot };
 type Failed = Extract<BroughtIn, { ok: false }>;
@@ -41,22 +37,20 @@ const ADDS_ONLY: SeenCheck = {
   writing: () => {},
 };
 
-/** `files`: full paths. `agent`: none when a person named the files, who is asked nothing. */
+/** `files`: full paths. */
 export async function runImport(
   given: string,
   files: string[],
   o: {
-    agent?: {
-      name: string;
-      request?: string;
-      draft: boolean;
-      stored(): Promise<StoredSettings>;
-    };
+    agent: string;
+    request?: string;
+    draft: boolean;
+    stored(): Promise<StoredSettings>;
     signal: AbortSignal;
     progress(done: number, total: number): void;
   },
 ): Promise<Done> {
-  const { agent, signal, progress } = o;
+  const { agent, request, signal, progress } = o;
   let snapshot: Snapshot;
   const save = async (
     dir: string,
@@ -75,28 +69,10 @@ export async function runImport(
     if (r.ok) snapshot = r.snapshot;
     return r;
   };
-  if (!agent) {
-    let saved = false;
-    const r = await importFiles({
-      dir: given,
-      files,
-      signal,
-      progress,
-      async write(calls) {
-        const w = await save(given, calls, { agent: NO_AGENT });
-        if (!w.ok) return w.refusal;
-        saved = w.written;
-        return null;
-      },
-    });
-    if (r.ok) return { ...r, saved, ...(snapshot ? { snapshot } : {}) };
-    return { ...r, whole: !r.refused.some((f) => f.refusal === r.refusal) };
-  }
-
   const none = (refusal: Refusal): Failed => ({ ok: false, refusal, refused: [], whole: true });
   // the links are followed from the folder's real path; importFiles says why when it has none
   const dir = await realpath(given).catch(() => given);
-  const key = agent.request === undefined ? undefined : { agent: agent.name, id: agent.request };
+  const key = request === undefined ? undefined : { agent, id: request };
   let revision: string | null = null;
   try {
     revision = (key && (await readDraft(dir, key))?.revision) ?? null;
@@ -104,9 +80,9 @@ export async function runImport(
     if (e instanceof DraftError) return none(draftRefusal(e.code));
     throw e;
   }
-  const stored = await agent.stored();
+  const stored = await o.stored();
   const mode = workModeOf({
-    ...(agent.draft ? { asked: "draft" } : {}),
+    ...(o.draft ? { asked: "draft" } : {}),
     stored,
     ...(revision === null ? {} : { bound: "draft" }),
   });
@@ -125,7 +101,7 @@ export async function runImport(
     ? ["editing", "outsideFiles"]
     : ["editing"];
   const still = async () => {
-    const now = agentAccess(needs, await agent.stored());
+    const now = agentAccess(needs, await o.stored());
     return now.access === "allowed" ? null : now.refusal;
   };
   const r = await bringIn({
@@ -137,9 +113,9 @@ export async function runImport(
     ...(mode.mode === "draft" && key ? { draft: { key, revision } } : {}),
     write: (calls) =>
       save(dir, calls, {
-        agent: agent.name,
+        agent,
         allowed: still,
-        ...(agent.request === undefined ? {} : { request: agent.request }),
+        ...(request === undefined ? {} : { request }),
       }),
   });
   const all = { ...r, refused: [...refused, ...r.refused] };

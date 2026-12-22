@@ -7,7 +7,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { readlink } from "node:fs/promises";
-import path, { basename, relative } from "node:path";
+import path, { basename, dirname, relative } from "node:path";
 import {
   BUILTIN_COMPONENTS,
   BUILTIN_MODIFIERS,
@@ -68,7 +68,7 @@ import {
 import { inputsOf } from "./input-evidence.js";
 import { isObj, type Obj } from "./items.js";
 import { asarRefused, outsideRefusal, resolveProject } from "./projects.js";
-import { hasUnseen, isShownWhole, quote, quotePath } from "./quote.js";
+import { exactly, quote, quotePath, shownWhole } from "./quote.js";
 import type { SeenProjects } from "./seen.js";
 import type { Action, Asked, Drafted, Powers, ReadView, SettingsReader } from "./tool.js";
 
@@ -126,9 +126,9 @@ const CANT_SHOW: Refusal & { fix: Sentence } = {
 };
 const CANT_SHOW_OUT: Refusal & { fix: Sentence } = {
   code: "export.cantShow",
-  message: say`Kinetic must ask the user first, and its question can't show \`out_file\` exactly: it has characters that can't be seen.`,
+  message: say`Kinetic must ask the user first, and its question can't show \`out_file\` exactly: it is too long, or has characters it can't show, as some emoji have.`,
   field: "out_file",
-  fix: say`Give a path without them.`,
+  fix: say`Give a shorter path, without such characters.`,
 };
 
 const listOf = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter(isObj) : []);
@@ -202,20 +202,29 @@ function changesOf({ before, after }: ChangeDocs): string {
   return parts.length > 0 ? `${parts.join(", ")} and ${last}` : last;
 }
 
+/** The project as a question names it, of those the server reaches: with its folder when another of
+    them has the same name. */
+function projectNamed(project: string, projects: readonly string[]): string {
+  const name = basename(project);
+  const same = projects.some((p) => p !== project && exactly(basename(p)) === exactly(name));
+  return `${exactly(name)}${same ? ` in ${exactly(dirname(project))}` : ""}`;
+}
+
 /** The most of the files' full paths, in characters, that one question shows: never cut, as a yes
-    covers exactly what was shown. */
+    covers exactly what was shown. The same for an export. */
 const MAX_ASKED = 4000;
 
 /** What an import does, as the end of "wants to", with every path in full. `place`: where a file
-    outside the project is; null for one inside, named from the project's folder. Null when a path
-    can't be shown as it is: `quoted` drops hidden characters, so another path could look the same. */
+    outside the project is; null for one inside, named from the project's folder. `name`: the
+    project's. Null when a path can't be shown as it is (`shownWhole`). */
 function importOf(
   project: string,
+  name: string,
   files: readonly { full: string; place: string | null }[],
   draft: boolean,
 ): string | null {
   const pathsOf = (all: readonly string[]) => {
-    const shown = [...new Set(all)].map((p) => quotePath(p, Number.POSITIVE_INFINITY));
+    const shown = [...new Set(all)].map(shownWhole);
     const last = shown.pop() as string;
     return shown.length > 0 ? `${shown.join(", ")} and ${last}` : last;
   };
@@ -225,9 +234,9 @@ function importOf(
   };
   const outside = files.flatMap((f) => (f.place === null ? [] : [f.place]));
   const inside = files.flatMap((f) => (f.place === null ? [relative(project, f.full)] : []));
-  const into = `${quote(basename(project))}${draft ? ", for a draft to review" : ""}`;
+  const into = `${name}${draft ? ", for a draft to review" : ""}`;
   const own = inside.length > 0 && `${count(inside)} in the project's folder`;
-  if (![...outside, ...inside].every(isShownWhole)) return null;
+  if (![...outside, ...inside].every(shownWhole)) return null;
   const wants =
     outside.length === 0
       ? `use ${own} as assets of ${into}: ${pathsOf(inside)}`
@@ -394,7 +403,7 @@ export function powersOf(
                     return NOTHING;
                   }
                   return {
-                    wants: `prepare a draft to ${changesOf(changes)} in ${quote(basename(project))}`,
+                    wants: `prepare a draft to ${changesOf(changes)} in ${projectNamed(project, projects)}`,
                     exact: {
                       project,
                       mode: "draft",
@@ -453,7 +462,7 @@ export function powersOf(
                 }
                 about = hashOf(plan.bytes);
                 return {
-                  wants: `${changesOf(plan.docs)} in ${quote(basename(project))}`,
+                  wants: `${changesOf(plan.docs)} in ${projectNamed(project, projects)}`,
                   exact: { project, revision: about, calls: plan.calls, ...own },
                 };
               },
@@ -496,7 +505,7 @@ export function powersOf(
       // one for the reading and the write, so that one yes covers both
       const action: Action = {
         ask: async () => {
-          const wants = importOf(project, given, inDraft);
+          const wants = importOf(project, projectNamed(project, projects), given, inDraft);
           if (wants === null) return CANT_SHOW;
           return { wants, exact: { project, mode: decided.mode, given, ...own } };
         },
@@ -550,21 +559,26 @@ export function powersOf(
       };
       const wanted = (project: string, { loaded, file, as }: Target, outside: boolean) => {
         const { bytes, componentCode: code } = loaded;
-        if (hasUnseen(outside ? file : relative(project, file))) return CANT_SHOW_OUT;
+        // the folder by itself, so that no long name hides it
+        const shown = (
+          outside ? [paths.basename(file), paths.dirname(file)] : [relative(project, file)]
+        ).map(shownWhole);
+        if (shown.includes(null)) return CANT_SHOW_OUT;
         if (!frames) {
           const length = lengthOf(loaded);
           if (typeof length !== "number") return length;
         }
         const over = as === "replace" ? " and replace the video this server made there" : "";
-        // the folder by itself, so that no long name hides it
         const where = outside
-          ? `${quotePath(paths.basename(file))} in ${quotePath(paths.dirname(file), 300)}, a folder outside the project${over && ","}`
-          : quotePath(relative(project, file));
+          ? `${shown.join(" in ")}, a folder outside the project${over && ","}`
+          : shown.join("");
         const compare = frames
           ? ` and compare frame${frames.length === 1 ? "" : "s"} ${frames.join(", ")}`
           : "";
+        const wants = `export ${projectNamed(project, projects)} to ${where}${over}${compare}`;
+        if (wants.length > MAX_ASKED) return CANT_SHOW_OUT;
         return {
-          wants: `export ${quote(basename(project))} to ${where}${over}${compare}`,
+          wants,
           exact: { project, revision: bytes && hashOf(bytes), code, file, as, overwrite, frames },
         };
       };
@@ -761,7 +775,9 @@ export function powersOf(
             was: was.value,
             change,
             lost,
-            ...(typeof project === "string" ? { project } : {}),
+            ...(typeof project === "string"
+              ? { project, projectName: projectNamed(project, projects) }
+              : {}),
           });
           if (says === null) return { ok: false, refusal: asks.refusal };
           if (o.approval) {

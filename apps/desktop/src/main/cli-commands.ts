@@ -73,6 +73,9 @@ export interface CliCommand {
   exitCodes: [number, string][];
 }
 
+/** Whatever changes a project is an agent's, also without `--as` (`editorOf` in cli.ts). */
+const EDITS: CliCommand["access"] = [{ category: "editing" }];
+
 const JSON_OPTION: CliOption = {
   name: "json",
   description: "Print machine-readable JSON on stdout instead of text.",
@@ -288,7 +291,7 @@ export const CLI_COMMANDS: CliCommand[] = [
       "Every apply is an agent's, so it follows \"Agent Edits\" in Settings > Agents, a dry run too: Ask First refuses it (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can't be read (`agentAccess.unreadable`). The batch is not read then and nothing is written.",
       "`--draft` (with `--request`) puts the batch in the request's draft instead of the project: the user reviews it in Kinetic, and the project stays as it is. So does every apply while the user chose Prepare Draft for Agent Work in Settings > Agents (without `--request` it is refused `workMode.noRequest`), and every later apply of a request that has a draft. Its `--base`, when given, is the draft's version (`inspect --request`, or the last apply's `draft`); another is refused `read.draftChanged`. JSON fields then: `written` (false), `staged` (false when the batch changed nothing, and in a dry run), `applied`, `changed`, `created`, `verify` and `warnings` as for a write, about the draft, `draft` (the draft's version; null after a dry run) and `note`. With `--dry-run` also `dryRun` and `wouldWrite`. A batch is refused as the same write would be. Component code isn't in a draft: a change to a component file is live in the project at once, and Discard doesn't take it back.",
     ],
-    access: [{ category: "editing" }],
+    access: EDITS,
     positionals: [
       DIR,
       {
@@ -340,28 +343,28 @@ export const CLI_COMMANDS: CliCommand[] = [
   },
   {
     name: "import",
-    usage: "import <dir> <file>... [--as <name> [--request <id> [--draft]]] [--json]",
+    usage: "import <dir> <file>... [--request <id> [--draft]] [--as <name>] [--json]",
     summary: "Bring pictures, sounds and fonts into a project as assets.",
     notes: [
       "Copies each file into the project's `assets` folder, never replacing a file there and never changing the original, and adds all of them to project.json as one change. A file inside the project folder is used where it is. A file the project has already isn't added again: the answer gives the asset it has. An asset shows or plays nothing until a clip uses it: add one with [apply](#apply); `kinetic learn guide:import` shows how.",
       "Each file that can't come in is refused with its own reason, and the others still come in: then it exits 1, like a copy that skipped a file. A full disk, a refused change or a stop adds nothing at all, and the copies made are removed. Ctrl+C (SIGINT), SIGTERM or SIGHUP stops it so; a change already being written ends whole.",
       "JSON fields: `ok` (false when any file was refused), `written` (whether project.json changed), `assets` (each `id`, `name`, `path`, `kind`, `fromFile` and `alreadyThere`, with `width`, `height` and `transparency` of a picture or `seconds` of a sound, and `note` when there is something to know about it), `refusedFiles` (each `file`, `code`, `message` and maybe `fix`) and `snapshot` (as with apply). When nothing came in, also `refused` and `error`, as every refused command.",
-      'An agent gives `--as <name>`; a person importing leaves it out, and nothing is asked, as they named the files themselves. With it the import follows "Agent Edits" in Settings > Agents, and each file outside the project folder "Files Outside the Project" too (a path that leaves it by `..` or a link is outside). Ask First refuses (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can\'t be read (`agentAccess.unreadable`): Agent Edits refuses the whole command, Files Outside the Project only the files outside, and Kinetic then doesn\'t look whether they are there. A path that leads to another place through a link is refused (`import.otherPlace`) with the real one, also when that setting is Allowed.',
+      "Every import is an agent's, as every apply is, also without `--as` (it is then noted as `kinetic apply`): a command can't tell a person from an agent. It follows \"Agent Edits\" in Settings > Agents, and each file outside the project folder \"Files Outside the Project\" too (a path that leaves it by `..` or a link is outside). Ask First refuses (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can't be read (`agentAccess.unreadable`): Agent Edits refuses the whole command, Files Outside the Project only the files outside, and Kinetic then doesn't look whether they are there. A path that leads to another place through a link is refused (`import.otherPlace`) with the real one, also when that setting is Allowed.",
       "`--request <id>` names the agent's request, as with apply. `--draft` puts the assets in that request's draft, and so does every import while the user chose Prepare Draft for Agent Work, or of a request that has a draft: the files are copied, the project stays as it is, and the JSON has `draft` (the draft's version) and `note`. After an import read the project again (`kinetic inspect`) before the next `apply --base`.",
     ],
     // a file outside the project needs "outsideFiles" too, but alone: cli-import.ts asks for that
-    access: [{ category: "editing", onlyWith: "as" }],
+    access: EDITS,
     positionals: [DIR, { name: "file", repeated: true, description: "The files to bring in." }],
     options: [
       {
         name: "as",
         value: "name",
-        description: "The agent importing: an agent always gives it, a person leaves it out.",
+        description: "The agent importing, shown in the app's History (default: kinetic apply).",
       },
       {
         name: "request",
         value: "id",
-        description: "With --as: the request this import is one step of.",
+        description: "The request this import is one step of.",
       },
       {
         name: "draft",

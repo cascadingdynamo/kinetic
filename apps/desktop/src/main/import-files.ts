@@ -16,7 +16,7 @@
  *   person's own, so it stays.
  */
 import { basename, join, relative, resolve, sep } from "node:path";
-import { BUILTIN_MODIFIERS, fileNamed, quoted, type Sentence, say } from "@kinetic/engine";
+import { BUILTIN_MODIFIERS, fileNamed, type Sentence, say } from "@kinetic/engine";
 import {
   assetPathProblem,
   createOperationContext,
@@ -38,6 +38,7 @@ import {
 import { pidAlive } from "./export-partial.js";
 import { reasonOf } from "./keyed-file.js";
 import { isInside } from "./library.js";
+import { pathToGive } from "./mcp/quote.js";
 import { type MediaFacts, mediaFacts } from "./media-header.js";
 import { LOCAL_DIR } from "./project-local.js";
 import { planWrite, writeDocumentOf } from "./project-write.js";
@@ -146,7 +147,7 @@ async function ofSource<T>(step: Promise<T>): Promise<T> {
 const leadsTo = (real: string) =>
   new Refused({
     code: "import.otherPlace",
-    why: say`It leads to ${quoted(real)}. Import that path instead.`,
+    why: say`It leads to ${pathToGive(real)}. Import that path instead.`,
   });
 const leadsOut = () =>
   new Refused({
