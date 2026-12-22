@@ -274,9 +274,13 @@ describe("importing files", () => {
       await a.waitFor(`!${DROP}`);
     };
 
+    const slot = "document.querySelector('.k-job').getBoundingClientRect().width";
+    const idle = await a.ui(slot);
     await a.holdWrites(true, "imports");
     await drop();
     await a.waitFor(JOB);
+    // the room it holds is enough, so nothing beside it moves
+    expect(await a.ui(slot)).toBe(idle);
     expect(await a.ui("document.querySelector('[data-job]').textContent")).toContain(
       "Importing 0%",
     );
