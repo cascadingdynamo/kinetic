@@ -155,6 +155,7 @@ const DISK_USERS: Record<string, string> = {
     "reads copies through snapshots.ts, project.json through project-folder.ts",
   "snapshots.ts": "skips such a name in its walk of components/",
   "staged-file.ts": SEAM,
+  "sound-files.ts": CHECKED,
   "start.ts": OWN,
   "starter-font.ts": FIXED,
   "state.ts": OWN,

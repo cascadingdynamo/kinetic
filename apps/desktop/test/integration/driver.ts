@@ -27,6 +27,7 @@ type Cmd =
       measure?: boolean;
       compare?: number[];
     }
+  | { id: number; cmd: "during-export"; dir: string; out: string; script: string }
   | { id: number; cmd: "crash-during-render"; dir: string; frame: number }
   | { id: number; cmd: "hang-host-then-render"; dir: string; frame: number }
   | {
@@ -107,9 +108,10 @@ app.whenReady().then(async () => {
         };
       }
       case "render-stopped": {
+        const p = await loadProjectFolder(c.dir);
+        // from where the stop's own time counts: building the components takes a second on a slow machine
         const started = Date.now();
         try {
-          const p = await loadProjectFolder(c.dir);
           await host.renderFrame(p, c.frame, AbortSignal.timeout(c.afterMs));
           return { ok: true };
         } catch (e) {
@@ -181,6 +183,31 @@ app.whenReady().then(async () => {
           };
         } catch (e) {
           return { ok: false, progress, error: errInfo(e) };
+        }
+      }
+      case "during-export": {
+        // `script` runs in the export's own page and sets `window.result`, a promise, which takes
+        // the job from `hostApi.onJob`. The export is canceled once it settles.
+        const [w] = BrowserWindow.getAllWindows();
+        if (!w) throw new Error("the render window is gone");
+        await w.webContents.executeJavaScript(`${c.script};0`);
+        const ac = new AbortController();
+        const exporting = host
+          .exportMp4(await loadProjectFolder(c.dir), c.out, () => {}, ac.signal)
+          .then(
+            () => ({ message: "the export finished first" }),
+            (e: unknown) => errInfo(e),
+          );
+        const early = exporting.then((e) => {
+          throw new Error(e.message);
+        });
+        early.catch(() => {});
+        try {
+          const result = w.webContents.executeJavaScript("window.result");
+          return await Promise.race([result, early]);
+        } finally {
+          ac.abort();
+          await exporting;
         }
       }
       case "crash-during-render": {

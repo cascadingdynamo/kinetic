@@ -253,6 +253,8 @@ const bridge: KineticBridge = {
 
     waveformKey: (source, owner) => ipcRenderer.invoke("project:waveformKey", source, owner),
     audioBytes: (id, owner) => ipcRenderer.invoke("project:audioBytes", id, owner),
+    soundPiece: (source, position, length, owner) =>
+      ipcRenderer.invoke("project:soundPiece", source, position, length, owner),
     cacheRead: (name, owner) => ipcRenderer.invoke("project:cacheRead", name, owner),
     cacheWrite: (name, bytes, owner) =>
       ipcRenderer.invoke("project:cacheWrite", name, bytes, owner),

@@ -2,7 +2,15 @@
  * Failures the render window reports, from its reply to the crash report of a running server (#424).
  * With a stand-in for Electron; the real window: integration/render-host.test.ts.
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -23,8 +31,10 @@ import {
   MAX_FULL_BYTES,
   REPLY_CHANNEL,
   SAMPLE_CHANNEL,
+  SOUND_CHANNEL,
 } from "../../src/worker/protocol.js";
 import { countedShared, SHARED_LEVELS } from "../helpers/shared-refs.js";
+import { wavFile } from "../helpers/sound-bytes.js";
 import { fakeTimeIo } from "./helpers/fake-time-io.js";
 
 const page = vi.hoisted(() => ({
@@ -32,6 +42,7 @@ const page = vi.hoisted(() => ({
   chunk: async (_job: number, _position: number, _bytes: Uint8Array) => false,
   sample: async (_job: number, _position: number, _length: number): Promise<Uint8Array | null> =>
     null,
+  sound: async (..._asked: unknown[]): Promise<unknown> => null,
   run: undefined as
     | ((jobId: number, job: Exclude<HostJob, { type: "cancel" }>) => void)
     | undefined,
@@ -56,6 +67,8 @@ vi.mock("electron", () => {
         ) => {
           if (channel === CHUNK_CHANNEL)
             page.chunk = async (id, pos, b) => (await f({}, id, pos, b)) === true;
+          if (channel === SOUND_CHANNEL)
+            page.sound = (...asked) => (f as (...a: unknown[]) => Promise<unknown>)({}, ...asked);
           if (channel === SAMPLE_CHANNEL)
             page.sample = async (id, pos, length) => {
               const result = await f({}, id, pos, length);
@@ -200,6 +213,54 @@ it.each([
   await expect(host.renderFrame(scene, 1)).rejects.toThrow(
     "render host process gone (killed); the job was not completed",
   );
+});
+
+it("gives an export the sounds of its own project, by job and asset id, until it ends", async () => {
+  const withSound = (name: string) => {
+    const dir = join(page.profile, name);
+    mkdirSync(dir);
+    const sound = wavFile(10);
+    sound.write(name, 44);
+    writeFileSync(join(dir, "tone.wav"), sound);
+    const assets = [{ id: name, type: "audio", path: "tone.wav" }];
+    return {
+      ...scene,
+      dir,
+      json: { ...scene.json, assets },
+      assetFiles: new Map([[name, join(dir, "tone.wav")]]),
+    } as unknown as LoadedProject;
+  };
+  const text = (piece: unknown) =>
+    piece && Buffer.from((piece as { bytes?: Uint8Array }).bytes ?? []).toString();
+  const jobs: number[] = [];
+  const both = Promise.withResolvers<void>();
+  page.run = (jobId) => {
+    if (jobs.push(jobId) === 2) both.resolve();
+  };
+  const exports = ["one", "two"].map((name) =>
+    host.exportMp4(withSound(name), join(page.profile, `${name}.mp4`)).catch((e: Error) => e),
+  );
+  await both.promise;
+  const drawing = host.renderFrame(withSound("still"), 0).catch((e: Error) => e);
+  await vi.waitFor(() => expect(jobs).toHaveLength(3));
+  const [a, b, still] = jobs as [number, number, number];
+  const [first, second] = text(await page.sound(a, "one", 44, 3)) === "one" ? [a, b] : [b, a];
+  expect(await page.sound(first, "one", 45, 2)).toMatchObject({
+    size: 64,
+    seconds: 10 / 8000,
+    bytes: new Uint8Array(Buffer.from("ne")),
+  });
+  expect(text(await page.sound(second, "two", 44, 3))).toBe("two");
+  // another job's sound, no job, a job that isn't an export, and nonsense
+  expect(await page.sound(first, "two", 0, 3)).toEqual({ reason: "missing" });
+  expect(await page.sound(first, "one", -1, 3)).toEqual({ reason: "read" });
+  for (const id of [99, still, String(first), undefined])
+    expect(await page.sound(id, "one", 0, 3)).toBeNull();
+  const late = page.sound(first, "one", 0, 3);
+  for (const jobId of jobs) page.says({ type: "fatal", jobId, message: "stopped" });
+  await Promise.all([...exports, drawing]);
+  expect(await late).toBeNull();
+  expect(await page.sound(first, "one", 0, 3)).toBeNull();
 });
 
 it("tracks the current frame of a check", async () => {

@@ -83,10 +83,13 @@ describe("Space with keyboard focus on something Space means nothing to", () => 
   it("the Output log: Space plays and pauses, and does not scroll it", async () => {
     const a = await open();
     await a.ui('window.__kineticLayout.showPanel("output"), 0');
-    await a.waitFor("!!document.querySelector('[aria-label=\"Output Log\"]')", {
-      label: "the Output log shows",
+    const log = '[aria-label="Output Log"]';
+    // showing Output puts the focus in its log, on some later frame: only then Tab out and back in
+    await a.waitFor(`!!document.activeElement?.matches('${log}')`, {
+      label: "the Output log shows and has the focus",
     });
-    await tabInto(a, '[aria-label="Output Log"]');
+    press(a, "Tab", ["shift"]);
+    expect((await tabInto(a, log)).presses).toBe(1);
     const top = await a.ui("document.activeElement.scrollTop");
     await spacePlays(a);
     expect(await a.ui("document.activeElement.scrollTop")).toBe(top);

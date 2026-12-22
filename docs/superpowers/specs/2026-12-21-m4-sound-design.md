@@ -62,10 +62,10 @@ B is less code now, but nothing about it can be checked without a window, and "t
 **Room for later, not built now.** Advanced audio processing and mixing interfaces are outside the initial scope (owner, 2026-12-21). Volume is applied per sample at one place in the mix, so fades and keyframes become a curve there (#14). Ducking and loudness work on the sum of a track or of everything, so the mix adds up track by track. Footage brings items with a rate: 2 for double speed, negative for reverse. The resampler already works with exact ratios, so pitch follows speed. A freeze has no sound.
 
 ### Reading sound files
-- One reader for both pages, on [Mediabunny](https://mediabunny.dev/guide/media-sinks), which is already used. It keeps only a short stretch around the playhead decoded.
-- Main hands out **pieces** of a file, never a path. The page asks with the token that waveforms use (`waveform-files.ts:34`); an export asks by job and asset id. Main checks both, the piece's size, and that the file is still the same one. The existing `audioBytes` stays for waveforms, and their 200 MB and 20-minute limits don't apply to playing.
+- One reader for both pages, on [Mediabunny](https://mediabunny.dev/guide/media-sinks), which is already used. It keeps only a short stretch around the playhead decoded. Each open file is opened and decoded in a worker of its own, with a limit on its computing for each answer, because a crafted file can keep Mediabunny busy for many seconds. The mix still runs in the page.
+- Main hands out **pieces** of a file, never a path. The page asks with the token that waveforms use (`waveform-files.ts:34`); an export asks by job and asset id. Main checks both, the piece's size, and that the file is still the same one. It also says which kind of sound and which track to play, so import and playing can't differ. The existing `audioBytes` stays for waveforms, and their 200 MB and 20-minute limits don't apply to playing.
 - Mediabunny's `network` read-ahead is needed: it cut the reads of an hour-long file from 77,524 to 751.
-- Decoding from the middle of an MP3 or AAC file needs the packets before it. Mediabunny 1.66.5 fetches them (`getPreRollDuration`). That worked for M4A in a hidden window on a Mac; MP3 is still to be proven.
+- Decoding from the middle of an MP3 or AAC file needs the packets before it. Mediabunny 1.66.5 fetches them (`getPreRollDuration`). That worked for M4A and MP3 in a hidden window on a Mac.
 
 ### Playing it in the Preview
 - The app page mixes blocks of 0.1 s about 0.5 s ahead, on a timer, and hands them to an `AudioContext` at 48 kHz. The browser [must convert](https://webaudio.github.io/web-audio-api/#dom-audiocontextoptions-samplerate) to the device's rate. If the measurements show gaps, the output becomes an audio worklet behind the same small interface, and the mix stays.
@@ -244,3 +244,13 @@ The design is approved, with both recommended choices. The options stay here for
 - Playback, seeking, looping and export get particular attention for [synchronization](#staying-in-step).
 - The Windows encoder, Bluetooth and switching the output stay [required](#required-before-sound-is-called-complete).
 - Advanced audio processing and mixing interfaces are not in the initial scope.
+- Unsupported codecs are clearly reported, never turned into incomplete or silent audio without a word.
+- FLAC, Ogg Vorbis and Ogg Opus are a [follow-up](#follow-up-flac-ogg-vorbis-and-ogg-opus).
+
+## Follow-up: FLAC, Ogg Vorbis and Ogg Opus
+Approved (owner, 2026-12-21), once WAV, MP3 and M4A work reliably. The audio correctness work, tasks 1 to 9, comes first. The conditions:
+- Import, a sound's length, waveforms, the Preview and the export agree on the supported formats.
+- The decoding and validation that exist are used again where practical.
+- Valid and damaged files are tested on every platform.
+- Unsupported codecs are clearly reported.
+- New dependencies, licence duties or real architectural complexity are reported to the owner before going ahead.
