@@ -10,10 +10,21 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync 
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { INTEGRATION_TIMEOUT_MS, slowWritesMs } from "../helpers/test-timeouts.js";
-import { type AppHarness, clickOn, press, tabInto, typeText } from "./app-harness.js";
+import {
+  type AppHarness,
+  clickOn,
+  INPUT_WAIT_MS,
+  press,
+  tabInto,
+  typeText,
+} from "./app-harness.js";
 import { timelineProject } from "./timeline-project.js";
 import { STORE, TL, timelineWindows } from "./timeline-window.js";
 
+const slow = Number(process.env.KINETIC_SLOW_IO || 0);
+/** For a wait the slow disk makes longer than one project write: two writes, or the font's copy
+    (36 file steps). */
+const twoWrites = { timeoutMs: INPUT_WAIT_MS + slowWritesMs(2, slow) };
 const { project, openTimeline } = timelineWindows();
 const EMPTY = timelineProject([{ id: "main", name: "Main", kind: "visual", clips: [] }]);
 const DOC = `${STORE}.project.load.project`;
@@ -69,7 +80,7 @@ const onDisk = (dir: string) =>
 describe("Add Text", () => {
   it("from the empty state: a clip that draws, its words ready to type over, one Undo", {
     // on the slow disk: seven project writes, and the font's copy, whose 36 file steps are under two
-    timeout: INTEGRATION_TIMEOUT_MS + slowWritesMs(7 + 2, Number(process.env.KINETIC_SLOW_IO || 0)),
+    timeout: INTEGRATION_TIMEOUT_MS + slowWritesMs(7 + 2, slow),
   }, async () => {
     const dir = emptyProject();
     const a = await openTimeline(dir, false);
@@ -79,7 +90,7 @@ describe("Add Text", () => {
 
     await a.ui(WATCH);
     await clickOn(a, `${NO_CLIPS} button`);
-    await a.waitFor(`document.querySelectorAll('${TL} [data-clip]').length === 1`);
+    await a.waitFor(`document.querySelectorAll('${TL} [data-clip]').length === 1`, twoWrites);
     // the whole clip is in view
     expect(
       await a.ui(`document.querySelector('${TL} [data-clip]').getBoundingClientRect().right <
@@ -142,7 +153,7 @@ describe("Add Text", () => {
       await a.whenSettled();
       await tabInto(a, `${NO_CLIPS} button`);
       press(a, key);
-      await a.waitFor(`document.querySelectorAll('${TL} [data-clip]').length === 1`);
+      await a.waitFor(`document.querySelectorAll('${TL} [data-clip]').length === 1`, twoWrites);
       await a.waitFor(`!!document.activeElement.closest('${TL} [data-clip]')`);
     },
   );
@@ -233,10 +244,10 @@ describe("Add Text", () => {
     expect(Math.min(box.w, box.h)).toBeGreaterThanOrEqual(24);
 
     press(a, "T");
-    await a.waitFor(`document.querySelectorAll('${TL} [data-clip]').length === 1`);
+    await a.waitFor(`document.querySelectorAll('${TL} [data-clip]').length === 1`, twoWrites);
     await clickOn(a, add);
     await a.waitFor(`document.querySelectorAll('${TL} [data-clip]').length === 2`);
-    await a.waitFor("window.__kineticTest.history.entries().length === 2");
+    await a.waitFor("window.__kineticTest.history.entries().length === 2", twoWrites);
     await a.whenSettled();
     const saved = onDisk(dir);
     expect(saved.assets.map((x) => x.path)).toEqual(["assets/fonts/Inter-Bold.ttf"]);
