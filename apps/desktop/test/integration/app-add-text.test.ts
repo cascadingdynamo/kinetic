@@ -218,7 +218,8 @@ describe("Add Text", () => {
     const a = await openTimeline(dir, false);
     await run(a, "window.show.inspector");
     await run(a, "clip.addText");
-    await a.waitFor(`!!${TEXT_FIELD}`);
+    // a new clip's words take the keyboard a frame after their field is drawn: not before that
+    await a.waitFor(`document.activeElement === ${TEXT_FIELD}`);
     const select = `[...document.querySelectorAll('[data-inspector-section="inspector.content"] select')]
         .find((x) => x.selectedOptions[0]?.textContent === "Same.ttf")`;
     expect(

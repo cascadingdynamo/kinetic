@@ -76,7 +76,9 @@ export function VideoSizeStatus() {
       role="img"
       aria-label={t("status.size.aria", { size: text })}
     >
-      <StatusItem tooltip={t("status.size")}>{text}</StatusItem>
+      <StatusItem tooltip={t("status.size")} cutTip={t("status.size.aria", { size: text })}>
+        {text}
+      </StatusItem>
     </span>
   );
 }
