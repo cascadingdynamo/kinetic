@@ -9,11 +9,13 @@ export interface Job {
   done: number;
   /** 0 until the job knows. */
   total: number;
+  /** What it does now, while that isn't its main work. `done` and `total` then count this step. */
+  step?: "converting" | undefined;
 }
 
 export type JobWork<T> = (
   signal: AbortSignal,
-  progress: (done: number, total: number) => void,
+  progress: (done: number, total: number, step?: Job["step"]) => void,
 ) => Promise<T>;
 
 export function createJobs(changed: (jobs: Job[]) => void = () => {}) {
@@ -40,9 +42,9 @@ export function createJobs(changed: (jobs: Job[]) => void = () => {}) {
       if (stopped) cancel.abort();
       // a step later, so the job is listed before its work can report progress
       const result = Promise.resolve().then(() =>
-        work(cancel.signal, (done, total) => {
+        work(cancel.signal, (done, total, step) => {
           if (!running.has(job.id)) return;
-          Object.assign(job, { done, total });
+          Object.assign(job, { done, total, step });
           tell();
         }),
       );

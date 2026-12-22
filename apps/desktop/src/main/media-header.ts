@@ -61,11 +61,11 @@ const PROBLEMS = {
     why: say`Kinetic can read HEIC photos only on a Mac. Save it as JPEG, then import that.`,
   },
   heicPart: {
-    code: "import.heic",
+    code: "import.heicFailed",
     why: say`It holds several pictures, and its main one isn't the first. Save that one as JPEG, then import that.`,
   },
   heicTurned: {
-    code: "import.heic",
+    code: "import.heicFailed",
     why: say`Kinetic can't turn a HEIC picture that has transparency. Save it as PNG, then import that.`,
   },
   heicLarge: {

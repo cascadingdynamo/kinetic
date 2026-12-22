@@ -126,7 +126,7 @@ describe("a HEIC photo", () => {
     ];
     for (const [name, photo, result] of bad) {
       const r = await bring([source("photo.heic", photo)], { heic: giving(result) });
-      expect(r, name).toMatchObject({ ok: false, refusal: { code: "import.heic" } });
+      expect(r, name).toMatchObject({ ok: false, refusal: { code: "import.heicFailed" } });
       if (!r.ok) expect(agentWordProblems(r.refusal.message)).toEqual([]);
       expect(copies(), name).toEqual([]);
       expect(readdirSync(temp), name).toEqual([]);
@@ -171,6 +171,22 @@ describe("a HEIC photo", () => {
     const r = await bring([source("photo.heic")], { heic, signal: cancel.signal });
     expect(r).toMatchObject({ ok: false, refusal: { code: "import.canceled" } });
     expect(readdirSync(temp)).toEqual([]);
+  });
+
+  it("tells of each conversion as it starts, apart from the copying", async () => {
+    const steps: string[] = [];
+    const heic: ConvertHeic = async (_from, to) => {
+      steps.push("convert");
+      writeFileSync(to, GOOD);
+    };
+    const files = [source("a.png", pngFile(3, 3)), source("b.heic"), source("c.heic")];
+    await bring(files, {
+      heic,
+      converting: (done, total) => steps.push(`${done} of ${total}`),
+      progress: () => steps.push("copy"),
+    });
+    expect(steps.slice(0, 5)).toEqual(["1 of 3", "convert", "2 of 3", "convert", "copy"]);
+    expect(new Set(steps.slice(5))).toEqual(new Set(["copy"]));
   });
 
   it("a JPEG named .heic is copied as it is", async () => {
@@ -246,8 +262,9 @@ describe("what a HEIC header says", () => {
 
   it("refuses what the converter would get wrong", async () => {
     const second = changed(fixture("two"), "pitm", (b, at) => b.writeUInt16BE(2, at + 8));
-    expect(await factsOf(second)).toMatchObject({ code: "import.heic" });
-    expect(await factsOf(fixture("see-through-turned"))).toMatchObject({ code: "import.heic" });
+    expect(await factsOf(second)).toMatchObject({ code: "import.heicFailed" });
+    const turned = await factsOf(fixture("see-through-turned"));
+    expect(turned).toMatchObject({ code: "import.heicFailed" });
     const vast = changed(TURNED, "ispe", (b, at) => b.writeUInt32BE(9_000_000, at + 8));
     expect(await factsOf(vast)).toMatchObject({ code: "import.tooLarge" });
     for (const found of [second, fixture("see-through-turned"), vast]) {
@@ -331,7 +348,7 @@ describe.runIf(process.platform === "darwin")("macOS's converter", () => {
     const files = [source("cut.heic", TURNED.subarray(0, 1200)), source("holed.heic", holed)];
     const r = await bring(files);
     expect(r).toMatchObject({ ok: false, refused: [{}, {}] });
-    for (const f of r.refused) expect(f.refusal.code).toBe("import.heic");
+    for (const f of r.refused) expect(f.refusal.code).toBe("import.heicFailed");
     expect(copies()).toEqual([]);
   });
 });

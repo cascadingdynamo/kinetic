@@ -3,9 +3,11 @@
  * dialog's answer, a drop on the Timeline's lanes, below them and outside them (also where more
  * tracks than fit would lie), one refused file among several, Cancel, one Undo, and a project
  * closed in the middle of an import. The copies are held at a gate (`holdWrites`) where a test
- * acts during one.
+ * acts during one. A HEIC photo is one macOS made for the tests (`../fixtures/heic`): 64 x 48,
+ * turned, so shown as 48 x 64.
  */
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { SNAPSHOT_STEPS } from "../../src/main/snapshots.js";
@@ -313,6 +315,88 @@ describe("importing files", () => {
     expect(await asks("drop")).toBe("import.notChosen");
     expect(copies(dir, "images")).toEqual(["photo.png"]);
   });
+
+  const heic = () =>
+    outside({
+      "IMG_1.HEIC": readFileSync(join(import.meta.dirname, "../fixtures/heic/turned.heic")),
+    });
+  /** The folders photos are being converted in. */
+  const converting = () => readdirSync(tmpdir()).filter((n) => n.startsWith("kinetic-heic-"));
+
+  it.skipIf(process.platform !== "darwin")(
+    "a dropped HEIC photo becomes an upright clip, and Cancel leaves nothing (needs macOS's converter)",
+    { timeout: room(2, 1) },
+    async () => {
+      const rect = { id: "r", component: "Rect", from: 0, duration: 300, props: {} };
+      const track = (id: string, clips: object[]) => ({ id, name: id, kind: "visual", clips });
+      const dir = project(timelineProject([track("low", [rect]), track("top", [])]));
+      const a = await openTimeline(dir);
+      const files = heic();
+      // the overlay names a file only where the system knows its kind: alone, it could be a folder
+      const beside = await centreOf(a, "[data-preview-canvas]");
+      await dragOver(a, files, beside, DROP);
+      expect(await a.ui("document.querySelector('.k-drop-title')?.textContent")).toBe(
+        "Import File",
+      );
+      const before = converting();
+      await a.holdWrites(true, "imports");
+      await a.dragFiles("drop", files, beside);
+      // held before the converter gets its copy
+      await a.waitFor(
+        `document.querySelector('[data-job]')?.textContent.includes("Converting 0%")`,
+      );
+      await clickOn(a, "[data-job] button");
+      await a.ui("window.kinetic.imports.cancel(-1).then(() => 0)");
+      await a.holdWrites(false);
+      await a.waitFor(toasted("Import canceled"), imported(1));
+      expect(converting()).toEqual(before);
+      expect(copies(dir, "images")).toEqual([]);
+
+      // the middle of the empty lane
+      const at = (await a.ui(`(() => {
+        const r = document.querySelector('${TL} .k-tl-lanes').getBoundingClientRect();
+        const h = document.querySelector('${TL} .k-tl-head').getBoundingClientRect().height;
+        return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + h * 1.5) };
+      })()`)) as Point;
+      await dragOver(a, files, at, `!!document.querySelector('${TL} .k-tl-ghost')`);
+      expect(await a.ui(DROP)).toBe(false);
+      await a.dragFiles("drop", files, at);
+      await a.waitFor(`${DOC}.tracks[1].clips.length === 1`, imported(1));
+      expect(await a.ui(`${DOC}.tracks[1].clips[0]`)).toMatchObject({
+        component: "Image",
+        props: { w: 48, h: 64 },
+      });
+      expect(await a.ui(`${DOC}.assets.map((x) => x.path)`)).toEqual(["assets/images/IMG_1.jpg"]);
+      expect(converting()).toEqual(before);
+      await a.whenSettled();
+    },
+  );
+
+  it.skipIf(process.platform === "darwin")(
+    "a dropped HEIC photo is refused with what would work (a Mac converts it)",
+    { timeout: room(1, 0) },
+    async () => {
+      const dir = project(EMPTY);
+      const a = await openTimeline(dir, false);
+      const files = heic();
+      // the overlay comes with either answer: whether this system knows the kind differs
+      const at = await centreOf(a, "[data-preview-canvas]");
+      await dragOver(a, files, at, DROP);
+      await a.dragFiles("drop", files, at);
+      await a.waitFor(
+        toasted(
+          "Couldn't import IMG_1.HEIC. This computer can't read HEIC photos. Save it as JPEG.",
+        ),
+        imported(1),
+      );
+      const said = (await a.ui(
+        `window.__kineticTest.output().filter((x) => x.includes("IMG_1.HEIC"))`,
+      )) as string[];
+      expect(said).toHaveLength(1);
+      expect(said[0]).toContain("Kinetic can read HEIC photos only on a Mac. Save it as JPEG");
+      expect(copies(dir, "images")).toEqual([]);
+    },
+  );
 
   it("dropped on a full-screen Preview they make no clip on the Timeline it covers", {
     timeout: room(1, 1),

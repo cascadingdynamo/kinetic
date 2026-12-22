@@ -11,16 +11,23 @@ import { Announce } from "../look/kit/VisuallyHidden.js";
 
 export function JobStatus({ children }: { children: ReactNode }) {
   const jobs = useSyncExternalStore(subscribeJobs, shownJobs);
-  const total = jobs.reduce((sum, j) => sum + j.total, 0);
-  const done = jobs.reduce((sum, j) => sum + j.done, 0);
+  // photos and bytes don't add up: while some job converts, only those count
+  const converting = jobs.filter((j) => j.step === "converting");
+  const counted = converting.length > 0 ? converting : jobs;
+  const total = counted.reduce((sum, j) => sum + j.total, 0);
+  const done = counted.reduce((sum, j) => sum + j.done, 0);
   const percent = total > 0 ? Math.floor((done / total) * 100) : 0;
+  const [what, how] =
+    converting.length > 0
+      ? [t("import.converting"), t("import.convertingPercent", { percent })]
+      : [t("import.progress"), t("import.percent", { percent })];
   return (
     <span className="k-job" data-job={jobs.length > 0 ? "" : undefined}>
       <span className="k-job-idle">{children}</span>
-      <Announce>{jobs.length > 0 ? t("import.progress") : ""}</Announce>
+      <Announce>{jobs.length > 0 ? what : ""}</Announce>
       {jobs.length > 0 && (
         <span className="k-job-now">
-          <StatusItem tooltip={t("import.progress")}>{t("import.percent", { percent })}</StatusItem>
+          <StatusItem tooltip={what}>{how}</StatusItem>
           <IconButton
             size="sm"
             icon={<CloseIcon />}

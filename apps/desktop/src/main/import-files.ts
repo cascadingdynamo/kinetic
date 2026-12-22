@@ -105,6 +105,9 @@ export interface ImportOptions {
   signal?: AbortSignal;
   /** Bytes copied, of all there are to copy. */
   progress?(done: number, total: number): void;
+  /** A HEIC photo is about to be converted, before any copying: how many of the files given come
+      before it, of all. */
+  converting?(before: number, total: number): void;
   /** Converts HEIC photos; null refuses them. Left out: what this system brings. */
   heic?: ConvertHeic | null;
   /** Whether a process runs; tests pass a fake. */
@@ -236,7 +239,7 @@ const workFull = (short?: number) =>
   });
 const unconverted = () =>
   new Refused({
-    code: "import.heic",
+    code: "import.heicFailed",
     why: say`This Mac couldn't convert the HEIC photo, which may be damaged. Save it as JPEG, then import that.`,
   });
 /** How a whole file of each kind ends. */
@@ -609,6 +612,7 @@ class Import {
   ): Promise<Source> {
     const { io, o } = this;
     const size = Number(stamp.size);
+    o.converting?.(index, o.files.length);
     const photo = await ofSource(heicFacts(file, size, o.signal));
     if ("why" in photo) throw new Refused(photo);
     // more than either format takes for the most restless picture
@@ -668,7 +672,7 @@ class Import {
       if (codeOf(e) === undefined) throw e;
       if (isFull(e)) throw workFull();
       throw new Refused({
-        code: "import.heic",
+        code: "import.heicFailed",
         why: say`Kinetic can't use this Mac's folder for temporary files: ${reasonOf(e)}.`,
       });
     }
