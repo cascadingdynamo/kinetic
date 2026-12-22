@@ -25,6 +25,7 @@ const lean: TransportFit = { ...wide, detail: false };
 const noWord: TransportFit = { ...lean, export: "icon" };
 const noEnds: TransportFit = { ...noWord, ends: false };
 const playOnly: TransportFit = { ...noEnds, steps: false };
+const toolsOnly: TransportFit = { ...playOnly, export: "menu" };
 const folded: TransportFit = { ...wide, tools: false, export: "icon" };
 const compact: TransportFit = { ...folded, detail: false, readout: false };
 const short: TransportFit = { ...compact, ends: false, export: "menu" };
@@ -47,7 +48,8 @@ export interface TransportNeeds {
 }
 
 /** Whole groups only. Keep the time and steps longer than the jumps to either end, and Export in
-    the row for as long as the time beside it fits: a newcomer looks for it here. */
+    the row for as long as the time beside it fits: a newcomer looks for it here. Only where the
+    four tools (#378) fit without it and not with it does it give way to them. */
 export function fitTransport(room: number, n: TransportNeeds): TransportFit {
   const controls = n.play + 2 * n.pair;
   if (room >= controls + n.readout + n.tools + n.word) return wide;
@@ -58,6 +60,7 @@ export function fitTransport(room: number, n: TransportNeeds): TransportFit {
   const side = n.frame + n.tools + n.icon + n.more;
   if (room >= n.play + n.pair + side) return noEnds;
   if (room >= n.play + side) return playOnly;
+  if (room >= n.play + side - n.icon) return toolsOnly;
   if (room >= controls + n.readout + n.icon + n.more) return folded;
   if (room >= controls + n.time + n.icon + n.more) return compact;
   if (room >= n.play + n.pair + n.time + n.more) return short;

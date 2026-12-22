@@ -19,9 +19,16 @@ it("shows Export's word before the frame count, then its icon, then lists it in 
   expect(shown(684)).toMatchObject({ export: "word", detail: true });
   expect(shown(683)).toMatchObject({ export: "word", detail: false, tools: true });
   expect(shown(593)).toMatchObject({ export: "icon", tools: true, ends: true });
-  for (let room = 338; room < 594; room++) expect(shown(room).export, `${room}`).toBe("icon");
+  for (let room = 338; room < 594; room++)
+    if (room < 418 || room >= 450) expect(shown(room).export, `${room}`).toBe("icon");
   expect(shown(337)).toMatchObject({ export: "menu", time: true, steps: true });
   expect(shown(241)).toMatchObject({ export: "menu", time: false, steps: true });
+});
+
+it("keeps the four tools in the row as long as it did without Export (#378)", () => {
+  for (let room = 418; room < 450; room++)
+    expect(shown(room), `${room}`).toMatchObject({ tools: true, export: "menu" });
+  expect(shown(417)).toMatchObject({ tools: false, export: "icon" });
 });
 
 it("never needs more than there is", () => {

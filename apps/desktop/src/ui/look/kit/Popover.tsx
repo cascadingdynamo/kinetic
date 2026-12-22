@@ -9,7 +9,7 @@
  * focus (the showcase).
  */
 import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
-import { focusModality, giveFocusBack } from "./focus-modality.js";
+import { focusModality, giveFocusBack, keepFocusAcross } from "./focus-modality.js";
 import { hostWindow, isNode } from "./host-window.js";
 import type { Text } from "./text.js";
 
@@ -79,8 +79,11 @@ function Sheet({
     const how = focusModality(before);
     el.focus();
     return () => {
-      if (!doc.activeElement || doc.activeElement === doc.body || el.contains(doc.activeElement))
+      if (!doc.activeElement || doc.activeElement === doc.body || el.contains(doc.activeElement)) {
         giveFocusBack(before, how);
+        // the opener can go with its sheet, right after this: the keyboard mustn't
+        keepFocusAcross(() => {}, doc);
+      }
     };
   }, [inline]);
   // a button that had the focus went with what it was for (Cancel, once the work is done)

@@ -83,6 +83,7 @@
   /* interaction overlays, laid over any surface */
   --k-hover: color-mix(in oklab, var(--k-text) 5%, transparent);
   --k-press: color-mix(in oklab, var(--k-text) 9%, transparent);
+  --k-progress-track: color-mix(in oklab, var(--k-text) 18%, transparent); /* what is still to do */
   --k-scrim: color-mix(in oklab, var(--k-bg) 60%, transparent);
   /* The panel drag's track grammar (drag-and-dock design §2, Overlay.tsx). Every mark has its
      own token, so a theme can recolour the drag alone (look.md lists them). Shapes only: each

@@ -64,7 +64,8 @@ export interface TextFieldProps {
   describedBy?: string | undefined;
   /** Keeps the error line's room when there is no error. */
   reserveError?: boolean;
-  /** Something drawn at the field's end, inside its box (a button that opens a list). */
+  /** Something drawn at the field's end, inside its box: a button that opens a list, or a few
+      quiet letters (".mp4"). */
   end?: ReactNode;
   /** An icon drawn at the field's start, inside its box (a search field's magnifier). */
   start?: ReactNode;
@@ -139,6 +140,7 @@ export function TextField({
   const chipCut = useIsCut(chip, [prefix]);
   const own = labelledBy === undefined;
   const framed = prefix !== undefined;
+  const words = typeof end === "string";
   const errorText =
     error === undefined || typeof error === "string" ? (
       error
@@ -162,7 +164,7 @@ export function TextField({
       readOnly={readOnly}
       maxLength={maxLength}
       data-start={(!framed && start !== undefined) || undefined}
-      data-end={(!framed && end !== undefined) || undefined}
+      data-end={framed || end === undefined ? undefined : words ? "text" : true}
       {...(combobox
         ? {
             role: "combobox",
@@ -254,7 +256,9 @@ export function TextField({
             </span>
           )}
           {input}
-          {end !== undefined && <span className="k-field-end">{end}</span>}
+          {end !== undefined && (
+            <span className={words ? "k-field-end k-field-end--text" : "k-field-end"}>{end}</span>
+          )}
         </div>
       )}
       {mixedNote(id, mixed)}

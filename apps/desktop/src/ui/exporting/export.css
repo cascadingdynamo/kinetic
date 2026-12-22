@@ -4,9 +4,10 @@
   align-items: flex-end;
   gap: var(--k-space-2);
 }
-.k-export-row > :first-child {
-  flex: 1;
-  min-width: 0;
+/* as far from its name as the fields are from theirs */
+.k-export-part {
+  display: grid; /* as wide as the fields */
+  margin-top: var(--k-space-1);
 }
 .k-export-facts {
   color: var(--k-dim);

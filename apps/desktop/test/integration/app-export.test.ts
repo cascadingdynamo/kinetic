@@ -16,7 +16,14 @@ import type { ExportStart, ExportState } from "../../src/shared/exports.js";
 import { pngFile } from "../helpers/media-files.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 import { INTEGRATION_TIMEOUT_MS } from "../helpers/test-timeouts.js";
-import { type AppHarness, clickOn, FRAMES_WAIT_MS, press, typeText } from "./app-harness.js";
+import {
+  type AppHarness,
+  clickOn,
+  editKey,
+  FRAMES_WAIT_MS,
+  press,
+  typeText,
+} from "./app-harness.js";
 import { timelineProject } from "./timeline-project.js";
 import { STORE, timelineWindows } from "./timeline-window.js";
 
@@ -180,7 +187,7 @@ describe("the Export Video dialog", () => {
     expect(await a.ui(`${DIALOG}.textContent`)).toContain(
       "A file can't have this name. Try another name.",
     );
-    press(a, "a", ["control"]);
+    await editKey(a, "selectAll");
     const long = "ж".repeat(120);
     typeText(a, long);
     await a.waitFor(`document.activeElement.value === "${long}" && !(${invalid})`);
@@ -273,6 +280,9 @@ describe("the export in the status bar", () => {
     await a.waitFor("window.__export?.done > 0", waits);
     await a.waitFor(state("running"));
     expect(await a.ui(width)).toBe(idle);
+    // the Preview's button is off meanwhile, and gets no frame by that
+    await a.waitFor(`(() => { const b = document.querySelector("[data-export=word] button");
+      return b.ariaDisabled === "true" && getComputedStyle(b).borderColor === "rgba(0, 0, 0, 0)"; })()`);
     expect(
       await a.ui(`(() => { const r = document.querySelector('${PLACE}').getBoundingClientRect();
         const s = ${SLOT}.getBoundingClientRect(); return r.left >= s.left && r.right <= s.right; })()`),
@@ -325,7 +335,7 @@ describe("the export in the status bar", () => {
     await a.ui("window.kinetic.imports.cancel(-1).then(() => 0)");
     await a.holdWrites(false);
     await a.waitFor(toasted("Import canceled"), waits);
-    await a.waitFor(`document.querySelector('${PLACE} [role=progressbar]') !== null`);
+    await a.waitFor(`document.querySelector('${PLACE} .k-progress') !== null`);
     // the popover stays, with the export alone
     expect(await a.ui(words)).not.toContain("Import");
     const { done: before } = (await a.ui("window.__export")) as { done: number };
@@ -380,6 +390,11 @@ describe("the export in the status bar", () => {
     await clickOn(a, PLACE, { clickCount: 2 });
     await a.waitFor(`${words}.includes("Exported, 1 s, ")`);
     await a.settle();
+    // the mark stays green under the pointer
+    const colour = (el: string) => a.ui(`getComputedStyle(${el}).color`);
+    expect(await colour(`document.querySelector('${PLACE}')`)).toBe(
+      await colour(`${SHEET}.querySelector(".k-badge")`),
+    );
     expect(await a.ui(`${SHEET} !== null`)).toBe(true);
     await clickOn(a, button("Show in Folder"));
     await clickOn(a, button("Play Video"));
@@ -392,6 +407,8 @@ describe("the export in the status bar", () => {
     expect(await a.ui(OUTSIDE)).toEqual([]);
     press(a, "Escape");
     await a.waitFor(`${SHEET} === null && !${SLOT}.hasAttribute("data-job")`);
+    // its button went too, and the keyboard with neither
+    await a.waitFor("document.activeElement !== document.body");
   });
 
   // Windows folders don't refuse a new name by their mode
@@ -411,10 +428,12 @@ describe("the export in the status bar", () => {
       } finally {
         chmodSync(dir, 0o700);
       }
+      const base = (await a.ui("window.devicePixelRatio")) as number;
       await a.ui(
         `window.__kineticTest.settings.setValue("kinetic.appearance.uiScale", 2).then(() => 0)`,
       );
-      await a.waitFor("innerWidth === 640");
+      // not the page's width: the window may grow to its least size as the page zooms
+      await a.waitFor(`Math.abs(window.devicePixelRatio / ${base} - 2) < 0.05`);
       await a.whenSettled();
       await clickOn(a, PLACE);
       await a.waitFor(`${words}.includes("Check the drive, then export again.")`);

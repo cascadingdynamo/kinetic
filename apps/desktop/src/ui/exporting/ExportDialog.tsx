@@ -27,6 +27,8 @@ import { Fieldset } from "../look/kit/Fieldset.js";
 import { Notice } from "../look/kit/Notice.js";
 import { SegmentedControl } from "../look/kit/SegmentedControl.js";
 import { TextField } from "../look/kit/TextField.js";
+import { Tooltip } from "../look/kit/Tooltip.js";
+import { useIsCut } from "../look/kit/use-is-cut.js";
 import { Announce } from "../look/kit/VisuallyHidden.js";
 import { appendOutput } from "../output/log.js";
 import { usePlayRange } from "../panels/play-range.js";
@@ -54,6 +56,8 @@ export function ExportDialog({ open }: { open: boolean }) {
   const [failures, setFailures] = useState(0);
   const [room, setRoom] = useState<ExportRoom | null>(null);
   const nameInput = useRef<HTMLInputElement>(null);
+  const folderInput = useRef<HTMLInputElement>(null);
+  const folderCut = useIsCut(folderInput, [form?.folder]);
   const exportButton = useRef<HTMLDivElement>(null);
   const soloId = useId();
   // which opening this is: a late answer leaves the next one alone
@@ -243,34 +247,39 @@ export function ExportDialog({ open }: { open: boolean }) {
             select={[0, form.name.length]}
           />
           <div className="k-export-row" data-export-folder>
-            <TextField
-              label={t("export.folder")}
-              value={form.folder}
-              onChange={() => {}}
-              readOnly
-            />
+            <Tooltip title={userText(form.folder)} disabled={!folderCut} describe={false} shrink>
+              <TextField
+                inputRef={folderInput}
+                label={t("export.folder")}
+                value={form.folder}
+                onChange={() => {}}
+                readOnly
+              />
+            </Tooltip>
             <Button onClick={() => void chooseFolder(form)} aria-disabled={off}>
               {t("export.folder.choose")}
             </Button>
           </div>
           <Fieldset legend={t("export.part")} stacked>
-            <SegmentedControl
-              label={t("export.part.aria")}
-              describedBy={soloed.length > 0 ? soloId : undefined}
-              value={marked ? "marked" : "whole"}
-              options={[
-                { value: "whole", title: t("export.part.whole"), disabled: busy },
-                {
-                  value: "marked",
-                  title: t("export.part.marked"),
-                  disabled: busy || range === null,
-                  ...(range === null && {
-                    disabledReason: t("export.part.none", { in: markIn, out: markOut }),
-                  }),
-                },
-              ]}
-              onChange={(v) => update({ marked: v === "marked" })}
-            />
+            <div className="k-export-part">
+              <SegmentedControl
+                label={t("export.part.aria")}
+                describedBy={soloed.length > 0 ? soloId : undefined}
+                value={marked ? "marked" : "whole"}
+                options={[
+                  { value: "whole", title: t("export.part.whole"), disabled: busy },
+                  {
+                    value: "marked",
+                    title: t("export.part.marked"),
+                    disabled: busy || range === null,
+                    ...(range === null && {
+                      disabledReason: t("export.part.none", { in: markIn, out: markOut }),
+                    }),
+                  },
+                ]}
+                onChange={(v) => update({ marked: v === "marked" })}
+              />
+            </div>
           </Fieldset>
           <div className="k-export-facts" data-export-facts>
             {marked
