@@ -87,6 +87,13 @@ describe("copyStarterFont", () => {
     expect(r).toEqual({ path: "assets/fonts/Inter-Bold.ttf" });
   });
 
+  // what Linux and Windows say when a link is asked for on a FAT or exFAT drive
+  it.each(["EPERM", "EISDIR"])("copies on a drive without hard links: %s", async (code) => {
+    expect(await copy({ link: failing(code) })).toEqual({ path: "assets/fonts/Inter-Bold.ttf" });
+    expect(names()).toEqual(["Inter-Bold.ttf", "Inter-LICENSE.txt"]);
+    expect(readFileSync(join(fonts(), "Inter-Bold.ttf")).equals(FONT)).toBe(true);
+  });
+
   it.each([
     ["ENOSPC", "diskFull"],
     ["EDQUOT", "diskFull"],

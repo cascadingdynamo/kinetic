@@ -309,7 +309,7 @@ describe("pending agent drafts", () => {
     expect((await readDraft(dir, key))?.draft.base.extra).toBe(-0);
   });
 
-  it.each(["ENOTSUP", "EXDEV", "ENOSYS", "EOPNOTSUPP"])(
+  it.each(["ENOTSUP", "EXDEV", "ENOSYS", "EOPNOTSUPP", "EPERM", "EISDIR"])(
     "creates exclusively after %s and preserves any competing file",
     async (code) => {
       for (const competing of [false, true]) {

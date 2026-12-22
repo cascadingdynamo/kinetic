@@ -13,6 +13,7 @@
  */
 import type { OperationCall } from "@kinetic/project";
 import { useSyncExternalStore } from "react";
+import { assetName } from "../../../shared/clip-name.js";
 import type { ProjectSelection } from "../../../shared/selection.js";
 import { t } from "../../../shared/strings/index.js";
 import { clipMetaOf, enabledCalls, enabledState } from "../../editing/clip-meta.js";
@@ -108,7 +109,9 @@ function useRowContext(selection: ProjectSelection): RowContext {
   const keyed = hasKeys(clips.map((c) => c.clip));
   const frame = useStore((s) => (keyed ? s.playback.frame : 0));
   const assets = (Array.isArray(doc?.assets) ? doc.assets : []).flatMap((a) =>
-    typeof a?.id === "string" ? [{ id: a.id as string, type: String(a.type ?? "") }] : [],
+    typeof a?.id === "string"
+      ? [{ id: a.id as string, type: String(a.type ?? ""), name: assetName(a) }]
+      : [],
   );
   const length = useStore((s) => s.project?.length ?? 0);
   const lit = litBy(clips, selection.keyframes);
@@ -314,7 +317,7 @@ function AudioSection() {
       <ChoiceRow
         name={t("inspector.audio.asset")}
         values={sounds}
-        options={ctx.assets.filter((a) => a.type === "audio").map((a) => a.id)}
+        options={ctx.assets.filter((a) => a.type === "audio")}
         findings={fieldFindings(ctx.problems, ids, ["asset"])}
         onPick={(asset) =>
           commitCalls(ids.map((clip) => ({ type: "setAudioClip", payload: { clip, asset } })))

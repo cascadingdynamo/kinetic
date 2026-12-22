@@ -19,7 +19,7 @@ export interface RowContext {
   length: number;
   problems: readonly Problem[];
   /** The project's assets, for an asset value's list. */
-  assets: readonly { id: string; type: string }[];
+  assets: readonly { id: string; type: string; name: string }[];
   /** The playhead now, read when an edit is made (`frame` follows it only while a value is
       animated, so still clips don't redraw in playback). */
   playhead(): number;

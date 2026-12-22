@@ -3,7 +3,7 @@
  * frames: loop wraps and seeks are not "dropping frames", turning loop off keeps playing from where
  * it is, and one failed frame does not stop drawing.
  */
-import { type ClipError, defaultTransform, say } from "@kinetic/engine";
+import { type ClipError, defaultTransform, quoted, say } from "@kinetic/engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PLAY_RANGE_ID } from "../../src/shared/settings/core.js";
 import { setLocalValues } from "../../src/ui/settings/registry.js";
@@ -53,7 +53,8 @@ vi.mock("../../src/ui/preview/worker-client.js", () => ({
   },
 }));
 
-const { beginGesture, cancelGesture, endGestureFirst } = await import("../../src/ui/history.js");
+const { applyBatch, beginGesture, cancelGesture, clearHistory, endGestureFirst, gatePayload } =
+  await import("../../src/ui/history.js");
 const { useStore } = await import("../../src/ui/store.js");
 const {
   attachCanvas,
@@ -716,6 +717,91 @@ describe("preview playback engine", () => {
     const want = pending[0]?.frame;
     await answer();
     expect(want).toBeGreaterThan(1);
+  });
+});
+
+describe("a file on its way (an asset an edit just added)", () => {
+  const FONT = { id: "a1", type: "font", path: "assets/fonts/f.ttf" };
+  const doc = (assets: unknown[]) => ({
+    schemaVersion: 3,
+    settings: { width: 1080, height: 1920, fps: 30, durationFrames: 450, background: "#000000" },
+    assets,
+    tracks: [],
+  });
+  const read = (project: unknown, o: { reason: "open" | "reload"; writes: number }) =>
+    gatePayload(
+      {
+        dir: "/p",
+        name: "p",
+        load: { project, componentCode: "", assets: [] },
+        problems: [],
+        changed: ["project.json"],
+        ...o,
+      },
+      st().applyPayload,
+    );
+  const lacks = (id: string): ClipError => ({
+    clipId: "text",
+    component: "Text",
+    frame: 0,
+    kind: "missing-asset",
+    message: say`Missing asset: ${quoted(id)}`,
+  });
+  const messages = () => st().clipErrors.map((e) => e.message);
+  beforeEach(async () => {
+    clearHistory();
+    read(doc([]), { reason: "open", writes: 0 });
+    await flush();
+    await answer();
+    transfer.mockClear();
+  });
+  afterEach(clearHistory);
+
+  it("keeps the last picture and tells no error until main has read the files", async () => {
+    st().showDocument(doc([FONT]));
+    await answer([lacks("a1")]);
+    expect(transfer).not.toHaveBeenCalled();
+    expect(messages()).toEqual([]);
+    expect(pending).toHaveLength(0); // not asked again and again
+
+    // main looked, and the file isn't there: told at once
+    read(doc([FONT]), { reason: "reload", writes: 0 });
+    await answer([lacks("a1")]);
+    expect(transfer).toHaveBeenCalledTimes(1);
+    expect(messages()).toEqual(['Missing asset: "a1"']);
+  });
+
+  it("still draws and tells what lacks a file main has looked for", async () => {
+    st().showDocument(doc([FONT]));
+    await answer([lacks("gone")]);
+    expect(transfer).toHaveBeenCalledTimes(1);
+    expect(messages()).toEqual(['Missing asset: "gone"']);
+  });
+
+  it("ends the wait when the read fails", async () => {
+    const applyBatch_ = vi.fn(async () => ({ inverse: [], touched: [], write: 1 }));
+    window.kinetic.project.applyBatch = applyBatch_ as never;
+    await applyBatch([{ type: "addAsset", payload: { asset: FONT } }], { by: "you" });
+    await answer([lacks("a1")]);
+    expect(messages()).toEqual([]);
+    gatePayload(
+      { dir: "/p", name: "p", load: null, problems: [], changed: [], reason: "reload" },
+      st().applyPayload,
+    );
+    await answer([lacks("a1")]);
+    expect(messages()).toEqual(['Missing asset: "a1"']);
+  });
+
+  it("ends the wait when the disk refused the change, since no read follows", async () => {
+    const answered = Promise.withResolvers<unknown>();
+    window.kinetic.project.applyBatch = (() => answered.promise) as never;
+    const written = applyBatch([{ type: "addAsset", payload: { asset: FONT } }], { by: "you" });
+    await answer([lacks("a1")]);
+    expect(messages()).toEqual([]);
+    answered.resolve({ problem: { key: "project.write.diskFull" }, code: "ENOSPC" });
+    await written;
+    await answer([lacks("a1")]);
+    expect(messages()).toEqual(['Missing asset: "a1"']);
   });
 });
 

@@ -14,6 +14,7 @@
  * The worker draws the project as the Timeline's solo leaves it (`soloView`, #55): soloed
  * tracks are this computer's view, so only the Preview has them; an export reads project.json.
  */
+import { type ClipError, clipErrorText } from "@kinetic/engine";
 import { useSyncExternalStore } from "react";
 import { componentFiles, publishedTable } from "../../../shared/component-table.js";
 import { retryTarget } from "../../../shared/render-recovery.js";
@@ -21,7 +22,12 @@ import { soloView } from "../../../shared/solo.js";
 import { t } from "../../../shared/strings/index.js";
 import { type ComponentInfo, componentsBuilt } from "../../../worker/describe-components.js";
 import type { ClipGeometry, LoadPayload } from "../../../worker/protocol.js";
-import { gestureInProgress, subscribeGesture } from "../../history.js";
+import {
+  awaitedAssets,
+  gestureInProgress,
+  subscribeGesture,
+  subscribeHistory,
+} from "../../history.js";
 import { layout } from "../../layout/index.js";
 import { notifyAll } from "../../listeners.js";
 import { keepFocusAcross } from "../../look/kit/focus-modality.js";
@@ -114,6 +120,8 @@ export function usePreviewGeometry(): PreviewGeometry | null {
  * any other frame is (one bad frame never stops playback).
  */
 let failedFrame: number | null = null;
+/** The frame that waits for a file on its way (`lacksAwaited`): the last picture stays meanwhile. */
+let waiting: { view: LoadPayload; frame: number } | null = null;
 let raf = 0;
 /** Where the clock started counting; `gen` changes at every new anchor (play, seek, speed, loop, range). */
 let anchor = { frame: 0, ms: 0, gen: 0, range: null as PlayRange | null };
@@ -162,6 +170,8 @@ export function startPlayback(): () => void {
   const offGesture = subscribeGesture(() => {
     if (inFlight === "gesture") inFlight = "frame";
   });
+  // a change the disk refused brings no files: what waited for them is drawn as it is
+  const offHistory = subscribeHistory(pump);
   // Solo and the play range can change without a store update.
   const offSettings = subscribeSettings(() => sync(store(), store()));
   sync(store(), { ...store(), project: null, playback: { ...store().playback, playing: false } });
@@ -169,6 +179,7 @@ export function startPlayback(): () => void {
     off();
     offSettings();
     offGesture();
+    offHistory();
     running = false;
     cancelAnimationFrame(raf);
     raf = 0;
@@ -182,6 +193,7 @@ export function startPlayback(): () => void {
     setShown(null);
     clockFrame = null;
     failedFrame = null;
+    waiting = null;
     if (ui.full) void setPreviewFull(false);
     setUi({ error: null, retrying: null });
   };
@@ -422,6 +434,15 @@ export function retryPreview(clip?: string | null): boolean {
   return true;
 }
 
+/** Whether a frame failed to draw a clip only for want of a file that is on its way. */
+function lacksAwaited(errors: readonly ClipError[], awaited: readonly string[]): boolean {
+  if (awaited.length === 0) return false;
+  const words = new Set<string>(
+    awaited.map((id) => clipErrorText({ form: "missing-asset", id, assetKind: "" })),
+  );
+  return errors.some((e) => e.kind === "missing-asset" && words.has(e.message));
+}
+
 /** Asks the worker for the store's frame when nothing is in flight and the canvas is behind. */
 function pump(): void {
   const w = worker;
@@ -435,8 +456,10 @@ function pump(): void {
   if (inFlight || !canvas) return;
   const want = store().playback.frame;
   if ((want === shown?.frame && shownView === drawn) || want === failedFrame) return;
+  if (waiting?.view === drawn && waiting.frame === want && awaitedAssets().length > 0) return;
+  waiting = null;
   inFlight = gestureInProgress() ? "gesture" : "frame";
-  const asked = { view: drawn, gen: anchor.gen, raw: clockRaw() };
+  const asked = { view: drawn, gen: anchor.gen, raw: clockRaw(), awaited: awaitedAssets() };
   w.frame(want).then(
     ({ bitmap, clips, clipErrors }) => {
       if (w !== worker) {
@@ -448,12 +471,18 @@ function pump(): void {
       inFlight = null;
       if (stale || asked.view !== drawn) {
         // Keep a continuous drag moving, but never expose obsolete handles or clip errors.
-        if (interim) present(bitmap, want, null);
+        if (interim && !lacksAwaited(clipErrors, asked.awaited)) present(bitmap, want, null);
         else bitmap.close();
         pump();
         return;
       }
       failedFrame = null;
+      if (lacksAwaited(clipErrors, awaitedAssets())) {
+        bitmap.close();
+        waiting = { view: asked.view, frame: want };
+        pump();
+        return;
+      }
       present(bitmap, want, clips);
       store().setClipErrors(clipErrors);
       setUi({ error: null, retrying: null });

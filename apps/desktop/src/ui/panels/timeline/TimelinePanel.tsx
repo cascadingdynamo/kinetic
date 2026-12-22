@@ -254,16 +254,16 @@ function TimelineBody() {
   // Fit every lane would shrink, so the view keeps its scale and place instead (zoomed in by as
   // much; Zoom to Fit gives the whole again). Before paint: the rescaled view is never drawn.
   // Frame 0 sits at the box's left edge at Fit and zoomed in alike (the kit's Fit on axis x), so
-  // nothing moves.
-  const shownView = useRef({ view, size: vp.size, scale });
+  // nothing moves. With no clips there was nothing to hold still: the first one is fitted whole.
+  const shownView = useRef({ view, size: vp.size, scale, clips: model.clips.size });
   useLayoutEffect(() => {
     const was = shownView.current;
-    if (grew === 0 || was.scale !== "fit" || !(was.view.scale > 0)) return;
+    if (grew === 0 || was.clips === 0 || was.scale !== "fit" || !(was.view.scale > 0)) return;
     setScale(was.view.scale);
     setCenter({ x: (was.size.w / 2 - was.view.offset.x) / was.view.scale, y: 0 });
   }, [grew]);
   useLayoutEffect(() => {
-    shownView.current = { view, size: vp.size, scale };
+    shownView.current = { view, size: vp.size, scale, clips: model.clips.size };
   });
   // not the playhead: playing redraws only the ruler, the line and the clips it meets
   const scene = useMemo(
@@ -362,7 +362,10 @@ function TimelineBody() {
           if (id) openMenu(id);
         },
         focusClip: (id) => {
-          const el = body.current?.querySelector<HTMLElement>(`[data-clip="${CSS.escape(id)}"]`);
+          // the clip's button: its box can't take the focus
+          const el = body.current?.querySelector<HTMLElement>(
+            `[data-clip="${CSS.escape(id)}"] button`,
+          );
           el?.focus({ preventScroll: true });
           return !!el;
         },

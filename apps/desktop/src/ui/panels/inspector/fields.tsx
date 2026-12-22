@@ -458,15 +458,16 @@ export function ChoiceRow({
   name: Text<"label">;
   /** Each selected clip's value. */
   values: readonly string[];
-  options: readonly string[];
+  options: readonly { id: string; name: string }[];
   findings: readonly Problem[];
   onPick: (value: string) => void;
 }) {
   const id = useId();
   const s = shared(values);
   const v = values[0] ?? "";
-  const list = options.map((o) => ({ value: o, label: userText(o) }));
-  if (!s.mixed && v !== "" && !options.includes(v)) list.unshift({ value: v, label: userText(v) });
+  const list = options.map((o) => ({ value: o.id, label: userText(o.name) }));
+  if (!s.mixed && v !== "" && !list.some((o) => o.value === v))
+    list.unshift({ value: v, label: userText(v) });
   return (
     <div className="k-insp-row k-insp-row--named">
       <NameCell id={id} name={name} />
@@ -572,7 +573,7 @@ function control(
     case "asset": {
       const options = ctx.assets
         .filter((a) => def.assetKind === undefined || a.type === def.assetKind)
-        .map((a) => ({ value: a.id, label: userText(a.id) }));
+        .map((a) => ({ value: a.id, label: userText(a.name) }));
       const v = String(value ?? "");
       // an id the project doesn't hold is still shown, as it is
       if (!mixed && v !== "" && !options.some((o) => o.value === v))
