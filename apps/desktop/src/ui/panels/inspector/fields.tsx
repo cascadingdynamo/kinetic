@@ -117,6 +117,10 @@ export function useStaleMark({ ids, path }: Edited): [DraftWatch, StaleMark | nu
     const last = () => lastChangeAt(at, since.current, asked.current);
     return {
       target,
+      keeps: (was) => {
+        const [had, at] = JSON.parse(was) as [string[], string[]];
+        return String(at) === String(path) && ids.every((id) => had.includes(id));
+      },
       began: () => {
         since.current = historyClock();
         asked.current = Date.now();

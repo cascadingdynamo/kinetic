@@ -496,6 +496,7 @@ function InlineNumberField(props: InlineNumberFieldProps) {
   const descId = `${id}-desc`;
   const decimals = decimalsProp ?? decimalsOf(step);
   const keep = keepProp ?? decimals;
+  const root = useRef<HTMLSpanElement>(null);
   const box = useRef<HTMLSpanElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const nameEl = useRef<HTMLSpanElement>(null);
@@ -523,7 +524,7 @@ function InlineNumberField(props: InlineNumberFieldProps) {
       setDraft(null);
       setInvalid(false);
     },
-    input,
+    root,
   );
   const setDraft = (next: string | null) => {
     if (next === draftNow.current) return;
@@ -712,7 +713,7 @@ function InlineNumberField(props: InlineNumberFieldProps) {
   );
 
   return (
-    <span className={cls} style={style}>
+    <span ref={root} className={cls} style={style}>
       {(nameCut || description !== undefined) && !compact ? (
         <Tooltip title={description ?? name} describe={false} disabled={scrubbing}>
           {label}
