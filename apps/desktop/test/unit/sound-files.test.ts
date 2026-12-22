@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LoadedProject } from "../../src/main/project-folder.js";
 import { exportSounds, WaveformFiles } from "../../src/main/waveform-files.js";
 import { MAX_SOUND_PIECE } from "../../src/shared/sound-piece.js";
-import { m4aBoxes } from "../helpers/media-files.js";
+import { m4aBoxes, wavFormat, wavOf } from "../helpers/media-files.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 import { wavFile } from "../helpers/sound-bytes.js";
 
@@ -41,6 +41,14 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
+/** Makes the file that long, all of it sound. */
+const grow = (size: number) => {
+  const head = Buffer.from(SOUND.subarray(0, 44));
+  head.writeUInt32LE(size - 8, 4);
+  head.writeUInt32LE(size - 44, 40);
+  writeFileSync(file, head);
+  truncateSync(file, size);
+};
 const tokenOf = async (path = file, of = files) =>
   (await of.refresh(new Map([["tone", path]]))).tone as string;
 const ask = (token: unknown, position: unknown, length: unknown) =>
@@ -68,12 +76,12 @@ describe("a piece of a sound", () => {
   });
 
   it("has no limit on the size of the file, unlike the waveform", async () => {
-    truncateSync(file, 300_000_000);
+    grow(300_000_000);
     const token = await tokenOf();
     expect(await files.key(token)).toEqual({ reason: "size" });
     expect(await ask(token, 299_999_990, 10)).toMatchObject({
       size: 300_000_000,
-      seconds: SECONDS,
+      seconds: (300_000_000 - 44) / 16_000,
       bytes: new Uint8Array(10),
     });
   });
@@ -93,8 +101,27 @@ describe("a piece of a sound", () => {
     expect(await ask(await tokenOf(), position, length)).toEqual({ reason: "read" });
   });
 
+  it("of a WAV holds only its format and its sound, not its notes or what stands behind", async () => {
+    const notes: [string, Buffer] = ["LIST", Buffer.from("INFOINAM\x03\0\0\0abc", "latin1")];
+    const second: [string, Buffer] = ["data", Buffer.alloc(16_000, 1)];
+    const half: [string, Buffer] = ["data", Buffer.alloc(8000, 2)];
+    const only = wavOf("RIFF", wavFormat(), second);
+    writeFileSync(
+      file,
+      Buffer.concat([
+        wavOf("RIFF", notes, notes, wavFormat(), notes, second, notes, half),
+        Buffer.from("more"),
+      ]),
+    );
+    const token = await tokenOf();
+    const piece = await ask(token, 12, only.length - 12);
+    expect(piece).toMatchObject({ size: only.length, seconds: 1 });
+    if (!piece || !("bytes" in piece)) throw new Error("no piece");
+    expect(Buffer.from(piece.bytes).equals(only.subarray(12))).toBe(true);
+  });
+
   it("is at most a megabyte, whatever the file holds", async () => {
-    truncateSync(file, MAX_SOUND_PIECE * 2);
+    grow(MAX_SOUND_PIECE * 2);
     const token = await tokenOf();
     expect(await ask(token, 0, MAX_SOUND_PIECE)).toHaveProperty("bytes.length", MAX_SOUND_PIECE);
     expect(await ask(token, 0, MAX_SOUND_PIECE + 1)).toEqual({ reason: "read" });

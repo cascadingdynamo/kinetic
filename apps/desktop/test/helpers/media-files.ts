@@ -342,5 +342,23 @@ export function m4aBoxes(o: {
   ]);
 }
 
+/** `file` with `more` put last in the box that `path` leads to, from the outside in. */
+export function putInto(file: Buffer, path: string[], more: Buffer): Buffer {
+  const heads: number[] = [];
+  let [at, end] = [0, file.length];
+  for (const type of path) {
+    while (at < end && file.toString("latin1", at + 4, at + 8) !== type)
+      at += file.readUInt32BE(at);
+    if (at >= end) throw new Error(`no ${type}`);
+    heads.push(at);
+    end = at + file.readUInt32BE(at);
+    // a list of descriptions counts them first, and a sound's has 28 bytes of facts
+    at += type === "stsd" ? 16 : type === "mp4a" ? 36 : 8;
+  }
+  const out = Buffer.concat([file.subarray(0, end), more, file.subarray(end)]);
+  for (const head of heads) out.writeUInt32BE(file.readUInt32BE(head) + more.length, head);
+  return out;
+}
+
 export const fontFile = (start = "00010000") =>
   Buffer.concat([Buffer.from(start, "hex"), Buffer.alloc(200)]);

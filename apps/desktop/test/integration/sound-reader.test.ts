@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "esbuild";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { box, m4aBoxes } from "../helpers/media-files.js";
+import { box, m4aBoxes, putInto } from "../helpers/media-files.js";
 import { soundFixture, wavFile } from "../helpers/sound-bytes.js";
 import { type Driver, removeTestDir, startDriver } from "./electron-harness.js";
 import { timelineProject } from "./timeline-project.js";
@@ -24,15 +24,9 @@ const FILES = {
 /** An M4A of 8 MB with 700,000 titles, each only a header that claims a text: main reads past them,
     the library goes through them for longer than the reader waits. */
 const BUSY = (() => {
-  const file = m4aBoxes({ seconds: 5 });
-  const [moov, trak] = ["moov", "trak"].map((type) => file.indexOf(type) - 4) as [number, number];
-  // the track is the last thing in there, so both end at one place
-  const end = moov + file.readUInt32BE(moov);
   const title = box("\u00a9nam", Buffer.from([0xff, 0xff, 0, 0]));
   const titles = box("udta", Buffer.alloc(title.length * 700_000, title));
-  const out = Buffer.concat([file.subarray(0, end), titles, file.subarray(end)]);
-  for (const at of [moov, trak]) out.writeUInt32BE(file.readUInt32BE(at) + titles.length, at);
-  return out;
+  return putInto(m4aBoxes({ seconds: 5 }), ["moov", "trak"], titles);
 })();
 
 /** `measure(ask)`: how far what `SoundFiles` reads of each file is from the samples it was made of. */
@@ -218,6 +212,45 @@ window.soundResult = null;
     expectSounds(r.sounds);
     // the file's own work takes more than 5 s
     expect(r.gap).toBeLessThan(2500);
+  });
+
+  it("closing the project ends the workers of its sounds, one in the middle of its work too", async () => {
+    const long = wavFile(48_000 * 20, { rate: 48_000, channels: 2 });
+    const names = ["1.wav", "2.wav", "3.wav"];
+    const sounds = Object.fromEntries(names.map((name) => [name, long]));
+    const a = await open({ ...sounds, "tone.mp3": FILES["tone.mp3"], "busy.m4a": BUSY }).app;
+    await a.ui(
+      `${await script(`
+const p = ${STORE}.project;
+const ask = (n, at, length) =>
+  window.kinetic.project.soundPiece(p.waveSources[n], at, length, p.sessionId);
+const live = new Set();
+class Counted extends Worker {
+  constructor(...how) { super(...how); live.add(this); }
+  terminate() { live.delete(this); super.terminate(); }
+}
+const all = new SoundFiles(ask, () => new Counted("sound-worker.js", { type: "module" }));
+const names = ${JSON.stringify(names)};
+const how = (work) => work.then(() => "it was read", (e) => e.name);
+window.sounds = {
+  live: () => live.size,
+  start: async () => {
+    await Promise.all(names.map((name) => all.facts(name)));
+    window.sounds.busy = how(all.facts("busy.m4a"));
+    return live.size;
+  },
+  // far from what was read, so main is asked
+  after: () => Promise.all(names.map((name) => how(all.samples(name, 900000, 900100)))),
+  end: async () => { all.close(); return [await window.sounds.busy, live.size]; },
+};`)};0`,
+    );
+    expect(await a.ui("window.sounds.start()")).toBe(4);
+    await a.ui("window.__kineticTest.api.runCommand('file.close').then(() => 0)");
+    await a.waitFor(`!${STORE}.project`, { label: "the project closed" });
+    expect(await a.ui("window.sounds.after()")).toEqual(Array(3).fill("AbortError"));
+    // the one that is busy asks for nothing, so whoever reads the sounds ends it
+    expect(await a.ui("window.sounds.live()")).toBe(1);
+    expect(await a.ui("window.sounds.end()")).toEqual(["AbortError", 0]);
   });
 
   it("it gets pieces of its project's sounds, and none for another token", async () => {

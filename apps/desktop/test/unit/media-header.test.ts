@@ -15,6 +15,7 @@ import { type OpenFile, REAL_IO } from "../../src/main/atomic-file.js";
 import { mediaFacts } from "../../src/main/media-header.js";
 import {
   avifFile,
+  box,
   fontFile,
   ftyp,
   gifFile,
@@ -25,6 +26,7 @@ import {
   mp3Frame,
   mp3Raw,
   pngFile,
+  putInto,
   u32,
   wavFile,
   wavFormat,
@@ -282,15 +284,19 @@ describe("the length of a sound", () => {
   const many = 2 ** 31;
   const claiming = (type: "stsz" | "stz2", ...data: Buffer[]) =>
     m4aBoxes({ seconds: 3, claimsSamples: many, sizes: { type, data: Buffer.concat(data) } });
-  it.each([
-    ["one size, more than the file holds", claiming("stsz", words(0, 100, many)), "file"],
-    ["a table shorter than it says", claiming("stsz", words(0, 0, many), Buffer.alloc(600)), 3],
-    ["a short one", claiming("stz2", words(0, 16, many), Buffer.alloc(300)), 3],
-  ])("M4A that claims two billion samples, %s", async (_name, bytes, seconds) => {
-    const held = seconds === "file" ? Math.floor(bytes.length / 100) * 0.02 : seconds;
+  it("M4A that claims two billion samples of one size has what the file can hold", async () => {
+    const bytes = claiming("stsz", words(0, 100, many));
     const found = await factsOf(bytes);
     if (!("seconds" in found)) throw new Error("no length");
-    expect(found.seconds).toBeCloseTo(held as number, 6);
+    expect(found.seconds).toBeCloseTo(Math.floor(bytes.length / 100) * 0.02, 6);
+  });
+
+  it("M4A whose table of sizes is shorter than it says is damaged", async () => {
+    for (const file of [
+      claiming("stsz", words(0, 0, many), Buffer.alloc(600)),
+      claiming("stz2", words(0, 16, many), Buffer.alloc(300)),
+    ])
+      expect(await factsOf(file)).toMatchObject({ code: "import.damaged" });
   });
 
   it("M4A in pieces: those of another track don't count", async () => {
@@ -454,6 +460,118 @@ describe("a damaged or hostile file", () => {
     expect(await mediaFacts(inMemory(table).file, table.length)).toEqual({
       kind: "audio",
       seconds: 3,
+    });
+  });
+
+  // The library makes objects of what a file claims, so each of these, grown to a MB or some, took
+  // it 1 to 3 GB. What is claimed twice here is refused at any size.
+  const words = (...n: number[]) => Buffer.concat(n.map(u32));
+  const STBL = ["moov", "trak", "mdia", "minf", "stbl"];
+  const plain = m4aBoxes({ seconds: 3 });
+  const pieces = m4aBoxes({ fragments: [{ count: 50 }, { count: 50 }] });
+  /** A movie's note of `size` bytes: the length its text claims to have, and what follows. */
+  const noted = (type: string, claims: number, rest = 0) =>
+    box(
+      "ilst",
+      box(type, words(claims + 16), Buffer.from("data"), words(1, 0), Buffer.alloc(rest)),
+    );
+  const meta = (...items: Buffer[]) => box("meta", u32(0), box("hdlr", Buffer.alloc(25)), ...items);
+  const places = (rows: number, room: number) => {
+    const table = box("tfra", words(0, 1, 0, rows), Buffer.alloc(room));
+    // the last four bytes say where it starts
+    return Buffer.concat([pieces, box("mfra", table), box("free", u32(table.length + 8 + 12))]);
+  };
+  it.each([
+    ["a table twice", putInto(plain, STBL, box("stco", words(0, 1, 0)))],
+    ["places of both sizes", putInto(plain, STBL, box("co64", words(0, 1, 0, 0)))],
+    ["sizes of both kinds", putInto(plain, STBL, box("stz2", words(0, 8, 0)))],
+    ["two sets of tables", putInto(plain, STBL.slice(0, 4), box("stbl"))],
+    [
+      "a table that reaches into the next",
+      putInto(
+        plain,
+        STBL,
+        Buffer.concat([box("ctts", words(0, 2, 1, 0)), box("free", words(1, 0))]),
+      ),
+    ],
+    [
+      "a table that reaches out of its parent",
+      putInto(plain, STBL, Buffer.concat([u32(999), Buffer.from("ctts"), words(0, 0)])),
+    ],
+    [
+      "a million and one runs",
+      putInto(plain, STBL, box("ctts", words(0, 1e6 + 1), Buffer.alloc(8e6 + 8))),
+    ],
+    [
+      "millions of samples of half a byte",
+      m4aBoxes({
+        seconds: 3,
+        sizes: {
+          type: "stz2",
+          data: Buffer.concat([words(0, 4, 2 ** 23 + 2), Buffer.alloc(2 ** 22 + 1)]),
+        },
+      }),
+    ],
+    ["tables inside its description", putInto(plain, [...STBL, "stsd", "mp4a"], box("stbl"))],
+    [
+      "more descriptions than it holds",
+      Buffer.from(
+        plain.toString("latin1").replace("stsd\0\0\0\0\0\0\0\x01", "stsd\0\0\0\0\0\0\0\x02"),
+        "latin1",
+      ),
+    ],
+    ["tables beside them", putInto(plain, STBL.slice(0, 4), box("dinf", box("stbl")))],
+    ["tables in a lock", putInto(plain, STBL.slice(0, 3), box("sinf", box("stbl")))],
+    ["a table in a fragment", putInto(pieces, ["moof", "traf"], box("stco", words(0, 0)))],
+    ["a track in a fragment", putInto(pieces, ["moof"], box("trak"))],
+    ["titles in a fragment", putInto(pieces, ["moof"], box("udta"))],
+    ["a track among the titles", putInto(plain, ["moov"], box("udta", meta(box("trak"))))],
+    ["tables of places that overlap", places(2, 11)],
+    [
+      "a fragment's sizes that reach out of their run",
+      putInto(pieces, ["moof", "traf"], box("trun", words(0x200, 9))),
+    ],
+    [
+      "titles that claim the same text",
+      putInto(
+        plain,
+        ["moov"],
+        box("udta", ...Array<Buffer>(200).fill(box("\u00a9nam", words(0xffff0000)))),
+      ),
+    ],
+    ["a note that claims 9 MB", putInto(plain, ["moov"], box("udta", meta(noted("desc", 9e6))))],
+    ["the same outside the titles", putInto(plain, ["moov"], meta(noted("desc", 9e6)))],
+    [
+      "keys that aren't there",
+      putInto(plain, ["moov"], box("udta", meta(box("keys", words(0, 9))))),
+    ],
+  ])("an M4A with %s is refused", async (_name, bytes) => {
+    // what a hostile file repeats must not depend on the size of this one
+    expect(await mediaFacts(inMemory(bytes).file, bytes.length)).toMatchObject({
+      code: "import.damaged",
+    });
+  });
+
+  it("an M4A with all that in its place comes in", async () => {
+    const cover = box("covr", box("data", words(13, 0), Buffer.alloc(9_000_000)));
+    for (const bytes of [
+      putInto(
+        plain,
+        STBL,
+        Buffer.concat([box("ctts", words(0, 1, 150, 0)), box("stss", words(0, 0))]),
+      ),
+      putInto(plain, ["moov"], box("udta", meta(box("ilst", cover), noted("desc", 4000, 4000)))),
+      putInto(plain, ["moov"], box("udta", box("\u00a9nam", words(0x40000), Buffer.from("name")))),
+      putInto(plain, ["moov", "trak"], box("udta", meta(noted("desc", 9e6)))),
+    ])
+      expect(await mediaFacts(inMemory(bytes).file, bytes.length)).toEqual({
+        kind: "audio",
+        seconds: 3,
+      });
+    const whole = places(1, 11);
+    expect(await mediaFacts(inMemory(whole).file, whole.length)).toEqual({
+      kind: "audio",
+      seconds: 2,
     });
   });
 

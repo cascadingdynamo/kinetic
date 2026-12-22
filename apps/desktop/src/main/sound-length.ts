@@ -4,6 +4,8 @@
  * claims to have, without a pause, so a file of 150 KB held the app for a minute. Here a claimed
  * count is only multiplied, and never believed past what the file's size can hold. Import asks
  * this first, and so does main before it hands a page any piece of a sound (`sound-files.ts`).
+ * It also refuses what would fill the memory there (a worker shares the page's): in an M4A, boxes
+ * that stand where they don't belong, twice, or claim more than they hold.
  * Tests hold the answers to mediabunny's.
  */
 import {
@@ -18,8 +20,9 @@ export interface SoundLength {
   seconds: number;
   /** For a WAV that is cut off: the seconds it should have. */
   claims?: number;
-  /** The places in an MP3, from one byte up to another, that are no part of its sound: tags,
-      damage, frames of another kind. The seconds are those of the rest. */
+  /** The places, from one byte up to another, that are no part of its sound, so no page gets them:
+      in an MP3 tags, damage and frames of another kind; in a WAV all but its format and its sound.
+      The seconds are those of the rest. */
   gaps?: [from: number, to: number][];
   /** For an M4A: which of its sound tracks this is, from 0. */
   track?: number;
@@ -28,11 +31,12 @@ export interface SoundLength {
     or channels change partway; "video": it has a picture track; null: not this kind of file. */
 type Refused = "codec" | "limits" | "changes" | "video" | null;
 type Length = SoundLength | Refused;
+type Gaps = NonNullable<SoundLength["gaps"]>;
 
 /** Pieces read for a sound: many hours in fragments of a few seconds. */
 const MOST_PIECES = 16_384;
-/** Places in an MP3 where its frames break off, each searched for the next: a tag every 10 s for
-    14 hours, or damage. */
+/** Places in a file that aren't sound. In an MP3 each is searched for the next frame: a tag every
+    10 s for 14 hours, or damage. */
 const MOST_BREAKS = 5_000;
 /** Frames in a row that make another kind of sound: in anything else they are as good as impossible. */
 const OTHER_SOUND = 3;
@@ -50,11 +54,19 @@ async function wav(h: Header): Promise<Length> {
   let wide = 0;
   let rate = 0;
   let block = 0;
+  // the library makes 32 bytes of each letter of a note, and takes the last sound of several
+  const gaps: Gaps = [];
+  const leaveOut = (from: number, to: number) => {
+    const last = gaps.at(-1);
+    if (last?.[1] === from) last[1] = to;
+    else if (from < to && gaps.push([from, to]) > MOST_BREAKS) throw new Damaged();
+  };
   for (let at = 12; at + 8 <= end; ) {
     const chunk = await h.bytes(at, 8);
     const type = chunk.toString("latin1", 0, 4);
     const size = chunk.readUInt32LE(4);
     at += 8;
+    if ((type === "ds64" || type === "fmt ") && size > PIECE) throw new Damaged();
     if (kind === "RF64" && at === 20 && type !== "ds64") throw new Damaged();
     if (type === "ds64" && kind === "RF64") {
       const sizes = await h.bytes(at, 16);
@@ -84,10 +96,13 @@ async function wav(h: Header): Promise<Length> {
       const unsaid = (unfinished && told === 0) || (kind === "RIFF" && size === 0xffffffff);
       const said = unsaid ? end - at : told;
       const last = (bytes: number) => Math.floor(bytes / block) / rate;
-      return said > end - at
-        ? { seconds: last(end - at), claims: last(said) }
-        : { seconds: last(said) };
-    }
+      leaveOut(Math.min(at + said, end), h.size);
+      return {
+        seconds: last(Math.min(said, end - at)),
+        ...(said > end - at ? { claims: last(said) } : {}),
+        ...(gaps.length > 0 ? { gaps } : {}),
+      };
+    } else leaveOut(at - 8, Math.min(at + size + (size & 1), h.size));
     at += size + (size & 1);
   }
   throw new Damaged();
@@ -192,7 +207,7 @@ async function mp3(h: Header): Promise<Length> {
   const leadIn = encoderLeadIn(facts, first.frame.info);
   let at = first.at;
   let frames = 0;
-  const gaps: [number, number][] = [];
+  const gaps: Gaps = [];
   while (at + 4 <= h.size) {
     // a byte early, for the frame before being a byte short
     const from = Math.max(first.at, at - 1);
@@ -242,6 +257,8 @@ function encoderLeadIn(b: Buffer, at: number): number {
   return named && lame + 24 <= b.length ? 529 + (b.readUInt16BE(lame + 21) >> 4) : 0;
 }
 
+/** The type of the whole file, as a box. */
+const FILE = "";
 interface Box {
   type: string;
   /** Where its content starts, and where it ends. */
@@ -249,13 +266,70 @@ interface Box {
   end: number;
 }
 
-/** The boxes between two places of an MP4, each further on than the last. `needed`: one that makes no
-    sense is just the end, unless it is of these types. */
+/** The most the library may load in one go to find its way: a day of 96 kHz has 35 MB. Its worker
+    stops at 64 MB, with all it read before. */
+const MOST_INDEX = 48 * 1024 * 1024;
+/** Rows of a table that the library makes an object of, each about 60 bytes. */
+const MOST_ROWS = 1_000_000;
+/** Samples with a size of their own: two days of 48 kHz. */
+const MOST_SAMPLES = 2 ** 23;
+/** Bytes of text in the notes of an M4A. The library splits some of it into words. */
+const MOST_TEXT = 8 * 1024 * 1024;
+
+/** The tables of a track's samples: where each counts its rows, and the bits of a row. */
+const TABLES: Record<string, [at: number, bits: number]> = {
+  stts: [4, 64],
+  ctts: [4, 64],
+  stsc: [4, 96],
+  stss: [4, 32],
+  stco: [4, 32],
+  co64: [4, 64],
+  // these two say themselves what a row has
+  stsz: [8, 32],
+  stz2: [8, 0],
+};
+/** What the library goes into or counts rows in, and what each may stand in. It follows them
+    anywhere, so one in another place would be a table that nobody here has looked at. */
+const HOMES: Record<string, string[]> = {
+  moof: [],
+  mfra: [],
+  // only in a description of samples, which is searched, not gone through
+  sinf: [],
+  schi: [],
+  wave: [],
+  trak: ["moov"],
+  mvex: ["moov"],
+  mdia: ["trak"],
+  edts: ["trak"],
+  minf: ["mdia"],
+  dinf: ["minf"],
+  stbl: ["minf"],
+  stsd: ["stbl"],
+  ...Object.fromEntries(Object.keys(TABLES).map((type) => [type, ["stbl"]])),
+  traf: ["moof"],
+  tfra: ["mfra"],
+  udta: ["moov", "trak", "mdia", "minf"],
+  meta: ["moov", "udta", "trak", "mdia", "minf"],
+};
+/** Those that stand once in their parent, by what they are: two tables can be two ways to say one thing. */
+const ONCE: Record<string, string> = {
+  mdia: "mdia",
+  minf: "minf",
+  stbl: "stbl",
+  stsd: "stsd",
+  ...Object.fromEntries(Object.keys(TABLES).map((type) => [type, type])),
+  co64: "stco",
+  stz2: "stsz",
+};
+
+/** The boxes in another one of an MP4, each further on than the last. One that makes no sense is just
+    the end, unless it is `needed`: usually what has a home. */
 async function* boxes(
   h: Header,
-  { at, end }: Omit<Box, "type">,
-  needed?: string[],
+  { type: parent, at, end }: Box,
+  needed = (type: string) => type in HOMES,
 ): AsyncGenerator<Box> {
+  const seen = new Set<string>();
   while (at + 8 <= end) {
     const head = await h.bytes(at, 8);
     const type = head.toString("latin1", 4, 8);
@@ -268,8 +342,15 @@ async function* boxes(
     // 0: to the end
     const next = size === 0 ? end : at + size;
     if (next < start || next > end) {
-      if (needed && !needed.includes(type)) return;
+      if (!needed(type)) return;
       throw new Damaged();
+    }
+    // what stands in the file itself, the library takes only where it looks for it
+    if (parent !== FILE && HOMES[type]?.includes(parent) === false) throw new Damaged();
+    const once = ONCE[type];
+    if (once) {
+      if (seen.has(once)) throw new Damaged();
+      seen.add(once);
     }
     yield { type, at: start, end: next };
     at = next;
@@ -285,14 +366,22 @@ async function* inside(h: Header, box: Box, type: string, child?: string): Async
   }
 }
 
-/** How many samples a track's table of sizes (`stsz`, or `stz2` with sizes of 4 to 16 bits) has: no
-    more than the table, or for one size the file, has room for. */
-async function sampleCount(h: Header, b: Box): Promise<number> {
-  const head = await h.bytes(b.at, 12);
-  const [size, count] = [head.readUInt32BE(4), head.readUInt32BE(8)];
-  const room = (b.end - b.at - 12) * 8;
-  if (b.type === "stz2") return Math.min(count, Math.floor(room / Math.max(size & 255, 4)));
-  return Math.min(count, size === 0 ? room / 32 : Math.floor(h.size / size));
+/** Throws unless a box has the rows it claims, each of `bits`, from `at` on. */
+function checkRows(b: Box, at: number, count: number, bits: number, most: number): void {
+  if (count > most || at + (count * bits) / 8 > b.end) throw new Damaged();
+}
+
+/** How many rows a table of samples has. For the table of sizes (`stsz`, or `stz2` with sizes of 4 to
+    16 bits) those are the samples; if all have one size, no more than the file has room for. */
+async function rowsOf(h: Header, b: Box, [at, bits]: [number, number]): Promise<number> {
+  const head = await h.bytes(b.at, at + 4);
+  const count = head.readUInt32BE(at);
+  const size = head.readUInt32BE(4);
+  if (b.type === "stsz" && size > 0) return Math.min(count, Math.floor(h.size / size));
+  // each sample has a byte at least, and each piece of a sound a sample
+  const most = Math.min(bits > 32 && b.type !== "co64" ? MOST_ROWS : MOST_SAMPLES, h.size);
+  checkRows(b, b.at + at + 4, count, bits || Math.max(size & 255, 4), most);
+  return count;
 }
 
 /** How long a track's samples last together, by its tables. Its header says so too, and may lie. */
@@ -300,7 +389,9 @@ async function tableLength(h: Header, stbl: Box): Promise<number> {
   let left = 0;
   let lengths: Box | undefined;
   for await (const b of boxes(h, stbl)) {
-    if (b.type === "stsz" || b.type === "stz2") left = await sampleCount(h, b);
+    const table = TABLES[b.type];
+    const rows = table ? await rowsOf(h, b, table) : 0;
+    if (b.type === "stsz" || b.type === "stz2") left = rows;
     if (b.type === "stts") lengths = b;
   }
   let total = 0;
@@ -316,7 +407,16 @@ async function tableLength(h: Header, stbl: Box): Promise<number> {
 
 /** Whether a track's first kind of sample is a sound that Chromium plays and the mix takes. */
 async function playable(h: Header, stsd: Box): Promise<"yes" | "codec" | "limits"> {
-  const b = await h.bytes(stsd.at, Math.min(stsd.end - stsd.at, 4096));
+  if (stsd.end - stsd.at > PIECE) throw new Damaged();
+  let kinds = Buffer.from(await h.bytes(stsd.at, 8)).readUInt32BE(4);
+  for await (const _ of boxes(h, { ...stsd, at: stsd.at + 8 })) kinds--;
+  const b = await h.bytes(stsd.at, stsd.end - stsd.at);
+  // The library goes on past the last of too many, and into any box inside a description. These
+  // would give it tables; none belongs there, whatever the kind of sound.
+  if (kinds > 0 || ["stbl", "moof", "mfra", "mvex"].some((type) => b.includes(type)))
+    throw new Damaged();
+  // it is locked
+  if (b.includes("sinf")) return "codec";
   const entry = b.toString("latin1", 12, 16);
   if ([".mp3", "Opus", "fLaC"].includes(entry)) return "yes";
   const esds = b.indexOf("esds");
@@ -392,9 +492,12 @@ async function trackOf(h: Header, trak: Box, movieScale: number): Promise<Track 
           track.scale = (await h.bytes(m.at + (wide ? 20 : 12), 4)).readUInt32BE(0);
         }
         if (m.type === "minf")
-          for await (const stbl of inside(h, m, "stbl")) {
-            for await (const s of inside(h, stbl, "stsd")) track.playable = await playable(h, s);
-            track.length = await tableLength(h, stbl);
+          for await (const b of boxes(h, m)) {
+            // only to look at what is in it
+            if (b.type === "dinf") for await (const _ of boxes(h, b));
+            if (b.type !== "stbl") continue;
+            for await (const s of inside(h, b, "stsd")) track.playable = await playable(h, s);
+            track.length = await tableLength(h, b);
           }
       }
     }
@@ -424,37 +527,96 @@ async function trackOf(h: Header, trak: Box, movieScale: number): Promise<Track 
   return track;
 }
 
-/** The lead-in in samples that Apple's encoders note beside the title instead of in an edit list.
-    shortcut: counted at the track's own rate, so HE-AAC, coded at half its rate, comes out up to 0.1 s
-    short; its decoder settings would tell. */
-async function appleLeadIn(h: Header, udta: Box): Promise<number> {
-  try {
-    for await (const meta of inside(h, udta, "meta")) {
-      // it starts with a version, unlike other boxes that hold boxes, but not in QuickTime's way
-      const plain = (await h.bytes(meta.at + 4, 4)).toString("latin1") === "hdlr";
-      const items = inside(h, { ...meta, at: meta.at + (plain ? 0 : 4) }, "ilst", "----");
-      for await (const item of items) {
-        const b = await h.bytes(item.at, Math.min(item.end - item.at, 512));
-        const note = /iTunSMPB.{4}data.{8} [0-9A-F]{8} ([0-9A-F]{8}) /s.exec(b.toString("latin1"));
-        if (note?.[1]) return Number.parseInt(note[1], 16);
+/** What was found in a movie's titles and pictures. */
+interface Notes {
+  /** The bytes of text they claim together. */
+  text: number;
+  /** The lead-in in samples that Apple's encoders note there instead of in an edit list.
+      shortcut: counted at the track's own rate, so HE-AAC, coded at half its rate, comes out up to
+      0.1 s short; its decoder settings would tell. */
+  leadIn: number;
+}
+
+function addText(notes: Notes, bytes: number): void {
+  notes.text += bytes;
+  if (notes.text > MOST_TEXT) throw new Damaged();
+}
+
+/** Goes through a movie's `udta`. The sound plays without the notes, so one that makes no sense is
+    passed over; only what claims too much text isn't: many notes can claim the same bytes. */
+async function readTitles(h: Header, box: Box, notes: Notes): Promise<void> {
+  for await (const b of boxes(h, box)) {
+    if (b.type === "meta") await readMeta(h, b, notes);
+    else if (b.type.startsWith("\u00a9") && b.at + 2 <= b.end)
+      addText(notes, (await h.bytes(b.at, 2)).readUInt16BE(0));
+  }
+}
+
+/** The same for a `meta`, there or beside it. */
+async function readMeta(h: Header, box: Box, notes: Notes): Promise<void> {
+  if (box.end - box.at < 8) return;
+  // it starts with a version, unlike other boxes that hold boxes, but not in QuickTime's way
+  const plain = (await h.bytes(box.at, 4)).readUInt32BE(0) !== 0;
+  for await (const b of boxes(h, { ...box, at: box.at + (plain ? 0 : 4) })) {
+    if (b.type === "keys" && b.end - b.at >= 8) {
+      addText(notes, b.end - b.at);
+      checkRows(b, b.at + 8, (await h.bytes(b.at + 4, 4)).readUInt32BE(0), 64, MOST_ROWS);
+    }
+    if (b.type !== "ilst") continue;
+    for await (const item of boxes(h, b)) {
+      const size = item.end - item.at;
+      const head = await h.bytes(item.at, Math.min(size, 512));
+      if (item.type === "----") {
+        addText(notes, size);
+        const note = /iTunSMPB.{4}data.{8} [0-9A-F]{8} ([0-9A-F]{8}) /s.exec(
+          head.toString("latin1"),
+        );
+        if (note?.[1]) notes.leadIn ||= Number.parseInt(note[1], 16);
+      } else if (size >= 12 && head.toString("latin1", 4, 8) === "data") {
+        const claims = head.readUInt32BE(0);
+        // a size of 64 bits: none is that long. 1 and 2 are text, anything else a picture or numbers
+        if (claims === 1 || [1, 2].includes(head.readUInt32BE(8)))
+          addText(notes, claims === 1 ? Infinity : claims);
       }
     }
-  } catch (e) {
-    // titles and pictures: the sound plays without them
-    if (!(e instanceof Damaged)) throw e;
   }
-  return 0;
+}
+
+/** The library finds a file's list of its fragments by its last four bytes, wherever they point. */
+async function checkPlaces(h: Header): Promise<void> {
+  const at = h.size - (await h.bytes(h.size - 4, 4)).readUInt32BE(0);
+  if (at < 0 || at > h.size - 16) return;
+  for await (const list of boxes(h, { type: FILE, at, end: h.size }, () => false)) {
+    if (list.type !== "mfra") return;
+    if (list.end - list.at > MOST_INDEX) throw new Damaged();
+    let left = MOST_ROWS;
+    for await (const b of boxes(h, list)) {
+      if (b.type !== "tfra") continue;
+      const head = await h.bytes(b.at, 16);
+      const word = head.readUInt32BE(8);
+      const count = head.readUInt32BE(12);
+      const places = head[0] === 1 ? 16 : 8;
+      // the numbers of a run, a fragment and a sample, each of one to four bytes
+      const numbers = [0, 2, 4].reduce((n, shift) => n + ((word >> shift) & 3) + 1, 0);
+      checkRows(b, b.at + 16, count, (places + numbers) * 8, left);
+      left -= count;
+    }
+    return;
+  }
 }
 
 /** Where a fragment of the track ends, given where the last one did. */
 async function fragmentEnd(h: Header, traf: Box, track: Track, usual: number, last: number) {
   let each = usual;
   let time = last;
+  let mine = true;
   for await (const b of boxes(h, traf)) {
+    if (!mine) continue;
     if (b.type === "tfhd") {
       const head = await h.bytes(b.at, 8);
       const flags = head.readUInt32BE(0) & 0xffffff;
-      if (head.readUInt32BE(4) !== track.id) return last;
+      mine = head.readUInt32BE(4) === track.id;
+      if (!mine) continue;
       const at = b.at + 8 + (flags & 1 ? 8 : 0) + (flags & 2 ? 4 : 0);
       if (flags & 8) each = (await h.bytes(at, 4)).readUInt32BE(0);
       if (flags & 0x10000) each = 0;
@@ -469,13 +631,13 @@ async function fragmentEnd(h: Header, traf: Box, track: Track, usual: number, la
       // each sample has a byte at least
       track.samples += count;
       if (track.samples > h.size) throw new Damaged();
+      const row = [0x100, 0x200, 0x400, 0x800].reduce((n, f) => n + (flags & f ? 4 : 0), 0);
+      const from = b.at + 8 + (flags & 1 ? 4 : 0) + (flags & 4 ? 4 : 0);
+      checkRows(b, from, count, row * 8, h.size);
       if (!(flags & 0x100)) {
         time += count * each;
         continue;
       }
-      const row = [0x100, 0x200, 0x400, 0x800].reduce((n, f) => n + (flags & f ? 4 : 0), 0);
-      const from = b.at + 8 + (flags & 1 ? 4 : 0) + (flags & 4 ? 4 : 0);
-      if (from + count * row > b.end) throw new Damaged();
       for (let done = 0; done < count; ) {
         const some = Math.min(1024, count - done);
         const rows = await h.bytes(from + done * row, some * row);
@@ -484,7 +646,7 @@ async function fragmentEnd(h: Header, traf: Box, track: Track, usual: number, la
       }
     }
   }
-  return time;
+  return mine ? time : last;
 }
 
 async function m4a(h: Header): Promise<Length> {
@@ -497,9 +659,13 @@ async function m4a(h: Header): Promise<Length> {
   /** What a sample lasts in the fragments of each track, unless they say. */
   const usual = new Map<number, number>();
   let end = 0;
-  let leadIn = 0;
+  const notes: Notes = { text: 0, leadIn: 0 };
+  let inPieces = false;
   // what else stands at its end doesn't matter
-  for await (const top of boxes(h, { at: 0, end: h.size }, ["moov", "moof", "mdat"])) {
+  const needed = (type: string) => ["moov", "moof", "mdat"].includes(type);
+  for await (const top of boxes(h, { type: FILE, at: 0, end: h.size }, needed)) {
+    if ((top.type === "moov" || top.type === "moof") && top.end - top.at > MOST_INDEX)
+      throw new Damaged();
     if (top.type === "moov") {
       let movieScale = 0;
       for await (const b of boxes(h, top)) {
@@ -511,8 +677,11 @@ async function m4a(h: Header): Promise<Length> {
           if (found === "video" && !audioOnly) return "video";
           if (found && found !== "video" && found.playable) tracks.push(found);
         } else if (b.type === "udta") {
-          leadIn = await appleLeadIn(h, b);
+          await readTitles(h, b, notes);
+        } else if (b.type === "meta") {
+          await readMeta(h, b, notes);
         } else if (b.type === "mvex") {
+          inPieces = true;
           for await (const t of inside(h, b, "trex")) {
             const d = await h.bytes(t.at, 16);
             usual.set(d.readUInt32BE(4), d.readUInt32BE(12));
@@ -527,9 +696,10 @@ async function m4a(h: Header): Promise<Length> {
         end = Math.max(end, await fragmentEnd(h, t, track, usual.get(track.id) ?? 0, end));
     }
   }
+  if (inPieces) await checkPlaces(h);
   if (!track?.playable) throw new Damaged();
   if (track.playable !== "yes") return track.playable;
-  const seconds = end / track.scale + (track.shift || -leadIn / track.scale);
+  const seconds = end / track.scale + (track.shift || -notes.leadIn / track.scale);
   return { seconds, track: tracks.indexOf(track) };
 }
 
