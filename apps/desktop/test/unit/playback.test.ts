@@ -5,7 +5,7 @@
  */
 import { type ClipError, defaultTransform, quoted, say } from "@kinetic/engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PLAY_RANGE_ID } from "../../src/shared/settings/core.js";
+import { PLAY_RANGE_ID, TIMELINE_SOLO_ID } from "../../src/shared/settings/core.js";
 import { setLocalValues } from "../../src/ui/settings/registry.js";
 
 interface Pending {
@@ -63,6 +63,7 @@ const {
   startPlayback,
   retryPreview,
   canRetryPreview,
+  sound,
 } = await import("../../src/ui/panels/preview/playback.js");
 
 const transfer = vi.fn();
@@ -717,6 +718,130 @@ describe("preview playback engine", () => {
     const want = pending[0]?.frame;
     await answer();
     expect(want).toBeGreaterThan(1);
+  });
+});
+
+describe("the project's sound", () => {
+  const clip = (id: string) => ({ id, asset: "s", from: 0, duration: 300, volume: 0.5 });
+  const audio = (id: string, more = {}) => ({
+    id,
+    name: id,
+    kind: "audio",
+    clips: [clip(id)],
+    ...more,
+  });
+  /** Shows a project with `tracks`; the player only notes what it is told. */
+  const withSound = async (...tracks: unknown[]) => {
+    const { player } = sound;
+    const noted = {
+      anchor: vi.spyOn(player, "anchor").mockImplementation(() => {}),
+      setSound: vi.spyOn(player, "setSound").mockImplementation(() => {}),
+      stop: vi.spyOn(player, "stop"),
+      letOut: vi.spyOn(player, "letOut"),
+      elapsed: vi.spyOn(player, "elapsed").mockImplementation(() => now - 1000),
+    };
+    st().showDocument({ settings: { fps: 30, durationFrames: 450 }, tracks });
+    await answer();
+    return noted;
+  };
+  const heard = (calls: { mock: { calls: Parameters<typeof sound.player.setSound>[] } }) =>
+    calls.mock.calls.at(-1)?.[0].items.map((i) => i.clipId);
+
+  it("is what the Preview shows of it: mute, solo and what a check refuses are left out", async () => {
+    const broken = { ...audio("x"), clips: [{ ...clip("x"), from: "soon" }] };
+    const { setSound } = await withSound(
+      audio("a"),
+      audio("b"),
+      audio("c", { muted: true }),
+      broken,
+    );
+    expect(heard(setSound)).toEqual(["a", "b"]);
+    setLocalValues({ [TIMELINE_SOLO_ID]: ["b"] });
+    expect(heard(setSound)).toEqual(["b"]);
+    // a change of the picture's alone leaves the sound as it is
+    const times = setSound.mock.calls.length;
+    const doc = st().project?.load.project as { settings: object };
+    st().showDocument({ ...doc, settings: { ...doc.settings, background: "#ffffff" } });
+    expect(setSound.mock.calls).toHaveLength(times);
+  });
+
+  it("checks each sound a clip uses, heard or not, and none that is on no clip", async () => {
+    const other = (id: string, asset: string) => ({
+      ...audio(id),
+      clips: [{ ...clip(id), asset }],
+    });
+    useStore.setState((s) => ({
+      project: s.project && {
+        ...s.project,
+        waveSources: { s: "file-s", quiet: "file-q", spare: "file-x" },
+      },
+    }));
+    const { setSound } = await withSound(audio("a"), { ...other("b", "quiet"), muted: true });
+    const names = () => Object.values(setSound.mock.calls.at(-1)?.[0].sources ?? {});
+    expect(names()).toEqual(["file-s", "file-q"]);
+    const tell = (sound.player as unknown as { tell: (f: unknown, no: boolean) => void }).tell;
+    tell(
+      new Map([
+        ["file-x", { problem: "unreadable" }],
+        ["file-q", { problem: "slow" }],
+      ]),
+      false,
+    );
+    const doc = st().project?.load.project as object;
+    const assets = ["s", "quiet", "spare"].map((id) => ({ id, path: `${id}.wav`, type: "audio" }));
+    const wrong = () => st().soundProblems.map((p) => p.path[1]);
+    st().showDocument({ ...doc, assets });
+    expect(wrong()).toEqual([1]);
+    // on a clip from now on: what is known of it counts
+    st().showDocument({ ...doc, assets, tracks: [audio("a"), other("b", "spare")] });
+    expect(wrong()).toEqual([2]);
+    st().showDocument({ ...doc, assets, tracks: [] });
+    expect(wrong()).toEqual([]);
+  });
+
+  it("starts anew where it is when the frame rate changes while it plays", async () => {
+    const { anchor } = await withSound(audio("a"));
+    st().play();
+    await step(1000);
+    anchor.mockClear();
+    st().showDocument({ settings: { fps: 60, durationFrames: 450 }, tracks: [audio("a")] });
+    expect(anchor).toHaveBeenLastCalledWith({ frame: 30, lo: 0, hi: 449, loop: false, fps: 60 });
+  });
+
+  it("no output is told in Live Checks, as long as there is something to hear", async () => {
+    const { player } = sound;
+    await withSound(audio("a"));
+    const codes = () => st().soundProblems.map((p) => p.code);
+    // what the player says when it finds none
+    Object.assign(player, { noDevice: true });
+    (player as unknown as { tellMissing(): void }).tellMissing();
+    expect(codes()).toEqual(["no-sound-output"]);
+    st().showDocument({ settings: { fps: 30, durationFrames: 450 }, tracks: [] });
+    expect(codes()).toEqual([]);
+  });
+
+  it("plays at 1x only, anew from each jump, and lets the last frame be heard", async () => {
+    const { anchor, stop: cut, letOut } = await withSound(audio("a"));
+    st().play();
+    expect(anchor).toHaveBeenLastCalledWith({ frame: 0, lo: 0, hi: 449, loop: false, fps: 30 });
+    st().setFrame(100);
+    expect(anchor).toHaveBeenLastCalledWith(expect.objectContaining({ frame: 100 }));
+    st().shuttle(1);
+    expect(anchor).toHaveBeenLastCalledWith(null);
+    st().pause();
+    expect(cut).toHaveBeenCalled();
+    expect(letOut).not.toHaveBeenCalled();
+    setLocalValues({ [PLAY_RANGE_ID]: { in: 100, out: 129 } });
+    st().setLoop(true);
+    st().play();
+    expect(anchor).toHaveBeenLastCalledWith({ frame: 100, lo: 100, hi: 129, loop: true, fps: 30 });
+    st().setLoop(false);
+    await step(2000);
+    expect(st().playback).toMatchObject({ playing: false, frame: 129 });
+    expect(letOut).toHaveBeenCalledOnce();
+    cut.mockClear();
+    st().setFrame(5);
+    expect(cut).toHaveBeenCalled();
   });
 });
 
