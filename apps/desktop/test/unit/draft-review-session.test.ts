@@ -248,6 +248,29 @@ it("has no draft ready for a second Accept after one was accepted or discarded",
   expect(await accept()).toBeNull();
 });
 
+it("lists again when the project changes while the list after an accept loads", async () => {
+  const revision = await stage(dir, "a", null, title("A"));
+  const { drafts, reviewDraft } = draftApi(dir);
+  let changed: Promise<void> | undefined;
+  let lists = 0;
+  const session = draftSession({
+    drafts: () => {
+      if (++lists === 2) changed = Promise.resolve().then(() => session.projectChanged());
+      return drafts();
+    },
+    reviewDraft,
+  });
+  await session.open();
+  expect(session.get().drafts).toHaveLength(1);
+  await session.run(async () => {
+    await discardForCreator(dir, { agent: "Agent", id: "a" }, revision);
+    return "";
+  });
+  await changed;
+  expect(session.get()).toMatchObject({ drafts: [], asking: false, failed: "" });
+  expect(lists).toBe(3);
+});
+
 it("keeps Proposed when the project goes back to the value the draft started from", async () => {
   await stage(dir, "a", null, title("A"));
   writeProject(dir, "Mine");

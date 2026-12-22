@@ -41,13 +41,20 @@ export function registerDraftReviewOverlay(): () => void {
   });
 }
 
-/** One session per open dialog and project: closing it, or another project, drops the choices. */
+/** One session per opening and project: closing it, or another project, drops the choices. */
 function DraftReview({ open }: { open: boolean }) {
   const dir = useStore((s) => s.project?.dir);
   // one closed render before it goes: the kit's dialog gives the focus back as it closes
   const [kept, keep] = useState(false);
   useEffect(() => keep(open), [open]);
-  return open || kept ? <DraftReviewDialog key={dir} open={open} /> : null;
+  // reopened before that render goes, it is still a new opening: the old session never asks again
+  const [was, saw] = useState(open);
+  const [nth, renew] = useState(0);
+  if (open !== was) {
+    saw(open);
+    if (open) renew(nth + 1);
+  }
+  return open || kept ? <DraftReviewDialog key={`${nth} ${dir}`} open={open} /> : null;
 }
 
 const shown = (v: unknown) => userText(typeof v === "string" ? v : (JSON.stringify(v) ?? ""));
