@@ -194,7 +194,7 @@ describe("ci.yml", () => {
     expect(check.name).toBeUndefined();
     expect(integration.name).toBe(
       "integration$" +
-        "{{ matrix.slow_io && format(' (slow disk {0}/5)', matrix.shard) || matrix.editing && ' (editing, Ubuntu 22.04)' || '' }}",
+        "{{ matrix.slow_io && format(' (slow disk {0})', matrix.shard) || matrix.editing && ' (editing, Ubuntu 22.04)' || '' }}",
     );
     const shard = (n: string) => ({ slow_io: "400", shard: n });
     expect(integration.strategy).toEqual({
@@ -202,7 +202,7 @@ describe("ci.yml", () => {
       matrix: {
         include: [
           { slow_io: "", shard: "" },
-          ...["1", "2", "3", "4", "5"].map(shard),
+          ...["1", "2", "3", "4", "5", "6"].map(shard),
           { editing: true, os: "ubuntu-22.04" },
         ],
       },
