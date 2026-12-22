@@ -212,10 +212,15 @@ function missingLicences(files, base, label) {
   );
 }
 
-/** The Example template's folder, which `extraResources` puts under the app's resources. */
-function missingTemplates(files, base, label) {
-  const p = `${base}resources/templates/example/project.json`;
-  return files.includes(p) ? [] : [`${label}: no resources/templates/example/project.json`];
+/** What `extraResources` puts under the app's resources: the Example template's folder, and the
+    starter font, never without its licence. */
+const RESOURCES = [
+  "resources/templates/example/project.json",
+  "resources/fonts/Inter-Bold.ttf",
+  "resources/fonts/LICENSE.txt",
+];
+function missingResources(files, base, label) {
+  return RESOURCES.filter((p) => !files.includes(`${base}${p}`)).map((p) => `${label}: no ${p}`);
 }
 
 /** Files that must never ship: test-only entries, TypeScript's build cache and a test run's
@@ -236,7 +241,7 @@ async function checkApp(root, label) {
   if (!inAsar.includes("dist/main.cjs")) problems.push(`${label}: app.asar has no dist/main.cjs`);
   problems.push(...(await checkUiBundle(join(root, asar), label)));
   problems.push(...missingLicences(files, base, label));
-  problems.push(...missingTemplates(files, base, label));
+  problems.push(...missingResources(files, base, label));
 
   for (const f of BUNDLER_FILES)
     if (!inAsar.includes(f)) problems.push(`${label}: app.asar has no ${f}`);

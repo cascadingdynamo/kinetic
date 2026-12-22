@@ -157,6 +157,7 @@ const DISK_USERS: Record<string, string> = {
   "staged-file.ts": SEAM,
   "sound-files.ts": CHECKED,
   "start.ts": OWN,
+  "starter-font.ts": FIXED,
   "state.ts": OWN,
   "techniques.ts": "skips such a name in its walk of techniques/",
   "templates/create-project.ts": NEW_FOLDER,

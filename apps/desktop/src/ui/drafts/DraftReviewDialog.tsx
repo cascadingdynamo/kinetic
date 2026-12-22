@@ -1,10 +1,10 @@
+import { zoneText } from "@kinetic/project";
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
-import { t, userText } from "../../shared/strings/index.js";
+import { listText, t, userText } from "../../shared/strings/index.js";
 import { registerOverlay } from "../commands/overlay-registry.js";
 import { setOverlay } from "../commands/overlays.js";
 import { applyBatchResult, historyEra } from "../history.js";
-import { entryName, namesBefore } from "../history-names.js";
-import { AgentIcon, AlertIcon, ErrorIcon, HistoryIcon } from "../look/icons.js";
+import { AgentIcon, AlertIcon, ErrorIcon, HistoryIcon, PlusIcon } from "../look/icons.js";
 import { Badge, BadgeSlot } from "../look/kit/Badge.js";
 import { Button } from "../look/kit/Button.js";
 import { Checkbox } from "../look/kit/Checkbox.js";
@@ -13,6 +13,7 @@ import { Dialog } from "../look/kit/Dialog.js";
 import { DialogFoot } from "../look/kit/DialogFoot.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
 import { focusModality, type Modality, noteFocus } from "../look/kit/focus-modality.js";
+import { IconButton } from "../look/kit/IconButton.js";
 import { Notice, type NoticeError } from "../look/kit/Notice.js";
 import { SectionList, sectionTabId } from "../look/kit/SectionList.js";
 import { SegmentedControl } from "../look/kit/SegmentedControl.js";
@@ -20,10 +21,14 @@ import { Tooltip } from "../look/kit/Tooltip.js";
 import { Announce } from "../look/kit/VisuallyHidden.js";
 import { appendOutput } from "../output/log.js";
 import { pageComponents, subscribePageComponents } from "../page-components.js";
+import { pageNames } from "../page-names.js";
+import { useTimeFormat } from "../settings/time-format.js";
 import { useStore } from "../store.js";
 import { MAIN_WINDOW } from "../window-scope.js";
+import { changeName } from "./change-names.js";
+import { missingFor, reasonFor } from "./change-reasons.js";
 import { DraftPicture } from "./DraftPicture.js";
-import { countsOf, rowsOf } from "./review-model.js";
+import { countsOf, draftTimes, namedCalls, rowsOf, withoutAdded } from "./review-model.js";
 import { acceptable, chosenOf, draftSession, rowOf } from "./review-session.js";
 import "./drafts.css";
 
@@ -57,7 +62,8 @@ function DraftReview({ open }: { open: boolean }) {
   return open || kept ? <DraftReviewDialog key={`${nth} ${dir}`} open={open} /> : null;
 }
 
-const shown = (v: unknown) => userText(typeof v === "string" ? v : (JSON.stringify(v) ?? ""));
+const shown = (v: unknown) =>
+  userText(zoneText((typeof v === "string" ? v : (JSON.stringify(v) ?? "")).replace(/\s+/g, " ")));
 
 function explain(code: string, item: string): NoticeError {
   if (code === "project.asar")
@@ -101,12 +107,14 @@ function DraftReviewDialog({ open }: { open: boolean }) {
   const doc = useStore((s) => s.project?.load.project);
   // it follows the document: only the Preview's worker knows what edited code declares
   const table = useSyncExternalStore(subscribePageComponents, pageComponents);
+  const format = useTimeFormat();
   const [session] = useState(() => draftSession(window.kinetic.project));
   const state = useSyncExternalStore(session.subscribe, session.get);
-  const { drafts, look, failed, busy } = state;
+  const { drafts, look, failed, busy, moved } = state;
   const review = look?.review;
   const error = state.refused || failed;
   const why = error ? explain(error, state.item) : undefined;
+  const [said] = useState(() => new Map<string, string>());
   const panel = useId();
   const pane = useRef<HTMLDivElement>(null);
   /** The control that kept the focus as the window went away, and how it had got it. */
@@ -131,12 +139,39 @@ function DraftReviewDialog({ open }: { open: boolean }) {
 
   const rows = review ? rowsOf(review) : [];
   const counts = countsOf(rows);
-  const by = draft ? (`agent:${draft.agent}` as const) : "you";
+  const named = review ? namedCalls(review, doc) : [];
+  const theirs = review ? withoutAdded(doc, review.steps) : doc;
   const nameOf = (index: number) => {
-    const call = review?.steps[index]?.call;
-    return call
-      ? entryName({ by, calls: [call], before: namesBefore(doc, [call], []) })
-      : t("history.op.other");
+    const row = named[index];
+    if (!row) return t("history.op.other");
+    // a clip the draft added has a name only in the draft's own names
+    const { names: before, call: asked } = review?.steps[index] ?? {};
+    const names = pageNames(theirs, [before]);
+    return changeName(row.call, { names, before, asked, fps: row.fps, format });
+  };
+  const whyNot = (index: number) =>
+    review &&
+    t("drafts.blocked", {
+      name: nameOf(index),
+      // the value that changed may be one that only another change names
+      reason: zoneText(
+        reasonFor(
+          review,
+          index,
+          pageNames(
+            doc,
+            review.steps.map((s) => s.names),
+          ),
+          nameOf,
+        ),
+      ),
+    });
+  /** Turns on what a blocked change needs. The focus goes there, as the button goes. */
+  const include = (missing: readonly number[]) => {
+    const row = pane.current?.querySelector(`[data-draft-index="${missing[0]}"]`);
+    // of a Current/Proposed choice, the one it is about to be on
+    row?.querySelector<HTMLElement>("input, [data-value='agents']")?.focus();
+    void session.toggle(missing, true);
   };
   const needing = rows.find((r) => r.needs !== undefined);
   const nothingWhy =
@@ -214,11 +249,13 @@ function DraftReviewDialog({ open }: { open: boolean }) {
   const dismiss = () => {
     if (!busy) close();
   };
+  const listed = (drafts ?? []).flatMap((d) => ("revision" in d ? [d] : []));
+  const times = draftTimes(listed, Date.now(), said);
   const items = (drafts ?? []).map((d) =>
     "revision" in d
       ? {
           value: rowOf(d),
-          title: userText(d.agent),
+          title: t("drafts.row", { agent: d.agent, time: times.shift() ?? "" }),
           badge:
             d === draft && review
               ? {
@@ -408,11 +445,19 @@ function DraftReviewDialog({ open }: { open: boolean }) {
                 <ul className="k-drafts-list" aria-label={t("drafts.changes")}>
                   {rows.map((row) => {
                     const name = nameOf(row.index);
+                    const why = row.kind === "blocked" && whyNot(row.index);
+                    const missing = review && why ? missingFor(review, row.index) : [];
+                    const [first] = missing;
                     return (
-                      <li key={row.index} className="k-drafts-row" data-draft-row={row.kind}>
+                      <li
+                        key={row.index}
+                        className="k-drafts-row"
+                        data-draft-row={row.kind}
+                        data-draft-index={row.index}
+                      >
                         {row.kind === "both" ? (
                           <>
-                            <Tooltip title={userText(name)}>
+                            <Tooltip title={userText(name)} shrink>
                               <span className="k-drafts-name">{name}</span>
                             </Tooltip>
                             <Tooltip
@@ -438,21 +483,39 @@ function DraftReviewDialog({ open }: { open: boolean }) {
                         ) : (
                           <Checkbox
                             label={userText(name)}
+                            shrink
                             checked={row.on}
                             disabled={row.kind !== "take"}
-                            {...(row.kind === "blocked"
-                              ? {
-                                  title:
-                                    row.needs !== undefined
-                                      ? t("drafts.needs", { name: nameOf(row.needs) })
-                                      : t("drafts.blocked", { reason: userText(row.reason ?? "") }),
-                                }
+                            {...(why
+                              ? { title: why }
                               : row.kind === "unchanged"
                                 ? { title: t("drafts.unchanged") }
                                 : {})}
                             onChange={(on) => void session.toggle(row.index, on)}
                           />
                         )}
+                        <span className="k-drafts-slot">
+                          {why && first === undefined && (
+                            <Tooltip title={why} describe={false}>
+                              <span className="k-drafts-slot">
+                                <Badge tone="warn" icon={<AlertIcon />} name="draft-blocked" />
+                              </span>
+                            </Tooltip>
+                          )}
+                          {first !== undefined && (
+                            <IconButton
+                              size="row"
+                              icon={<PlusIcon />}
+                              label={
+                                missing.length === 1
+                                  ? t("drafts.include", { name: nameOf(first) })
+                                  : t("drafts.includeMany", { count: missing.length })
+                              }
+                              data-draft-include=""
+                              onClick={() => include(missing)}
+                            />
+                          )}
+                        </span>
                       </li>
                     );
                   })}
@@ -499,7 +562,14 @@ function DraftReviewDialog({ open }: { open: boolean }) {
         <Announce urgent>
           {look?.changed ? t("drafts.changed", { count: look.changed }) : why ? spoken(why) : ""}
         </Announce>
-        <Announce>{drafts?.length && !chosen ? t("drafts.pick") : ""}</Announce>
+        <Announce>
+          {drafts?.length && !chosen
+            ? t("drafts.pick")
+            : listText([
+                ...(moved?.off ? [t("drafts.others.off", { count: moved.off })] : []),
+                ...(moved?.on ? [t("drafts.others.on", { count: moved.on })] : []),
+              ])}
+        </Announce>
       </Dialog>
     </div>
   );

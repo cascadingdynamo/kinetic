@@ -216,6 +216,7 @@ const bridge: KineticBridge = {
     // Only the path of a file the user dropped; the page never gets other file access.
     pathForFile: (file) => webUtils.getPathForFile(file),
     applyBatch: (calls, meta) => ipcRenderer.invoke("project:applyBatch", calls, meta),
+    copyStarterFont: (sessionId) => ipcRenderer.invoke("project:copyStarterFont", sessionId),
     publishComponents: (dir, components, complete) =>
       ipcRenderer.send("project:components", dir, components, complete),
     beginPreview: (id, revision) => ipcRenderer.invoke("project:beginPreview", id, revision),
@@ -231,6 +232,12 @@ const bridge: KineticBridge = {
     snapshotCount: () => ipcRenderer.invoke("project:snapshotCount"),
     listSnapshots: () => ipcRenderer.invoke("project:listSnapshots"),
     drafts: () => ipcRenderer.invoke("drafts:list"),
+    waitingDrafts: () => ipcRenderer.invoke("drafts:waiting"),
+    onDrafts(cb) {
+      const on = () => cb();
+      ipcRenderer.on("drafts:changed", on);
+      return () => ipcRenderer.off("drafts:changed", on);
+    },
     reviewDraft: (agent, id, revision, choices) =>
       ipcRenderer.invoke("drafts:review", agent, id, revision, choices),
     previewDraft: (agent, id, revision, choices, version) =>

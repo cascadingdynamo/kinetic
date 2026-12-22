@@ -39,6 +39,7 @@ import { overlayAct, shortcutsOff } from "./overlays.js";
 export type CommandCategory =
   | "File"
   | "Edit"
+  | "Add"
   | "View"
   | "Window"
   | "Playback"
@@ -178,6 +179,7 @@ const KEY_OWNERS = new Map<string, readonly string[]>(
 export const CATEGORY_ORDER: CommandCategory[] = [
   "File",
   "Edit",
+  "Add",
   "View",
   "Playback",
   "Layout",
@@ -201,6 +203,8 @@ export function menuName(category: CommandCategory): UiText<"menu"> {
       return t("menu.file");
     case "Edit":
       return t("menu.edit");
+    case "Add":
+      return t("menu.add");
     case "View":
       return t("menu.view");
     case "Playback":

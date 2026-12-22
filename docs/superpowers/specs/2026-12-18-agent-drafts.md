@@ -2,7 +2,7 @@
 
 **Decided.** The creator chooses per request whether the same agent edits directly or prepares a draft. Kinetic remembers a user-configurable default. Accepting a draft makes one undoable History entry for the request.
 
-**Built in v0.57.0.** The default in Settings > Agents, an agent's own choice of a draft, staging and replay, and the review with one History entry. New installations start with Edit Directly. A project keeps up to 8 drafts of at most 8 MiB each. **Not built yet:** the creator's choice for a single request. The [user guide](../../guide/mcp.md) describes what works today.
+**Built in v0.57.0.** The default in Settings > Agents, an agent's own choice of a draft, staging and replay, the review with one History entry, and since then a count of waiting drafts in the status bar. New installations start with Edit Directly. A project keeps up to 8 drafts of at most 8 MiB each. **Not built yet:** the creator's choice for a single request, and drafts that isolate component code. The [user guide](../../guide/mcp.md) describes what works today.
 
 **Held back after a trim, for now** (owner, 2026-12-21). A draft's change to a clip is held back once that clip was trimmed or split, or when its trim or split is left out. The review must say clearly why, and unrelated changes of the draft can still be accepted. This is a conservative limit of the implementation, not the desired permanent behavior: ideally, independent timing and property changes coexist. Telling a trim from a split is a later refinement, if real use shows needless refusals. No architecture is added for it now.
 

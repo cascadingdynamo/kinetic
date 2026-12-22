@@ -467,8 +467,13 @@ textarea {
 .k-tip-anchor {
   display: inline-flex;
 }
-/* Tooltip `shrink`: the anchor fills a flex row's free room and may shrink (a cut path). */
+/* Tooltip `shrink`: the anchor fills a flex row's free room and may shrink (a cut path); a field in it
+   fills it. */
 .k-tip-anchor--shrink {
+  flex: 1;
+  min-width: 0;
+}
+.k-tip-anchor--shrink > .k-field {
   flex: 1;
   min-width: 0;
 }
@@ -994,11 +999,23 @@ textarea {
   border-radius: var(--k-radius);
   background: var(--k-press);
 }
-.k-checkbox:has(input:disabled) {
+.k-checkbox:has(input[aria-disabled="true"]) {
   background: none;
-  color: var(--k-dim);
+  color: var(--k-faint);
   cursor: default;
+}
+/* the box alone: the focus ring around both stays whole */
+.k-checkbox input[aria-disabled="true"] {
   opacity: 0.6;
+}
+/* Checkbox `shrink`: a label with no room ends in an ellipsis */
+.k-checkbox--shrink {
+  min-width: 0;
+}
+.k-checkbox--shrink .k-checkbox-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .k-checkbox input {
   margin: 0;

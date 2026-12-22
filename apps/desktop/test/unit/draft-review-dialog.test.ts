@@ -3,7 +3,7 @@
  * and write. There is no DOM here: React's hooks are replaced by a small stand-in, and the dialog's
  * elements are read and pressed as it returns them.
  */
-import { cpSync, linkSync, rmSync } from "node:fs";
+import { cpSync, linkSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -15,9 +15,11 @@ import { getOverlays } from "../../src/ui/commands/overlay-registry.js";
 import { registerDraftReviewOverlay } from "../../src/ui/drafts/DraftReviewDialog.js";
 import { countsOf, rowsOf } from "../../src/ui/drafts/review-model.js";
 import type { draftSession } from "../../src/ui/drafts/review-session.js";
+import { Badge } from "../../src/ui/look/kit/Badge.js";
 import { Checkbox } from "../../src/ui/look/kit/Checkbox.js";
 import { Dialog } from "../../src/ui/look/kit/Dialog.js";
 import { focusedByKeyboard, noteFocus } from "../../src/ui/look/kit/focus-modality.js";
+import { IconButton } from "../../src/ui/look/kit/IconButton.js";
 import { SectionList } from "../../src/ui/look/kit/SectionList.js";
 import { SegmentedControl } from "../../src/ui/look/kit/SegmentedControl.js";
 import { Announce } from "../../src/ui/look/kit/VisuallyHidden.js";
@@ -68,6 +70,7 @@ vi.mock("react", async (original) => {
     },
     useRef: (current: unknown) => hook(() => ({ value: { current } })).value,
     useId: () => hook(() => ({ value: `id${page.at}` })).value,
+    useCallback: (f: unknown) => f,
     useSyncExternalStore: (_: unknown, get: () => unknown) => get(),
     useEffect(run: () => (() => void) | undefined, deps: unknown[]) {
       const h = hook(() => ({}));
@@ -192,7 +195,8 @@ async function reopen() {
   await settled();
 }
 const showProject = () => {
-  page.project = { dir, load: { project: {} } };
+  const project = JSON.parse(readFileSync(join(dir, "project.json"), "utf8"));
+  page.project = { dir, load: { project } };
 };
 function use(folder: string) {
   dir = folder;
@@ -265,6 +269,92 @@ afterEach(() => {
 
 const two = (value = "A") =>
   stage(dir, "a", null, title(value)).then((r) => stage(dir, "a", r, width(340)));
+
+it("says in each row what the change does", async () => {
+  await two();
+  await reopen();
+  expect(kind(Checkbox).map((e) => e.props.label)).toEqual([
+    "Change Text of Text to A",
+    "Change Width of Rectangle to 340 px",
+  ]);
+});
+
+it("says why a change can't go in, and offers the one it needs", async () => {
+  await stage(dir, "a", await stage(dir, "a", null, title("A")), title("B"));
+  await reopen();
+  const buttons = () => kind(IconButton).filter((e) => "data-draft-include" in e.props);
+  const reasons = () => kind(Checkbox).map((e) => e.props.title);
+  expect([buttons().length, reasons()]).toEqual([0, [undefined, undefined]]);
+  rows()[0]?.turn(false);
+  await settled();
+  expect(reasons()[1]).toBe(
+    "Change Text of Text to B can't go in: Needs “Change Text of Text to A”, which is off",
+  );
+  expect(buttons().map((e) => e.props.label)).toEqual(["Include “Change Text of Text to A”"]);
+  expect(kind(Announce).map((e) => e.props.children)).toContain("1 other change went off");
+  // it can't be turned, whatever the kit does with a press
+  expect(kind(Checkbox).map((e) => e.props.disabled)).toEqual([false, true]);
+  press("data-draft-include");
+  await settled();
+  expect(on()).toEqual([true, true]);
+  expect(buttons()).toEqual([]);
+});
+
+it("moves the focus to Proposed when a change needs that choice, not to Current", async () => {
+  await stage(dir, "a", await stage(dir, "a", null, title("A")), title("B"));
+  writeProject(dir, "Mine");
+  showProject();
+  await reopen();
+  const radios = [
+    { value: "yours", tab: "0", focus: vi.fn() },
+    { value: "agents", tab: "-1", focus: vi.fn() },
+  ];
+  const row = {
+    querySelector: (all: string) =>
+      radios.find(({ value, tab }) =>
+        all.split(", ").some((s) => s.includes(`'${value}'`) || s.includes(`tabindex='${tab}'`)),
+      ),
+  };
+  const pane = screen().find((e) => e.props.role === "tabpanel");
+  (pane?.props.ref as { current: unknown }).current = { querySelector: () => row };
+  press("data-draft-include");
+  await settled();
+  expect(radios.map((r) => r.focus.mock.calls.length)).toEqual([0, 1]);
+  expect(kind(SegmentedControl)[0]?.props.value).toBe("agents");
+});
+
+it("names the draft's own clip, not the creator's that got the same id", async () => {
+  const clip = { id: "new", name: "Badge", component: "Rect", from: 200, duration: 9, props: {} };
+  await stage(
+    dir,
+    "a",
+    null,
+    { type: "addClip", payload: { track: "background", clip: { ...clip, from: 300 } } },
+    { type: "moveClip", payload: { clip: "new", from: 330 } },
+  );
+  const file = join(dir, "project.json");
+  const doc = JSON.parse(readFileSync(file, "utf8"));
+  doc.tracks[1].clips.push({ ...clip, from: 250, name: "My Own Clip" });
+  writeFileSync(file, JSON.stringify(doc));
+  showProject();
+  await reopen();
+  expect(kind(Checkbox).map((e) => e.props.label)).toEqual([
+    "Add Badge at 10.00s on Background",
+    "Move Badge to 11.00s",
+  ]);
+});
+
+it("shows a badge, not a button, on a change that nothing left out would bring back", async () => {
+  await stage(dir, "a", null, pics(2));
+  writeProject(dir, undefined, "images/other.png");
+  showProject();
+  await reopen();
+  expect(kind(Badge).filter((e) => e.props.name === "draft-blocked").length).toBe(1);
+  expect(kind(IconButton).filter((e) => "data-draft-include" in e.props)).toEqual([]);
+  expect(kind(Checkbox)[0]?.props.title).toBe(
+    "Change pics of Card can't go in: Asset images/other.png changed since the draft was made",
+  );
+});
 
 it("starts the focus on the changes, before and after they load, and on nothing else", async () => {
   await two();
@@ -594,12 +684,13 @@ async function sequence(
   const grow = async (id: string) => {
     revisions[id] = await stage(dir, id, revisions[id] ?? null, value());
   };
+  /** A step without why it is blocked, which writes nothing. */
+  const plain = ({ call, change }: DraftReview["steps"][number]) => ({
+    call,
+    change: change.status === "blocked" ? change.status : change,
+  });
   const shows = (r?: DraftReview) =>
-    JSON.stringify([
-      r?.steps.map((s) => ({ ...s, change: { ...s.change, needs: null } })),
-      r?.calls,
-      r && rowsOf(r).map((row) => row.on),
-    ]);
+    JSON.stringify([r?.steps.map(plain), r?.calls, r && rowsOf(r).map((row) => row.on)]);
   const display = () => shows(look()?.review);
   const idOf = () => picked().slice("Agent/".length);
   /** The project and components as the creator knew them, by draft. */
@@ -635,10 +726,7 @@ async function sequence(
     if (idOf() !== id || !now || now === before) return;
     const at = all.indexOf(row as (typeof all)[number]);
     const others = (r: DraftReview) =>
-      JSON.stringify([
-        r.steps.map((s, i) => i !== at && { ...s, change: { ...s.change, needs: null } }),
-        rowsOf(r)[at]?.kind,
-      ]);
+      JSON.stringify([r.steps.map((s, i) => i !== at && plain(s)), rowsOf(r)[at]?.kind]);
     const world = worlds[id];
     if (known[id] !== saw || !world) return;
     declareCard(world.card);

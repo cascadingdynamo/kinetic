@@ -32,6 +32,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { componentName } from "../../shared/clip-name.js";
 import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { ALL_CHECKS, type ChecksFilter, narrows, shownChecks, toggled } from "../checks/filter.js";
 import { graceVersion, heldBack, subscribeGrace } from "../checks/grace.js";
@@ -56,6 +57,7 @@ import { Menu, type MenuEntry } from "../look/kit/Menu.js";
 import { RowButton } from "../look/kit/RowButton.js";
 import { Tooltip } from "../look/kit/Tooltip.js";
 import { Announce, VisuallyHidden } from "../look/kit/VisuallyHidden.js";
+import { pageComponents } from "../page-components.js";
 import { type ProjectState, type StoreState, useStore } from "../store.js";
 import { MuteCheckDialog } from "./checks-mute.js";
 import { retryDisabled } from "./preview/commands.js";
@@ -208,7 +210,9 @@ function Row({
             label={
               crashed === undefined
                 ? t("checks.row.retry", { clip: userText(clip) })
-                : t("checks.row.retryComponent", { component: userText(crashed) })
+                : t("checks.row.retryComponent", {
+                    component: componentName(crashed, pageComponents()),
+                  })
             }
             {...(retrying ? { disabledReason: t("checks.row.retrying") } : {})}
             data-retry

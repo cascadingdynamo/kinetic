@@ -7,10 +7,10 @@ export const timeline = {
     slot: "emptyTitle",
     note: "Timeline panel with no project open. No hint follows (the Preview's empty state has the Open button).",
   },
-  "timeline.noTracks": {
-    text: "No tracks",
+  "timeline.noClips": {
+    text: "No clips",
     slot: "emptyTitle",
-    note: "Timeline panel when the open project has no tracks it can show. No hint follows.",
+    note: "Timeline panel while the open project has no clips, also when it has empty tracks. The Add Text button is under it; no hint follows.",
   },
   "timeline.playhead": {
     text: "Timeline Playhead",

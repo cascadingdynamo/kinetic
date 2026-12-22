@@ -41,6 +41,7 @@ import type {
   ProjectBatchMeta,
   ProjectOutsideChange,
   ProjectPayload,
+  StarterFontAnswer,
 } from "../shared/bridge.js";
 import { CHANGE_BY } from "../shared/change-by.js";
 import { NO_PROJECT_REFUSAL } from "../shared/code-files.js";
@@ -66,6 +67,7 @@ import {
   draftRefusal,
   listDrafts,
   projectFileOf,
+  waitingDrafts,
 } from "./agent-drafts.js";
 import { type FileIo, REAL_IO } from "./atomic-file.js";
 import { setCloseHeld } from "./close-hold.js";
@@ -130,10 +132,12 @@ import {
   ProjectSnapshots,
   snapshotsKeptOf,
 } from "./snapshots.js";
+import { copyStarterFont } from "./starter-font.js";
 import { flushBoundMs } from "./store-flush.js";
 import { createProject, takenNames } from "./templates/create-project.js";
 import { CreatesInFlight } from "./templates/creates-in-flight.js";
 import { readNewProjectRequest } from "./templates/request.js";
+import { resourceFolder, STARTER_FONT_RESOURCE } from "./templates/resource-dir.js";
 import { updateReleaseUrl } from "./update-candidate.js";
 import type { createUpdateDownload } from "./update-download.js";
 import { AsarPathError } from "./way-out.js";
@@ -847,6 +851,9 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
             if (!opened || session !== next) early.push(c);
             else publishOutside(c, wc);
           },
+          onDrafts: () => {
+            if (session === next) draftsChanged();
+          },
         },
       );
     } catch (e) {
@@ -946,6 +953,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       ...(preview?.attach(payload) ?? payload),
       localPrefs: { ...loaded.prefs.values() },
     });
+    draftsChanged();
     for (const c of early.splice(0)) publishOutside(c, wc);
     await services.settings.state
       .update(({ recent }) => ({
@@ -979,6 +987,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const win = services.getWindow?.();
     return win && !win.isDestroyed() ? win.webContents : undefined;
   };
+  /** The page asks `drafts:waiting` again: another project is open, or its drafts may differ. */
+  const draftsChanged = () => uiContents()?.send("drafts:changed");
   const preview =
     services.recovery &&
     new PreviewRecovery(services.recovery, (id, state) =>
@@ -1255,6 +1265,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     snapshots = undefined;
     browser = undefined;
     lastPayload = undefined;
+    draftsChanged();
     await services.settings.state.update({ lastProject: undefined }).catch(() => {});
     // a reload under way may hold the folder's files, or its write lock (a move would keep it)
     if (old) await inTime(old.whenRead());
@@ -1402,6 +1413,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
             : {}),
         },
       );
+      if (draft) draftsChanged(); // not left to the watch, as for a discard
       if ("problem" in r) {
         services.diagnostics?.log("warn", "A project change wasn't saved", {
           types: calls.map((c) => c.type),
@@ -1444,6 +1456,27 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     projectWrites = run.catch(() => {});
     return run;
   });
+  // in the writes' queue, so closing the project or the app waits for a copy under way
+  handle("project:copyStarterFont", (e, owner: unknown) => {
+    requireUi(e, "project:copyStarterFont");
+    const { resourceRoot } = services;
+    if (!resourceRoot) throw new Error("project:copyStarterFont needs services.resourceRoot");
+    const run = projectWrites.then(async (): Promise<StarterFontAnswer> => {
+      const s = session;
+      const open = () => !leaving && session === s && ownsSession(owner);
+      if (!s || !open()) return { problem: "closed" };
+      const source = resourceFolder(
+        resourceRoot,
+        STARTER_FONT_RESOURCE,
+        services.packaged ?? false,
+      );
+      const r = await copyStarterFont(s.dir, source, services.io ?? REAL_IO, open);
+      if ("problem" in r) services.diagnostics?.log("warn", "The starter font wasn't copied", r);
+      return r;
+    });
+    projectWrites = run.catch(() => {});
+    return run;
+  });
   // ---- agents' drafts (#401) ----
   // Listed, reviewed and discarded for the creator; accepting one is project:applyBatch with
   // `draft`, so it is one History entry. A draft Kinetic can't use answers its refusal.
@@ -1461,6 +1494,10 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   handle("drafts:list", async (e) => {
     requireUi(e, "drafts:list");
     return session ? listDrafts(session.dir, services.io ?? {}) : [];
+  });
+  handle("drafts:waiting", async (e) => {
+    requireUi(e, "drafts:waiting");
+    return session ? waitingDrafts(session.dir, services.io ?? {}) : [];
   });
   handle("drafts:review", (e, agent: unknown, id: unknown, revision: unknown, choices: unknown) => {
     requireUi(e, "drafts:review");
@@ -1512,6 +1549,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const { revision: seen } = reviewAskOf(revision, []);
     return forDraft(async (dir) => {
       await discardForCreator(dir, key, seen, services.io ?? {});
+      draftsChanged();
       return { ok: true as const };
     });
   });
@@ -1520,6 +1558,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     requireUi(e, "drafts:discardUnreadable");
     return forDraft(async (dir) => {
       await discardUnreadableDraft(dir, file, services.io ?? {});
+      draftsChanged();
       return { ok: true as const };
     });
   });

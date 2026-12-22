@@ -105,6 +105,7 @@ export async function reviewForCreator(
     ...(io ? { io } : {}),
   });
   const needs = await r.needed();
+  const names = r.names();
   return {
     revision,
     project: hashOf(r.project),
@@ -115,6 +116,7 @@ export async function reviewForCreator(
       !!r.interrupted && ![r.interrupted.before, r.interrupted.after].includes(hashOf(r.project)),
     steps: r.steps.map((call, i) => ({
       call,
+      names: names[i],
       change: {
         ...(r.changes[i] ?? { status: "unchanged" }),
         ...(needs.has(i) ? { needs: needs.get(i) } : {}),

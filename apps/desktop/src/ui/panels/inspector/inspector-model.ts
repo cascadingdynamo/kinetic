@@ -118,6 +118,16 @@ export function shownUnit(word: string | undefined): {
   }
 }
 
+/** A unit mark's text. */
+export const UNIT_TEXT = {
+  px: () => t("inspector.unit.px"),
+  "°": () => t("inspector.unit.deg"),
+  "%": () => t("inspector.unit.percent"),
+  "×": () => t("inspector.unit.times"),
+  fr: () => t("inspector.unit.frames"),
+  fps: () => t("inspector.unit.fps"),
+} as const;
+
 /** The findings of `clips` at `path` or inside it (a prop, an object's member, a whole section). */
 export function fieldFindings(
   problems: readonly Problem[],

@@ -2,7 +2,7 @@
  * The open project in the main process. Milestone 2 only reads the folder (never writes in it).
  * `open` loads it and sends the UI one payload with reason "open". Then the session watches the
  * folder: changes to project.json, components/ and the listed asset files are debounced into one
- * reload (reason "reload", `changed` = the relative paths). A broken change still sends a payload
+ * reload (reason "reload", `changed` = the relative paths); those to agents' drafts only tell `onDrafts`. A broken change still sends a payload
  * (without `load`, so the UI keeps the last good project). If the folder itself disappears it
  * sends reason "gone" once and stops watching.
  *
@@ -28,6 +28,7 @@ import { type FileIo, ioOf } from "./atomic-file.js";
 import { bundleComponents, type OpeningSources } from "./bundle-components.js";
 import { readWithRetry } from "./keyed-file.js";
 import { buildEditorLoad } from "./load-payload.js";
+import { LOCAL_DIR } from "./local-folder.js";
 import {
   type BundleComponents,
   type LoadedProject,
@@ -159,12 +160,16 @@ export interface SessionSeam {
 /** The seam, and where the session tells of another program's save of project.json. */
 export interface SessionOptions extends SessionSeam {
   onOutside?: (c: OutsideChange) => void;
+  /** An agent's draft may have come, changed or gone (#401): the project isn't read for it. */
+  onDrafts?: () => void;
   /** Only the initial read contributes component sources to the opening copy. */
   opening?: OpeningSources;
 }
 
 /** Events within this long of each other become one reload. */
 export const RELOAD_DEBOUNCE_MS = 150;
+/** The folder of agents' drafts (agent-drafts.ts), as the watch names it. */
+const DRAFTS = `${LOCAL_DIR}/drafts`;
 /** Pauses before each retry of a failed folder watch; after the last one watching stays off. */
 const WATCH_RETRY_MS = [200, 800, 2000];
 
@@ -227,6 +232,7 @@ export class ProjectSession {
     return this.ownDocument;
   }
   private readonly onOutside: (c: OutsideChange) => void;
+  private readonly onDrafts: () => void;
 
   private readonly io: FileIo;
   private readonly watchFn: WatchFolder;
@@ -237,6 +243,7 @@ export class ProjectSession {
     seam: SessionOptions,
   ) {
     this.onOutside = seam.onOutside ?? (() => {});
+    this.onDrafts = seam.onDrafts ?? (() => {});
     this.io = ioOf(seam.io);
     this.watchFn = seam.watch ?? watchFolder;
     this.bundle = seam.bundle;
@@ -331,10 +338,22 @@ export class ProjectSession {
     if (this.closed) return;
     // No name, or the watched folder itself: something big happened; reload and look.
     const rel = name === null || name === "" ? null : name.split(sep).join("/");
+    // the folders too: they can come and go whole
+    if (rel === null || rel === LOCAL_DIR || rel === DRAFTS || rel.startsWith(`${DRAFTS}/`))
+      this.tellDrafts();
     if (rel !== null && !this.matters(rel)) return;
     this.changed.add(rel ?? "project.json");
     this.schedule();
   }
+
+  /** Tells of the drafts once for all events of one debounce, however long they go on. */
+  private tellDrafts(): void {
+    this.draftsTimer ??= setTimeout(() => {
+      this.draftsTimer = undefined;
+      this.onDrafts();
+    }, RELOAD_DEBOUNCE_MS);
+  }
+  private draftsTimer: ReturnType<typeof setTimeout> | undefined;
 
   private matters(rel: string): boolean {
     return (
@@ -387,6 +406,7 @@ export class ProjectSession {
       if (err !== undefined) void this.onWatchError(err);
       else {
         this.changed.add("project.json"); // look again: we may have missed changes
+        this.tellDrafts();
         this.schedule();
       }
     }, delay);
@@ -421,12 +441,15 @@ export class ProjectSession {
       changed: [],
       reason: "gone",
     });
+    this.onDrafts(); // its drafts went too, and nothing is watched from here on
   }
   private gone = false;
 
   private stopWatching(): void {
     if (this.timer !== undefined) clearTimeout(this.timer);
     this.timer = undefined;
+    if (this.draftsTimer !== undefined) clearTimeout(this.draftsTimer);
+    this.draftsTimer = undefined;
     if (this.retryTimer !== undefined) clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
     this.watcher?.close();
