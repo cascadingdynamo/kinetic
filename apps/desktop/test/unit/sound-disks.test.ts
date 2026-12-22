@@ -176,6 +176,8 @@ it("a project's load waits for no more than what is being read, whatever wavefor
     const p = await loadProjectFolder(dir);
     await new WaveformFiles().refresh(audioFilesOf(p));
   };
+  // files written just now are looked at twice: this ends once the last one is old enough
+  await new WaveformFiles().refresh(new Map([["last", join(dir, "project.json")]]));
   const waves = new WaveformFiles();
   const tokens = Object.values(await waves.refresh(new Map(long.map((path) => [path, path]))));
   done.length = 0;
