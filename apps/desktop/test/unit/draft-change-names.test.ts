@@ -231,10 +231,10 @@ describe("a change's name", () => {
     const names = { doc, earlier: [{ tracks: [{ clips: [{ id: "box", modifiers: [m] }] }] }] };
     const path = ["modifiers", "m_new", "props", "radius"];
     expect(say("setProp", { clip: "box", path, value: 12 }, { names })).toBe(
-      "Change Radius of Blur of Rect to 12 px",
+      "Change Radius of Blur of Rectangle to 12 px",
     );
     const off = { clip: "box", modifier: "m_new", enabled: false };
-    expect(say("setModifierEnabled", off, { names })).toBe("Turn Blur of Rect Off");
+    expect(say("setModifierEnabled", off, { names })).toBe("Turn Blur of Rectangle Off");
     // in no document: never its id
     expect(say("setProp", { clip: "box", path, value: 12 })).toBe("Change");
   });

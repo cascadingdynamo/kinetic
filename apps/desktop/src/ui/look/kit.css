@@ -467,8 +467,13 @@ textarea {
 .k-tip-anchor {
   display: inline-flex;
 }
-/* Tooltip `shrink`: the anchor fills a flex row's free room and may shrink (a cut path). */
+/* Tooltip `shrink`: the anchor fills a flex row's free room and may shrink (a cut path); a field in it
+   fills it. */
 .k-tip-anchor--shrink {
+  flex: 1;
+  min-width: 0;
+}
+.k-tip-anchor--shrink > .k-field {
   flex: 1;
   min-width: 0;
 }

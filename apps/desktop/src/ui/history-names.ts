@@ -25,7 +25,8 @@ export interface Named {
   readonly calls: readonly OperationCall[];
   /** Kinetic's strings key or an extension's (`<owner>.<key>`). */
   readonly label?: string;
-  /** The label's English text kept when it was recorded: names it once its extension stopped. */
+  /** The label's English text kept when it was recorded: names it once its extension stopped.
+      Without a label, the words themselves (they hold a name, which a key can't). */
   readonly labelText?: string;
   readonly title?: string;
   /** The values it changed: what names a save from another process (`kinetic apply`), which
@@ -321,8 +322,7 @@ export function labelName(
   keyText: (key: string) => string | undefined = kineticKeyText,
 ): string | undefined {
   if (e.title !== undefined) return e.title;
-  if (e.label === undefined) return undefined;
-  return keyText(e.label) ?? e.labelText;
+  return (e.label === undefined ? undefined : keyText(e.label)) ?? e.labelText;
 }
 
 /**
@@ -423,7 +423,7 @@ function oneSavedName(v: Touched, src: NameSource, before: unknown): UiText {
 /** A clip's name as the Timeline shows it; undefined when no document of `src` has the clip. */
 export function knownClip(src: NameSource, id: string | undefined): string | undefined {
   const clip = clipOf(src, id);
-  return clip && shownClipName(clip);
+  return clip && shownClipName(clip, src.components);
 }
 /** A track's name; undefined when no document of `src` has one for it. */
 export const knownTrack = (src: NameSource, id: string): string | undefined =>

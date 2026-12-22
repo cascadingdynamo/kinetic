@@ -146,8 +146,13 @@ const LICENCES = [
   "LICENSES.chromium.html",
 ];
 
-/** The Example template's project file, which `extraResources` puts under the app's resources. */
-const EXAMPLE = "resources/templates/example/project.json";
+/** What `extraResources` puts under the app's resources: the Example template's project file, and
+    the starter font with its licence. */
+const RESOURCES = [
+  "resources/templates/example/project.json",
+  "resources/fonts/Inter-Bold.ttf",
+  "resources/fonts/LICENSE.txt",
+];
 
 /** What the component bundler needs in the asar. */
 const BUNDLER = ["dist/bundler-worker.cjs", "node_modules/esbuild-wasm/esbuild.wasm"];
@@ -166,7 +171,7 @@ function appTree(root: string, t: AppTree) {
   if (t.native) put(root, `resources/app.asar.unpacked/node_modules/${t.native}`);
   for (const e of t.extra ?? []) put(root, e);
   for (const l of LICENCES) if (!(t.without ?? []).includes(l)) put(root, l);
-  if (!(t.without ?? []).includes(EXAMPLE)) put(root, EXAMPLE);
+  for (const r of RESOURCES) if (!(t.without ?? []).includes(r)) put(root, r);
 }
 
 interface Fake {
@@ -435,19 +440,21 @@ describe.skipIf(process.platform !== "linux")("verify", () => {
     60_000,
   );
 
-  it("requires the Example template's folder in every package", async () => {
+  it("requires the Example template, the starter font and its licence in every package", async () => {
     const problems = await check(
       fakeOut({
-        win: { ...GOOD.win, without: [EXAMPLE] },
-        appImage: { ...GOOD.appImage, without: [EXAMPLE] },
-        deb: { ...GOOD.deb, without: [EXAMPLE] },
+        win: { ...GOOD.win, without: RESOURCES },
+        appImage: { ...GOOD.appImage, without: RESOURCES },
+        deb: { ...GOOD.deb, without: RESOURCES },
       }),
     );
-    expect(problems).toEqual([
-      "Kinetic-1.2.3-windows-x64-setup.exe: no resources/templates/example/project.json",
-      "Kinetic-1.2.3-linux-x64.AppImage: no resources/templates/example/project.json",
-      "kinetic_1.2.3_amd64.deb: no resources/templates/example/project.json",
-    ]);
+    expect(problems).toEqual(
+      [
+        "Kinetic-1.2.3-windows-x64-setup.exe",
+        "Kinetic-1.2.3-linux-x64.AppImage",
+        "kinetic_1.2.3_amd64.deb",
+      ].flatMap((f) => RESOURCES.map((r) => `${f}: no ${r}`)),
+    );
   }, 60_000);
 
   it("requires the licence files in the unpacked trees electron-builder leaves", async () => {

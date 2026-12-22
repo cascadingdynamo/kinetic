@@ -65,7 +65,7 @@ This list covers the desktop app's production dependencies in `package-lock.json
 | w3c-keyname | 2.2.8 | MIT | https://github.com/marijnh/w3c-keyname | yes |
 | zod | 4.6.7 | MIT | https://github.com/colinhacks/zod | yes |
 | zustand | 5.1.0 | MIT | https://github.com/pmndrs/zustand | yes |
-| Inter font (Inter-Bold.ttf) | as bundled | OFL-1.1 | https://github.com/rsms/inter | yes (bundled example project) |
+| Inter font (Inter-Bold.ttf) | as bundled | OFL-1.1 | https://github.com/rsms/inter | yes (starter font and bundled example project) |
 
 ## Electron, Chromium and FFmpeg
 
@@ -77,7 +77,7 @@ Kinetic runs on [Electron](https://github.com/electron/electron) (MIT). Electron
 
 ## Inter font
 
-The example project bundles the Inter typeface (Inter-Bold.ttf), Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter), licensed under the SIL Open Font License, Version 1.1 (OFL-1.1). The full license text is in [examples/hello-short/assets/fonts/LICENSE.txt](examples/hello-short/assets/fonts/LICENSE.txt), next to the font file (the test fixture copy carries the same text in [apps/desktop/test/fixtures/fonts/Inter-LICENSE.txt](apps/desktop/test/fixtures/fonts/Inter-LICENSE.txt)).
+Kinetic ships the Inter typeface (Inter-Bold.ttf) as its starter font, which Add Text copies into a project that has no font, and in the example project, Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter), licensed under the SIL Open Font License, Version 1.1 (OFL-1.1). The full license text is in [examples/hello-short/assets/fonts/LICENSE.txt](examples/hello-short/assets/fonts/LICENSE.txt), next to the font file (the test fixture copy carries the same text in [apps/desktop/test/fixtures/fonts/Inter-LICENSE.txt](apps/desktop/test/fixtures/fonts/Inter-LICENSE.txt)).
 
 ## License texts
 

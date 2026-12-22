@@ -26,6 +26,7 @@ import { settingsDialog } from "./settings-dialog.js";
 import { snapshots } from "./snapshots.js";
 import { startCrash } from "./start-crash.js";
 import { timeline } from "./timeline.js";
+import { timelineAdd } from "./timeline-add.js";
 import { timelineClips } from "./timeline-clips.js";
 import { timelineKeys } from "./timeline-keys.js";
 import { transferExtensions } from "./transfer-extensions.js";
@@ -68,6 +69,7 @@ export const areas = {
   "engine-modifiers": engineModifiers,
   history: history,
   timeline: timeline,
+  "timeline-add": timelineAdd,
   "timeline-clips": timelineClips,
   "timeline-keys": timelineKeys,
   "history-conflict": historyConflict,
@@ -110,6 +112,7 @@ export const en = {
   ...engineModifiers,
   ...history,
   ...timeline,
+  ...timelineAdd,
   ...timelineClips,
   ...timelineKeys,
   ...historyConflict,

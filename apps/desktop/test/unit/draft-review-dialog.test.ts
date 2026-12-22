@@ -275,7 +275,7 @@ it("says in each row what the change does", async () => {
   await reopen();
   expect(kind(Checkbox).map((e) => e.props.label)).toEqual([
     "Change Text of Text to A",
-    "Change Width of Rect to 340 px",
+    "Change Width of Rectangle to 340 px",
   ]);
 });
 

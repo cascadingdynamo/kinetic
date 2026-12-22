@@ -452,13 +452,16 @@ describe("upload-mac.sh", () => {
 });
 
 describe.runIf(process.platform === "darwin")("smoke-mac.sh", () => {
-  /** The licences every package carries, and the New Project dialog's Example template. */
+  /** The licences every package carries, the New Project dialog's Example template, and the starter
+      font with its licence. */
   const RESOURCES = [
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
     "LICENSE.electron.txt",
     "LICENSES.chromium.html",
     "templates/example/project.json",
+    "fonts/Inter-Bold.ttf",
+    "fonts/LICENSE.txt",
   ];
   /** A folder standing in for the 0.2.0 disk image: a tiny Kinetic.app of `version`, signed ad hoc. */
   const image = (
@@ -469,6 +472,7 @@ describe.runIf(process.platform === "darwin")("smoke-mac.sh", () => {
     const contents = join(dmg, "Kinetic.app/Contents");
     mkdirSync(join(contents, "MacOS"), { recursive: true });
     mkdirSync(join(contents, "Resources/templates/example"), { recursive: true });
+    mkdirSync(join(contents, "Resources/fonts"));
     for (const f of RESOURCES) {
       if (f !== o.without) writeFileSync(join(contents, "Resources", f), "x");
     }
