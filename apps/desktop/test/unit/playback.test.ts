@@ -778,14 +778,22 @@ describe("a file on its way (an asset an edit just added)", () => {
     expect(messages()).toEqual(['Missing asset: "gone"']);
   });
 
-  it("ends the wait when the read fails", async () => {
+  it.each([undefined, 1])("ends the wait when the read fails (writes: %s)", async (writes) => {
     const applyBatch_ = vi.fn(async () => ({ inverse: [], touched: [], write: 1 }));
     window.kinetic.project.applyBatch = applyBatch_ as never;
     await applyBatch([{ type: "addAsset", payload: { asset: FONT } }], { by: "you" });
     await answer([lacks("a1")]);
     expect(messages()).toEqual([]);
     gatePayload(
-      { dir: "/p", name: "p", load: null, problems: [], changed: [], reason: "reload" },
+      {
+        dir: "/p",
+        name: "p",
+        load: null,
+        problems: [],
+        changed: [],
+        reason: "reload",
+        ...(writes === undefined ? {} : { writes }),
+      },
       st().applyPayload,
     );
     await answer([lacks("a1")]);

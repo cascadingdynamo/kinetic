@@ -6,7 +6,7 @@
  * copied files. From the click to the drawn text, and again on Redo, no error is ever told and no
  * error frame shown; a font file that is really gone still says so.
  */
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { INTEGRATION_TIMEOUT_MS } from "../helpers/test-timeouts.js";
@@ -141,6 +141,89 @@ describe("Add Text", () => {
       press(a, key);
       await a.waitFor(`document.querySelectorAll('${TL} [data-clip]').length === 1`);
       await a.waitFor(`!!document.activeElement.closest('${TL} [data-clip]')`);
+    },
+    INTEGRATION_TIMEOUT_MS,
+  );
+
+  it(
+    "Enter on the empty state's button leaves the keyboard on the clip when the Text section is folded",
+    async () => {
+      const a = await openTimeline(emptyProject(), false);
+      await run(a, "window.show.inspector");
+      await run(a, "clip.addText");
+      await clickOn(a, `[data-inspector-section="inspector.content"] .k-fold-btn`);
+      await a.waitFor(`!${TEXT_FIELD}`);
+      await run(a, "app.undo");
+      await a.waitFor(`!!document.querySelector('${NO_CLIPS}')`);
+      await a.whenSettled();
+      await tabInto(a, `${NO_CLIPS} button`);
+      press(a, "Enter");
+      await a.waitFor(`document.querySelectorAll('${TL} [data-clip]').length === 1`);
+      await a.waitFor(`!!document.activeElement.closest('${TL} [data-clip]')`);
+    },
+    INTEGRATION_TIMEOUT_MS,
+  );
+
+  it.each(["a click", "the keyboard", "Undo"])(
+    "Esc in the Text field goes to no other clip once the selection changed by %s",
+    async (by) => {
+      const a = await openTimeline(emptyProject(), false);
+      await run(a, "window.show.inspector");
+      await run(a, "clip.addText");
+      await a.waitFor(`document.activeElement === ${TEXT_FIELD}`);
+      const first = await a.ui(`${STORE}.selection.clips[0]`);
+      await run(a, "clip.addText");
+      await a.waitFor(`${STORE}.selection.clips[0] !== ${JSON.stringify(first)}`);
+      await a.waitFor(`document.activeElement === ${TEXT_FIELD}`);
+      const second = await a.ui(`${STORE}.selection.clips[0]`);
+      await a.whenSettled();
+
+      const clip = `${TL} [data-clip="${first}"] button`;
+      if (by === "a click") await clickOn(a, clip);
+      else if (by === "Undo") await run(a, "app.undo");
+      else {
+        await tabInto(a, clip);
+        press(a, "Enter");
+      }
+      await a.waitFor(
+        `JSON.stringify(${STORE}.selection.clips) !== ${JSON.stringify(JSON.stringify([second]))}`,
+      );
+      await a.whenSettled();
+      press(a, "Escape");
+      await a.whenSettled();
+      const at = await a.ui(
+        `document.activeElement.closest('${TL} [data-clip]')?.dataset.clip ?? null`,
+      );
+      expect(at).not.toBe(second);
+    },
+    INTEGRATION_TIMEOUT_MS,
+  );
+
+  it(
+    "tells two fonts with the same file name apart by their paths",
+    async () => {
+      const paths = ["assets/a/Same.ttf", "assets/b/Same.ttf"];
+      const assets = paths.map((path, i) => ({ id: `f${i}`, type: "font", path }));
+      const dir = project({ ...EMPTY, assets });
+      for (const path of paths) {
+        mkdirSync(join(dir, path, ".."), { recursive: true });
+        copyFileSync(new URL("../fixtures/fonts/Inter-Bold.ttf", import.meta.url), join(dir, path));
+      }
+      const a = await openTimeline(dir, false);
+      await run(a, "window.show.inspector");
+      await run(a, "clip.addText");
+      await a.waitFor(`!!${TEXT_FIELD}`);
+      const select = `[...document.querySelectorAll('[data-inspector-section="inspector.content"] select')]
+        .find((x) => x.selectedOptions[0]?.textContent === "Same.ttf")`;
+      expect(
+        await a.ui(
+          `[...(${select}).options].map((o) => [o.textContent, o.getAttribute("aria-label")])`,
+        ),
+      ).toEqual(paths.map((path) => ["Same.ttf", path]));
+      await a.ui(`(${select}).focus({ focusVisible: true })`);
+      await a.waitFor(
+        `document.querySelector(".k-tip")?.textContent === ${JSON.stringify(paths[0])}`,
+      );
     },
     INTEGRATION_TIMEOUT_MS,
   );

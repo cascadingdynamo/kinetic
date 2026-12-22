@@ -82,7 +82,6 @@ import { useTimeFormat } from "../../settings/time-format.js";
 import { setTrackSolo, useSoloTracks } from "../../solo.js";
 import { useStore } from "../../store.js";
 import { type ClipValue, clipValues } from "../inspector/clip-values.js";
-import { isOnScreen } from "../on-screen.js";
 import { useRangeBrackets } from "../play-range.js";
 import { usePlayheadScrub } from "../playhead-scrub.js";
 import { clipLabel } from "./clip-label.js";
@@ -593,12 +592,14 @@ function TimelineBody() {
 function NoClips() {
   const root = useRef<HTMLDivElement>(null);
   // pressed from the keyboard, the button leaves with the first clip: the clip takes the focus,
-  // unless the Inspector's Text field does
+  // unless something has it by then (the Inspector's Text field, when it is there to take it)
   useLayoutEffect(() => {
     const el = root.current;
     return () => {
-      if (!el?.contains(el.ownerDocument.activeElement) || isOnScreen("inspector")) return;
+      if (!el?.contains(el.ownerDocument.activeElement)) return;
+      const { ownerDocument: doc } = el;
       hostWindow(el).requestAnimationFrame(() => {
+        if (doc.activeElement !== doc.body) return;
         const clip = getProjectSelection().clips.at(-1);
         if (clip) timelineViewport()?.focusClip?.(clip);
       });

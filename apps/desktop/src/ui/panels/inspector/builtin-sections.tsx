@@ -13,7 +13,7 @@
  */
 import type { OperationCall } from "@kinetic/project";
 import { useSyncExternalStore } from "react";
-import { assetName } from "../../../shared/clip-name.js";
+import { assetName, textOf } from "../../../shared/clip-name.js";
 import type { ProjectSelection } from "../../../shared/selection.js";
 import { t } from "../../../shared/strings/index.js";
 import { clipMetaOf, enabledCalls, enabledState } from "../../editing/clip-meta.js";
@@ -108,11 +108,18 @@ function useRowContext(selection: ProjectSelection): RowContext {
   // the playhead only for a value that moves with it: still clips don't redraw in playback (M9)
   const keyed = hasKeys(clips.map((c) => c.clip));
   const frame = useStore((s) => (keyed ? s.playback.frame : 0));
-  const assets = (Array.isArray(doc?.assets) ? doc.assets : []).flatMap((a) =>
-    typeof a?.id === "string"
-      ? [{ id: a.id as string, type: String(a.type ?? ""), name: assetName(a) }]
-      : [],
-  );
+  const listed = (Array.isArray(doc?.assets) ? doc.assets : [])
+    .filter((a) => typeof a?.id === "string")
+    .map((a) => ({
+      id: a.id as string,
+      type: String(a.type ?? ""),
+      name: assetName(a),
+      at: a.path,
+    }));
+  const assets = listed.map(({ at, ...a }) => ({
+    ...a,
+    path: listed.some((b) => b.id !== a.id && b.name === a.name) ? textOf(at) : undefined,
+  }));
   const length = useStore((s) => s.project?.length ?? 0);
   const lit = litBy(clips, selection.keyframes);
   return { clips, frame, length, problems, assets, playhead, focus: focusValue, lit };
