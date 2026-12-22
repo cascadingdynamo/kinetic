@@ -76,8 +76,9 @@ export interface Look {
   made: string;
 }
 
-/** The draft, project and components a review was made of. */
-export const madeOf = (r: DraftReview) => `${r.revision}/${r.project}/${r.components}`;
+/** The draft, project and components a review, or what is drawn of one, was made of. */
+export const madeOf = (r: Pick<DraftReview, "revision" | "project" | "components">) =>
+  `${r.revision}/${r.project}/${r.components}`;
 
 /** All a review shows and writes, by row: not `needs`, which main looks for only as long as it has
     time. Of a row just `turned`, not whether it is on. */

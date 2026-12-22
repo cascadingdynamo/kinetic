@@ -201,6 +201,130 @@ it("keeps a verified live draw when a different snapshot starts before process l
   expect(memory.read(recoveryFile(profile, "snapshot"))).toBeUndefined();
 });
 
+it.each([
+  ["a clip it names", first, true],
+  ["nothing named", undefined, false],
+] as const)(
+  "a page lost while a draft is drawn stops only that draft: %s",
+  (_, draw, previewDraws) => {
+    const editor = new PreviewRecovery(memory, vi.fn());
+    const live = editor.attach(payload()).load;
+    const same = payload().load;
+    const other = payload(30, 3).load;
+    if (!live || !same || !other) throw new Error("missing load");
+    if (previewDraws) {
+      expect(editor.beginPreview(live.previewId)).toBe(true);
+      editor.slow(live.previewId, first);
+    }
+    // the draft shares its folder and code with the project, so it would share the record too
+    const prepare = (load: typeof same, version: "draft" | "current" = "draft") =>
+      editor.prepareDraft(version, editor.askDraft(version), profile, load);
+    const idOf = (p: ReturnType<typeof prepare>) =>
+      p && p !== "crashed" ? p.previewId : undefined;
+    expect(editor.beginSnapshot(idOf(prepare(payload(30, 2).load ?? same, "current")), 0)).toBe(
+      true,
+    );
+    const id = idOf(prepare(other));
+    expect(editor.beginSnapshot(id, 2)).toBe(true);
+    if (draw) editor.slow(id, draw);
+    editor.lost();
+    expect(memory.read(file)).toBeUndefined();
+    expect(editor.attach({ ...payload(), reason: "open" }).load?.recovery).toBeUndefined();
+    // never the same draft again, but any other choice, and Current
+    expect(prepare(other)).toBe("crashed");
+    expect(idOf(prepare(same))).toEqual(expect.any(Number));
+    expect(idOf(prepare(payload(30, 2).load ?? same, "current"))).toEqual(expect.any(Number));
+    // a file of the project changed: it may draw now
+    editor.attach(payload());
+    expect(idOf(prepare(other))).toEqual(expect.any(Number));
+  },
+);
+
+/** The review's part of main: an ask and its answer, not begun yet. */
+const prepared = (editor: PreviewRecovery, load: ProjectPayload["load"]) => {
+  if (!load) throw new Error("missing load");
+  const p = editor.prepareDraft("draft", editor.askDraft("draft"), profile, load);
+  return p && p !== "crashed" ? p.previewId : p;
+};
+
+it("lays a loss to the Preview's own clip when only that one was drawing beside a draft", () => {
+  const editor = new PreviewRecovery(memory, vi.fn());
+  const live = editor.attach(payload()).load;
+  expect(editor.beginPreview(live?.previewId)).toBe(true);
+  editor.slow(live?.previewId, first);
+  const id = prepared(editor, payload(30, 3).load);
+  expect(editor.beginSnapshot(id, 2)).toBe(true);
+  editor.slow(id, second);
+  editor.slow(id, null);
+  editor.lost();
+  expect(memory.read(file)).toMatchObject({ crashes: [first], unknown: 0 });
+  expect(prepared(editor, payload(30, 3).load)).toEqual(expect.any(Number));
+});
+
+it.each(["before it began", "after a newer ask", "after it ended", "after the review closed"])(
+  "a page lost around a draft's drawing pauses nothing and holds no draft: %s",
+  (when) => {
+    const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+    try {
+      const editor = new PreviewRecovery(memory, vi.fn());
+      const open = () => editor.attach({ ...payload(), reason: "open" });
+      open();
+      const lose = (later: number) => {
+        const id = prepared(editor, payload(30, 3).load);
+        if (when !== "before it began") expect(editor.beginSnapshot(id, 2)).toBe(true);
+        if (when === "after a newer ask") editor.askDraft("draft");
+        if (when === "after it ended") editor.endSnapshot(id);
+        if (when === "after the review closed") editor.endDrafts();
+        now.mockReturnValue(performance.now() + later);
+        editor.lost();
+        open();
+      };
+      lose(4000);
+      expect(memory.read(file)).toBeUndefined();
+      expect(prepared(editor, payload(30, 3).load)).toEqual(expect.any(Number));
+      // the next loss has no draft near it
+      editor.endDrafts();
+      open();
+      editor.lost();
+      expect(memory.read(file)?.unknown).toBe(2);
+      if (when === "before it began") return;
+      // long after, it is the Preview's
+      rmSync(join(profile, file));
+      open();
+      lose(6000);
+      expect(memory.read(file)?.unknown).toBe(2);
+    } finally {
+      now.mockRestore();
+    }
+  },
+);
+
+it("doesn't hold Current for a loss just after the draft beside it ended", () => {
+  const editor = new PreviewRecovery(memory, vi.fn());
+  editor.attach(payload());
+  const load = payload(30, 2).load;
+  if (!load) throw new Error("missing load");
+  const current = () => editor.prepareDraft("current", editor.askDraft("current"), profile, load);
+  const shown = current();
+  expect(editor.beginSnapshot(shown && shown !== "crashed" && shown.previewId, 0)).toBe(true);
+  editor.endSnapshot(prepared(editor, payload(30, 3).load));
+  editor.lost();
+  expect(memory.read(file)).toBeUndefined();
+  expect(current()).toMatchObject({ previewId: expect.any(Number) });
+});
+
+it("still lays a loss to a saved copy that began right after a draft ended", () => {
+  const editor = new PreviewRecovery(memory, vi.fn());
+  editor.attach(payload());
+  editor.endSnapshot(prepared(editor, payload(30, 3).load));
+  const load = payload(30, 4, "snapshot").load;
+  if (!load) throw new Error("missing load");
+  expect(editor.beginSnapshot(editor.prepareSnapshot(profile, load).previewId, 1)).toBe(true);
+  editor.lost();
+  expect(memory.read(recoveryFile(profile, "snapshot"))?.unknown).toBe(2);
+  expect(memory.read(file)).toBeUndefined();
+});
+
 it.each(["both", "retracted", "wrong frame"] as const)(
   "checks each pending draw separately when Preview and a snapshot overlap (%s)",
   (which) => {

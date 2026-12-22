@@ -36,6 +36,8 @@ const OPT_OUTS: Record<string, OptOut> = {
     "a FLIP animation between measured boxes, not a design value",
   'layout/tab-overflow.ts: own.style.setProperty("--k-tab-cap", `${cap}px`);':
     "measured geometry: a narrow strip's room beside its overflow button, in px",
+  "drafts/DraftPicture.tsx: style={{ width: stageW, height: stageH }}":
+    "the video size at the picture's zoom, as in the Preview",
   'panels/preview/PreviewPanel.tsx: <div className="k-preview-stage" style={{ width: stageW, height: stageH }}>':
     "the picture's size is computed from the panel and the video size",
   "look/kit/Viewport.tsx: style={{ transform: `translate(${snap(view.offset.x)}px, ${snap(view.offset.y)}px)` }}":
@@ -230,7 +232,7 @@ describe("look units", () => {
     // placement, a `style` held over several lines since its filter field, read whole since
     // review R8; a floating tip's style is use-anchored.ts's anchoredStyle now, which the scan
     // does not flag)
-    expect(Object.keys(OPT_OUTS)).toHaveLength(9);
+    expect(Object.keys(OPT_OUTS)).toHaveLength(10);
     expect(OPT_OUTS["panels/history/history.css: @container (max-width: 240px) {"]).toBe(
       "container query conditions cannot read custom properties",
     );

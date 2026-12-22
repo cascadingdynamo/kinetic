@@ -11,7 +11,7 @@ import type { Tab } from "../../shared/settings/types.js";
 import { closeHeld } from "../look/kit/close-guard.js";
 import type { Text } from "../look/kit/text.js";
 import { onWindowClosed, uiWindowKey } from "../window-scope.js";
-import { isOverlay, type OverlayId, subscribeOverlays } from "./overlay-registry.js";
+import { getOverlays, isOverlay, type OverlayId, subscribeOverlays } from "./overlay-registry.js";
 
 /** The open overlay's id, or null. The ids are those overlays declare (`OverlayIds`). */
 export type Overlay = OverlayId | null;
@@ -51,11 +51,14 @@ export type PaletteStage =
   | { readonly stage: "ask"; readonly ask: AskRequest; readonly back: PaletteListPlace | null };
 
 const LIST: PaletteStage = { stage: "list", at: null };
+/** What an overlay does itself for a command, by the command's id. */
+export type OverlayActs = Readonly<Record<string, () => void>>;
 /** One window's open overlay and palette stage. */
 interface Open {
   readonly overlay: Exclude<Overlay, null>;
   readonly stage: PaletteStage;
   holds?: Set<symbol>;
+  acts?: OverlayActs;
 }
 /** The open overlay of each window that has one. */
 const open = new Map<string, Open>();
@@ -123,6 +126,27 @@ export function toggleOverlay(o: Exclude<Overlay, null>, opts?: { in?: string })
 /** A window's open overlay (the current window's unless named), outside React. */
 export function getOverlay(windowKey: string = uiWindowKey()): Overlay {
   return open.get(windowKey)?.overlay ?? null;
+}
+/** Gives what the open overlay of `windowKey` does for a command's key in place of the command: the
+    draft review's picture plays and steps, not the Preview behind it. It ends with the overlay, or
+    with the function returned. */
+export function setOverlayActs(windowKey: string, acts: OverlayActs): () => void {
+  const current = open.get(windowKey);
+  if (!current) return () => {};
+  current.acts = acts;
+  return () => {
+    if (current.acts === acts) delete current.acts;
+  };
+}
+/** What the open overlay of `windowKey` does for the command `id`, if it gave something. */
+export function overlayAct(windowKey: string, id: string): (() => void) | undefined {
+  return open.get(windowKey)?.acts?.[id];
+}
+/** Whether an overlay open in any window, or in `windowKey`, lets only safe shortcuts run
+    (`OverlayDef.noShortcuts`): every window acts on the same project. */
+export function shortcutsOff(windowKey?: string): boolean {
+  const shown = windowKey === undefined ? [...open.values()] : [open.get(windowKey)];
+  return getOverlays().some((o) => o.noShortcuts && shown.some((w) => w?.overlay === o.id));
 }
 /** The open overlay of the window `windowKey`. */
 export function useOverlay(windowKey: string): Overlay {

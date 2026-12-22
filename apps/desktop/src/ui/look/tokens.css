@@ -264,6 +264,8 @@
   --k-dialog-settings-h: 520px;
   --k-zone-editor-w: 896px; /* room for the screen and a fixed column of area controls */
   --k-zone-editor-h: 696px; /* eight area rows at normal size, clamped by the kit dialog */
+  --k-draft-review-w: 1040px; /* a draft's changes beside its picture */
+  --k-draft-review-h: 620px;
   --k-newproject-num-w: 72px; /* New Project's Custom width and height fields */
   --k-headrow-search-w: 200px; /* a HeaderRow's search beside a label (New Project's templates) */
   --k-headrow-search-min-w: 160px; /* a HeaderRow's search beside a lead control, at its narrowest */

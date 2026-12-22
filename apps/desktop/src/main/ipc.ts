@@ -34,6 +34,7 @@ import {
   redactReport,
 } from "../diagnostics/index.js";
 import type {
+  DraftVersion,
   FolderFailure,
   LastSession,
   OpenResult,
@@ -74,6 +75,8 @@ import {
   discardForCreator,
   draftAcceptanceOf,
   draftKeyOf,
+  draftVersionOf,
+  previewForCreator,
   reviewAskOf,
   reviewForCreator,
 } from "./draft-review.js";
@@ -1051,6 +1054,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       // project-local prefs as they are now. Keep the cached read's own version. Replies
       // for writes already queued belong to the old page, even if they land after this open.
       const active = session;
+      active.follow(null); // a review open in the old page is gone with it
       const boundary: { through?: number } = {};
       previousPage = boundary;
       void projectWrites.then(() => {
@@ -1466,6 +1470,41 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     return forDraft((dir) =>
       reviewForCreator(dir, key, ask.revision, ask.choices, ctx, services.io ?? {}),
     );
+  });
+  /** The read of a version's files that runs now: never two of one version. */
+  const drawing = new Map<DraftVersion, Promise<void>>();
+  handle(
+    "drafts:preview",
+    (e, agent: unknown, id: unknown, revision: unknown, choices: unknown, version: unknown) => {
+      requireUi(e, "drafts:preview");
+      const key = draftKeyOf(agent, id);
+      const ask = reviewAskOf(revision, choices);
+      const shown = draftVersionOf(version);
+      const ctx = createOperationContext(components.get());
+      return forDraft(async (dir) => {
+        const turn = preview?.askDraft(shown);
+        // an overtaken read stops at its next step; every asset is in memory for each one that runs
+        while (drawing.has(shown)) await drawing.get(shown);
+        const reading = previewForCreator(dir, key, ask.revision, ask.choices, ctx, shown, {
+          io: services.io ?? {},
+          drawing: (doc) => session?.dir === dir && session.follow(doc),
+          over: () => turn !== undefined && !preview?.asksDraft(shown, turn),
+        });
+        const ended = () => void drawing.delete(shown);
+        drawing.set(shown, reading.then(ended, ended));
+        const p = await reading;
+        if (!p) return { superseded: true as const };
+        if (!preview || turn === undefined || !p.load) return p;
+        const load = preview.prepareDraft(shown, turn, dir, p.load);
+        if (load === "crashed") return { ...p, load: null, crashed: true as const };
+        return load ? { ...p, load } : { superseded: true as const };
+      });
+    },
+  );
+  listen("drafts:endPreview", (e) => {
+    if (!fromUi(e)) return;
+    preview?.endDrafts();
+    session?.follow(null);
   });
   handle("drafts:discard", (e, agent: unknown, id: unknown, revision: unknown) => {
     requireUi(e, "drafts:discard");

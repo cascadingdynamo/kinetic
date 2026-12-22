@@ -17,9 +17,11 @@ import { countsOf, rowsOf } from "../../src/ui/drafts/review-model.js";
 import type { draftSession } from "../../src/ui/drafts/review-session.js";
 import { Checkbox } from "../../src/ui/look/kit/Checkbox.js";
 import { Dialog } from "../../src/ui/look/kit/Dialog.js";
+import { focusedByKeyboard, noteFocus } from "../../src/ui/look/kit/focus-modality.js";
 import { SectionList } from "../../src/ui/look/kit/SectionList.js";
 import { SegmentedControl } from "../../src/ui/look/kit/SegmentedControl.js";
 import { Announce } from "../../src/ui/look/kit/VisuallyHidden.js";
+import { setPageComponents } from "../../src/ui/page-components.js";
 import {
   acceptIn,
   declareCard,
@@ -37,7 +39,11 @@ import { realTempDir } from "../helpers/real-temp-dir.js";
 type Hook = { value?: unknown; deps?: unknown[] | undefined; clean?: (() => void) | undefined };
 const page = vi.hoisted(() => ({
   hooks: [] as Hook[],
+  /** The hooks of what opens and closes the dialog. */
+  outer: [] as Hook[],
   at: 0,
+  /** A state was set: React would render again. */
+  again: false,
   effects: [] as (() => void)[],
   project: null as unknown,
   session: null as ReturnType<typeof draftSession> | null,
@@ -50,7 +56,14 @@ vi.mock("react", async (original) => {
   const hook = (first: () => Hook) => (page.hooks[page.at++] ??= first());
   return {
     ...(await original<typeof import("react")>()),
-    useState: (first: () => unknown) => [hook(() => ({ value: first() })).value],
+    useState(first: unknown) {
+      const h = hook(() => ({ value: typeof first === "function" ? first() : first }));
+      const set = (v: unknown) => {
+        page.again ||= !Object.is(v, h.value);
+        h.value = v;
+      };
+      return [h.value, set];
+    },
     useRef: (current: unknown) => hook(() => ({ value: { current } })).value,
     useId: () => hook(() => ({ value: `id${page.at}` })).value,
     useSyncExternalStore: (_: unknown, get: () => unknown) => get(),
@@ -86,6 +99,8 @@ let dir: string;
 let dirs: string[];
 let open = false;
 let mounted: El | null = null;
+/** `open` of the kit's dialog at each render. */
+const shows: unknown[] = [];
 /** What is on screen of the draft chosen. */
 const look = () => page.session?.get().look;
 let sent: ProjectBatchMeta["draft"][];
@@ -99,11 +114,13 @@ function unmount() {
 /** Every element on screen, as React would have it now. */
 function screen(): El[] {
   const overlay = getOverlays()[0]?.component as (p: object) => El | null;
+  const inner = page.hooks;
+  page.hooks = page.outer;
+  page.at = 0;
   const el = overlay({ open });
+  page.hooks = inner;
   if (!el || el.type !== mounted?.type || el.key !== mounted.key) unmount();
   mounted = el;
-  if (!el) return [];
-  page.at = 0;
   const all: El[] = [];
   const walk = (n: unknown): void => {
     if (Array.isArray(n)) for (const each of n) walk(each);
@@ -111,9 +128,13 @@ function screen(): El[] {
     all.push(n as El);
     for (const k of ["children", "footer", "said", "actions"]) walk((n as El).props[k]);
   };
-  walk((el.type as () => El)());
+  page.at = 0;
+  if (el) walk((el.type as (p: object) => El)(el.props));
+  for (const e of all) if (e.type === Dialog) shows.push(e.props.open);
   for (const run of page.effects.splice(0)) run();
-  return all;
+  if (!page.again) return all;
+  page.again = false;
+  return screen();
 }
 const marked = (name: string) => screen().find((e) => name in e.props);
 const kind = (type: unknown) => screen().filter((e) => e.type === type);
@@ -241,6 +262,55 @@ afterEach(() => {
 const two = (value = "A") =>
   stage(dir, "a", null, title(value)).then((r) => stage(dir, "a", r, width(340)));
 
+it("starts the focus on the changes, before and after they load, and on nothing else", async () => {
+  await two();
+  const focused = () =>
+    screen()
+      .filter((e) => "data-autofocus" in e.props)
+      .map((e) => e.props.role);
+  open = true;
+  expect(focused()).toEqual(["tabpanel"]);
+  await settled();
+  expect(on()).toEqual([true, true]);
+  expect(focused()).toEqual(["tabpanel"]);
+});
+
+it("leaves the arrows to the picture after a click on a draft or a choice, also when the window comes back", async () => {
+  await two();
+  writeProject(dir, "Mine");
+  await reopen();
+  const controls = [...kind(SectionList), ...kind(SegmentedControl)];
+  expect(controls.map((e) => e.props.keyboardFocusOnly)).toEqual([true, true]);
+  const { onBlur, onFocus } = (marked("data-drafts")?.props ?? {}) as Record<
+    string,
+    (e: object) => void
+  >;
+  const ownerDocument = { activeElement: null as unknown };
+  const target = { ownerDocument };
+  /** The focus goes from the control and comes back to it, after a key went to the picture. */
+  const comesBack = (now: unknown) => {
+    noteFocus(target, "pointer");
+    ownerDocument.activeElement = now;
+    onBlur?.({ target });
+    noteFocus(target, "keyboard");
+    onFocus?.({ target });
+    return focusedByKeyboard(target);
+  };
+  // the window went away and came back: the focus never left the control
+  expect(comesBack(target)).toBe(false);
+  // Tab brought it back
+  expect(comesBack({})).toBe(true);
+});
+
+it("closes the kit's dialog, which gives the focus back, before it leaves the page", async () => {
+  await two();
+  await reopen();
+  shows.length = 0;
+  open = false;
+  expect(screen()).toEqual([]);
+  expect(shows).toEqual([false]);
+});
+
 it("sends main the choices on screen, and writes only those", async () => {
   await two();
   await reopen();
@@ -251,6 +321,22 @@ it("sends main the choices on screen, and writes only those", async () => {
   await settled();
   expect(sent).toMatchObject([{ id: "a", choices: ["skip", null] }]);
   expect(valuesIn(dir)).toMatchObject({ text: "Hello", w: 340 });
+});
+
+it("reviews again when the Preview has the components of edited code", async () => {
+  await two();
+  await reopen();
+  const asks = vi.spyOn(window.kinetic.project, "reviewDraft");
+  screen();
+  expect(asks).not.toHaveBeenCalled();
+  setPageComponents(new Map());
+  try {
+    screen();
+    await settled();
+    expect(asks).toHaveBeenCalledTimes(1);
+  } finally {
+    setPageComponents(null);
+  }
 });
 
 it("starts over in a dialog opened again, and in another project with the same request", async () => {

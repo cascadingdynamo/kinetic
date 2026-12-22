@@ -88,6 +88,7 @@ export function registerKeyframeCommands(): () => void {
         return t("command.keyframe.previous.does");
       },
       category: "Playback",
+      whileReviewing: "elsewhere",
       shortcut: "Shift+J",
       repeat: true,
       needsProject: true,
@@ -102,6 +103,7 @@ export function registerKeyframeCommands(): () => void {
         return t("command.keyframe.next.does");
       },
       category: "Playback",
+      whileReviewing: "elsewhere",
       shortcut: "Shift+K",
       repeat: true,
       needsProject: true,

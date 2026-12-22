@@ -100,6 +100,9 @@ export interface StoreState {
   /** What is selected (`ui/selection.ts` reads and sets it): never an id the shown document
       lacks. Every document change drops the ids it removed; open and close empty it. */
   selection: ProjectSelection;
+  /** How many answers main gave about the open project's files: a component's code or an asset can
+      be another one while project.json stays the same, or not build any more. */
+  reads: number;
   /** How many projects this window has opened (a payload with reason "open"; a reload doesn't
       count): a view keyed on it starts afresh with each, as the Timeline's zoom and extent do. */
   opens: number;
@@ -140,8 +143,10 @@ const gone = (): Problem => ({
   path: [],
 });
 
-const FASTER: Record<number, Speed> = { 1: 2, 2: 4, 4: 4 };
-const FASTER_BACK: Record<number, Speed> = { [-1]: -2, [-2]: -4, [-4]: -4 };
+/** The speed a shuttle key gives playback at `now` (0: paused): faster each time, up to 4×, or
+    1× the other way. */
+export const shuttleSpeed = (now: Speed | 0, dir: 1 | -1): Speed =>
+  now * dir > 0 ? ((Math.min(4, Math.abs(now) * 2) * dir) as Speed) : dir;
 
 /** A play range (Task 38): the first and last frame playback keeps to. */
 export interface PlayBounds {
@@ -262,8 +267,10 @@ export const useStore = create<StoreState>()((set, get) => ({
   checksFilter: DEFAULT_CHECKS,
   selection: EMPTY_SELECTION,
   opens: 0,
+  reads: 0,
 
   applyPayload(p) {
+    set((s) => ({ reads: s.reads + 1 }));
     const load = p.load;
     const settings = load ? editorTiming(load) : null;
     if (load && settings) {
@@ -427,10 +434,7 @@ export const useStore = create<StoreState>()((set, get) => ({
     if (!canPlay(get())) return;
     set((s) => {
       const { playing, speed } = s.playback;
-      let next: Speed;
-      if (!playing) next = dir === 1 ? 1 : -1;
-      else if (dir === 1) next = speed > 0 ? (FASTER[speed] ?? 4) : 1;
-      else next = speed < 0 ? (FASTER_BACK[speed] ?? -4) : -1;
+      const next = shuttleSpeed(playing ? speed : 0, dir);
       // starting: where the one rule says (`playStartFrame`); already playing: where it is
       const frame = playing ? s.playback.frame : startFrameOf(s, dir);
       return {

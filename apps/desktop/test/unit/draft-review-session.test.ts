@@ -7,7 +7,13 @@ import { listDrafts } from "../../src/main/agent-drafts.js";
 import { discardForCreator } from "../../src/main/draft-review.js";
 import type { DraftChoice, DraftReview } from "../../src/shared/bridge.js";
 import { countsOf, rowsOf } from "../../src/ui/drafts/review-model.js";
-import { acceptable, chosenOf, draftSession, rowOf } from "../../src/ui/drafts/review-session.js";
+import {
+  acceptable,
+  chosenOf,
+  draftSession,
+  rowOf,
+  undrawnOf,
+} from "../../src/ui/drafts/review-session.js";
 import {
   acceptIn,
   declareCard,
@@ -418,4 +424,94 @@ it("says that the drafts didn't load, and loads them on another try", async () =
   await session.open();
   expect(session.get()).toMatchObject({ picked: "Agent/a", failed: "" });
   expect(acceptable(session.get())).toBe(true);
+});
+
+it("opens on Draft and shows it through every choice, until the creator picks Current", async () => {
+  await stage(dir, "a", await stage(dir, "a", null, title("A")), width(340));
+  const { session } = opened();
+  const version = () => session.get().version;
+  expect(version()).toBe("draft");
+  await session.open();
+  await session.toggle(0, false);
+  expect(version()).toBe("draft");
+  session.show("current");
+  await session.toggle(0, true);
+  expect(version()).toBe("current");
+  // another table of components alone is no other draft or project
+  session.show("draft");
+  declareCard("texts");
+  await session.projectChanged();
+  expect(version()).toBe("draft");
+});
+
+it.each(["the draft", "the project"])("goes back to Current when %s changed", async (what) => {
+  const first = await stage(dir, "a", null, title("A"));
+  const { session } = opened();
+  await session.open();
+  if (what === "the draft") await stage(dir, "a", first, width(340));
+  else writeProject(dir, "Mine");
+  await session.projectChanged();
+  expect(session.get().version).toBe("current");
+  // it can be drawn: the creator goes back to it when they want
+  expect(undrawnOf(session.get())).toBeUndefined();
+  session.show("draft");
+  expect(session.get().version).toBe("draft");
+});
+
+it("goes back to Current once the draft was accepted, discarded or gone, and opens the next on Draft", async () => {
+  await stage(dir, "a", null, title("A"));
+  await stage(dir, "b", null, title("B"));
+  const { session } = opened();
+  await session.open();
+  await session.run(async () => "agentAccess.blocked");
+  expect(session.get().version).toBe("draft");
+  const versions = new Set<string>();
+  const off = session.subscribe(() => {
+    if (!session.get().busy) versions.add(session.get().version);
+  });
+  await session.run(async () => "");
+  off();
+  expect([...versions]).toEqual(["current"]);
+  session.show("draft");
+  expect(session.get().version).toBe("current");
+  await session.pick("Agent/a");
+  expect(session.get().version).toBe("draft");
+  const draft = chosenOf(session.get());
+  if (!draft || !("revision" in draft)) throw new Error("no draft");
+  await discardForCreator(dir, { agent: "Agent", id: "a" }, draft.revision);
+  await session.projectChanged();
+  expect(session.get().version).toBe("current");
+});
+
+it("keeps Draft off with the reason while its review fails", async () => {
+  await stage(dir, "a", null, title("A"));
+  const { session } = opened((n) => (n === 2 ? no("draft.invalid") : undefined));
+  await session.open();
+  await session.projectChanged();
+  expect(session.get().version).toBe("current");
+  expect(undrawnOf(session.get())).toEqual({ code: "draft.invalid", detail: "" });
+  session.show("draft");
+  expect(session.get().version).toBe("current");
+  await session.projectChanged();
+  expect(undrawnOf(session.get())).toBeUndefined();
+  session.show("draft");
+  expect(session.get().version).toBe("draft");
+});
+
+it("goes back to Current when the draft on screen can't be drawn, until its next review", async () => {
+  await stage(dir, "a", null, title("A"));
+  const { session } = opened();
+  await session.open();
+  const seen = session.get().look?.review as DraftReview;
+  await session.projectChanged();
+  // the drawing of an earlier review says nothing about this one
+  session.undrawable(seen, "draft.notDrawn");
+  expect(session.get().version).toBe("draft");
+  session.undrawable(session.get().look?.review as DraftReview, "draft.notDrawn", "Bad file");
+  expect(session.get().version).toBe("current");
+  expect(undrawnOf(session.get())).toEqual({ code: "draft.notDrawn", detail: "Bad file" });
+  session.show("draft");
+  expect(session.get().version).toBe("current");
+  await session.toggle(0, false);
+  expect(undrawnOf(session.get())).toBeUndefined();
 });

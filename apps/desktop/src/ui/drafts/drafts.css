@@ -1,19 +1,40 @@
+.k-drafts-host {
+  /* the kit's fixed size, clamped to the window, with room for the picture beside the changes */
+  --k-dialog-settings-w: var(--k-draft-review-w);
+  --k-dialog-settings-h: var(--k-draft-review-h);
+}
 .k-drafts {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   gap: var(--k-space-3);
-  height: min(54vh, calc(12 * var(--k-control-h)));
+  flex: 1;
   min-height: 0;
+  padding: var(--k-space-3);
 }
-.k-drafts-pick,
-.k-drafts-changes {
+.k-drafts-side {
   display: flex;
   flex-direction: column;
   gap: var(--k-space-2);
   min-height: 0;
+}
+.k-drafts-pick,
+.k-drafts-changes {
   overflow: auto;
   scrollbar-gutter: stable;
   padding: var(--k-space-1);
+}
+/* a height of its own, held while the drafts load: no list moves the changes under it */
+.k-drafts-pick {
+  flex: none;
+  height: min(30%, calc(4 * var(--k-control-h)));
+  border-bottom: var(--k-line-w) solid var(--k-line);
+}
+.k-drafts-changes {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--k-space-2);
+  min-height: 0;
 }
 /* one control tall also while empty: the button that comes and goes moves no row */
 .k-drafts-head {
@@ -45,4 +66,89 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* ---- the picture (DraftPicture.tsx): the switch, the stage, Play and the ruler ---- */
+.k-draftpic {
+  display: flex;
+  flex-direction: column;
+  gap: var(--k-space-2);
+  min-width: 0;
+  min-height: 0;
+}
+.k-draftpic-head,
+.k-draftpic-time {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--k-space-2);
+}
+.k-draftpic-head {
+  justify-content: space-between;
+}
+.k-draftpic-ruler {
+  flex: 1;
+  min-width: 0;
+}
+.k-draftpic-rulerbox {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+.k-draftpic-rulerbox[data-state="waits"] {
+  visibility: hidden;
+}
+.k-draftpic-area {
+  --k-viewport-pad: var(--k-space-2);
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: var(--k-radius-sm);
+  background: var(--k-bg);
+}
+.k-draftpic-viewport {
+  flex: 1;
+  min-width: 0;
+}
+.k-draftpic-stage canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* the picture before the change just made: dimmed only once that takes longer than a glance */
+.k-draftpic-stage[data-state="old"] {
+  opacity: 0.5;
+  transition: opacity var(--k-dur-fast) var(--k-ease) var(--k-dur-fast);
+}
+.k-draftpic-stage[data-state="none"] {
+  visibility: hidden;
+}
+/* over the stage, so that nothing moves when it comes or goes */
+.k-draftpic-over {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.k-draftpic-notices {
+  position: absolute;
+  left: var(--k-space-2);
+  bottom: var(--k-space-2);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--k-space-1);
+  max-width: calc(100% - 2 * var(--k-space-2));
+}
+.k-draftpic-off {
+  display: flex;
+  max-width: 100%;
+  padding: var(--k-space-1) var(--k-space-2);
+  border-radius: var(--k-radius-sm);
+  background: var(--k-raised);
+  box-shadow: var(--k-shadow);
 }

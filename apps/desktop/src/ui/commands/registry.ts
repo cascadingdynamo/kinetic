@@ -27,6 +27,7 @@ import {
 } from "../window-scope.js";
 import { canonicalShortcut, eventToShortcut, isCompositionKey } from "./keys.js";
 import { KEPT_BY_FIELD, LENDS_SHORTCUTS } from "./lends-shortcuts.js";
+import { overlayAct, shortcutsOff } from "./overlays.js";
 
 /**
  * A command's menu (and palette group): an id, never shown. Its name is a key (`menuName`,
@@ -133,6 +134,14 @@ export interface Command {
   windows?: "any" | "main" | readonly string[] | { except: readonly string[] };
   /** Runs again while the key is held (key auto-repeat), e.g. stepping frames. Off by default. */
   repeat?: boolean;
+  /**
+   * Its key works while an overlay with `noShortcuts` (a draft's review) is open: it only plays,
+   * moves the playhead or changes the view, and closes or replaces nothing. An allow list, since
+   * nothing else says that a new or an extension's command changes neither project nor review.
+   * "anywhere": in every window. "elsewhere": it acts on what the review covers, so in the review's
+   * own window it does what the review gives for it (`setOverlayActs`), else nothing.
+   */
+  whileReviewing?: "anywhere" | "elsewhere";
   run: () => void | Promise<void>;
 }
 
@@ -780,7 +789,10 @@ export function matchShortcut(
     const body = (e.target as Element | null)?.closest?.<HTMLElement>("[data-panel-body]");
     if (body?.dataset?.panelBody === c.needsPanel) return isAvailable(c, windowKey) ? c : undefined;
   }
-  return global && isAvailable(global, windowKey) ? global : undefined;
+  // what an overlay does itself needs neither the command's panel nor something to play there
+  return global && (overlayAct(windowKey, global.id) || isAvailable(global, windowKey))
+    ? global
+    : undefined;
 }
 
 /** Whether `e`'s shortcut is bound in some window's scope but not in `windowKey`'s. */
@@ -943,7 +955,9 @@ const KEPT = new Set(KEPT_BY_FIELD.map(canonicalShortcut));
  *   (the Output log, a list) its Up, Down, Home, End and paging keys, and a select its
  *   type-ahead letters.
  * - A focused menu owns its keys. Only the menu, its fields and its menu bar can act on them.
- * - Inside an open dialog only Ctrl shortcuts and Esc still work.
+ * - Inside an open dialog only Ctrl shortcuts and Esc still work; while an overlay with
+ *   `noShortcuts` is open, only those marked as safe run (`whileReviewing`), in its dialog too,
+ *   and Esc in the other windows.
  * - A held key repeats only commands with `repeat`.
  * - Nothing runs while an IME composition is open: its keys are the composition's.
  * - It is the window `windowKey`'s: a key runs what that window's scope binds (`windows`), and the
@@ -963,9 +977,13 @@ export function installKeyHandler(target: Window, windowKey: string): () => void
         if (isControl(e.target) && focusedByKeyboard(e.target)) return;
       } else if (NAV_KEYS.has(e.key) && ownsNavKeys(e.target, e.key)) return;
       else if (ownsTypeAhead(e.target, e)) return;
-      if (insideDialog(e.target) && !(e.ctrlKey || e.metaKey)) return;
     }
     const c = matchShortcut(e, windowKey);
+    const act = c?.whileReviewing && overlayAct(windowKey, c.id);
+    const inReview = shortcutsOff(windowKey);
+    const safe = act || c?.whileReviewing === "anywhere" || (!inReview && c?.whileReviewing);
+    if (insideDialog(e.target) && !(e.ctrlKey || e.metaKey) && e.key !== "Escape")
+      if (!inReview || !safe) return;
     if (!c) {
       // bound, but only in other windows' scopes: nothing runs here, and the key keeps no
       // browser meaning either (Ctrl+R reloading a pop-out, Ctrl+P printing it: review F5). A
@@ -982,8 +1000,12 @@ export function installKeyHandler(target: Window, windowKey: string): () => void
       if (!(plain && (e.key === "Enter" || e.key === " "))) e.preventDefault();
       return;
     }
+    // the dialog closes itself on Escape: held here, it would stay open
+    if (e.key === "Escape" && inReview) return;
     e.preventDefault();
+    if (shortcutsOff() && !safe && !(plain && e.key === "Escape")) return;
     if (e.repeat && !c.repeat) return;
+    if (act) return act();
     runInWindow(windowKey, () => void runCommand(c.id).catch(() => {}));
   };
   target.addEventListener("keydown", onKey);

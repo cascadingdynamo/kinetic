@@ -328,6 +328,7 @@ export function registerDefaultCommands(): () => void {
         return t("command.app.fullscreen");
       },
       category: "Window",
+      whileReviewing: "anywhere",
       shortcut: "F11",
       checked: isFullScreen,
       run: async () => {

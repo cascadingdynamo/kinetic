@@ -12,7 +12,7 @@ import {
 import { validateProject } from "@kinetic/project";
 import { z } from "zod";
 import type { Diagnostics } from "../diagnostics/index.js";
-import type { ProjectPayload } from "../shared/bridge.js";
+import type { DraftVersion, ProjectPayload } from "../shared/bridge.js";
 import { disabledClips, type RenderState, retryTarget } from "../shared/render-recovery.js";
 import type { DrawNotice, LoadPayload } from "../worker/protocol.js";
 import { parseJsonText, writeJsonSync } from "./atomic-file.js";
@@ -233,8 +233,19 @@ interface PreviewLoad {
   draw?: DrawNotice | undefined;
 }
 
-/** The editor and its one-frame snapshot worker share a renderer, but only the
-    editor can retry. Main supplies the folder, component code and project. */
+/** A document drawn beside the editor's. `frame`: its worker began. */
+type Copy = PreviewLoad & { revision: string | undefined; frame?: number };
+
+/** How long after a draft's drawing ended a lost page may still be its doing. */
+const DRAFT_AFTERMATH_MS = 5000;
+
+const drawingOf = ({ file, project }: Copy) =>
+  createHash("sha256")
+    .update(JSON.stringify([file, project]))
+    .digest("hex");
+
+/** The editor, its one-frame snapshot worker and the workers of a draft's review share a
+    renderer, but only the editor can retry. Main supplies the folder, component code and project. */
 export class PreviewRecovery {
   private next = 0;
   private current:
@@ -242,7 +253,15 @@ export class PreviewRecovery {
     | undefined;
   /** The worker can still be drawing an earlier document while reloads queue behind it. */
   private drawing: PreviewLoad | undefined;
-  private snapshot: (PreviewLoad & { revision: string | undefined; frame?: number }) | undefined;
+  private snapshot: Copy | undefined;
+  /** The reviewed draft's versions, and the newest ask for each: an older one's answer is late. */
+  private readonly drafts = new Map<DraftVersion, Copy>();
+  private readonly asked = new Map<DraftVersion, number>();
+  /** When a version last ended (`performance.now()`). */
+  private draftEnded = Number.NEGATIVE_INFINITY;
+  /** What a reviewed draft was as it was drawn when the page was lost. It shares the project's
+      folder and code, but nobody accepted its values: a record there would stop the Preview. */
+  private readonly crashed = new Set<string>();
 
   constructor(
     private readonly storage: RenderRecovery,
@@ -256,6 +275,7 @@ export class PreviewRecovery {
     if (p.reason === "reload") {
       if (p.writes !== undefined && p.writes < Math.max(this.current?.writes ?? 0, latestWrite))
         return { ...p, load: null, superseded: true };
+      this.crashed.clear(); // its files changed: any draft may draw now
       const rejected = rejectedReload(p.load);
       if (rejected) return { ...p, load: null, problems: [...p.problems, ...rejected] };
     }
@@ -277,16 +297,64 @@ export class PreviewRecovery {
 
   /** Selection alone doesn't mean the page is running this build. */
   prepareSnapshot(dir: string, load: LoadPayload): LoadPayload {
+    const { copy, payload } = this.copyOf(dir, load);
+    this.snapshot = copy;
+    return payload;
+  }
+
+  /** Ends the version's render; the answer to this ask goes to `prepareDraft` with its number. */
+  askDraft(version: DraftVersion): number {
+    const turn = ++this.next;
+    this.endDraft(version);
+    this.asked.set(version, turn);
+    return turn;
+  }
+
+  /** The review closed: ends both versions, and an ask still being read is late. */
+  endDrafts(): void {
+    for (const version of [...this.drafts.keys()]) this.endDraft(version);
+    this.asked.clear();
+  }
+
+  private endDraft(version: DraftVersion): void {
+    if (this.drafts.delete(version)) this.draftEnded = performance.now();
+  }
+
+  /** Whether `turn` is still the newest ask for the version, in the same project. */
+  asksDraft = (version: DraftVersion, turn: number) => this.asked.get(version) === turn;
+
+  /** Null once a newer ask, or another project, took its place. "crashed": drawing the same lost
+      the page, and no file of the project changed since. */
+  prepareDraft(
+    version: DraftVersion,
+    turn: number,
+    dir: string,
+    load: LoadPayload,
+  ): LoadPayload | "crashed" | null {
+    if (this.asked.get(version) !== turn) return null;
+    const { copy, payload } = this.copyOf(dir, load);
+    if (this.crashed.size > 0 && this.crashed.has(drawingOf(copy))) return "crashed";
+    this.drafts.set(version, copy);
+    return payload;
+  }
+
+  private copyOf(dir: string, load: LoadPayload): { copy: Copy; payload: LoadPayload } {
     const file = recoveryFile(dir, load.componentCode);
     const recovery = this.storage.read(file);
     const id = ++this.next;
-    this.snapshot = { id, file, project: load.project, revision: recovery?.revision };
-    return { ...load, previewId: id, recovery };
+    return {
+      copy: { id, file, project: load.project, revision: recovery?.revision },
+      payload: { ...load, previewId: id, recovery },
+    };
+  }
+
+  private copies(): Copy[] {
+    return [...(this.snapshot ? [this.snapshot] : []), ...this.drafts.values()];
   }
 
   beginSnapshot(id: unknown, frame: unknown): boolean {
-    const copy = this.snapshot;
-    if (!copy || copy.id !== id || copy.frame !== undefined) return false;
+    const copy = this.copies().find((c) => c.id === id);
+    if (!copy || (copy === this.snapshot && copy.frame !== undefined)) return false;
     if (
       typeof frame !== "number" ||
       !Number.isSafeInteger(frame) ||
@@ -302,6 +370,7 @@ export class PreviewRecovery {
 
   endSnapshot(id: unknown): void {
     if (this.snapshot?.id === id) this.snapshot = undefined;
+    for (const [version, copy] of this.drafts) if (copy.id === id) this.endDraft(version);
   }
 
   /** A queued reload may already have been superseded before its first frame reaches main. */
@@ -314,26 +383,42 @@ export class PreviewRecovery {
   }
 
   slow(id: unknown, value: unknown): void {
-    const copy = this.snapshot;
-    const target = copy?.frame !== undefined && copy.id === id ? copy : this.drawing;
+    const copy = this.copies().find((c) => c.frame !== undefined && c.id === id);
+    const target = copy ?? this.drawing;
     if (!target || target.id !== id) return;
     const draw = value && jsonBytes(value, 2048) <= 2048 ? Draw.safeParse(value).data : undefined;
-    target.draw = target === copy && draw?.frame !== copy.frame ? undefined : draw;
+    // a snapshot draws the one frame it began with, a draft's version any
+    const other = copy && copy === this.snapshot && draw?.frame !== copy.frame;
+    target.draw = other ? undefined : draw;
   }
 
   lost(): void {
+    const drafts = [...this.drafts].filter(([, c]) => c.frame !== undefined);
+    const named = drafts.filter(([, c]) => c.draw);
     // A snapshot can start while Preview is still drawing in the same renderer.
-    const copy = this.snapshot?.frame !== undefined ? this.snapshot : undefined;
-    let known = false;
-    for (const load of [this.drawing, copy]) {
-      if (!load?.draw) continue;
-      const draw = verifiedDraw(load.project, load.draw);
-      if (!draw) continue;
-      this.storage.lost(load.file, draw, true);
-      known = true;
+    const clues = [this.drawing, this.snapshot].flatMap((load) => {
+      const draw = load?.draw && verifiedDraw(load.project, load.draw);
+      return draw ? [{ file: load.file, draw }] : [];
+    });
+    // The page can also go as a draft's files arrive in it, or as its worker ends.
+    const near =
+      drafts.length < this.drafts.size || performance.now() - this.draftEnded < DRAFT_AFTERMATH_MS;
+    if (named.length > 0) {
+      // The Preview may have been drawing too, but if it lost the page it does so again on its own,
+      // and is recorded then.
+      for (const [, c] of named) this.crashed.add(drawingOf(c));
+    } else if (clues.length > 0) {
+      for (const { file, draw } of clues) this.storage.lost(file, draw, true);
+    } else if (drafts.length > 0) {
+      // Without a clue it was the draft: Current draws what the Preview does.
+      const [, c] =
+        drafts.find(([version]) => version === "draft") ?? (near ? [] : (drafts[0] ?? []));
+      if (c) this.crashed.add(drawingOf(c));
+    } else if (this.snapshot?.frame !== undefined) {
+      this.storage.lost(this.snapshot.file, undefined, true);
+    } else if (this.current && !near) {
+      this.storage.lost(this.current.file, undefined, true);
     }
-    const active = copy ?? this.current;
-    if (!known && active) this.storage.lost(active.file, undefined, true);
     this.clear();
   }
 
@@ -341,6 +426,9 @@ export class PreviewRecovery {
     this.current = undefined;
     this.drawing = undefined;
     this.snapshot = undefined;
+    this.drafts.clear();
+    this.asked.clear();
+    this.draftEnded = Number.NEGATIVE_INFINITY;
   }
 
   refresh(name: string | null, requested = false): void {
