@@ -22,11 +22,11 @@ vi.mock("electron", () => ({
 const importFiles = vi.hoisted(() => vi.fn());
 vi.mock("../../src/main/import-files.js", () => ({ importFiles }));
 
-let drop: (e: object) => void;
+/** The preload's listeners: before every one of the page. */
+const heard = new Map<string, (e: object) => void>();
 vi.stubGlobal("window", {
-  addEventListener(type: string, fn: typeof drop, capture: boolean) {
-    // before every listener of the page
-    if (type === "drop" && capture) drop = fn;
+  addEventListener(type: string, fn: (e: object) => void, capture: boolean) {
+    if (capture) heard.set(type, fn);
   },
 });
 await import("../../src/ui/preload.js");
@@ -34,7 +34,23 @@ const { registerAppImport } = await import("../../src/main/app-import.js");
 const { createJobs } = await import("../../src/main/jobs.js");
 
 const photo = { onDisk: "/photos/a.png" };
-const dropped = (files: object[], isTrusted = true) => drop({ isTrusted, dataTransfer: { files } });
+/** Drops the files; whether the page's own listeners hear it. */
+const dropped = (files: object[], isTrusted = true) => {
+  const stop = vi.fn();
+  heard.get("drop")?.({
+    isTrusted,
+    dataTransfer: { files },
+    preventDefault() {},
+    stopImmediatePropagation: stop,
+  });
+  return stop.mock.calls.length === 0;
+};
+/** A drag begins in the page, from an element that may leave the page before its end. */
+const dragBegins = () => {
+  const target = new EventTarget();
+  heard.get("dragstart")?.({ type: "dragstart", isTrusted: true, target });
+  return target;
+};
 const imports = () => (on.page as KineticBridge).imports;
 const run = async () => {
   importFiles.mockClear();
@@ -71,6 +87,41 @@ it("hears no drop that a script made, and nothing in one of files made in the pa
   expect(await run()).toBe("import.notChosen");
   dropped([{}]);
   expect(await run()).toBe("import.notChosen");
+});
+
+it("hears no files in a drop of a drag that began in the page", async () => {
+  dragBegins();
+  expect(dropped([photo])).toBe(false);
+  expect(await run()).toBe("import.notChosen");
+  // text dragged into a field is the page's own business
+  expect(dropped([])).toBe(true);
+  // a script can't say that the drag is over
+  for (const type of ["dragend", "pointerup", "pointerdown"])
+    heard.get(type)?.({ isTrusted: false });
+  expect(dropped([photo])).toBe(false);
+  heard.get("pointerup")?.({ isTrusted: true });
+});
+
+it.each([
+  ["it ended", () => heard.get("dragend")?.({ isTrusted: true })],
+  // the page called it off as it began: no dragend comes, the button's release does
+  ["it was called off", () => heard.get("pointerup")?.({ isTrusted: true })],
+  ["the user presses again", () => heard.get("pointerdown")?.({ isTrusted: true })],
+])("hears a drop from outside after a drag of the page: %s", async (_how, ends) => {
+  dragBegins();
+  ends();
+  expect(dropped([photo])).toBe(true);
+  expect(await run()).toEqual(["/photos/a.png"]);
+});
+
+it("hears the end of a drag whose element has left the page", async () => {
+  const add = vi.spyOn(EventTarget.prototype, "addEventListener");
+  dragBegins();
+  const end = add.mock.calls.find(([type]) => type === "dragend")?.[1] as (e: object) => void;
+  add.mockRestore();
+  end({ isTrusted: true });
+  expect(dropped([photo])).toBe(true);
+  expect(await run()).toEqual(["/photos/a.png"]);
 });
 
 it("gives the page no function that takes a path or a file to import", () => {

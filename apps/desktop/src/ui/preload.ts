@@ -277,6 +277,23 @@ const bridge: KineticBridge = {
 };
 contextBridge.exposeInMainWorld("kinetic", bridge);
 
+// Whether a drag that began in this page may still be under way: what it carries is the page's own
+// choice, a file dropped here earlier included, so its drop is no drop from outside. `dragend` goes
+// to the element it began on, which may have left the page. A drag the page calls off as it begins
+// has none: the button's release or next press, which no drag under way lets through, ends it.
+let ownDrag = false;
+const ownDragOver = (e: Event) => {
+  if (e.isTrusted) ownDrag = false;
+};
+const ownDragBegins = (e: Event) => {
+  if (!e.isTrusted) return;
+  ownDrag = true;
+  e.target?.addEventListener("dragend", ownDragOver, { once: true });
+};
+window.addEventListener("dragstart", ownDragBegins, true);
+for (const type of ["dragend", "pointerup", "pointerdown"])
+  window.addEventListener(type, ownDragOver, true);
+
 // Main imports only what was chosen or dropped (main/app-import.ts), so a drop's paths come from
 // here and not from the page. Heard before any listener of the page; `isTrusted` is false for a
 // drop that a script made, and a file made in the page has no path.
@@ -284,7 +301,14 @@ window.addEventListener(
   "drop",
   (e) => {
     if (!e.isTrusted) return;
-    const paths = Array.from(e.dataTransfer?.files ?? [], (f) => webUtils.getPathForFile(f));
+    const dropped = Array.from(e.dataTransfer?.files ?? []);
+    if (ownDrag && dropped.length > 0) {
+      // nor may the page open it as a folder, or the window go to it
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
+    const paths = dropped.map((f) => webUtils.getPathForFile(f));
     const files = paths.filter((path) => path !== "");
     if (files.length === 0) return;
     ipcRenderer.send("imports:dropped", files);

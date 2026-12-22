@@ -217,6 +217,25 @@ describe("an import", () => {
     }
   });
 
+  it("leaves the selection made during the import, also with no focus moved", async () => {
+    const at = { track: "main", frame: 0 };
+    imports([picture(0), picture(1)]);
+    await importFiles(2, "drop", at);
+    const [one = "", two = ""] = tracks()[0]?.clips.map((c) => c.id) ?? [];
+    const select = (...clips: string[]) =>
+      useStore.setState({ selection: { ...EMPTY_SELECTION, clips } });
+    select(one);
+    imports([picture(2)]);
+    const done = importFiles(1, "drop", at);
+    select(two);
+    await done;
+    expect(useStore.getState().selection.clips).toEqual([two]);
+    // the same one as at the start: the new clips take it
+    imports([picture(3)]);
+    await importFiles(1, "drop", at);
+    expect(useStore.getState().selection.clips).not.toContain(two);
+  });
+
   it("waits while the project is being closed, and adds only if it stays open", async () => {
     for (const leaves of [false, true]) {
       batches.length = 0;

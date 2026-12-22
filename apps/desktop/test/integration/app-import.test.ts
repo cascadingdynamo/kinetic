@@ -307,6 +307,31 @@ describe("importing files", () => {
     expect(copies(dir, "images")).toEqual(["photo.png"]);
   });
 
+  it("dropped on a full-screen Preview they make no clip on the Timeline it covers", {
+    timeout: room(1, 1),
+  }, async () => {
+    const dir = project(EMPTY);
+    const a = await openTimeline(dir, false);
+    const files = outside({ "photo.png": pngFile(30, 20) });
+    const lane = `document.querySelector('${TL} .k-tl-lanes')`;
+    await a.ui("window.__kineticTest.api.runCommand('view.previewFullscreen'), 0");
+    await a.waitFor("!!document.querySelector('[data-preview-full]')");
+    await a.settle();
+    const at = await centreOf(a, `${TL} .k-tl-head`);
+    const x = (await a.ui(`(() => { const r = ${lane}.getBoundingClientRect();
+      return Math.round(r.left + r.width / 2); })()`)) as number;
+    // the covered lanes keep their box there, or this proves nothing
+    expect(
+      await a.ui(`(() => { const r = ${lane}.getBoundingClientRect();
+        return ${x} > r.left && ${x} < r.right && ${at.y} > r.top && ${at.y} < r.bottom; })()`),
+    ).toBe(true);
+    await dragOver(a, files, { x, y: at.y }, DROP);
+    await a.dragFiles("drop", files, { x, y: at.y });
+    await a.waitFor(`${DOC}.assets.length === 1`, imported(1));
+    expect(await a.ui(`${DOC}.tracks.flatMap((x) => x.clips).length`)).toBe(0);
+    await a.whenSettled();
+  });
+
   const snapshotMs = SNAPSHOT_STEPS * slow;
   /** How long main waits for a held import before it lets the project close all the same. */
   const closeMs = flushBoundMs(slow) + snapshotMs;
