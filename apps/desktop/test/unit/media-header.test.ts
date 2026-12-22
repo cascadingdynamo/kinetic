@@ -15,6 +15,7 @@ import { type OpenFile, REAL_IO } from "../../src/main/atomic-file.js";
 import { mediaFacts } from "../../src/main/media-header.js";
 import {
   avifFile,
+  box,
   fontFile,
   ftyp,
   gifFile,
@@ -259,6 +260,7 @@ describe("the length of a sound", () => {
     ],
     ["MP3 with Fraunhofer's count", Buffer.concat([mp3Frame(128, "VBRI", 400), loud, quiet])],
     ["two MP3 files in one, each with its tag", Buffer.concat([id3, info(20), id3, info(30)])],
+    ["MP3 with 64 KB of zeros inside", Buffer.concat([quiet, Buffer.alloc(65_000), loud])],
     ["MP3 with junk inside", Buffer.concat([quiet, Buffer.alloc(9000, 0xff), loud])],
     [
       "MP3 with frames a byte short",
@@ -302,6 +304,13 @@ describe("the length of a sound", () => {
     const file = (n: number) => Buffer.concat(Array<Buffer>(n).fill(one));
     expect(await factsOf(file(4900))).toMatchObject({ kind: "audio" });
     expect(await factsOf(file(5100))).toMatchObject({ code: "import.damaged" });
+  });
+
+  it("MP3 plays on after a break of any length", async () => {
+    for (const n of [70_000, 1_000_000]) {
+      const file = Buffer.concat([mp3File(77), Buffer.alloc(n), mp3File(23)]);
+      expect(await factsOf(file)).toEqual({ kind: "audio", seconds: (100 * 1152) / 44100 });
+    }
   });
 
   it("WAV without sound is refused, whatever stands behind", async () => {
@@ -417,6 +426,60 @@ describe("a damaged or hostile file", () => {
       kind: "audio",
       seconds: 3,
     });
+  });
+
+  it("counts what the fragments of an M4A claim wherever the library finds them", async () => {
+    const few = { fragments: [{ count: 9 }] };
+    const claim = (head = u32(0)) =>
+      Buffer.concat([
+        box("tfhd", u32(0x020000), u32(1), ...(head.length > 4 ? [head] : [])),
+        box("trun", u32(0), u32(2 ** 20)),
+      ]);
+    const file = m4aBoxes(few);
+    // `at`: where the index at the file's end says a fragment starts
+    const index = (at: number) => {
+      const row = Buffer.concat([u32(0), u32(at), Buffer.from([1, 1, 1])]);
+      const table = box("tfra", u32(0), u32(1), u32(0), u32(1), row);
+      return box("mfra", table, box("mfro", u32(0), u32(table.length + 24)));
+    };
+    const padding = box("free", Buffer.alloc(2 ** 22));
+    const hidden = box("moof", box("traf", claim()));
+    const inside = Buffer.concat([file, box("free", hidden)]);
+    for (const [name, bytes] of [
+      [
+        "another track",
+        m4aBoxes({
+          fragments: [
+            { count: 9 },
+            { count: 2 ** 20, head: Buffer.concat([u32(0x020000), u32(7)]) },
+          ],
+        }),
+      ],
+      ["a box out of place", Buffer.concat([file, box("moof", box("mdia", box("traf", claim())))])],
+      [
+        "a box with a version",
+        Buffer.concat([file, box("moof", box("traf", box("meta", u32(0), claim())))]),
+      ],
+      ["only the index leads there", Buffer.concat([inside, index(file.length + 8)])],
+      ["a large file", Buffer.concat([file, ...Array<Buffer>(3).fill(hidden), padding])],
+    ] as const)
+      expect(await factsOf(bytes), name).toMatchObject({ code: "import.damaged" });
+    // honest: an index that leads to its fragment, one that is out of date, a fragment not led to
+    const at = file.indexOf("moof") - 4;
+    for (const bytes of [
+      Buffer.concat([file, index(at)]),
+      Buffer.concat([file, index(at + 3)]),
+      inside,
+    ])
+      expect(await factsOf(bytes)).toMatchObject({ kind: "audio" });
+  });
+
+  it("an index of fragments among an M4A's tracks is refused", async () => {
+    const file = m4aBoxes({ seconds: 3 });
+    const at = file.indexOf("stco");
+    const odd = Buffer.from(file);
+    odd.write("tfra", at, "latin1");
+    expect(await factsOf(odd)).toMatchObject({ code: "import.damaged" });
   });
 
   it("an MP3 of many hours without a count is gone through to its end", async () => {

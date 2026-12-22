@@ -3,15 +3,21 @@
  * for MP3 and AAC, so a stand-in shows which packets the reader gives one; the browser's own are in
  * integration/sound-reader.test.ts.
  */
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { AudioSample, CustomAudioDecoder, type EncodedPacket, registerDecoder } from "mediabunny";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { WaveformFiles } from "../../src/main/waveform-files.js";
 import { MAX_SOUND_PIECE } from "../../src/shared/sound-piece.js";
+import { m4aBoxes, mp3Raw } from "../helpers/media-files.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
 import { soundFixture, soundsOf, wavFile, wavSample } from "../helpers/sound-bytes.js";
 
 const RATE = 44_100;
 /** Packets a decoder has to have had before its sound is right, as the formats say. */
 const WARM_UP = { mp3: 7, aac: 1 };
 const decoders = { made: 0, closed: 0 };
+let decoded = 0;
 
 /** Sample `i` of the sound comes out as `i / 1e6`, or as 9 when the decoder wasn't warm yet. A
     packet that holds `BAD` can't be decoded. */
@@ -25,6 +31,7 @@ class StandIn extends CustomAudioDecoder {
     decoders.made++;
   }
   decode(packet: EncodedPacket) {
+    decoded++;
     if (Buffer.from(packet.data).includes(BAD)) throw new Error("a broken packet");
     const n = this.codec === "mp3" ? 1152 : 1024;
     const start = Math.round(packet.timestamp * RATE);
@@ -49,6 +56,7 @@ class StandIn extends CustomAudioDecoder {
 registerDecoder(StandIn);
 beforeEach(() => {
   Object.assign(decoders, { made: 0, closed: 0 });
+  decoded = 0;
 });
 
 const failure = (p: Promise<unknown>) =>
@@ -151,7 +159,11 @@ describe("errors", () => {
     const { sounds } = soundsOf({}, async (_, position, length) =>
       reason
         ? { reason }
-        : { size: wav.length, bytes: new Uint8Array(wav.subarray(position, position + length)) },
+        : {
+            size: wav.length,
+            seconds: 0,
+            bytes: new Uint8Array(wav.subarray(position, position + length)),
+          },
     );
     expect(await failure(sounds.facts("a"))).toMatchObject({ problem: "missing", sound: "a" });
     reason = "read";
@@ -166,7 +178,11 @@ describe("errors", () => {
     const { sounds } = soundsOf({}, async (_, position, length) =>
       changed
         ? { reason: "changed" }
-        : { size: long.length, bytes: new Uint8Array(long.subarray(position, position + length)) },
+        : {
+            size: long.length,
+            seconds: 0,
+            bytes: new Uint8Array(long.subarray(position, position + length)),
+          },
     );
     await sounds.samples("a", 0, 10);
     changed = true;
@@ -225,7 +241,7 @@ describe("errors", () => {
     const { sounds, seen } = soundsOf({}, async (_, position, length) => {
       const bytes = new Uint8Array(length);
       if (position < head.length) bytes.set(head.subarray(position, position + length));
-      return { size, bytes };
+      return { size, seconds: 0, bytes };
     });
     expect(await failure(sounds.facts("a"))).toMatchObject({ problem: "unreadable" });
     expect(seen.asks.reduce((sum, [, , length]) => sum + length, 0)).toBeLessThan(70_000_000);
@@ -262,6 +278,97 @@ it("an MP3 cut in the middle of a packet just ends before it", async () => {
   const [cut] = await sounds.samples("a", 0, RATE * 5);
   expect(cut?.length).toBeGreaterThan(RATE * 2);
   expect(cut?.length).toBeLessThan(RATE * 3);
+});
+
+describe("a file behind main's check", () => {
+  let dir: string;
+  let files: WaveformFiles;
+  beforeEach(() => {
+    dir = realTempDir("kinetic-read-");
+    files = new WaveformFiles();
+  });
+  afterEach(() => {
+    files.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  /** The file as the app's page reads it. */
+  async function reading(bytes: Buffer) {
+    const path = join(dir, "sound");
+    writeFileSync(path, bytes);
+    const { a } = await files.refresh(new Map([["a", path]]));
+    return soundsOf({}, (_, position, length) => files.piece(dir, a, position, length));
+  }
+  /** `b` between two frames in the middle of the MP3. */
+  const mp3With = (b: Buffer) => {
+    const file = soundFixture("tone.mp3");
+    const middle = file.indexOf("fffb", Math.round(file.length / 2), "hex");
+    return Buffer.concat([file.subarray(0, middle), b, file.subarray(middle)]);
+  };
+
+  it("a small M4A that claims 200 million samples is unreadable, also when it was good before", async () => {
+    const good = (await reading(soundFixture("tone.m4a"))).sounds;
+    expect(await good.facts("a")).toEqual({ rate: RATE, channels: 1 });
+    const { sounds, seen } = await reading(
+      m4aBoxes({ fragments: Array(190).fill({ count: 2 ** 20 }) }),
+    );
+    expect(await failure(sounds.samples("a", RATE * 30, RATE * 30 + 10))).toMatchObject({
+      problem: "unreadable",
+    });
+    // the page never had a byte of it
+    expect(seen.asks).toEqual([["a", 0, 0]]);
+  });
+
+  it("plays an MP3 on after whatever stands in it, without a pause", async () => {
+    const [whole] = await (await reading(soundFixture("tone.mp3"))).sounds.samples(
+      "a",
+      0,
+      RATE * 5,
+    );
+    const id3 = Buffer.concat([
+      Buffer.from("ID3\x03\0\0\0\x08\0\0", "latin1"),
+      Buffer.alloc(2 ** 17),
+    ]);
+    for (const b of [
+      Buffer.alloc(10_000),
+      Buffer.alloc(70_000),
+      // another file put behind this one: a tag at the end, one with a cover at the start
+      Buffer.concat([Buffer.from("TAG"), Buffer.alloc(125), id3]),
+      // frames of another rate
+      mp3Raw(0xfffb9400, 384, 300),
+    ]) {
+      const { sounds } = await reading(mp3With(b));
+      expect((await sounds.samples("a", 0, RATE * 5))[0]).toEqual(whole);
+    }
+  });
+
+  it("a WAV that was cut off is broken from there, not silent", async () => {
+    const whole = wavFile(20_000);
+    const { sounds } = await reading(whole.subarray(0, 44 + 2 * 12_000));
+    expect((await sounds.samples("a", 11_000, 12_000))[0]).toHaveLength(1000);
+    expect(await failure(sounds.samples("a", 11_000, 12_001))).toMatchObject({
+      problem: "broken",
+      at: 12_000,
+    });
+  });
+});
+
+it("an MP3 whose sound ends before main says is broken from there", async () => {
+  const file = soundFixture("tone.mp3");
+  const { sounds } = soundsOf({}, async (_, position, length) => ({
+    size: file.length,
+    seconds: 10,
+    bytes: new Uint8Array(file.subarray(position, position + length)),
+  }));
+  expect(await failure(sounds.samples("a", 0, RATE * 5))).toMatchObject({ problem: "broken" });
+});
+
+it("an M4A whose packets last almost no time is given up on", async () => {
+  // 48,000 of them make a second
+  const head = Buffer.from("000200080000000100000001", "hex");
+  const file = m4aBoxes({ fragments: [{ count: 200_000, head }] });
+  const { sounds } = soundsOf({ a: Buffer.concat([file, Buffer.alloc(200_000)]) });
+  expect(await failure(sounds.samples("a", 0, 100))).toMatchObject({ problem: "broken", at: 0 });
+  expect(decoded).toBeLessThan(5000);
 });
 
 describe("limits", () => {
@@ -307,6 +414,31 @@ describe("limits", () => {
 
 describe("stopping", () => {
   const wav = wavFile(48_000 * 30, { rate: 48_000 });
+
+  it("an aborted jump into an MP3 stops reading, and the next ask goes on from there", async () => {
+    const long = mp3Raw(0xfffb90c0, 417, 40_000); // 17 minutes, 17 MB
+    const { sounds, seen } = soundsOf({ a: long });
+    await sounds.facts("a");
+    const stop = new AbortController();
+    const jump = failure(sounds.samples("a", RATE * 1000, RATE * 1000 + 10, stop.signal));
+    await vi.waitFor(() => expect(seen.asks.length).toBeGreaterThan(10), { interval: 1 });
+    stop.abort();
+    expect(await jump).toMatchObject({ name: "AbortError" });
+    const read = () => seen.asks.reduce((sum, [, , length]) => sum + length, 0);
+    const before = read();
+    await new Promise((go) => setTimeout(go, 50));
+    // at most what was on its way
+    expect(read() - before).toBeLessThan(4 * MAX_SOUND_PIECE);
+    expect(read()).toBeLessThan(long.length / 2);
+    const [part] = await sounds.samples("a", RATE * 1000, RATE * 1000 + 10);
+    expect(part?.[0]).toBeCloseTo((RATE * 1000) / 1e6, 4);
+    expect(read()).toBeLessThan(long.length * 1.1);
+  });
+
+  it("a closed project ends an ask as an abort does, not as a changed file", async () => {
+    const { sounds } = soundsOf({}, async () => null);
+    expect(await failure(sounds.facts("a"))).toMatchObject({ name: "AbortError" });
+  });
 
   it("an aborted ask ends at once, and others for the same sound don't", async () => {
     const { sounds, seen } = soundsOf({ a: wav });

@@ -6,19 +6,28 @@ import { createHash } from "node:crypto";
 import { open, stat } from "node:fs/promises";
 import type { WaveformKey } from "../shared/bridge.js";
 import type { SoundPiece } from "../shared/sound-piece.js";
+import { takeTurns } from "../shared/take-turns.js";
 import { MAX_WAVEFORM_MB } from "../shared/waveform-limits.js";
 import type { LoadedProject } from "./project-folder.js";
-import { audioFilesOf, identity, readSoundPiece, type WaveformSource } from "./sound-files.js";
+import {
+  audioFilesOf,
+  identity,
+  readSoundPiece,
+  type SoundChecks,
+  type WaveformSource,
+} from "./sound-files.js";
 
 const MAX_BYTES = MAX_WAVEFORM_MB * 1_000_000;
-/** Pieces read at a time. The page asks for at most half as many (shared/sound-reader.ts). */
+/** Pieces read at a time; more asks wait. One reader asks for half as many (shared/sound-reader.ts). */
 const MAX_PIECES = 8;
 
 export class WaveformFiles {
   private files = new Map<string, string | null>();
   private hashes = new Map<string, Promise<WaveformKey>>();
+  private readonly checks: SoundChecks = new Map();
+  private readonly ended = new AbortController();
   private closed = false;
-  private pieces = 0;
+  private readonly inTurn = takeTurns(MAX_PIECES);
 
   async refresh(files: ReadonlyMap<string, WaveformSource>): Promise<Record<string, string>> {
     const paths = new Map<string, string | null>();
@@ -40,14 +49,17 @@ export class WaveformFiles {
     }
     if (this.closed) return {};
     this.files = paths;
-    for (const key of this.hashes.keys()) if (!paths.has(key)) this.hashes.delete(key);
+    for (const kept of [this.hashes, this.checks])
+      for (const key of kept.keys()) if (!paths.has(key)) kept.delete(key);
     return Object.fromEntries(sources);
   }
 
   close(): void {
     this.closed = true;
+    this.ended.abort();
     this.files.clear();
     this.hashes.clear();
+    this.checks.clear();
   }
 
   async key(token: unknown): Promise<WaveformKey> {
@@ -123,24 +135,17 @@ export class WaveformFiles {
 
   /** Part of a sound for playing or exporting it, without the waveform's limits on the whole file.
       `root` is the project's folder. A token that isn't one of its current files' has changed. */
-  async piece(
-    root: string,
-    token: unknown,
-    position: unknown,
-    length: unknown,
-  ): Promise<SoundPiece> {
-    if (this.closed) return null;
-    const file = typeof token === "string" ? this.files.get(token) : undefined;
-    if (file === undefined) return { reason: "changed" };
-    if (file === null || this.pieces >= MAX_PIECES) return { reason: "read" };
-    this.pieces++;
-    try {
-      const piece = await readSoundPiece(root, file, token as string, position, length);
+  piece(root: string, token: unknown, position: unknown, length: unknown): Promise<SoundPiece> {
+    return this.inTurn(async () => {
       if (this.closed) return null;
-      return this.files.has(token as string) ? piece : { reason: "changed" };
-    } finally {
-      this.pieces--;
-    }
+      const file = typeof token === "string" ? this.files.get(token) : undefined;
+      if (file === undefined) return { reason: "changed" };
+      if (file === null) return { reason: "read" };
+      const [key, { checks, ended }] = [token as string, this];
+      const piece = await readSoundPiece(root, file, key, checks, ended.signal, position, length);
+      if (this.closed) return null;
+      return this.files.has(key) ? piece : { reason: "changed" };
+    });
   }
 }
 

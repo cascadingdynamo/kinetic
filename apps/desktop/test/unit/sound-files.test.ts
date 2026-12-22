@@ -17,9 +17,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LoadedProject } from "../../src/main/project-folder.js";
 import { exportSounds, WaveformFiles } from "../../src/main/waveform-files.js";
 import { MAX_SOUND_PIECE } from "../../src/shared/sound-piece.js";
+import { m4aBoxes } from "../helpers/media-files.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
+import { wavFile } from "../helpers/sound-bytes.js";
 
-const SOUND = Buffer.from(Array.from({ length: 5000 }, (_, i) => i % 251));
+const hostile = m4aBoxes({ fragments: Array(190).fill({ count: 2 ** 20 }) });
+/** 5000 bytes. */
+const SOUND = wavFile(2478);
+/** Another sound of that size. */
+const OTHER = wavFile(1239, { channels: 2 });
+const SECONDS = 2478 / 8000;
 let home: string;
 let root: string;
 let file: string;
@@ -43,8 +50,16 @@ describe("a piece of a sound", () => {
   it("is exactly the bytes asked for, with the file's size", async () => {
     const token = await tokenOf();
     const piece = await ask(token, 1200, 300);
-    expect(piece).toEqual({ size: 5000, bytes: new Uint8Array(SOUND.subarray(1200, 1500)) });
-    expect(await ask(token, 0, 0)).toEqual({ size: 5000, bytes: new Uint8Array() });
+    expect(piece).toEqual({
+      size: 5000,
+      seconds: SECONDS,
+      bytes: new Uint8Array(SOUND.subarray(1200, 1500)),
+    });
+    expect(await ask(token, 0, 0)).toEqual({
+      size: 5000,
+      seconds: SECONDS,
+      bytes: new Uint8Array(),
+    });
     expect(await ask(token, 4999, 1)).toMatchObject({ size: 5000 });
   });
 
@@ -54,6 +69,7 @@ describe("a piece of a sound", () => {
     expect(await files.key(token)).toEqual({ reason: "size" });
     expect(await ask(token, 299_999_990, 10)).toEqual({
       size: 300_000_000,
+      seconds: SECONDS,
       bytes: new Uint8Array(10),
     });
   });
@@ -96,16 +112,35 @@ describe("a piece of a sound", () => {
   });
 });
 
+describe("a file that isn't a sound Kinetic can read", () => {
+  it.each<[string, Buffer]>([
+    ["text", Buffer.from("not a sound\n".repeat(400))],
+    ["Ogg", Buffer.concat([Buffer.from("OggS\0\x02"), Buffer.alloc(4000)])],
+    ["a WAV without sound", wavFile(0)],
+    ["an M4A of a few KB that claims 200 million samples", hostile],
+  ])("%s: no piece of it goes out, and it is checked once", async (_, bytes) => {
+    writeFileSync(file, bytes);
+    const token = await tokenOf();
+    expect(await ask(token, 0, 0)).toEqual({ reason: "read" });
+    const opened = await open(file);
+    const spy = vi.spyOn(Object.getPrototypeOf(opened) as FileHandle, "read");
+    expect(await ask(token, 0, 1)).toEqual({ reason: "read" });
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+    await opened.close();
+  });
+});
+
 describe("a file that isn't the same one any more", () => {
   it.each<[string, () => void]>([
-    ["rewritten", () => writeFileSync(file, Buffer.alloc(5000, 1))],
+    ["rewritten", () => writeFileSync(file, OTHER)],
     ["longer", () => appendFileSync(file, "more")],
     ["shorter", () => truncateSync(file, 4000)],
     [
       "replaced by one with its size and time",
       () => {
         const { atime, mtime } = statSync(file);
-        writeFileSync(`${file}.new`, Buffer.alloc(5000, 1));
+        writeFileSync(`${file}.new`, OTHER);
         utimesSync(`${file}.new`, atime, mtime);
         renameSync(`${file}.new`, file);
       },
@@ -164,14 +199,14 @@ describe.skipIf(process.platform === "win32")("links", () => {
 
   it("one that leads outside isn't, even when its token was made of the file outside", async () => {
     const outside = join(home, "secret.wav");
-    writeFileSync(outside, "secret");
+    writeFileSync(outside, SOUND);
     rmSync(file);
     symlinkSync(outside, file);
     expect(await ask(await tokenOf(), 0, 6)).toEqual({ reason: "read" });
     // the folder on the way, too
     rmSync(join(root, "audio"), { recursive: true });
     mkdirSync(join(home, "elsewhere"));
-    writeFileSync(join(home, "elsewhere", "tone.wav"), "secret");
+    writeFileSync(join(home, "elsewhere", "tone.wav"), SOUND);
     symlinkSync(join(home, "elsewhere"), join(root, "audio"));
     expect(await ask(await tokenOf(), 0, 6)).toEqual({ reason: "read" });
   });
@@ -186,12 +221,29 @@ describe("when it is over", () => {
     expect(await ask(token, 0, 1)).toBeNull();
   });
 
-  it("reads at most eight pieces at a time, and goes on after them", async () => {
+  it("reads at most eight pieces at a time, and the others wait their turn", async () => {
     const token = await tokenOf();
+    const handle = await open(file);
+    const proto = Object.getPrototypeOf(handle) as FileHandle;
+    await handle.close();
+    const { read } = proto;
+    let [now, most] = [0, 0];
+    const spy = vi.spyOn(proto, "read").mockImplementation(async function (
+      this: FileHandle,
+      ...asked: unknown[]
+    ) {
+      most = Math.max(most, ++now);
+      await new Promise((go) => setTimeout(go, 1));
+      now--;
+      return (read as (...a: unknown[]) => Promise<never>).apply(this, asked);
+    });
     const many = await Promise.all(Array.from({ length: 50 }, (_, i) => ask(token, i, 1)));
-    expect(many.filter((p) => p && "bytes" in p)).toHaveLength(8);
-    expect(many.filter((p) => p && "reason" in p)).toHaveLength(42);
-    expect(await ask(token, 0, 1)).toHaveProperty("bytes");
+    spy.mockRestore();
+    expect(many.map((p) => p && "bytes" in p && p.bytes[0])).toEqual([...SOUND.subarray(0, 50)]);
+    expect(most).toBe(8);
+    const late = Array.from({ length: 50 }, () => ask(token, 0, 1));
+    files.close();
+    expect(await Promise.all(late)).toEqual(Array(50).fill(null));
   });
 });
 
@@ -217,7 +269,8 @@ describe("the sounds of an export", () => {
     const sounds = await exportSounds(project());
     expect(await sounds.piece("tone", 0, 4)).toEqual({
       size: 5000,
-      bytes: new Uint8Array([0, 1, 2, 3]),
+      seconds: SECONDS,
+      bytes: new Uint8Array(Buffer.from("RIFF")),
     });
     for (const wrong of ["logo", "gone", "other", file, undefined, 3, "__proto__", "constructor"])
       expect(await sounds.piece(wrong, 0, 4)).toEqual({ reason: "missing" });
@@ -227,7 +280,7 @@ describe("the sounds of an export", () => {
 
   it("are the files as they were when it started", async () => {
     const sounds = await exportSounds(project());
-    writeFileSync(file, Buffer.alloc(5000, 1));
+    writeFileSync(file, OTHER);
     expect(await sounds.piece("tone", 0, 4)).toEqual({ reason: "changed" });
   });
 });

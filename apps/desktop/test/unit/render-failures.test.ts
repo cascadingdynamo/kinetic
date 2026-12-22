@@ -34,6 +34,7 @@ import {
   SOUND_CHANNEL,
 } from "../../src/worker/protocol.js";
 import { countedShared, SHARED_LEVELS } from "../helpers/shared-refs.js";
+import { wavFile } from "../helpers/sound-bytes.js";
 import { fakeTimeIo } from "./helpers/fake-time-io.js";
 
 const page = vi.hoisted(() => ({
@@ -218,7 +219,9 @@ it("gives an export the sounds of its own project, by job and asset id, until it
   const withSound = (name: string) => {
     const dir = join(page.profile, name);
     mkdirSync(dir);
-    writeFileSync(join(dir, "tone.wav"), name);
+    const sound = wavFile(10);
+    sound.write(name, 44);
+    writeFileSync(join(dir, "tone.wav"), sound);
     const assets = [{ id: name, type: "audio", path: "tone.wav" }];
     return {
       ...scene,
@@ -241,12 +244,13 @@ it("gives an export the sounds of its own project, by job and asset id, until it
   const drawing = host.renderFrame(withSound("still"), 0).catch((e: Error) => e);
   await vi.waitFor(() => expect(jobs).toHaveLength(3));
   const [a, b, still] = jobs as [number, number, number];
-  const [first, second] = text(await page.sound(a, "one", 0, 3)) === "one" ? [a, b] : [b, a];
-  expect(await page.sound(first, "one", 1, 2)).toEqual({
-    size: 3,
+  const [first, second] = text(await page.sound(a, "one", 44, 3)) === "one" ? [a, b] : [b, a];
+  expect(await page.sound(first, "one", 45, 2)).toEqual({
+    size: 64,
+    seconds: 10 / 8000,
     bytes: new Uint8Array(Buffer.from("ne")),
   });
-  expect(text(await page.sound(second, "two", 0, 3))).toBe("two");
+  expect(text(await page.sound(second, "two", 44, 3))).toBe("two");
   // another job's sound, no job, a job that isn't an export, and nonsense
   expect(await page.sound(first, "two", 0, 3)).toEqual({ reason: "missing" });
   expect(await page.sound(first, "one", -1, 3)).toEqual({ reason: "read" });

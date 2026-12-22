@@ -1,7 +1,7 @@
 /**
- * Sounds decoded by the browser's own decoders (Node has none for MP3 and AAC): from the middle
- * the same as in one go from the start. Then the whole way in the app: its page asks main for
- * pieces with a waveform's token.
+ * Sounds decoded by the browser's own decoders (Node has none for MP3 and AAC), compared with the
+ * samples they were made from: in a plain page, and in the export's page, which asks main for the
+ * pieces while it exports. Then the app's page asks main with a waveform's token.
  */
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,96 +14,140 @@ import { type Driver, removeTestDir, startDriver } from "./electron-harness.js";
 import { timelineProject } from "./timeline-project.js";
 import { STORE, timelineWindows } from "./timeline-window.js";
 
-const src = join(import.meta.dirname, "../../src/shared/sound-reader.ts");
 const FILES = {
   "tone.mp3": soundFixture("tone.mp3"),
   "tone.m4a": soundFixture("tone.m4a"),
   "tone.wav": wavFile(48_000 * 3 + 100, { rate: 48_000, channels: 2 }),
 };
 
+/** `measure(ask)`: how far what `SoundFiles` reads of each file is from the samples it was made of. */
+const MEASURE = `
+import { SoundFiles } from "../../src/shared/sound-reader.js";
+// the formula in fixtures/sounds/README.md
+const tone = (i) => {
+  const t = i / 44100;
+  return 0.2 * Math.sin(2 * Math.PI * 330 * t) * (1 + Math.sin(2 * Math.PI * 1.3 * t)) +
+    0.1 * Math.sin(2 * Math.PI * 1870 * t) * (1 + Math.sin(2 * Math.PI * 3.1 * t)) +
+    0.4 * Math.exp(-((t % 0.5) * 400)) * Math.sin(2 * Math.PI * 3000 * (t % 0.5));
+};
+// and wavSample in helpers/sound-bytes.ts
+const MADE_OF = {
+  "tone.mp3": [154350, tone],
+  "tone.m4a": [154350, tone],
+  "tone.wav": [144100, (i, c) => ((i * 7 + c * 1000) % 30000) / 32768],
+};
+async function measure(ask) {
+  const results = {};
+  for (const [name, [total, sample]] of Object.entries(MADE_OF)) {
+    const all = new SoundFiles(ask);
+    const facts = await all.facts(name);
+    // the error of a stretch against its own loudness, for each channel
+    const error = (channels, from) => Math.max(...channels.map((part, c) => {
+      let off = 0, loud = 0;
+      part.forEach((v, i) => {
+        const made = sample(from + i, c);
+        off += (v - made) ** 2;
+        loud += made ** 2;
+      });
+      return Math.sqrt(off / loud);
+    }));
+    const whole = await all.samples(name, 0, facts.rate * 5);
+    const middle = [];
+    for (const part of [0.31, 0.62, 0.9]) {
+      const from = Math.round(total * part);
+      // a reader of its own, so it starts there
+      middle.push(error(await new SoundFiles(ask).samples(name, from, from + 4800), from));
+    }
+    results[name] = {
+      ...facts,
+      length: whole[0].length,
+      whole: error(whole.map((channel) => channel.subarray(0, total)), 0),
+      middle: Math.max(...middle),
+    };
+  }
+  return results;
+}
+`;
+const script = async (rest: string) => {
+  const built = await build({
+    bundle: true,
+    write: false,
+    platform: "browser",
+    stdin: { resolveDir: import.meta.dirname, contents: MEASURE + rest },
+  });
+  return built.outputFiles[0]?.text ?? "";
+};
+
+type Results = Record<
+  string,
+  { rate: number; channels: number; length: number; whole: number; middle: number }
+>;
+
 describe("the browser's decoders", () => {
   const root = mkdtempSync(join(tmpdir(), "kinetic-sounds-"));
   let driver: Driver;
-  let results: Record<
-    string,
-    { rate: number; channels: number; length: number; loudest: number; worst: number }
-  >;
+  let alone: Results;
+  let exporting: { sounds: Results; other: unknown };
   beforeAll(async () => {
     const files = Object.entries(FILES).map(([name, b]) => [name, b.toString("base64")]);
-    const script = await build({
-      bundle: true,
-      write: false,
-      platform: "browser",
-      stdin: {
-        resolveDir: import.meta.dirname,
-        contents: `
-import { AudioSampleSink, BufferSource, Input } from "mediabunny";
-import { SOUND_FORMATS, SoundFiles } from ${JSON.stringify(src)};
-const files = Object.fromEntries(${JSON.stringify(files)}.map(([n, b]) => [n, Uint8Array.fromBase64
-  ? Uint8Array.fromBase64(b) : Uint8Array.from(atob(b), (c) => c.charCodeAt(0))]));
-const reader = () => new SoundFiles(async (n, at, length) =>
-  ({ size: files[n].length, bytes: files[n].slice(at, at + length) }));
-async function inOneGo(name, length) {
-  const formats = Object.values(SOUND_FORMATS);
-  const input = new Input({ source: new BufferSource(files[name]), formats });
-  const out = new Float32Array(length);
-  for await (const s of new AudioSampleSink(await input.getPrimaryAudioTrack()).samples()) {
-    const d = new Float32Array(s.numberOfFrames);
-    s.copyTo(d, { planeIndex: 0, format: "f32-planar" });
-    const at = Math.round(s.timestamp * s.sampleRate);
-    for (let i = 0; i < d.length; i++) if (at + i >= 0 && at + i < length) out[at + i] = d[i];
-    s.close();
-  }
-  input.dispose();
-  return out;
-}
-window.result = (async () => {
-  const results = {};
-  for (const name of Object.keys(files)) {
-    const facts = await reader().facts(name);
-    const all = reader();
-    const length = (await all.samples(name, 0, facts.rate * 5))[0].length;
-    const whole = await inOneGo(name, length);
-    let worst = 0, loudest = 0;
-    const compare = ([part], from) => part.forEach((v, i) => {
-      worst = Math.max(worst, Math.abs(v - whole[from + i]));
-      loudest = Math.max(loudest, Math.abs(v));
-    });
-    for (let from = 0; from < length; from += 4800) compare(await all.samples(name, from, from + 4800), from);
-    // alone, from the middle
-    for (const part of [0.31, 0.62, 0.9]) {
-      const from = Math.round(length * part);
-      compare(await reader().samples(name, from, from + 4800), from);
-    }
-    results[name] = { ...facts, length, loudest, worst };
-  }
-  return results;
-})();`,
-      },
-    });
-    writeFileSync(join(root, "sounds.js"), script.outputFiles[0]?.text ?? "");
+    const page = await script(`
+const files = Object.fromEntries(${JSON.stringify(files)}.map(([n, b]) =>
+  [n, Uint8Array.from(atob(b), (c) => c.charCodeAt(0))]));
+window.result = measure(async (n, at, length) =>
+  ({ size: files[n].length, seconds: 0, bytes: files[n].slice(at, at + length) }));`);
+    writeFileSync(join(root, "sounds.js"), page);
     writeFileSync(join(root, "sounds.html"), '<script src="./sounds.js"></script>');
+
+    const dir = join(root, "project");
+    mkdirSync(join(dir, "assets"), { recursive: true });
+    for (const [name, b] of Object.entries(FILES)) writeFileSync(join(dir, "assets", name), b);
+    // so long that it can't end before the sounds are read
+    const project = timelineProject([], { durationFrames: 20_000 });
+    const assets = Object.keys(FILES).map((id) => ({ id, type: "audio", path: `assets/${id}` }));
+    writeFileSync(join(dir, "project.json"), JSON.stringify({ ...project, assets }));
+
     driver = await startDriver();
-    const page = pathToFileURL(join(root, "sounds.html")).href;
-    results = await driver.call({ cmd: "test-video", page });
+    alone = await driver.call({
+      cmd: "test-video",
+      page: pathToFileURL(join(root, "sounds.html")).href,
+    });
+    exporting = await driver.call({
+      cmd: "during-export",
+      dir,
+      out: join(root, "out.mp4"),
+      script: await script(`
+window.result = new Promise((done, failed) => window.hostApi.onJob((job) => {
+  if (job.type !== "export") return;
+  const ask = (n, at, length) => window.hostApi.sound(job.jobId, n, at, length);
+  Promise.all([measure(ask), ask("other.mp3", 0, 1)])
+    .then(([sounds, other]) => done({ sounds, other }), failed);
+}));`),
+    });
   });
   afterAll(async () => {
     await driver?.quit();
     removeTestDir(root);
   });
 
+  // The error of 48 kbit/s MP3 is 5% (8% in a stretch), of AAC 1% (2%). One sample too early or
+  // too late is 13%.
   it.each([
-    ["tone.mp3", 44_100, 1, 3.5],
-    ["tone.m4a", 44_100, 1, 3.5],
-    ["tone.wav", 48_000, 2, 3 + 100 / 48_000],
-  ])("%s is the same from the middle as from the start", (name, rate, channels, seconds) => {
-    const r = results[name];
-    expect(r).toMatchObject({ rate, channels });
-    expect(r?.loudest).toBeGreaterThan(0.3);
-    expect(r?.worst).toBeLessThan(1e-4);
-    // encoders fill up the last packet, and may add one
-    expect(r?.length).toBeGreaterThanOrEqual(Math.floor(rate * seconds) - 1);
-    expect(r?.length).toBeLessThan(rate * seconds + 2304);
+    ["tone.mp3", 44_100, 1, 154_350, 0.1],
+    ["tone.m4a", 44_100, 1, 154_350, 0.05],
+    ["tone.wav", 48_000, 2, 144_100, 1e-4],
+  ])("%s has the samples it was made of, each at its place", (name, rate, channels, made, most) => {
+    for (const r of [alone[name], exporting.sounds[name]]) {
+      expect(r).toMatchObject({ rate, channels });
+      expect(r?.whole).toBeLessThan(most);
+      expect(r?.middle).toBeLessThan(most);
+      // encoders fill up the last packet, and may add one
+      expect(r?.length).toBeGreaterThanOrEqual(made);
+      expect(r?.length).toBeLessThan(made + 2304);
+    }
+  });
+
+  it("an export's page gets no sound that isn't its project's", () => {
+    expect(exporting.other).toEqual({ reason: "missing" });
   });
 });
 

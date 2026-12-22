@@ -5,6 +5,9 @@
  * A sound is decoded in stretches of one second that always begin at the same places, each with the
  * packets before it that its decoder needs. So a sample is the same whoever asks for it, in blocks
  * of any size and from the middle as from the start.
+ *
+ * Main has checked a file's claims before it hands out a piece (`main/sound-files.ts`), because
+ * Mediabunny believes them.
  */
 import {
   AudioSampleSink,
@@ -18,6 +21,7 @@ import {
 } from "mediabunny";
 import type { ReadableSound } from "./readable-sounds.js";
 import { MAX_SOUND_PIECE, type SoundPiece } from "./sound-piece.js";
+import { takeTurns } from "./take-turns.js";
 
 /** What reads each sound on the one list. */
 export const SOUND_FORMATS = { WAV: WAVE, MP3, M4A: MP4 } satisfies Record<
@@ -35,10 +39,12 @@ const MAX_OPEN = 64;
 const MAX_KEPT = 1_048_576;
 /** The most a file may have Kinetic read before its first sound, and in one go (its index). */
 const MAX_HEADER = 64 * 1_048_576;
-/** Asks to main at a time. Main refuses more than twice as many. */
+/** Packets decoded for one second of sound. AAC has at most 188, but a file can say they last almost nothing. */
+const MAX_PACKETS = 1_000;
+/** Asks to main at a time. Main reads twice as many at once for all who ask. */
 const MAX_ASKS = 4;
-/** How much earlier than its index says a sound may end: decoders drop a last packet or two. */
-const LOST_END_SECONDS = 0.1;
+/** How much earlier than it should a sound may end: decoders drop a last packet or two. */
+const LOST_END_SECONDS = 0.15;
 
 /**
  * `missing`: no file there. `changed`: not the file the project was read with. `unreadable`: it
@@ -88,10 +94,15 @@ class NoPiece extends Error {
 
 class SoundFile {
   readonly opened: Promise<OpenSound>;
-  /** Set once main gives no bytes: the file is then opened anew for the next who asks. */
-  lost: NoPiece | undefined;
-  /** Asks not answered yet: a file in use isn't closed to make room. */
+  /** Set once main gives no bytes: the file is then opened anew for the next who asks. An
+      `AbortError` when its project or export is over. */
+  lost: NoPiece | DOMException | undefined;
+  /** Asks that still wait for an answer: a file in use isn't closed to make room. */
   users = 0;
+  /** Reads that wait for the next ask. */
+  private readonly paused: (() => void)[] = [];
+  /** How long it should play. */
+  private seconds = 0;
   private readonly input: Input;
   private header = 0;
   private ready = false;
@@ -117,9 +128,14 @@ class SoundFile {
 
   private async piece(position: number, length: number) {
     const piece = await this.ask(this.name, position, length);
-    if (piece && "bytes" in piece && piece.bytes.length === length) return piece;
+    if (piece && "bytes" in piece && piece.bytes.length === length) {
+      this.seconds = piece.seconds;
+      return piece;
+    }
     const reason = piece && "reason" in piece ? piece.reason : "changed";
-    this.lost = new NoPiece(reason === "read" ? "unreadable" : reason);
+    this.lost = piece
+      ? new NoPiece(reason === "read" ? "unreadable" : reason)
+      : new DOMException("The project or export is over", "AbortError");
     throw this.lost;
   }
 
@@ -129,6 +145,11 @@ class SoundFile {
     if (Math.max(length, this.header) > MAX_HEADER) throw new Error("Its header is too large");
     const out = new Uint8Array(length);
     for (let at = 0; at < length; at += MAX_SOUND_PIECE) {
+      // Whoever asked has gone (a jump far into an MP3 reads all before it). Failing here would
+      // make Mediabunny lose its place, so it waits, and goes on from there with the next ask.
+      while (this.users === 0 && !this.input.disposed)
+        await new Promise<void>((go) => this.paused.push(go));
+      if (this.input.disposed) throw new Error("The file was closed");
       const n = Math.min(MAX_SOUND_PIECE, length - at);
       out.set((await this.piece(start + at, n)).bytes, at);
     }
@@ -157,9 +178,11 @@ class SoundFile {
     const { rate, channels: count, sink, packets } = await this.opened;
     const channels = Array.from({ length: count }, () => new Float32Array(rate));
     let length = 0;
+    let decoded = 0;
     try {
       for await (const sample of sink.samples(second, second + 1)) {
         try {
+          if (++decoded > MAX_PACKETS) throw new Error("It has too many packets a second");
           if (sample.sampleRate !== rate) throw new Error("Its sample rate changes");
           const start = Math.round((sample.timestamp - second) * rate);
           const skip = Math.max(0, -start);
@@ -180,7 +203,7 @@ class SoundFile {
         }
       }
       if (length === rate) return { channels, length };
-      return (await this.goesOn(packets, second + length / rate, second + 1))
+      return (await this.goesOn(packets, second + length / rate, second + 1 - 0.5 / rate))
         ? { channels, length, broken: {} }
         : { channels, length };
     } catch (cause) {
@@ -190,19 +213,27 @@ class SoundFile {
     }
   }
 
-  /** Whether its index names sound between `from`, where decoding ended, and `to` (seconds). */
+  /** Whether there should be sound between `from`, where decoding ended, and `to` (seconds). */
   private async goesOn(packets: EncodedPacketSink, from: number, to: number): Promise<boolean> {
+    if ((await this.input.getFormat()) !== MP4)
+      return Math.min(this.seconds, to) - from > LOST_END_SECONDS;
+    // an M4A may have pauses, so its index is asked
     const last = await packets.getPacket(to, { metadataOnly: true });
     if (last) return Math.min(last.timestamp + last.duration, to) - from > LOST_END_SECONDS;
-    // None: they all come later, or its bytes lie past the end of the file. An MP3 has no index,
-    // so there that is only its very last packet.
-    if ((await this.input.getFormat()) === MP3) return false;
+    // none: they all come later, or its bytes lie past the end of the file
     const first = await packets.getFirstPacket({ metadataOnly: true });
     return first !== null && first.timestamp < to;
   }
 
+  /** Someone asks: reading goes on. */
+  join(): void {
+    this.users++;
+    for (const go of this.paused.splice(0)) go();
+  }
+
   close(): void {
     if (!this.input.disposed) this.input.dispose();
+    for (const go of this.paused.splice(0)) go();
   }
 }
 
@@ -217,8 +248,7 @@ export class SoundFiles {
   private readonly files = new Map<string, SoundFile>();
   private readonly stretches = new Map<string, { promise: Promise<Stretch>; bytes: number }>();
   private decoded = 0;
-  private asking = 0;
-  private readonly waiting: (() => void)[] = [];
+  private readonly inTurn = takeTurns(MAX_ASKS);
   private closed = false;
 
   constructor(private readonly ask: AskSound) {}
@@ -233,8 +263,12 @@ export class SoundFiles {
 
   /**
    * The samples [from, to) of every channel, at the sound's own rate. Shorter where the sound ends,
-   * empty after it. Rejects with a `SoundError`, or as `signal` says once it is aborted. What was
-   * being decoded for an aborted ask is at most a second of sound, and is kept.
+   * empty after it. Rejects with a `SoundError`, or as `signal` says once it is aborted.
+   *
+   * The arrays are the caller's own: it may keep and change them, so the mix (`mixSound`) can hold
+   * them. Ask well before they are to be heard: an MP3 has no index, so the first jump far into a
+   * long one reads everything before that place, about a second for an hour of sound. An aborted
+   * ask stops that reading; the next one for the same sound goes on from there.
    */
   async samples(
     sound: string,
@@ -270,7 +304,6 @@ export class SoundFiles {
     this.closed = true;
     for (const file of [...this.files.values()]) this.drop(file);
     this.stretches.clear();
-    for (const go of this.waiting.splice(0)) go();
   }
 
   private async use<T>(
@@ -281,24 +314,23 @@ export class SoundFiles {
     signal?.throwIfAborted();
     this.throwIfClosed();
     const file = this.fileOf(sound);
-    file.users++;
-    const done = work(file)
-      .catch((cause) => {
-        this.throwIfClosed();
-        if (cause instanceof SoundError) throw cause;
-        signal?.throwIfAborted();
-        if (file.lost) this.drop(file);
-        throw new SoundError(file.lost?.problem ?? "unreadable", sound, undefined, cause);
-      })
-      .finally(() => file.users--);
-    if (!signal) return done;
+    file.join();
+    const done = work(file).catch((cause) => {
+      this.throwIfClosed();
+      if (cause instanceof SoundError) throw cause;
+      signal?.throwIfAborted();
+      if (file.lost) this.drop(file);
+      if (file.lost instanceof DOMException) throw file.lost;
+      throw new SoundError(file.lost?.problem ?? "unreadable", sound, undefined, cause);
+    });
     const { promise: aborted, reject } = Promise.withResolvers<never>();
-    const stop = () => reject(signal.reason);
-    signal.addEventListener("abort", stop, { once: true });
+    const stop = () => reject(signal?.reason);
+    signal?.addEventListener("abort", stop, { once: true });
     try {
       return await Promise.race([done, aborted]);
     } finally {
-      signal.removeEventListener("abort", stop);
+      signal?.removeEventListener("abort", stop);
+      file.users--;
     }
   }
 
@@ -345,17 +377,10 @@ export class SoundFiles {
     return kept.promise;
   }
 
-  /** One ask to main, once fewer than `MAX_ASKS` are under way. */
-  private async limited(asked: Parameters<AskSound>): Promise<SoundPiece> {
-    if (this.asking < MAX_ASKS) this.asking++;
-    else await new Promise<void>((go) => this.waiting.push(go));
-    try {
+  private limited(asked: Parameters<AskSound>): Promise<SoundPiece> {
+    return this.inTurn(async () => {
       this.throwIfClosed();
-      return await this.ask(...asked);
-    } finally {
-      const next = this.waiting.shift();
-      if (next) next();
-      else this.asking--;
-    }
+      return this.ask(...asked);
+    });
   }
 }

@@ -244,3 +244,13 @@ The design is approved, with both recommended choices. The options stay here for
 - Playback, seeking, looping and export get particular attention for [synchronization](#staying-in-step).
 - The Windows encoder, Bluetooth and switching the output stay [required](#required-before-sound-is-called-complete).
 - Advanced audio processing and mixing interfaces are not in the initial scope.
+- Unsupported codecs are clearly reported, never turned into incomplete or silent audio without a word.
+- FLAC, Ogg Vorbis and Ogg Opus are a [follow-up](#follow-up-flac-ogg-vorbis-and-ogg-opus).
+
+## Follow-up: FLAC, Ogg Vorbis and Ogg Opus
+Approved (owner, 2026-12-21), once WAV, MP3 and M4A work reliably. The audio correctness work, tasks 1 to 9, comes first. The conditions:
+- Import, a sound's length, waveforms, the Preview and the export agree on the supported formats.
+- The decoding and validation that exist are used again where practical.
+- Valid and damaged files are tested on every platform.
+- Unsupported codecs are clearly reported.
+- New dependencies, licence duties or real architectural complexity are reported to the owner before going ahead.

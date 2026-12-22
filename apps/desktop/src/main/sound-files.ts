@@ -1,11 +1,13 @@
 /** A project's sound files: which it may read, and pieces of them for the pages that play and export. */
 import { createHash } from "node:crypto";
 import type { BigIntStats } from "node:fs";
-import { open, realpath } from "node:fs/promises";
+import { type FileHandle, open, realpath } from "node:fs/promises";
 import { resolve } from "node:path";
 import { MAX_SOUND_PIECE, type SoundPiece } from "../shared/sound-piece.js";
 import { PLAIN_READ_FLAGS } from "./bounded-file.js";
+import { Header, isDamaged } from "./header-reader.js";
 import type { LoadedProject } from "./project-folder.js";
+import { type SoundLength, soundLength } from "./sound-length.js";
 import { isAbsent, traceLinks } from "./way-out.js";
 
 /** One version of a file: also changes when it is replaced or touched. */
@@ -47,17 +49,49 @@ export function audioFilesOf(
   return out;
 }
 
+/** Fills `into` from `position`; fewer bytes only at the end of the file. */
+async function fill(handle: FileHandle, into: Uint8Array, position: number): Promise<number> {
+  let n = 0;
+  while (n < into.length) {
+    const { bytesRead } = await handle.read(into, n, into.length - n, position + n);
+    if (!bytesRead) break;
+    n += bytesRead;
+  }
+  return n;
+}
+
+/** What import would say of the file: its length, or null when it isn't a sound Kinetic can read. */
+async function checkSound(handle: FileHandle, size: number, signal: AbortSignal) {
+  const file = { read: (into: Uint8Array, position: number) => fill(handle, into, position) };
+  try {
+    const found = await soundLength(new Header(file, size, signal));
+    return typeof found === "object" ? found : null;
+  } catch (e) {
+    if (isDamaged(e)) return null;
+    throw e;
+  }
+}
+
+/** What was found of each version of a file (`identity`), checked once. */
+export type SoundChecks = Map<string, Promise<SoundLength | null>>;
+
 const isCount = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
 
 /**
  * Part of `file`, a sound of the project in `root`, while it is still the version `token` names
  * (`identity`). The path was checked when the project was read. Links can change since, so where it
  * leads is asked again before the file is opened, and the file it leads to is opened by that name.
+ *
+ * No piece goes out before `checks` has the file's header checked. The page opens it with a library
+ * that believes what a file claims, and a small one can claim enough to freeze the page. Import
+ * checked it too, but the file can have changed on disk since, or never have been imported.
  */
 export async function readSoundPiece(
   root: string,
   file: string,
   token: string,
+  checks: SoundChecks,
+  signal: AbortSignal,
   position: unknown,
   length: unknown,
 ): Promise<Exclude<SoundPiece, null>> {
@@ -73,14 +107,36 @@ export async function readSoundPiece(
       };
       const size = await same();
       if (size === null) return { reason: "changed" };
-      if (position + length > size) return { reason: "read" };
+      let check = checks.get(token);
+      if (!check) {
+        check = checkSound(handle, size, signal);
+        checks.set(token, check);
+        check.catch(() => checks.delete(token));
+      }
+      const sound = await check;
+      if (!sound) return { reason: (await same()) === null ? "changed" : "read" };
+      const gaps = sound.gaps ?? [];
+      const played = gaps.reduce((left, [from, to]) => left - (to - from), size);
+      if (position + length > played) return { reason: "read" };
       const bytes = new Uint8Array(length);
       for (let at = 0; at < length; ) {
-        const { bytesRead } = await handle.read(bytes, at, length - at, position + at);
-        if (!bytesRead) return { reason: "changed" };
-        at += bytesRead;
+        // where that is in the file, and how much comes before the next gap
+        let start = position + at;
+        let most = length - at;
+        for (const [from, to] of gaps) {
+          if (start < from) {
+            most = Math.min(most, from - start);
+            break;
+          }
+          start += to - from;
+        }
+        if ((await fill(handle, bytes.subarray(at, at + most), start)) < most)
+          return { reason: "changed" };
+        at += most;
       }
-      return (await same()) === null ? { reason: "changed" } : { size, bytes };
+      return (await same()) === null
+        ? { reason: "changed" }
+        : { size: played, seconds: sound.claims ?? sound.seconds, bytes };
     } finally {
       await handle.close();
     }

@@ -28,7 +28,8 @@ export function wavFile(samples: number, o: { rate?: number; channels?: number }
 }
 export const wavSample = (i: number, c = 0) => (i * 7 + c * 1000) % 30_000;
 
-/** `SoundFiles` over bytes in memory. `asks` lists each ask; `most` is how many ran at once. */
+/** `SoundFiles` over bytes in memory, without main's check of them. `asks` lists each ask; `most` is
+    how many ran at once. */
 export function soundsOf(files: Record<string, Buffer>, instead?: AskSound) {
   const seen = { asks: [] as [string, number, number][], most: 0 };
   let now = 0;
@@ -42,7 +43,7 @@ export function soundsOf(files: Record<string, Buffer>, instead?: AskSound) {
       if (!file) return { reason: "missing" };
       if (position + length > file.length) return { reason: "read" };
       const bytes = new Uint8Array(file.subarray(position, position + length));
-      return { size: file.length, bytes };
+      return { size: file.length, seconds: 0, bytes };
     } finally {
       now--;
     }

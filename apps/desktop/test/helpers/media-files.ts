@@ -106,7 +106,7 @@ export const webpFile = {
     ),
 };
 
-const box = (type: string, ...parts: Buffer[]) => {
+export const box = (type: string, ...parts: Buffer[]) => {
   const body = Buffer.concat(parts);
   return Buffer.concat([u32(8 + body.length), Buffer.from(type, "latin1"), body]);
 };

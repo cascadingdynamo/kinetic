@@ -8,7 +8,7 @@
 import { joined, type Sentence, say } from "@kinetic/engine";
 import { READABLE_SOUNDS } from "../shared/readable-sounds.js";
 import type { OpenFile } from "./atomic-file.js";
-import { Damaged, Header, PIECE } from "./header-reader.js";
+import { Damaged, Header, isDamaged, PIECE } from "./header-reader.js";
 import { soundLength } from "./sound-length.js";
 
 /** Width and height as shown, a phone's rotation counted. `transparency`: the file has a channel
@@ -289,13 +289,13 @@ async function avif(h: Header, moving: boolean): Promise<Size> {
   };
 }
 
-/** A sound one of the readers knows, with its length. `audioOnly`: its header says so. */
-async function sound(h: Header, audioOnly: boolean): Promise<MediaFacts | MediaProblem> {
-  const seconds = await soundLength(h, audioOnly);
-  if (seconds === null) return PROBLEMS.unknown;
-  if (seconds === "video") return PROBLEMS.video;
-  if (seconds === "codec") return unreadableSound;
-  return seconds > 0 && Number.isFinite(seconds) ? { kind: "audio", seconds } : damaged;
+/** A sound one of the readers knows, with its length. */
+async function sound(h: Header): Promise<MediaFacts | MediaProblem> {
+  const found = await soundLength(h);
+  if (found === null) return PROBLEMS.unknown;
+  if (found === "video") return PROBLEMS.video;
+  if (found === "codec") return unreadableSound;
+  return { kind: "audio", seconds: found.seconds };
 }
 
 const HEIC = ["heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1"];
@@ -333,7 +333,7 @@ async function look(
     if (kinds.some((k) => HEIC.includes(k))) return PROBLEMS.heic;
     if (form === "crx ") return PROBLEMS.raw;
     if (form === "qt  ") return PROBLEMS.video;
-    return sound(h, form === "M4A " || form === "M4B ");
+    return sound(h);
   }
   if (["49492a00", "4d4d002a", "49495500", "4949524f", "49495253"].includes(start))
     return PROBLEMS.raw;
@@ -341,7 +341,7 @@ async function look(
   if (start === "1a45dfa3" || (four === "RIFF" && form === "AVI ")) return PROBLEMS.video;
   if (/^(?:\xef\xbb\xbf)?\s*<(?:svg|[?!])/.test(text(0, 512)))
     return /<svg[\s>]/.test(text(0, head.length)) ? PROBLEMS.svg : PROBLEMS.unknown;
-  const found = await sound(h, false);
+  const found = await sound(h);
   // sounds no reader takes
   const other =
     ["OggS", "fLaC", "caff", "MThd"].includes(four) ||
@@ -360,8 +360,7 @@ export async function mediaFacts(
   try {
     return await look(file, size, signal);
   } catch (e) {
-    // a number past the end of a small part: Node's own range error
-    if (e instanceof Damaged || e instanceof RangeError) return damaged;
+    if (isDamaged(e)) return damaged;
     throw e;
   }
 }
