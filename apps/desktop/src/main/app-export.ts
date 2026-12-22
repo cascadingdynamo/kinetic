@@ -8,7 +8,7 @@
  */
 import type { BigIntStats } from "node:fs";
 import { lstat, stat } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import {
   BUILTIN_COMPONENTS,
   BUILTIN_MODIFIERS,
@@ -47,6 +47,10 @@ const MOST_READS = 3;
 
 export type ExportRenderer = Pick<RenderHost, "exportMp4" | "close">;
 type Remembered = Pick<AppState, "exporting" | "exportPlaces">;
+/** A change of it, or what makes one from the state as it is once earlier changes are saved. */
+type Change = Remembered | ((now: Remembered) => Remembered);
+type Note = NonNullable<Remembered["exporting"]>[number];
+const sameNote = (a: Note, b: Note) => a.out === b.out && a.pid === b.pid && a.saved === b.saved;
 
 export interface AppExportHost {
   handle(channel: string, fn: (e: IpcMainInvokeEvent, ...args: unknown[]) => unknown): void;
@@ -58,7 +62,7 @@ export interface AppExportHost {
   folderOf(sessionId: unknown): string | undefined;
   /** Once every project write asked for so far has ended; false when that takes too long. */
   writesDone(): Promise<boolean>;
-  state: { get(): Remembered; update(change: Remembered): Promise<unknown> };
+  state: { get(): Remembered; update(change: Change): Promise<unknown> };
   /** A render host for one export. */
   startHost(): Promise<ExportRenderer>;
   /** Keeps the computer from sleeping until the answer is called. */
@@ -105,7 +109,17 @@ const told = ({ code, message, wrong = [] }: Refusal & { wrong?: string[] }): Ex
   code,
   message: [message, ...wrong].join(" "),
 });
-const problemOf = (error: unknown): ExportProblem => {
+/** `out`: the video's path, whose folder is never said, since agents can read Output. */
+const problemOf = (error: unknown, out?: string): ExportProblem => {
+  if (error instanceof CannotWriteError) {
+    const folder = out === undefined ? "" : dirname(out);
+    const message = folder
+      ? error.message
+          .replaceAll(folder.endsWith(sep) ? folder : folder + sep, "")
+          .replaceAll(folder, basename(folder))
+      : error.message;
+    return { code: error.taken ? "export.nameTaken" : "export.cannotWrite", message };
+  }
   const known = failureOf(error);
   if (known) return told(known);
   return { code: "export.failed", message: error instanceof Error ? error.message : String(error) };
@@ -118,20 +132,29 @@ const at = (path: string) =>
     throw e;
   });
 
+async function copyOf(project: Awaited<ReturnType<typeof loadProjectFolder>>) {
+  const load = await buildLoadPayload(project);
+  const sounds = await exportSounds(project);
+  return load && { load, sounds };
+}
+
 /** The project in `dir` with everything an export draws, or null while its files keep changing. All
     of it is one version: whatever another program saves during the read shows in a second look. */
 async function readProject(dir: string) {
   const look = () => loadProjectFolder(dir, { trackAssets: true });
   let project = await look();
   for (let n = 0; n < MOST_READS; n++) {
-    const load = await buildLoadPayload(project);
-    const sounds = await exportSounds(project);
+    // a file that is gone for a moment while it is saved fails this: judged after the second look
+    const [read] = await Promise.allSettled([copyOf(project)]);
     const now = await look();
     const same =
       String(project.bytes) === String(now.bytes) &&
       project.componentCode === now.componentCode &&
       project.assetStamp?.hash === now.assetStamp?.hash;
-    if (same) return { project, saved: load && { load, sounds } };
+    if (same) {
+      if (read.status === "rejected") throw read.reason;
+      return { project, saved: read.value };
+    }
     project = now;
   }
   return null;
@@ -188,20 +211,27 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
     toldAt = now;
     h.page()?.send("exports:state", next);
   };
-  const remember = (change: Remembered) =>
+  const remember = (change: Change) =>
     h.state.update(change).catch((e: unknown) => {
       h.log("Could not note the running export", { error: String(e) });
     });
-  /** Best effort: the next export to the same name removes what stays. */
-  const clean = async ({ out, pid, saved }: NonNullable<Remembered["exporting"]>) => {
-    await removeLeftover(out, pid, saved).catch((e: unknown) => {
+  /** Puts `note` on the list of unfinished files, first, in the place of `was`. */
+  const swap = (was: Note, note?: Note) =>
+    remember(({ exporting = [] }) => ({
+      exporting: [...(note ? [note] : []), ...exporting.filter((n) => !sameNote(n, was))],
+    }));
+  /** Best effort. What can't be looked for (its drive is away) or removed stays noted, for the next
+      start; the state keeps the latest few. */
+  const clean = async (note: Note) => {
+    const gone = await removeLeftover(note.out, note.pid, note.saved).catch((e: unknown) => {
       h.log("Could not remove an unfinished export", { error: String(e) });
+      return false;
     });
-    const now = h.state.get().exporting;
-    if (now?.out === out && now.pid === pid) await remember({ exporting: undefined });
+    if (gone) await swap(note);
   };
-  const left = h.state.get().exporting;
-  const cleaned = left ? clean(left) : Promise.resolve();
+  const left = h.state.get().exporting ?? [];
+  // one after another, so that drives that don't answer never hold more than one thread
+  const cleaned = left.reduce((before, n) => before.then(() => clean(n)), Promise.resolve());
 
   h.handle("exports:state", (e) => {
     h.requireUi(e, "exports:state");
@@ -337,7 +367,7 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
     const name = basename(out);
     let savedAs = out;
     let stopped = o.by.signal;
-    let note: NonNullable<Remembered["exporting"]> = { out, pid: process.pid };
+    let note: Note = { out, pid: process.pid };
 
     /** The first name that is free. A project that is gone has no file left to protect here, as
         nothing is replaced. */
@@ -351,13 +381,14 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
         if (why === null) {
           savedAs = file;
           // a crash right after leaves the unfinished file as a second name of this one
+          const was = note;
           note = { ...note, saved: file };
-          await remember({ exporting: note });
+          await swap(was, note);
           return file;
         }
         refused = why;
       }
-      throw new CannotWriteError(refused);
+      throw new CannotWriteError(refused, true);
     };
     const beforeRename = async () => {
       const there = o.replacing && (await at(out));
@@ -375,9 +406,9 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
       try {
         awake = h.keepAwake();
         // before the file is made: after a crash the next start knows where to look
-        await remember({ exporting: note });
+        await swap(note, note);
         // its clean-up must not meet the file made here
-        if (left?.out === out) await unlessStopped(cleaned, signal);
+        if (left.some((n) => n.out === out)) await unlessStopped(cleaned, signal);
         signal.throwIfAborted();
         const starting = h.startHost();
         try {
@@ -436,7 +467,7 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
         end = { ...about, name, state: "cancelled", by: o.by.signal.aborted ? "user" : "ending" };
       else {
         h.log("An export failed", { error: String(error) });
-        end = { ...about, name, state: "failed", problem: problemOf(error) };
+        end = { ...about, name, state: "failed", problem: problemOf(error, out) };
       }
     }
     busy = false;

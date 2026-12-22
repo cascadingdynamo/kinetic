@@ -12,7 +12,7 @@
  */
 import { randomBytes } from "node:crypto";
 import type { BigIntStats } from "node:fs";
-import { type FileHandle, link, lstat, open, readdir, rename, rm } from "node:fs/promises";
+import { type FileHandle, link, lstat, open, readdir, rename, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { fileNamed, type Sentence, say } from "@kinetic/engine";
 import { FILE_NAME_MAX, fileNameFits } from "../shared/file-name.js";
@@ -303,9 +303,13 @@ async function removeIfIt(
  * our file. Throws a `cannot write` error, the CLI's wording for an export that can't start,
  * when the file is someone else's or another export to the same file is running.
  */
-/** An export that can't write its file, in Kinetic's words: they start with `cannot write`. */
+/** An export that can't write its file, in Kinetic's words: they start with `cannot write`.
+    `taken`: only this name is in use, so another one works. */
 export class CannotWriteError extends Error {
-  constructor(readonly said: Sentence) {
+  constructor(
+    readonly said: Sentence,
+    readonly taken = false,
+  ) {
     super(said);
   }
 }
@@ -328,6 +332,7 @@ export async function claimPartial(out: string, opts: ClaimOptions = {}): Promis
   const running = () =>
     new CannotWriteError(
       say`cannot write ${fileNamed(out)}: another export to this file is running. Wait for it to finish, or export to another file. If none is running, delete ${fileNamed(partial)}.`,
+      true,
     );
   // its mark names this process, so the file alone can't tell it from a leftover. Reserved from
   // here on, so a second claim in this process that starts while this one runs is refused.
@@ -350,6 +355,12 @@ export async function claimPartial(out: string, opts: ClaimOptions = {}): Promis
   return claimed;
 }
 
+/** Whether the file at `path` is a second name of the video at `saved`. */
+async function isSecondName(path: string, saved: string): Promise<boolean> {
+  const [a, b] = await Promise.all([path, saved].map((p) => stats(p).catch(() => null)));
+  return !!a?.isFile() && a.nlink > 1n && !!b && sameId(identityOf(a), identityOf(b));
+}
+
 /**
  * Drops `<out>.partial` when it is a second name of the file at `<out>` (or `saved`): what a kill,
  * or a delete that failed, leaves of a new video (`publishNew`). The video stays. True when it was
@@ -362,10 +373,7 @@ export async function dropSecondName(
   fs: Fs = { rename, link, rm },
   platform = process.platform,
 ): Promise<boolean> {
-  const isVideo = async (path: string) => {
-    const [a, b] = await Promise.all([path, saved].map((p) => stats(p).catch(() => null)));
-    return !!a?.isFile() && a.nlink > 1n && !!b && sameId(identityOf(a), identityOf(b));
-  };
+  const isVideo = (path: string) => isSecondName(path, saved);
   const partial = `${out}.partial`;
   return (await isVideo(partial)) && removeIfIt(partial, isVideo, fs, platform);
 }
@@ -384,16 +392,20 @@ const isLeftover =
 /**
  * Removes what the export to `out` by the process `pid` left when it was killed: its `.partial`
  * with that process's mark, or the second name of the video it had saved (at `saved`). Nothing
- * else, and never one that a running export writes.
+ * else, and never one that a running export writes. True once nothing of that export is there: not
+ * when it couldn't be removed, and a missing folder throws, as its drive may only be away.
  */
-export async function removeLeftover(out: string, pid: number, saved = out): Promise<void> {
+export async function removeLeftover(out: string, pid: number, saved = out): Promise<boolean> {
   const partial = `${out}.partial`;
-  if (claimedHere.has(partial)) return;
-  if (await dropSecondName(out, saved)) return;
+  if (claimedHere.has(partial)) return false;
+  if (await dropSecondName(out, saved)) return true;
   const found = await inspect(partial, pidAlive, Date.now);
-  if (found.state !== "stale" || (await pidOfFile(partial)) !== pid) return;
+  if (found.state === "none") return (await stat(dirname(partial))).isDirectory();
+  if (found.state === "foreign") return !(await isSecondName(partial, saved));
+  if ((await pidOfFile(partial)) !== pid) return true;
+  if (found.state !== "stale") return false;
   const fs: Fs = { rename, link, rm };
-  await removeIfIt(partial, isLeftover(found.judged, pidAlive, Date.now), fs, process.platform);
+  return removeIfIt(partial, isLeftover(found.judged, pidAlive, Date.now), fs, process.platform);
 }
 
 /** Removes a leftover at `partial` (only the very file judged) and creates ours exclusively. */
@@ -413,6 +425,7 @@ async function createPartial(
   if (found.state === "foreign") {
     throw new CannotWriteError(
       say`cannot write ${fileNamed(out)}: ${fileNamed(partial)} already exists and isn't from an export. Move or rename it, then export again.`,
+      true,
     );
   }
   if (found.state === "running") throw running();
