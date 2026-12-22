@@ -33,8 +33,8 @@ it("says of each reason a place is refused what is true, and what helps", () => 
   };
   expect(["inUse", "notHere", "cannotCheck"].map(said)).toEqual([
     "The project uses this file. Try another name.",
-    "The video can't go here. Try another name or folder.",
-    "Kinetic couldn't check the files. Try again, or see Output.",
+    "Can't save here. Try another name or folder.",
+    "Couldn't check the files. See why in Output.",
   ]);
   expect(failureWords("export.cannotWrite").fix).toBe(
     "Close it if it's open, or try another folder.",

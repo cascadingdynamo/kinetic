@@ -208,24 +208,24 @@ export const exporting = {
     note: 'Follows "The project uses this file."',
   },
   "export.problem.notHere": {
-    text: "The video can't go here.",
+    text: "Can't save here.",
     slot: "errorWhat",
     note: "In the Export Video dialog's footer, why the export didn't start: the folder is Kinetic's own, or a link in the project leads out of it. The next sentence says what to do.",
   },
   "export.problem.notHere.fix": {
     text: "Try another name or folder.",
     slot: "errorFix",
-    note: 'Follows "The video can\'t be saved here."',
+    note: 'Follows "Can\'t save here."',
   },
   "export.problem.unchecked": {
-    text: "Kinetic couldn't check the files.",
+    text: "Couldn't check the files.",
     slot: "errorWhat",
     note: "In the Export Video dialog's footer, why the export didn't start: the project's files or the folder couldn't be read just then, as while project.json is being saved, so Kinetic can't tell whether the video would replace a file the project needs. The next sentence says what to do.",
   },
   "export.problem.unchecked.fix": {
-    text: "Try again, or see Output.",
+    text: "See why in Output.",
     slot: "errorFix",
-    note: 'Follows "Kinetic couldn\'t check the files." Output has the reason.',
+    note: 'Follows "Couldn\'t check the files."',
   },
   "export.problem.empty": {
     text: "There are no clips.",
