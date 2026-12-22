@@ -55,19 +55,23 @@ function fixture(build = "primary", afterUpload?: (files: ReturnType<typeof asse
     prerelease: false,
     tag_name: tag,
     target_commitish: commit,
-    assets: [win, ...linux, "latest.yml", "latest-linux.yml", ...(mac ? [] : [source])].map(
-      (name) => asset(name, name),
+    assets: [win, ...linux, "latest.yml", "latest-linux.yml", source].map((name) =>
+      asset(name, name),
     ),
   };
   if (!mac) env.RELEASE_ID = String(release.id);
   const ref = { ref: `refs/tags/${tag}`, object: { type: "commit", sha: commit } };
   const refs = mac ? [ref] : [];
+  // the release's commit has the script that makes the sound encoder's source
+  const scripts = [{ name: "aac-source.mjs" }];
   const uploads: string[] = [];
   const gh = (...args: string[]) => {
     if (args[0] === "api") {
       switch (args[1]) {
         case `repos/owner/repo/git/matching-refs/tags/${tag}`:
           return JSON.stringify(refs);
+        case `repos/owner/repo/contents/scripts/package?ref=${commit}`:
+          return JSON.stringify(scripts);
         case "repos/owner/repo/releases/27":
           return JSON.stringify(release);
         case `repos/owner/repo/releases/tags/${tag}`:
@@ -140,6 +144,7 @@ function fixture(build = "primary", afterUpload?: (files: ReturnType<typeof asse
     release,
     refs,
     ref,
+    scripts,
     uploads,
     folder,
     observe,
@@ -342,6 +347,18 @@ it("binds a delayed Mac build to the published commit and checks the DMG before 
   f.ref.object.sha = commit;
   await f.stage("finish");
   expect(f.uploads).toEqual(["Kinetic-mac.json", "Kinetic-mac.sigstore.json"]);
+});
+
+it("adds no Mac app to a release that lacks the sound encoder's source, unless it is older", async () => {
+  const f = fixture("mac");
+  await f.measure();
+  f.release.assets = f.release.assets.filter((a) => a.name !== source);
+  await expect(f.stage("claim")).rejects.toThrow(`Missing asset: ${source}`);
+  expect(() => f.output("upload")).toThrow();
+  // a release from before the encoder never had one
+  f.scripts.length = 0;
+  await f.stage("claim");
+  expect(f.output("upload")).toBe("true");
 });
 
 it("never replaces an existing Mac download or pairs it with another build's proof", async () => {
