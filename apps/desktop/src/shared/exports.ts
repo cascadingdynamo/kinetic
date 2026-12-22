@@ -7,6 +7,14 @@ export interface ExportPlace {
   name: string;
 }
 
+/** How the room on the folder's disk falls short of what the video may take; null when it doesn't. */
+export interface ExportRoom {
+  /** Bytes to free before there is surely enough. */
+  missing: number;
+  /** True when an export can't start. False: it may still fit, since simple videos are small. */
+  refused: boolean;
+}
+
 export interface ExportAsk {
   sessionId: number;
   /** The file's name, with or without `.mp4`; never a path. The folder is the one last shown
@@ -53,16 +61,34 @@ export type ExportState = { id: number; name: string; project: string } & (
       width: number;
       height: number;
       bytes: number;
-      /** English, for Output. */
+      /** What is wrong with the video's sound: English, for Output. The numbers below say
+          it to the user (`problemLines`). */
       warnings: string[];
-      /** Clips left out because their code failed, and frames of the file unlike the drawn ones
-          (null: not checked). */
+      /** How it was made, such as without the graphics hardware, and that its sound wasn't
+          checked: also for Output. Nothing known is wrong with the video. */
+      notes: string[];
+      /** Clips with a red box in their place, at least in some frames: their code failed, or an
+          image or font isn't set or can't be used. */
       failedClips: number;
+      /** Frames of the file unlike the drawn ones; null: not compared. */
       unlikeFrames: number | null;
-      /** Samples of the sound that were too loud and cut off at full level. */
-      cutSamples: number;
+      /** Its sound track; null: none, as nothing is heard in the frames exported. */
+      sound: {
+        /** Samples, of both sides, that were too loud and cut off at full level. */
+        cut: number;
+        /** Audio clips that are silent from some frame on, as their file couldn't be read there. */
+        broken: number;
+        /** Nothing in it can be heard. */
+        silent: boolean;
+        /** Places where the file's sound isn't what was mixed; null: not compared. */
+        unlike: number | null;
+      } | null;
     }
   | { state: "failed"; problem: ExportProblem }
   /** By the user, or because the app was ending: when it runs on after all, it says so. */
   | { state: "cancelled"; by: "user" | "ending" }
 );
+
+/** What asking for the finished video came to. "gone": it was moved, replaced or deleted since, so
+    nothing was opened. "noApp": the system has no app that plays it. */
+export type ExportOpened = "ok" | "gone" | "noApp";

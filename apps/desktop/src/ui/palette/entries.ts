@@ -46,6 +46,8 @@ export interface PaletteEntry {
   altShortcuts?: readonly string[];
   /** What Enter does, for the action line. Read when shown. */
   does(): Text<"description">;
+  /** Other words it is found by (`Command.keywords`). */
+  keywords?: readonly string[];
   /** Set: shown dimmed with this reason, and Enter does nothing. */
   unavailable?: Text<"description">;
   /**
@@ -145,15 +147,23 @@ export function listEntries(): ListedEntry[] {
   return out;
 }
 
+/** An entry's score by its name, else by the best of its other words, a little lower. */
+function entryScore(query: string, e: PaletteEntry): number | null {
+  const byName = fuzzyScore(query, e.title);
+  if (byName !== null) return byName;
+  const others = (e.keywords ?? []).flatMap((w) => fuzzyScore(query, w) ?? []);
+  return others.length > 0 ? Math.max(...others) - 100 : null;
+}
+
 /**
- * Entries whose title matches `query` (`fuzzyScore`), best first. No query lists them by section
+ * Entries whose title or other words match `query` (`entryScore`), best first. No query lists them by section
  * order, then title.
  */
 export function searchEntries(query: string): ListedEntry[] {
   const empty = query.trim() === "";
   const scored: { e: ListedEntry; s: number }[] = [];
   for (const e of listEntries()) {
-    const s = fuzzyScore(query, e.title);
+    const s = entryScore(query, e);
     if (s !== null) scored.push({ e, s });
   }
   scored.sort((a, b) =>

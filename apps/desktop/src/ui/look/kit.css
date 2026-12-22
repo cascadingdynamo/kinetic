@@ -348,7 +348,10 @@ textarea {
   cursor: default;
 }
 .k-btn--ghost:disabled,
-.k-btn--ghost:disabled:hover {
+.k-btn--ghost:disabled:hover,
+.k-btn--ghost[aria-disabled="true"],
+.k-btn--ghost[aria-disabled="true"]:hover,
+.k-btn--ghost[aria-disabled="true"]:active {
   background: transparent;
   border-color: transparent;
 }
@@ -1115,6 +1118,12 @@ textarea {
   right: calc((var(--k-control-h) - var(--k-control-h-sm)) / 2);
   display: flex;
 }
+/* Words at the end (".mp4"): quiet, as far from the edge as the text, and never a target. */
+.k-field-end--text {
+  right: var(--k-space-2);
+  color: var(--k-faint);
+  pointer-events: none;
+}
 .k-input {
   height: var(--k-control-h);
   width: 100%;
@@ -1129,6 +1138,12 @@ textarea {
 /* The input leaves room for what TextField `end` and `start` draw inside its box. */
 .k-input[data-end] {
   padding-right: calc(var(--k-control-h-sm) + var(--k-space-1));
+}
+.k-input[data-end="text"] {
+  padding-right: calc(2 * var(--k-space-2) + 4ch); /* ".mp4" */
+}
+.k-input[readonly] {
+  text-overflow: ellipsis;
 }
 .k-input[data-start] {
   padding-left: calc(var(--k-space-2) + var(--k-icon-sm) + var(--k-space-2));
@@ -2825,16 +2840,91 @@ button.k-status-item:hover {
 button.k-status-item:active {
   background: var(--k-press);
 }
-.k-status-item--ok {
+.k-status-item--fill {
+  color: var(--k-text);
+}
+/* a state's colour stays while it is pointed at: it is what the item says */
+.k-status-item--ok,
+button.k-status-item--ok:hover {
   color: var(--k-ok);
 }
-.k-status-item--warn {
+.k-status-item--warn,
+button.k-status-item--warn:hover {
   color: var(--k-warn);
 }
-.k-status-item--bad {
+.k-status-item--bad,
+button.k-status-item--bad:hover {
   color: var(--k-bad);
 }
 
+/* StatusItem `fill`: as wide as the place it is in, whatever it shows; its tooltip's anchor too. */
+.k-tip-anchor:has(> .k-status-item--fill),
+.k-status-item--fill {
+  width: 100%;
+}
+.k-status-item:focus-visible {
+  outline: var(--k-focus);
+  outline-offset: calc(-1 * var(--k-focus-offset));
+}
+
+/* ---------- ProgressBar (look/kit/ProgressBar.tsx) ---------- */
+
+.k-progress {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  height: var(--k-progress-h);
+  overflow: hidden;
+  border-radius: var(--k-radius-full);
+  background: var(--k-progress-track);
+}
+.k-progress-fill {
+  display: block;
+  height: 100%;
+  background: var(--k-text);
+}
+
+/* ---------- Popover (look/kit/Popover.tsx) ---------- */
+
+.k-popover-anchor {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 100%;
+}
+.k-popover {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + var(--k-space-2));
+  z-index: var(--k-z-menu);
+  display: flex;
+  flex-direction: column;
+  gap: var(--k-space-2);
+  box-sizing: border-box;
+  width: min(var(--k-popover-w), calc(100vw - 2 * var(--k-space-2)));
+  min-height: var(--k-popover-min-h);
+  max-height: calc(100vh - var(--k-status-h) - 2 * var(--k-space-2));
+  padding: var(--k-space-3);
+  border-radius: var(--k-radius-lg);
+  background: var(--k-raised);
+  box-shadow: var(--k-shadow);
+  color: var(--k-text);
+  font-size: var(--k-text-md);
+  line-height: var(--k-leading);
+  text-align: start;
+  white-space: normal;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  outline: none;
+  animation: k-fade var(--k-dur-fast) var(--k-ease);
+}
+.k-popover-anchor--inline,
+.k-popover-anchor--inline > .k-popover {
+  position: static;
+  width: var(--k-popover-w);
+  height: auto;
+  animation: none;
+}
 /* ---------- Badge (look/kit/Badge.tsx) ---------- */
 
 /* A count as an icon and a number in a status tone: no fill, no pill. */

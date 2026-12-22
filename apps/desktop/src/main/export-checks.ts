@@ -162,13 +162,17 @@ export async function checkSpace(
 const leftoverBytes = async (partial: string) =>
   (await partialState(partial)) === "stale" ? (await lstat(partial)).blocks * 512 : 0;
 
-/** The `warnings` of an export that was saved: what the checks and its sound add. */
-export const checkWarnings = (r: {
+type Checked = {
   space?: LowSpace;
   software?: true;
   soundUnchecked?: true;
   sound?: MixedInto | null;
-}): Sentence[] => [
+};
+/** The `warnings` of an export that was saved: what the checks and its sound add. */
+export const checkWarnings = (r: Checked): Sentence[] => [...madeHow(r), ...soundWrong(r)];
+
+/** How it was made, and that its sound wasn't checked: no known fault of the video. */
+export const madeHow = (r: Checked): Sentence[] => [
   ...(r.space
     ? [
         say`Space was short: the drive had ${mb(r.space.free)} free when the export started. A video like this can take about ${mb(r.space.estimate)}, and ${LEAVES}.`,
@@ -181,12 +185,17 @@ export const checkWarnings = (r: {
     : []),
   // what was read back says more than the encoder's test did
   ...(r.sound?.heard
-    ? heardWarnings(r.sound.heard)
+    ? []
     : r.soundUnchecked
       ? [soundUnchecked()]
       : r.sound
         ? [soundNotRead()]
         : []),
+];
+
+/** Where the video's sound isn't the project's. */
+export const soundWrong = (r: Checked): Sentence[] => [
+  ...(r.sound?.heard ? heardWarnings(r.sound.heard) : []),
   ...(r.sound?.broken ?? []).map(
     ({ clipId, asset, frame }) =>
       say`Audio clip ${quoted(clipId)} is silent in the video from frame ${frame} on: no more of its sound could be read (asset ${quoted(asset)}).`,

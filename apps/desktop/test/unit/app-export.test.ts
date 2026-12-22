@@ -174,6 +174,8 @@ let limits: Parameters<typeof RenderHost.start>[0];
 let drawing: () => Promise<void> | void;
 let drawn: () => Promise<void> | void;
 const log = vi.fn();
+const show = vi.fn();
+const play = vi.fn(async (_file: string) => "");
 
 const call = (channel: string, ...args: unknown[]) =>
   handlers.get(channel)?.({ sender: {} }, ...args);
@@ -223,7 +225,7 @@ function register(o: Partial<AppExportHost> = {}) {
       awake++;
       return () => void awake--;
     },
-    log,
+    ...{ log, show, play },
     ...o,
   }));
 }
@@ -262,6 +264,8 @@ beforeEach(() => {
   disk.free = undefined;
   host.loads = async () => {};
   showOpenDialog.mockReset();
+  show.mockClear();
+  play.mockClear();
   host.run = async (job: Extract<HostJob, { type: "export" }>) => {
     const { jobId, video: spec } = job;
     host.says({ type: "loaded", jobId, components: {}, problems: [] });
@@ -288,6 +292,24 @@ afterEach(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
+describe("room for the video", () => {
+  const room = (total = 1800) =>
+    call("exports:room", SESSION, { width: 1080, height: 1920, fps: 30, total });
+  it("is said for the folder shown: enough, maybe short, or too little to start", async () => {
+    expect(await room()).toBeNull(); // no folder shown yet
+    await place();
+    disk.free = 1e9;
+    expect(await room()).toBeNull();
+    disk.free = 510e6;
+    expect(await room()).toMatchObject({ refused: false });
+    disk.free = 400e6;
+    const short = (await room()) as { missing: number; refused: boolean };
+    expect(short.refused).toBe(true);
+    expect(short.missing).toBeGreaterThan(100e6);
+    await expect(call("exports:room", SESSION, { width: 1080 })).rejects.toThrow("expects");
+  });
+});
+
 describe("a first export", () => {
   it("goes to the project's folder under its name, and says how far it is", async () => {
     expect(await place()).toEqual({ folder: dir, name: "My Film" });
@@ -296,7 +318,16 @@ describe("a first export", () => {
       state: "done",
       name: "My Film.mp4",
       project: "My Film",
-      ...{ frames: FRAMES, fps: 30, width: 16, height: 16, warnings: [], failedClips: 0 },
+      ...{
+        frames: FRAMES,
+        fps: 30,
+        width: 16,
+        height: 16,
+        warnings: [],
+        notes: [],
+        failedClips: 0,
+        sound: null,
+      },
       bytes: video("My Film.mp4").length,
     });
     expect(end).not.toHaveProperty("asked");
@@ -306,6 +337,39 @@ describe("a first export", () => {
     ]);
     expect(await call("exports:state")).toEqual(end);
     expect(noted()).toEqual([]);
+  });
+
+  it("tells what is wrong with the sound apart from how the video was made", async () => {
+    await place();
+    const video = { fps: 30, first: 0, last: 3, frames: 4, seconds: 1, bytes: 9 };
+    const broken = [{ clipId: "a", asset: "x", frame: 2 }];
+    const unlike = [{ first: 1, last: 2 }];
+    const cases = [
+      [{ software: true, space: { free: 6e8, estimate: 2e8 } }, [], [/Space/, /graphics/], null],
+      [
+        { sound: { clips: 1, cut: 7, broken: [], heard: null } },
+        ...[[], [/couldn't be read back/], { cut: 7, broken: 0, silent: false, unlike: null }],
+      ],
+      [
+        { soundUnchecked: true, sound: { clips: 1, cut: 0, broken: [], heard: null } },
+        ...[[], [/no clear answer/], { cut: 0, broken: 0, silent: false, unlike: null }],
+      ],
+      [
+        { sound: { clips: 1, cut: 0, broken, heard: { silent: true, unlike } } },
+        [/Nothing can be heard/, /isn't what was mixed/, /silent in the video from frame 2/],
+        ...[[], { cut: 0, broken: 1, silent: true, unlike: 1 }],
+      ],
+    ] as const;
+    for (const [n, [found, warnings, notes, sound]] of cases.entries()) {
+      const answer = { problems: [], clipErrors: [], unlikeFrames: [], video, ...found };
+      const made = vi
+        .spyOn(RenderHost.prototype, "exportMp4")
+        .mockResolvedValueOnce(answer as never);
+      const end = await exported({ name: `v${n}` });
+      made.mockRestore();
+      const like = (all: readonly RegExp[]) => all.map((w) => expect.stringMatching(w));
+      expect(end).toMatchObject({ warnings: like(warnings), notes: like(notes), sound });
+    }
   });
 
   it("remembers the folder and name for that project, while the folder is there", async () => {
@@ -354,6 +418,16 @@ describe("what doesn't start", () => {
     expect(videoName(" Teaser 1.0.MP4 ", "win32")).toBe("Teaser 1.0.mp4");
   });
 
+  it("a name too long for the files an export makes, by the rule of the command line", async () => {
+    await place();
+    // 217 bytes with .mp4, as claimPartial allows
+    const longest = "x".repeat(213);
+    await refused("export.nameTooLong", { name: `${longest}x` });
+    await refused("export.nameTooLong", { name: "ж".repeat(120) });
+    expect(await exported({ name: longest })).toMatchObject({ state: "done" });
+    expect(files()).toEqual([`${longest}.mp4`]);
+  });
+
   it("one whose project can't be saved, drawn or has nothing in it", async () => {
     register({ writesDone: async () => false });
     await place();
@@ -400,7 +474,7 @@ describe("what doesn't start", () => {
     });
     for (const channel of handlers.keys())
       await expect((async () => call(channel, SESSION))()).rejects.toThrow(`${channel}: not`);
-    expect(handlers.size).toBe(5);
+    expect(handlers.size).toBe(8);
   });
 
   it("one whose project closed while its changes were saved", async () => {
@@ -598,7 +672,10 @@ describe("a failure", () => {
   )("at %s (%s) leaves the old video and nothing else", async (step, code, says) => {
     failAt(step as string, code as string);
     expect(await exported({ replace: true })).toMatchObject({
-      ...{ state: "failed", problem: { code: says } },
+      ...{
+        state: "failed",
+        problem: { code: says, message: expect.not.stringContaining("out_file") },
+      },
     });
     kept();
     // and the next one works
@@ -1137,5 +1214,53 @@ describe("after a crash", () => {
     expect(during).toHaveLength(10);
     expect(during?.[0]).toEqual({ out: out(), pid: process.pid });
     expect(noted()).toEqual(Array.from({ length: 9 }, (_, n) => away(n)));
+  });
+});
+
+describe("opening the finished video", () => {
+  const opened = (id: unknown) =>
+    Promise.all([call("exports:show", id), call("exports:play", id)]) as Promise<string[]>;
+  beforeEach(() => place());
+
+  it("shows and plays the file it made, by the export's number", async () => {
+    const { id } = await exported();
+    expect(await opened(id)).toEqual(["ok", "ok"]);
+    expect(show.mock.calls).toEqual([[out()]]);
+    expect(play.mock.calls).toEqual([[out()]]);
+    // a player notes on the file that it was opened: it is still that video
+    chmodSync(out(), 0o600);
+    expect(await opened(id)).toEqual(["ok", "ok"]);
+  });
+
+  it("opens nothing for a path, another number, or an export that made no video", async () => {
+    expect(await opened(1)).toEqual(["gone", "gone"]);
+    const first = await exported();
+    for (const id of [out(), first.id + 1, undefined])
+      expect(await opened(id)).toEqual(["gone", "gone"]);
+    host.run = () => host.gone();
+    const failed = await exported({ name: "b" });
+    expect(failed.state).toBe("failed");
+    expect(await opened(failed.id)).toEqual(["gone", "gone"]);
+    expect(show).not.toHaveBeenCalled();
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it("opens no file that took the video's place, and says so", async () => {
+    const { id } = await exported();
+    renameSync(out(), join(dir, "moved.mp4"));
+    expect(await opened(id)).toEqual(["gone", "gone"]);
+    writeFileSync(out(), "another video");
+    expect(await opened(id)).toEqual(["gone", "gone"]);
+    rmSync(out());
+    symlinkSync(join(dir, "moved.mp4"), out());
+    expect(await opened(id)).toEqual(["gone", "gone"]);
+    expect(show).not.toHaveBeenCalled();
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it("says when no app plays it", async () => {
+    const { id } = await exported();
+    play.mockResolvedValueOnce("no application");
+    expect(await call("exports:play", id)).toBe("noApp");
   });
 });

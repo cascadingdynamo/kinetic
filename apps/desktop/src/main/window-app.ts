@@ -480,9 +480,14 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     packaged: app.isPackaged,
     // Tests never open a file manager (it could appear on the owner's desktop): the folder is
     // still made, so a test can see it.
-    // Nor a browser: the update badge's page is never opened.
+    // Nor a browser: the update badge's page is never opened. Nor a video player.
     ...(o.testHooks
-      ? { openFolder: async () => "", openExternal: async () => {}, testHooks: true }
+      ? {
+          openFolder: async () => "",
+          openExternal: async () => {},
+          videoFiles: { show: () => {}, play: async () => "" },
+          testHooks: true,
+        }
       : {}),
   });
   const bridge = handlers;

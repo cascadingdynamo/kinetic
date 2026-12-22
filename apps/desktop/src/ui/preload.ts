@@ -185,8 +185,11 @@ const bridge: KineticBridge = {
     place: (sessionId) => ipcRenderer.invoke("exports:place", sessionId),
     chooseFolder: (sessionId, title) =>
       ipcRenderer.invoke("exports:chooseFolder", sessionId, title),
+    room: (sessionId, video) => ipcRenderer.invoke("exports:room", sessionId, video),
     start: (ask) => ipcRenderer.invoke("exports:start", ask),
     cancel: (id) => ipcRenderer.invoke("exports:cancel", id),
+    show: (id) => ipcRenderer.invoke("exports:show", id),
+    play: (id) => ipcRenderer.invoke("exports:play", id),
     state: () => ipcRenderer.invoke("exports:state"),
     onState(cb) {
       const on = (_e: unknown, state: ExportState) => cb(state);

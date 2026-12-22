@@ -314,10 +314,14 @@ export class CannotWriteError extends Error {
   }
 }
 
+/** Whether an export can make `out`: the longest name it makes beside it, a moved-aside copy of the
+    `.partial` (#257), must fit too. */
+export const exportNameFits = (out: string): boolean =>
+  fileNameFits(basename(asideName(`${out}.partial`, LARGEST_PID)));
+
 export async function claimPartial(out: string, opts: ClaimOptions = {}): Promise<ClaimedPartial> {
   const partial = `${out}.partial`;
-  // the longest name the export makes beside <out> (#257): a moved-aside copy of the .partial
-  if (!fileNameFits(basename(asideName(partial, LARGEST_PID)))) {
+  if (!exportNameFits(out)) {
     throw new CannotWriteError(
       say`cannot write ${fileNamed(out)}: the name is too long. The export needs room for longer temporary names beside it, so the name may take at most ${OUT_NAME_MAX} bytes. Choose a shorter name.`,
     );

@@ -2,40 +2,69 @@ import { useLayoutEffect, useRef, useState } from "react";
 
 import { hostWindow } from "../../look/kit/host-window.js";
 
-const wide = { detail: true, tools: true, readout: true, time: true, ends: true, steps: true };
-const lean = { ...wide, detail: false };
-const noEnds = { ...lean, ends: false };
-const playOnly = { ...noEnds, steps: false };
-const folded = { ...wide, tools: false };
-const compact = { ...folded, detail: false, readout: false };
-const short = { ...compact, ends: false };
-const steps = { ...short, time: false };
-const tiny = { ...steps, steps: false };
+/** The groups shown in the row; `export`: with its word, as its icon, or in the More menu. */
+interface TransportFit {
+  detail: boolean;
+  tools: boolean;
+  readout: boolean;
+  time: boolean;
+  ends: boolean;
+  steps: boolean;
+  export: "word" | "icon" | "menu";
+}
+const wide: TransportFit = {
+  detail: true,
+  tools: true,
+  readout: true,
+  time: true,
+  ends: true,
+  steps: true,
+  export: "word",
+};
+const lean: TransportFit = { ...wide, detail: false };
+const noWord: TransportFit = { ...lean, export: "icon" };
+const noEnds: TransportFit = { ...noWord, ends: false };
+const noExport: TransportFit = { ...noEnds, export: "menu" };
+const toolsOnly: TransportFit = { ...noExport, steps: false };
+const folded: TransportFit = { ...wide, tools: false, export: "icon" };
+const compact: TransportFit = { ...folded, detail: false, readout: false };
+const short: TransportFit = { ...compact, ends: false, export: "menu" };
+const steps: TransportFit = { ...short, time: false };
+const tiny: TransportFit = { ...steps, steps: false };
 
-/** Whole groups only. Keep the time and steps longer than the jumps to either end. */
-function fitTransport(
-  room: number,
-  play: number,
-  pair: number,
-  time: number,
-  frame: number,
-  readout: number,
-  tools: number,
-  more: number,
-  toolsGap: number,
-) {
-  const controls = play + 2 * pair;
-  if (room >= controls + readout + tools) return wide;
-  if (room >= controls + frame + tools) return lean;
+/** What the parts of the row need, their gaps included. */
+export interface TransportNeeds {
+  play: number;
+  /** Two buttons: the steps, or the jumps to either end. */
+  pair: number;
+  time: number;
+  frame: number;
+  readout: number;
+  tools: number;
+  more: number;
+  /** Export with its word, and as its icon. */
+  word: number;
+  icon: number;
+}
+
+/** Whole groups only. Keep the time and steps longer than the jumps to either end, and Export in
+    the row for as long as the time beside it fits: a newcomer looks for it here. Only from where the
+    step buttons no longer fit beside it until the four tools (#378) go does it give way. */
+export function fitTransport(room: number, n: TransportNeeds): TransportFit {
+  const controls = n.play + 2 * n.pair;
+  if (room >= controls + n.readout + n.tools + n.word) return wide;
+  if (room >= controls + n.frame + n.tools + n.word) return lean;
+  if (room >= controls + n.frame + n.tools + n.icon) return noWord;
   // Keep the choosers and toggles directly accessible in the default dock.
   // With one more cut, all four move together and the step buttons fit again.
-  const side = frame + tools + toolsGap + more;
-  if (room >= play + pair + side) return noEnds;
-  if (room >= play + side) return playOnly;
-  if (room >= controls + readout + more) return folded;
-  if (room >= controls + time + more) return compact;
-  if (room >= play + pair + time + more) return short;
-  if (room >= play + pair + more) return steps;
+  const side = n.frame + n.tools + n.icon + n.more;
+  if (room >= n.play + n.pair + side) return noEnds;
+  if (room >= n.play + n.pair + side - n.icon) return noExport;
+  if (room >= n.play + side - n.icon) return toolsOnly;
+  if (room >= controls + n.readout + n.icon + n.more) return folded;
+  if (room >= controls + n.time + n.icon + n.more) return compact;
+  if (room >= n.play + n.pair + n.time + n.more) return short;
+  if (room >= n.play + n.pair + n.more) return steps;
   return tiny;
 }
 
@@ -63,24 +92,25 @@ export function useTransportFit() {
       const left = part(".k-transport-time");
       const frame = margin + clock + gap(left) + measure(".k-timecode-num");
 
-      const next = fitTransport(
-        width(el),
-        measure("[data-transport=toggle]"),
-        2 * (measure("[data-transport=start]") + gap(controls)),
-        margin + clock,
+      const between = gap(part(".k-transport-tools"));
+      const next = fitTransport(width(el), {
+        play: measure("[data-transport=toggle]"),
+        pair: 2 * (measure("[data-transport=start]") + gap(controls)),
+        time: margin + clock,
         frame,
-        frame + measure(".k-timecode-total") + measure(".k-transport-speed") + gap(left),
-        measure(".k-transport-options"),
-        measure(".k-transport-more"),
-        gap(part(".k-transport-tools")),
-      );
+        readout: frame + measure(".k-timecode-total") + measure(".k-transport-speed") + gap(left),
+        tools: measure(".k-transport-options"),
+        more: between + measure(".k-transport-more"),
+        word: between + measure("[data-export=word]"),
+        icon: between + measure("[data-export=icon]"),
+      });
       if (next === fit) return;
       follow.current = el.contains(el.ownerDocument.activeElement);
       setFit(next);
     };
     const observer = new win.ResizeObserver(update);
     for (const node of el.querySelectorAll(
-      ".k-timecode-room, .k-timecode-num, .k-timecode-total, .k-transport-speed, .k-transport-options, .k-transport-more, [data-transport]",
+      ".k-timecode-room, .k-timecode-num, .k-timecode-total, .k-transport-speed, .k-transport-options, .k-transport-more, [data-transport], [data-export]",
     ))
       observer.observe(node);
     observer.observe(el);
@@ -98,9 +128,16 @@ export function useTransportFit() {
       current.checkVisibility({ visibilityProperty: true })
     )
       return;
-    el.querySelector<HTMLElement>(
-      fit.tools && fit.ends ? "[data-transport=toggle]" : ".k-transport-more button",
-    )?.focus();
+    // Export goes on to its other form, where that is in the row
+    const twin =
+      current?.closest("[data-export]") &&
+      el.querySelector<HTMLElement>("[data-export]:not([data-out]) button");
+    const next =
+      twin ||
+      el.querySelector<HTMLElement>(
+        fit.tools && fit.ends ? "[data-transport=toggle]" : ".k-transport-more button",
+      );
+    next?.focus();
   }, [fit]);
   return { row, fit };
 }

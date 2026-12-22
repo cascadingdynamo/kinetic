@@ -9,15 +9,38 @@
 import type { BigIntStats } from "node:fs";
 import { lstat, stat } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
-import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, projectLength, say } from "@kinetic/engine";
+import {
+  BUILTIN_COMPONENTS,
+  BUILTIN_MODIFIERS,
+  projectLength,
+  renamed,
+  type Sentence,
+  say,
+} from "@kinetic/engine";
 import { isRefusal, type Project, type Refusal, validateProject } from "@kinetic/project";
 import { BrowserWindow, dialog, type IpcMainInvokeEvent, type WebContents } from "electron";
-import type { ExportPlace, ExportProblem, ExportStart, ExportState } from "../shared/exports.js";
+import type {
+  ExportOpened,
+  ExportPlace,
+  ExportProblem,
+  ExportRoom,
+  ExportStart,
+  ExportState,
+} from "../shared/exports.js";
 import { isDeviceName } from "../shared/file-name.js";
 import type { AppState } from "../shared/state-schema.js";
 import type { LoadPayload } from "../worker/protocol.js";
-import { checkSpace, checkWarnings, STALL_MS, soundOf } from "./export-checks.js";
-import { CannotWriteError, removeLeftover } from "./export-partial.js";
+import {
+  checkSpace,
+  ExportRefusedError,
+  estimatedBytes,
+  madeHow,
+  STALL_MS,
+  soundOf,
+  soundWrong,
+} from "./export-checks.js";
+import { CannotWriteError, exportNameFits, removeLeftover } from "./export-partial.js";
+import { freeBytes, RESERVE } from "./free-space.js";
 import type { createJobs } from "./jobs.js";
 import { buildLoadPayload } from "./load-payload.js";
 import { MAX_REFUSAL } from "./mcp/budgets.js";
@@ -64,7 +87,13 @@ export interface AppExportHost {
   startHost(): Promise<ExportRenderer>;
   /** Keeps the computer from sleeping until the answer is called. */
   keepAwake(): () => void;
+  /** Shows a file in the system's file manager. */
+  show(file: string): void;
+  /** Opens a file in the system's app for it; answers why it couldn't, or "". */
+  play(file: string): Promise<string>;
   log(message: string, data: Record<string, unknown>): void;
+  /** Tests only: the folder dialog's answer comes from KINETIC_TEST_EXPORT_FOLDER. */
+  testHooks?: boolean | undefined;
 }
 
 const problem = (code: string, message: string): ExportStart => ({
@@ -84,8 +113,9 @@ const CHANGING = problem(
 );
 const BAD_NAME = problem(
   "export.badName",
-  say`The video can't have this name. Leave out slashes and other characters that file names can't hold.`,
+  say`The video can't have this name: it is empty, starts with a dot, or holds something that file names can't.`,
 );
+const LONG_NAME = problem("export.nameTooLong", say`The video's name is too long.`);
 const NO_FOLDER = problem("export.noFolder", say`The folder for the video isn't there.`);
 const FOLDER_THERE = problem("export.folderThere", say`A folder has the video's name.`);
 
@@ -102,8 +132,14 @@ export function videoName(typed: string, platform = process.platform): string | 
 }
 
 /** With what is wrong in the project, which a refusal gives apart. */
-const told = ({ code, message, wrong = [] }: Refusal & { wrong?: string[] }): ExportProblem => {
-  let [text, n] = [`${message} ${wrong[0] ?? ""}`.trimEnd(), 1];
+const told = ({
+  code,
+  message,
+  wrong = [],
+}: Refusal & { message: Sentence; wrong?: string[] }): ExportProblem => {
+  // the agents' word for it
+  const said = renamed(message, { out_file: "the video" });
+  let [text, n] = [`${said} ${wrong[0] ?? ""}`.trimEnd(), 1];
   // as long as an agent's refusal, with room for the count
   while (n < wrong.length && text.length + (wrong[n]?.length ?? 0) < MAX_REFUSAL - 50)
     text += `; ${wrong[n++]}`;
@@ -121,6 +157,13 @@ const problemOf = (error: unknown, out?: string): ExportProblem => {
     return { code: error.taken ? "export.nameTaken" : "export.cannotWrite", message };
   }
   const known = failureOf(error);
+  if (known?.code === "export.cannotWrite" && !(error instanceof ExportRefusedError)) {
+    const { code } = error as NodeJS.ErrnoException;
+    return {
+      code: known.code,
+      message: `The video couldn't be written${code ? ` (${code})` : ""}.`,
+    };
+  }
   if (known) return told(known);
   return { code: "export.failed", message: error instanceof Error ? error.message : String(error) };
 };
@@ -131,6 +174,10 @@ const at = (path: string) =>
     if (isAbsent(e)) return null;
     throw e;
   });
+/** Whether `b` is still the video `a`. Not by its changed time: a player notes on the file that it
+    was opened. */
+const sameVideo = (a: BigIntStats, b: BigIntStats) =>
+  (["dev", "ino", "size", "mtimeNs", "birthtimeNs"] as const).every((k) => a[k] === b[k]);
 
 async function copyOf(project: Awaited<ReturnType<typeof loadProjectFolder>>) {
   const load = await buildLoadPayload(project);
@@ -189,6 +236,9 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
   /** The file the user was last asked about replacing, as it was. */
   let asked: { file: string; there: BigIntStats } | undefined;
 
+  /** The video the last export made, as it was then: the only file the page can have opened. */
+  let made: { id: number; file: string; there: BigIntStats } | undefined;
+
   const tell = (next: ExportState) => {
     const step = (s: ExportState | null) => (s?.state === "running" ? s.step : s?.state);
     const same = state?.id === next.id && step(state) === step(next);
@@ -239,6 +289,11 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
     h.requireUi(e, "exports:chooseFolder");
     const dir = h.folderOf(sessionId);
     if (dir === undefined) return null;
+    const picked = h.testHooks ? process.env.KINETIC_TEST_EXPORT_FOLDER : undefined;
+    if (picked !== undefined) {
+      if (picked) shown = { sessionId, folder: picked };
+      return picked || null;
+    }
     const options = {
       ...(typeof title === "string" ? { title } : {}),
       defaultPath: folderFor(sessionId) ?? dir,
@@ -251,6 +306,20 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
     if (r.canceled || !folder || h.folderOf(sessionId) !== dir) return null;
     shown = { sessionId, folder };
     return folder;
+  });
+
+  // only what the dialog warns of: the start checks for itself
+  h.handle("exports:room", async (e, sessionId, video): Promise<ExportRoom | null> => {
+    h.requireUi(e, "exports:room");
+    const { width, height, fps, total } = (video ?? {}) as Record<string, unknown>;
+    const size = (n: unknown): n is number => Number.isFinite(n) && (n as number) > 0;
+    if (!size(width) || !size(height) || !size(fps) || !size(total))
+      throw new Error("exports:room expects a video's size, rate and frames");
+    const folder = folderFor(sessionId);
+    const free = folder === undefined ? undefined : await freeBytes(folder);
+    if (free === undefined) return null;
+    const missing = estimatedBytes({ width, height, fps, total }) + RESERVE - free;
+    return missing > 0 ? { missing, refused: free < RESERVE } : null;
   });
 
   h.handle("exports:start", async (e, ask): Promise<ExportStart> => {
@@ -277,6 +346,17 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
     if (cancel?.id === id) cancel?.by.abort();
   });
 
+  const opens = (channel: string, open: (file: string) => unknown) =>
+    h.handle(channel, async (e, id): Promise<ExportOpened> => {
+      h.requireUi(e, channel);
+      const video = made?.id === id ? made : undefined;
+      const now = video && (await at(video.file).catch(() => null));
+      if (!video || !now || !sameVideo(video.there, now)) return "gone";
+      return (await open(video.file)) ? "noApp" : "ok";
+    });
+  opens("exports:show", h.show);
+  opens("exports:play", h.play);
+
   /** The checks that need no render host, then the job, which goes on by itself. */
   async function start(
     sessionId: unknown,
@@ -290,6 +370,7 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
     if (folder === undefined) return NO_PLACE;
     const name = videoName(typed);
     if (name === null) return BAD_NAME;
+    if (!exportNameFits(name)) return LONG_NAME;
     if (!(await h.writesDone())) return NOT_SAVED;
     if (h.folderOf(sessionId) !== dir) return CLOSED;
 
@@ -436,11 +517,14 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
       }
     };
 
+    made = undefined;
     let end: ExportState;
     try {
       tell({ ...about, name, state: "running", step: "starting", done: 0, total });
       const r = await h.jobs.run("export", work);
       const { fps, width, height } = o.shape.settings;
+      const there = await at(savedAs).catch(() => null);
+      if (there) made = { id: o.id, file: savedAs, there };
       end = {
         ...about,
         name: basename(savedAs),
@@ -449,10 +533,18 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
         frames: total,
         ...{ fps, width, height },
         bytes: r.video?.bytes ?? 0,
-        warnings: checkWarnings(r),
+        warnings: soundWrong(r),
+        notes: madeHow(r),
         failedClips: new Set(r.clipErrors.map((c) => c.clipId)).size,
         unlikeFrames: r.unlikeFrames?.length ?? null,
-        cutSamples: r.sound?.cut ?? 0,
+        sound: r.sound
+          ? {
+              cut: r.sound.cut,
+              broken: r.sound.broken.length,
+              silent: r.sound.heard?.silent ?? false,
+              unlike: r.sound.heard?.unlike.length ?? null,
+            }
+          : null,
       };
     } catch (error) {
       if (stopped.aborted)

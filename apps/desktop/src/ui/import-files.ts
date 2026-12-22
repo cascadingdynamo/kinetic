@@ -286,6 +286,16 @@ export function subscribeJobs(fn: () => void): () => void {
   return () => listeners.delete(fn);
 }
 
+/** How far all of them are together. */
+export function importPercent(list: readonly ShownJob[]): number {
+  const total = list.reduce((sum, j) => sum + j.total, 0);
+  const done = list.reduce((sum, j) => sum + j.done, 0);
+  return total > 0 ? Math.floor((done / total) * 100) : 0;
+}
+export function cancelImports(list: readonly ShownJob[]): void {
+  for (const j of list) void window.kinetic.imports.cancel(j.id);
+}
+
 /** Connects the page to main's imports. */
 export function connectImports(): () => void {
   const { imports } = window.kinetic;

@@ -17,7 +17,14 @@ import type { CrashReport, CrashSummary } from "../diagnostics/index.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
 import type { DiagMessage, DrawNotice, LoadPayload } from "../worker/protocol.js";
 import type { CodeAnswer, CodeChange, CodeFile } from "./code-files.js";
-import type { ExportAsk, ExportPlace, ExportStart, ExportState } from "./exports.js";
+import type {
+  ExportAsk,
+  ExportOpened,
+  ExportPlace,
+  ExportRoom,
+  ExportStart,
+  ExportState,
+} from "./exports.js";
 import type { ImportAnswer, ImportSource, ImportWrite, ShownJob } from "./imports.js";
 import type { MachineFacts } from "./machine-facts.js";
 import type { Notice } from "./notices.js";
@@ -550,11 +557,20 @@ export interface KineticBridge {
     place(sessionId: number): Promise<ExportPlace | null>;
     /** The system's folder dialog; the folder chosen, which `start` then uses, or null. */
     chooseFolder(sessionId: number, title: string): Promise<string | null>;
+    /** Whether the folder last shown has room for such a video (`total`: its frames). */
+    room(
+      sessionId: number,
+      video: { width: number; height: number; fps: number; total: number },
+    ): Promise<ExportRoom | null>;
     /** Starts an export of the project as it is on disk, once its pending saves have landed. The
         page asks through `startExport` (ui/export-job.ts), which waits for its own changes. */
     start(ask: ExportAsk): Promise<ExportStart>;
     /** Stops the export of that number; `onState` tells when it has cleaned up. */
     cancel(id: number): Promise<void>;
+    /** Shows the video of the last export in its folder, or plays it in the system's player: main
+        opens only the file it has just made, while it is still that one. */
+    show(id: number): Promise<ExportOpened>;
+    play(id: number): Promise<ExportOpened>;
     /** The export that runs, or the last one, for a page that was reloaded. */
     state(): Promise<ExportState | null>;
     /** Each change of it; progress a few times a second. */

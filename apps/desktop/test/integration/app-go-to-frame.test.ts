@@ -782,6 +782,7 @@ it("keeps folded controls reachable and follows keyboard focus through resize (#
     "Safe Zones",
     "Zoom",
     "Full Screen Preview",
+    "Export Video…",
   ]);
   expect(
     await a.ui(

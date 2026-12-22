@@ -80,9 +80,14 @@ function redrawWindow(scoped = false) {
     id: "",
     isConnected: true,
     inert: false,
+    hidden: false,
     ownerDocument: doc,
+    checkVisibility() {
+      return this.isConnected && !this.hidden;
+    },
     closest(selector: string) {
       if (selector === "[inert]") return this.inert ? panel : null;
+      if (selector === "[data-out]") return this.hidden ? panel : null;
       if (!scoped) return null;
       if (selector === "[data-focus-scope]") return row;
       return this.isConnected ? panel : detached;
@@ -90,6 +95,7 @@ function redrawWindow(scoped = false) {
     getAttribute: (name: string) => (name === "aria-label" ? "Loop" : null),
     getRootNode: () => doc,
     focus() {
+      if (this.hidden) return;
       doc.activeElement = this;
       fire("focusin", { target: this });
     },
@@ -226,6 +232,28 @@ describe("focus during a delayed redraw", () => {
     current?.();
     expect(remaining).toHaveLength(1);
     expect(getEventListeners(ownerDocument, "keydown")).toHaveLength(0);
+  });
+
+  // the Preview's Export: with its word and as its icon, one of them hidden
+  it.each([0, 1])("goes to the twin in sight, not the one kept hidden to be measured: %s", (i) => {
+    const { button, buttons, doc, frame } = redrawWindow();
+    const twins = () => [0, 1].map((n) => Object.assign(button(), { hidden: n !== i }));
+    const old = twins();
+    buttons.push(...old);
+    old[i]?.focus();
+    const next = twins();
+    // the redraw has room for the other form
+    for (const b of next) b.hidden = !b.hidden;
+    keepFocusAcross(
+      () => {
+        for (const b of old) b.isConnected = false;
+        doc.activeElement = doc.body;
+        buttons.splice(0, 2, ...next);
+      },
+      doc as unknown as Document,
+    );
+    frame();
+    expect(doc.activeElement).toBe(next[1 - i]);
   });
 
   it("a blur while the original control can still take focus cancels a pending redraw", () => {

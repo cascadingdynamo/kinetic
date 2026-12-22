@@ -69,7 +69,7 @@ import {
   projectFileOf,
   waitingDrafts,
 } from "./agent-drafts.js";
-import { type ExportRenderer, registerAppExport } from "./app-export.js";
+import { type AppExportHost, type ExportRenderer, registerAppExport } from "./app-export.js";
 import { registerAppImport } from "./app-import.js";
 import { type FileIo, REAL_IO } from "./atomic-file.js";
 import { setCloseHeld } from "./close-hold.js";
@@ -182,6 +182,9 @@ export interface BridgeServices {
   exportHost?: (() => Promise<ExportRenderer>) | undefined;
   /** Keeps the computer from sleeping until the answer is called. */
   keepAwake?: (() => () => void) | undefined;
+  /** Shows an exported video in the file manager, or plays it (default Electron's `shell`; tests
+      replace it). */
+  videoFiles?: Pick<AppExportHost, "show" | "play"> | undefined;
   /** The creates running now (the ending settles them, templates/creates-in-flight.ts). */
   creates?: CreatesInFlight | undefined;
   /** Tests only (`testHooks` on): `project:testRegisterTemplates` adds templates to main's registry. */
@@ -1528,7 +1531,10 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       return services.exportHost();
     },
     keepAwake: services.keepAwake ?? (() => () => {}),
+    show: services.videoFiles?.show ?? ((file) => shell.showItemInFolder(file)),
+    play: services.videoFiles?.play ?? ((file) => shell.openPath(file)),
     log: (message, data) => services.diagnostics?.log("warn", message, data),
+    testHooks: services.testHooks,
   });
   // ---- agents' drafts (#401) ----
   // Listed, reviewed and discarded for the creator; accepting one is project:applyBatch with
