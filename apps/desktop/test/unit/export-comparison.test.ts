@@ -1,17 +1,15 @@
 import {
-  BufferTarget,
   CustomSource,
   EncodedPacket,
-  EncodedVideoPacketSource,
   Input,
   InputVideoTrack,
-  Mp4OutputFormat,
-  Output,
   VideoSample,
   VideoSampleSink,
 } from "mediabunny";
 import { afterEach, expect, it, vi } from "vitest";
 import { exportSamples } from "../../src/host/export-comparison.js";
+import { decodesEvery, EXPORT_READS } from "../../src/worker/protocol.js";
+import { madeMp4, soundFor } from "../helpers/made-mp4.js";
 
 vi.mock("mediabunny", async (original) => {
   const media = await original<typeof import("mediabunny")>();
@@ -215,45 +213,9 @@ it("rejects a cancellation while the decoder finishes", async () => {
   expect(sample.close).toHaveBeenCalledOnce();
 });
 
-/** An MP4 whose packets say which frame they are, with a key frame each second. */
-async function numberedVideo() {
-  const target = new BufferTarget();
-  const output = new Output({ format: new Mp4OutputFormat(), target });
-  const source = new EncodedVideoPacketSource("avc");
-  output.addVideoTrack(source, { frameRate: video.fps });
-  await output.start();
-  const sps = [0x67, 0x42, 0xc0, 0x0a, 0xda, 0x27, 0x90];
-  const description = Uint8Array.of(
-    1,
-    0x42,
-    0xc0,
-    0x0a,
-    0xff,
-    0xe1,
-    0,
-    7,
-    ...sps,
-    1,
-    0,
-    2,
-    0x68,
-    0,
-  );
-  const decoderConfig = { codec: "avc1.42c00a", codedWidth: 32, codedHeight: 16, description };
-  for (let frame = 0; frame < video.total; frame++) {
-    const key = frame % video.fps === 0;
-    const data = Uint8Array.of(0, 0, 0, 2, key ? 0x65 : 0x41, frame);
-    const times = [frame / video.fps, 1 / video.fps] as const;
-    await source.add(new EncodedPacket(data, key ? "key" : "delta", ...times), { decoderConfig });
-  }
-  await output.finalize();
-  return new Uint8Array(target.buffer as ArrayBuffer);
-}
-
-// Mediabunny hands out the packets' times in order, so a dropped picture shows only as a missing one.
-it("refuses the comparison when the decoder drops any picture", async () => {
-  const bytes = await numberedVideo();
-  let dropped = -1;
+/** Answers each packet with a picture, but not the one that ends in `dropped`. */
+function fakeDecoder() {
+  const decoder = { dropped: -1 };
   class Frame {
     timestamp = 0;
     duration = 0;
@@ -276,7 +238,7 @@ it("refuses the comparison when the decoder drops any picture", async () => {
     configure() {}
     decode(chunk: Uint8Array) {
       // never at once: a real decoder calls back later
-      if (chunk.at(-1) !== dropped) queueMicrotask(() => this.on.output(new Frame()));
+      if (chunk.at(-1) !== decoder.dropped) queueMicrotask(() => this.on.output(new Frame()));
     }
     async flush() {}
     close() {}
@@ -288,6 +250,16 @@ it("refuses the comparison when the decoder drops any picture", async () => {
   ) {
     return this.data as never;
   });
+  return decoder;
+}
+
+// Mediabunny hands out the packets' times in order, so a dropped picture shows only as a missing one.
+it.each([
+  ["without sound", undefined],
+  ["with sound", soundFor(video)],
+])("refuses the comparison when the decoder drops any picture, %s", async (_, sound) => {
+  const bytes = await madeMp4(video, sound);
+  const decoder = fakeDecoder();
   const frames = [1, 30, 40, 47, 119];
   const run = (visit = vi.fn()) =>
     exportSamples(
@@ -297,6 +269,23 @@ it("refuses the comparison when the decoder drops any picture", async () => {
   const visit = vi.fn();
   await run(visit);
   expect(visit.mock.calls.map(([frame]) => frame)).toEqual(frames);
-  for (dropped of [0, 1, 24, 30, 35, 47, 96, 119])
-    await expect(run(), `${dropped}`).rejects.toThrow();
+  for (decoder.dropped of [0, 1, 24, 30, 35, 47, 96, 119])
+    await expect(run(), `${decoder.dropped}`).rejects.toThrow();
+});
+
+// Each end of the channel allows 8,192 reads, so sound between the pictures must not cost more.
+it.each([
+  ["without sound", false],
+  ["with sound", true],
+])("reads every frame of the longest video that is compared whole, %s", async (_, loud) => {
+  fakeDecoder();
+  const long = { ...video, fps: 30, total: EXPORT_READS.reads / 2 };
+  expect(decodesEvery(long.total)).toBe(true);
+  const bytes = await madeMp4(long, loud ? soundFor(long) : undefined);
+  const frames = Array.from({ length: long.total }, (_, i) => i);
+  const read = vi.fn(async (at: number, n: number) => bytes.slice(at, at + n));
+  const visit = vi.fn();
+  await exportSamples({ video: long, frames, size: bytes.length, read }, visit);
+  expect(visit).toHaveBeenCalledTimes(long.total);
+  expect(read.mock.calls.length).toBeLessThanOrEqual(long.total + 16);
 });
