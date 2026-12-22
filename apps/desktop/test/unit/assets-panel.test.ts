@@ -1,0 +1,218 @@
+/**
+ * What the Assets panel's rows do with a click, a key and a drag. There is no DOM here: the list
+ * is rendered to a string while the handlers its rows were given are kept, then called; the drag's
+ * hook runs in real React on an empty host. The real window: test/integration/app-assets.test.ts.
+ */
+import { act, createElement, createRef, type Ref, useImperativeHandle } from "react";
+import { createRoot } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+type Props = Record<string, unknown>;
+const drawn = vi.hoisted(() => [] as { type: unknown; props: Record<string, unknown> }[]);
+vi.mock("react/jsx-dev-runtime", async (original) => {
+  const real = await original<{
+    jsxDEV: (type: unknown, props: Props, ...o: unknown[]) => unknown;
+  }>();
+  return {
+    ...real,
+    jsxDEV: (type: unknown, props: Props, ...o: unknown[]) => {
+      drawn.push({ type, props });
+      return real.jsxDEV(type, props, ...o);
+    },
+  };
+});
+const placeAsset = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("../../src/ui/panels/timeline/place-asset.js", async (original) => ({
+  ...(await original<object>()),
+  placeAsset,
+}));
+const applyOp = vi.hoisted(() => vi.fn(async () => true));
+vi.mock("../../src/ui/history.js", async (original) => ({
+  ...(await original<object>()),
+  applyOp,
+}));
+
+import { IconButton } from "../../src/ui/look/kit/IconButton.js";
+import { RowButton } from "../../src/ui/look/kit/RowButton.js";
+import { AssetList, useRowDrag } from "../../src/ui/panels/assets/AssetsPanel.js";
+import type { AssetRow } from "../../src/ui/panels/assets/assets-view.js";
+import { setTimelineViewport } from "../../src/ui/panels/timeline/viewport-handle.js";
+
+const picture = (id: string): AssetRow => ({
+  key: id,
+  id,
+  kind: "image",
+  name: `${id}.png`,
+  fullName: `${id}.png`,
+  uses: 0,
+  file: "ok",
+});
+beforeEach(() => {
+  placeAsset.mockClear();
+  applyOp.mockClear();
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("a row", () => {
+  /** The handlers of each row, by its asset. */
+  function rows(...ids: string[]) {
+    drawn.length = 0;
+    renderToStaticMarkup(
+      createElement(AssetList, { rows: ids.map(picture), focused: { current: null } }),
+    );
+    const of = (type: unknown) => drawn.filter((x) => x.type === type).map((x) => x.props);
+    const buttons = of(RowButton);
+    const removes = of(IconButton).filter((p) => p["size"] === "row");
+    const items = of("li");
+    for (const each of [buttons, removes, items]) expect(each).toHaveLength(ids.length);
+    const call = (p: Props | undefined, name: string, e: object) =>
+      (p?.[name] as ((e: object) => void) | undefined)?.(e);
+    const box = { left: 0, top: 0, right: 100, bottom: 30 };
+    const click = (p: Props | undefined, detail: number, x = 10) =>
+      call(p, "onClick", {
+        detail,
+        clientX: x,
+        clientY: 10,
+        currentTarget: { getBoundingClientRect: () => box },
+      });
+    return {
+      enter: (i: number) => call(items[i], "onPointerEnter", {}),
+      click: (i: number, detail: number, x?: number) => click(buttons[i], detail, x),
+      remove: (i: number, detail: number) => click(removes[i], detail),
+      /** A key heard by the row, whatever in it has the focus. */
+      key: (i: number, key: string) => {
+        const e = { key, preventDefault: vi.fn() };
+        call(items[i], "onKeyDown", e);
+        return e.preventDefault.mock.calls.length > 0;
+      },
+    };
+  }
+
+  it("is put on the Timeline by Enter's click and a double-click, not by one click", () => {
+    const r = rows("a", "b");
+    r.enter(0);
+    r.click(0, 1);
+    expect(placeAsset).not.toHaveBeenCalled();
+    r.click(0, 2);
+    expect(placeAsset).toHaveBeenCalledTimes(1);
+    r.click(1, 0);
+    expect(placeAsset).toHaveBeenLastCalledWith("b", "b.png", undefined);
+  });
+
+  it("is not added a second time by a double-click whose second press was dragged away", () => {
+    const r = rows("a");
+    r.enter(0);
+    r.click(0, 1);
+    // the click still goes to the row, which had the pointer
+    r.click(0, 2, 400);
+    expect(placeAsset).not.toHaveBeenCalled();
+  });
+
+  it("that slid under a double-click on another's Remove Asset is left alone", () => {
+    const r = rows("a", "b");
+    r.enter(0);
+    r.remove(0, 1);
+    expect(applyOp).toHaveBeenCalledTimes(1);
+    // the browser says the pointer entered the row that is there now
+    r.enter(1);
+    r.remove(1, 2);
+    r.click(1, 2);
+    expect(applyOp).toHaveBeenCalledTimes(1);
+    expect(placeAsset).not.toHaveBeenCalled();
+  });
+
+  it("the pointer never entered ignores its click, not a key's", () => {
+    const r = rows("a", "b");
+    r.enter(0);
+    r.remove(1, 1);
+    expect(applyOp).not.toHaveBeenCalled();
+    r.remove(1, 0);
+    expect(applyOp).toHaveBeenCalledTimes(1);
+  });
+
+  it("is removed by Delete wherever in it the focus is, and the key goes no further", () => {
+    const r = rows("a", "b");
+    expect(r.key(1, "Delete")).toBe(true);
+    expect(applyOp).toHaveBeenCalledWith({ type: "removeAsset", payload: { asset: "b" } }, "you");
+  });
+});
+
+type Drag = ReturnType<typeof useRowDrag>;
+function Probe({ to }: { to: Ref<Drag>; n: number }) {
+  const drag = useRowDrag();
+  useImperativeHandle(to, () => drag);
+  return null;
+}
+
+describe("a drag", () => {
+  it("ends when its row goes: no outline, no cursor, and Esc is the app's again", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const HTMLIFrameElement = class {};
+    const win = Object.assign(new EventTarget(), { HTMLIFrameElement });
+    const body = {};
+    const doc = { nodeType: 9, defaultView: win, addEventListener() {}, body, activeElement: body };
+    vi.stubGlobal("window", { document: doc, HTMLIFrameElement });
+    const root = createRoot({
+      nodeType: 1,
+      tagName: "DIV",
+      ownerDocument: doc,
+      addEventListener() {},
+    } as unknown as HTMLDivElement);
+    const outline: unknown[] = [];
+    const off = setTimelineViewport({
+      dragFiles: (at: unknown) => {
+        outline.push(at);
+        return at ? { track: "main", frame: 0 } : null;
+      },
+    } as never);
+    const button = Object.assign(new EventTarget(), {
+      nodeType: 1,
+      ownerDocument: doc,
+      isConnected: true,
+    });
+    const drag = createRef<Drag>();
+    const render = (n: number) =>
+      act(async () => root.render(createElement(Probe, { to: drag, n })));
+    const press = () =>
+      drag.current?.start(picture("a"), {
+        button: 0,
+        pointerId: 1,
+        clientX: 0,
+        clientY: 0,
+        currentTarget: button,
+      } as never);
+    const esc = () => {
+      const e = Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" });
+      win.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    try {
+      await render(1);
+      press();
+      await act(async () => {
+        const at = { pointerId: 1, buttons: 1, clientX: 50, clientY: 50 };
+        button.dispatchEvent(Object.assign(new Event("pointermove"), at));
+      });
+      expect(drag.current?.drag).toEqual({ key: "a", lands: true });
+      button.isConnected = false;
+      await render(2);
+      expect(drag.current?.drag).toBeNull();
+      expect(outline.at(-1)).toBeNull();
+      expect(esc()).toBe(false);
+
+      // a press that is no drag yet lets go too
+      button.isConnected = true;
+      press();
+      button.isConnected = false;
+      await render(3);
+      expect(esc()).toBe(false);
+      expect(placeAsset).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.unmount());
+      off();
+    }
+  });
+});

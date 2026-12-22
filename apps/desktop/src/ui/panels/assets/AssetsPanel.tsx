@@ -12,6 +12,7 @@ import "../panel.css";
 import "./assets.css";
 import {
   type CSSProperties,
+  type MouseEvent,
   type PointerEvent,
   type RefObject,
   useEffect,
@@ -36,6 +37,7 @@ import {
 import { Badge, BadgeSlot } from "../../look/kit/Badge.js";
 import { Button } from "../../look/kit/Button.js";
 import { EmptyState } from "../../look/kit/EmptyState.js";
+import { useEnteredRow } from "../../look/kit/entered-row.js";
 import { hostWindow } from "../../look/kit/host-window.js";
 import { IconButton } from "../../look/kit/IconButton.js";
 import { BOX_SCRUB_PX, wireScrub } from "../../look/kit/number-scrub.js";
@@ -67,12 +69,18 @@ const place = (row: AssetRow, at?: PointerPlace) => void placeAsset(row.id, row.
 const remove = (row: AssetRow) =>
   void applyOp({ type: "removeAsset", payload: { asset: row.id } }, "you");
 
+/** Whether a click's button came up on the row: it held the pointer, so it also gets the click of a
+    press that was dragged away. */
+function letGoOn(e: MouseEvent<HTMLElement>): boolean {
+  const r = e.currentTarget.getBoundingClientRect();
+  return e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom;
+}
+
 /** Wires a press on `row` until it ends: past a few pixels it is a drag to the Timeline's lanes.
     `show` hears whether letting go here adds it, null once the drag is over. */
 function wireDrag(
   row: AssetRow,
-  button: HTMLElement,
-  e: PointerEvent,
+  e: PointerEvent<HTMLElement>,
   show: (lands: boolean | null) => void,
 ): () => void {
   const [x0, y0] = [e.clientX, e.clientY];
@@ -92,7 +100,7 @@ function wireDrag(
     show(null);
   };
   return wireScrub({
-    target: button,
+    target: e.currentTarget,
     pointerId: e.pointerId,
     scrub: {
       get started() {
@@ -111,6 +119,29 @@ function wireDrag(
       cancel: over,
     },
   });
+}
+
+/** The drag of a row: `start` hears its press, `drag` is the asset being dragged and whether
+    letting go here adds it. */
+export function useRowDrag() {
+  const [drag, setDrag] = useState<{ key: string; lands: boolean } | null>(null);
+  const pressed = useRef<{ button: HTMLElement; stop: () => void } | null>(null);
+  // a button that left the page (an agent's edit, a search, Delete during the drag) hears no release
+  useLayoutEffect(() => {
+    if (pressed.current?.button.isConnected !== false) return;
+    pressed.current.stop();
+    pressed.current = null;
+  });
+  useEffect(() => () => pressed.current?.stop(), []);
+  const start = (row: AssetRow, e: PointerEvent<HTMLElement>) => {
+    if (e.button !== 0) return;
+    pressed.current?.stop();
+    const stop = wireDrag(row, e, (lands) =>
+      setDrag(lands === null ? null : { key: row.key, lands }),
+    );
+    pressed.current = { button: e.currentTarget, stop };
+  };
+  return { drag, start };
 }
 
 function RowBody({ row, seen }: { row: AssetRow; seen: boolean }) {
@@ -136,7 +167,7 @@ function RowBody({ row, seen }: { row: AssetRow; seen: boolean }) {
 }
 
 /** `focused`: what in the list has the keyboard, kept by the panel, which outlives the list. */
-function AssetList({
+export function AssetList({
   rows,
   focused,
 }: {
@@ -207,10 +238,10 @@ function AssetList({
     button?.scrollIntoView({ block: "nearest" });
   });
 
-  // the asset being dragged, and whether letting go here adds it
-  const [drag, setDrag] = useState<{ key: string; lands: boolean } | null>(null);
-  const abort = useRef<(() => void) | null>(null);
-  useEffect(() => () => abort.current?.(), []);
+  const { drag, start } = useRowDrag();
+  const entered = useEnteredRow();
+  // the row the last click was on: a double-click is two on one row
+  const clicked = useRef<string | null>(null);
 
   return (
     <div
@@ -246,58 +277,51 @@ function AssetList({
               // the window going to the background keeps the focus on the row
               if (e.target.ownerDocument.activeElement !== e.target) focused.current = null;
             }}
+            onPointerEnter={() => entered.enter(row.key)}
+            // on the whole row: a press on Remove Asset leaves the keyboard there
+            onKeyDown={(e) => {
+              // a held Enter adds one clip, not one for each repeat
+              if (e.key === "Enter" && e.repeat) e.preventDefault();
+              if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+              if (e.key === "Delete" || e.key === "Backspace") {
+                // the list's key, never the Timeline's as well
+                e.preventDefault();
+                if (row.uses === 0 && !e.repeat) remove(row);
+                return;
+              }
+              const to = rowForKey(e.key, i, count);
+              const next = to === undefined ? undefined : rows[to];
+              if (to === undefined || !next) return;
+              e.preventDefault();
+              moved.current = true;
+              setCurrent({ key: next.key, at: to });
+            }}
           >
-            <span
-              className="k-assets-press"
-              data-placeable={placeable(row) ? "" : undefined}
-              onPointerDown={(e) => {
-                const button = e.currentTarget.querySelector("button");
-                if (e.button !== 0 || !button || !placeable(row)) return;
-                abort.current?.();
-                abort.current = wireDrag(row, button, e, (lands) =>
-                  setDrag(lands === null ? null : { key: row.key, lands }),
-                );
-              }}
+            <Tooltip
+              title={assetLabel(row)}
+              placement="side"
+              describe={false}
+              disabled={drag !== null}
             >
-              <Tooltip
-                title={assetLabel(row)}
-                placement="side"
-                describe={false}
-                disabled={drag !== null}
+              <RowButton
+                className="k-assets-cells"
+                label={assetLabel(row)}
+                describedBy={hintId}
+                tabIndex={i === stop ? 0 : -1}
+                disabled={!placeable(row)}
+                treeItem={{ level: 1, setSize: count, posInSet: i + 1 }}
+                onPointerDown={(e) => start(row, e)}
+                onClick={(e) => {
+                  const again = clicked.current === row.key;
+                  clicked.current = row.key;
+                  if (entered.missed(e, row.key)) return;
+                  // a key's click counts 0, a double-click's second one 2; one click only chooses
+                  if (e.detail === 0 || (e.detail === 2 && again && letGoOn(e))) place(row);
+                }}
               >
-                <RowButton
-                  className="k-assets-cells"
-                  label={assetLabel(row)}
-                  describedBy={hintId}
-                  tabIndex={i === stop ? 0 : -1}
-                  disabled={!placeable(row)}
-                  treeItem={{ level: 1, setSize: count, posInSet: i + 1 }}
-                  onKeyDown={(e) => {
-                    // a held Enter adds one clip, not one for each repeat
-                    if (e.key === "Enter" && e.repeat) e.preventDefault();
-                    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
-                    if (e.key === "Delete" || e.key === "Backspace") {
-                      // the list's key, never the Timeline's as well
-                      e.preventDefault();
-                      if (row.uses === 0 && !e.repeat) remove(row);
-                      return;
-                    }
-                    const to = rowForKey(e.key, i, count);
-                    const next = to === undefined ? undefined : rows[to];
-                    if (to === undefined || !next) return;
-                    e.preventDefault();
-                    moved.current = true;
-                    setCurrent({ key: next.key, at: to });
-                  }}
-                  onClick={(e) => {
-                    // a key's click counts 0, a double-click's second one 2; one click only chooses
-                    if (e.detail === 0 || e.detail === 2) place(row);
-                  }}
-                >
-                  <RowBody row={row} seen={view.on && i >= view.from && i < view.to} />
-                </RowButton>
-              </Tooltip>
-            </span>
+                <RowBody row={row} seen={view.on && i >= view.from && i < view.to} />
+              </RowButton>
+            </Tooltip>
             {row.uses === 0 && (
               // over the count's place; out of the tree (Delete does the same from the row)
               <span className="k-assets-remove" aria-hidden="true">
@@ -307,7 +331,11 @@ function AssetList({
                   label={t("assets.remove")}
                   shortcut={formatShortcut("Delete")}
                   tabIndex={-1}
-                  onClick={() => remove(row)}
+                  onClick={(e) => {
+                    clicked.current = null;
+                    // a double-click's second one may be on the next row, moved up to here
+                    if (e.detail <= 1 && !entered.missed(e, row.key)) remove(row);
+                  }}
                 />
               </span>
             )}

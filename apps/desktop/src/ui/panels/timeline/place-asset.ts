@@ -2,13 +2,14 @@
  * Puts an asset the project has on the Timeline, copying nothing (the Assets panel): by the rule
  * dropped files land by (`clipsOf`), at the pointer's `place` or else at the playhead. A picture's
  * size and a sound's length aren't stored in project.json, so they are read first. The clip is the
- * selection afterwards and has the keyboard.
+ * selection afterwards and has the keyboard, unless the user has gone on to something else.
  */
 import { createOperationContext } from "@kinetic/project";
 import { replaceSelection } from "../../../shared/selection.js";
 import { t, userText } from "../../../shared/strings/index.js";
+import { busyElsewhere, whereabouts } from "../../busy-elsewhere.js";
 import { applyBatch, endGestureFirst } from "../../history.js";
-import { getProjectSelection, setProjectSelection } from "../../selection.js";
+import { setProjectSelection } from "../../selection.js";
 import { useStore } from "../../store.js";
 import { videoSizeOf } from "../../video-size.js";
 import { newClipLength, newTrack } from "./add-clip.js";
@@ -58,7 +59,8 @@ export async function placeAsset(
 ): Promise<boolean> {
   endGestureFirst();
   const asked = useStore.getState();
-  const at = place ?? { frame: asked.playback.frame, focused: getProjectSelection().track };
+  const began = whereabouts();
+  const at = place ?? { frame: asked.playback.frame, focused: began.selection.track };
   const facts = await factsOf(asset);
   // the document as it is now: it may have changed, or closed, during the read
   const project = useStore.getState().project;
@@ -84,8 +86,10 @@ export async function placeAsset(
   const box = clips[0] === undefined ? undefined : after.clips.get(clips[0]);
   if (!box) return false;
   const track = after.tracks[box.track];
-  setProjectSelection(replaceSelection({ clips: [box.id] }));
-  if (track) timelineViewport()?.reveal?.(track.id, box.id);
+  if (!busyElsewhere(began)) {
+    setProjectSelection(replaceSelection({ clips: [box.id] }));
+    if (track) timelineViewport()?.reveal?.(track.id, box.id);
+  }
   sayClipAdded(box.name, track?.name ?? "");
   return true;
 }

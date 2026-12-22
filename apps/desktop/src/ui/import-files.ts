@@ -9,15 +9,14 @@ import { createOperationContext } from "@kinetic/project";
 import { roomToFree } from "../shared/disk-room.js";
 import type { ImportAnswer, ImportSource, ImportWrite, ShownJob } from "../shared/imports.js";
 import { oneLine } from "../shared/one-line.js";
-import { type ProjectSelection, replaceSelection, sameSelection } from "../shared/selection.js";
+import { replaceSelection } from "../shared/selection.js";
 import { t, type UiText, userText } from "../shared/strings/index.js";
+import { busyElsewhere, type Whereabouts, whereabouts } from "./busy-elsewhere.js";
 import { reportFailure } from "./command-errors.js";
-import { type Command, isTextEntry } from "./commands/registry.js";
+import type { Command } from "./commands/registry.js";
 import { applyBatch, gestureInProgress, subscribeGesture } from "./history.js";
 import { notifyAll } from "./listeners.js";
-import { modalOpen } from "./look/kit/close-guard.js";
-import { isParkedFocus, keepFocusAcross } from "./look/kit/focus-modality.js";
-import { mainDocument } from "./look/kit/host-window.js";
+import { keepFocusAcross } from "./look/kit/focus-modality.js";
 import { appendOutput } from "./output/log.js";
 import { newClipLength, newTrack } from "./panels/timeline/add-clip.js";
 import { sayClipAdded, sayClipsAdded } from "./panels/timeline/clip-added.js";
@@ -26,16 +25,13 @@ import type { PointerPlace } from "./panels/timeline/model/landing.js";
 import { currentTimelineModel } from "./panels/timeline/use-model.js";
 import { timelineViewport } from "./panels/timeline/viewport-handle.js";
 import { isSwitchingProject, subscribeProjectSwitch } from "./project.js";
-import { getProjectSelection, setProjectSelection } from "./selection.js";
+import { setProjectSelection } from "./selection.js";
 import { useStore } from "./store.js";
 import { videoSizeOf } from "./video-size.js";
 
 /** An import the page asked for. `place`: where its clips go; none are made without one. */
-interface Run {
+interface Run extends Whereabouts {
   place?: PointerPlace | undefined;
-  /** What had the focus, and what was selected, as it began. */
-  focus: Element | null;
-  selection: ProjectSelection;
   /** The change was made. */
   added: boolean;
   /** How many clips it made. */
@@ -69,8 +65,7 @@ export async function importFiles(
   const id = ++lastRun;
   const run: Run = {
     place,
-    focus: mainDocument().activeElement,
-    selection: getProjectSelection(),
+    ...whereabouts(),
     added: false,
     clips: 0,
   };
@@ -99,20 +94,6 @@ function whenQuiet(): Promise<void> {
     offs.push(subscribeGesture(look), subscribeProjectSwitch(look));
     look();
   });
-}
-
-/** Whether the user is in the middle of something the new clips' selection would take away: a
-    dialog, typing, or a control they went to or something they selected since the import began (a
-    click on a clip moves no focus). */
-function busyElsewhere({ focus, selection }: Run): boolean {
-  const { activeElement: now, body } = mainDocument();
-  const nowhere = now === null || now === body || isParkedFocus(now);
-  return (
-    modalOpen() ||
-    isTextEntry(now) ||
-    !(nowhere || now === focus) ||
-    !sameSelection(getProjectSelection(), selection)
-  );
 }
 
 /** Adds what was copied (`calls`) and the clips, as one change. False when it wasn't made. */

@@ -811,8 +811,6 @@ export function extensionCssFindings(name: string, css: string): string[] {
 
 /** Opt-outs: `"<path>: <source line>": "<reason>"`. */
 const INTERACTIVE_OPT_OUTS: Record<string, OptOut> = {
-  "panels/assets/AssetsPanel.tsx: <span":
-    "around a row's RowButton: a press on it may become a drag to the Timeline; the button itself has the keyboard, and Enter does the same",
   "panels/timeline/TimelinePanel.tsx: <div":
     "the Timeline's scrolling body: a double-click on its empty lanes opens the Add menu at the pointer, as a right-click does; the keyboard's ways are A and Shift+F10",
   "shell/BlockedScrim.tsx: <div":
@@ -1346,7 +1344,6 @@ describe("interactive elements", () => {
     expect(Object.keys(INTERACTIVE_OPT_OUTS).sort()).toEqual(
       [
         'palette/Palette.tsx: <div id={listId} role="listbox" aria-label={t("palette.list")} className="k-palette-list">',
-        "panels/assets/AssetsPanel.tsx: <span",
         "panels/timeline/TimelinePanel.tsx: <div",
         "shell/BlockedScrim.tsx: <div",
         "shell/MenuBar.tsx: <button",

@@ -14,7 +14,7 @@ vi.mock("../../src/ui/history.js", async (original) => ({
     const { project } = useStore.getState();
     const text = JSON.stringify(project?.load.project);
     const r = applyBatchToText(text, calls, createOperationContext());
-    if (!("text" in r)) throw new Error(JSON.stringify(r));
+    if (!("text" in r)) return false;
     if (project)
       useStore.setState({
         project: { ...project, load: { ...project.load, project: JSON.parse(r.text) } },
@@ -48,10 +48,19 @@ const tracks = () => {
 };
 const soundPiece = vi.fn();
 let size: { w: number; h: number } | null;
+let focus: object | null;
 
 beforeEach(() => {
   batches.length = 0;
   size = { w: 400, h: 200 };
+  focus = null;
+  vi.stubGlobal("document", {
+    body: null,
+    querySelector: () => null,
+    get activeElement() {
+      return focus;
+    },
+  });
   soundPiece.mockReset().mockResolvedValue({ seconds: 1.01 });
   vi.stubGlobal("window", { kinetic: { project: { soundPiece } } });
   vi.stubGlobal(
@@ -125,4 +134,38 @@ it("adds nothing for a font, a file that can't be read, or a project closed mean
   });
   expect(await placeAsset("song", "s.wav")).toBe(false);
   expect(batches).toEqual([]);
+});
+
+it("leaves the selection to someone who went on while the file was read", async () => {
+  const row = { tagName: "BUTTON" };
+  const goes = async (on: () => void) => {
+    focus = row;
+    useStore.setState({ selection: EMPTY_SELECTION });
+    soundPiece.mockImplementationOnce(async () => {
+      on();
+      return { seconds: 1 };
+    });
+    expect(await placeAsset("song", "s.wav")).toBe(true);
+    return useStore.getState().selection;
+  };
+  expect((await goes(() => {})).clips).toHaveLength(1);
+  expect((await goes(() => (focus = { tagName: "TEXTAREA" }))).clips).toEqual([]);
+  expect((await goes(() => (focus = { tagName: "BUTTON" }))).clips).toEqual([]);
+  const other = replaceSelection({ track: "low" });
+  expect(await goes(() => useStore.setState({ selection: other }))).toEqual(other);
+});
+
+it("adds nothing when the asset was removed while its length was read", async () => {
+  soundPiece.mockImplementation(async () => {
+    const { project } = useStore.getState();
+    const assets = doc.assets.filter((a) => a.id !== "song");
+    if (project)
+      useStore.setState({
+        project: { ...project, load: { ...project.load, project: { ...doc, assets } } },
+      });
+    return { seconds: 1 };
+  });
+  expect(await placeAsset("song", "s.wav")).toBe(false);
+  expect(tracks().flatMap((x) => x.clips)).toEqual([]);
+  expect(useStore.getState().selection).toEqual(EMPTY_SELECTION);
 });

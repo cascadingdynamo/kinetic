@@ -1,7 +1,7 @@
 /**
  * The Assets panel in the real window (design 2026-12-21, "Assets panel", first version): its
  * rows and their states, an asset put on the Timeline by the keyboard, a double-click and a drag,
- * a lane that refuses it, Remove Asset, the empty panel, a list of hundreds, and the rows'
+ * a lane that refuses it, Remove Asset and what a second click or Delete does there, the empty panel, a list of hundreds, and the rows'
  * pictures: what is drawn for each kind, and how much is decoded for them.
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -211,6 +211,83 @@ describe("the Assets panel", () => {
     )) as number;
     expect(Math.abs(landed - shown)).toBeLessThanOrEqual(2);
     await a.whenSettled();
+  });
+
+  const remove = (id: string) => `${row(id)}.querySelector(".k-assets-remove button")`;
+  const ASSETS = `${DOC}.assets.map((x) => x.id).join()`;
+
+  // one no clip uses has its own Remove Asset there, one in use its count
+  it.each([
+    ["unused", []],
+    ["in use", [picture("a", "photo", 0)]],
+  ])(
+    "a double-click on Remove Asset removes one: the next row, %s, slides under it",
+    {
+      timeout: room(1),
+    },
+    async (_how, clips) => {
+      const a = await open([FILES[1], FILES[0]] as object[], clips);
+      const at = await centre(a, remove("voice"));
+      await clickOn(a, { js: remove("voice") });
+      await a.waitFor(`!${row("voice")}`, wait);
+      await a.settle();
+      // raw-click: the second click of a double-click, where the pointer rests
+      a.input({ type: "mouseDown", x: at[0], y: at[1], button: "left", clickCount: 2 });
+      a.input({ type: "mouseUp", x: at[0], y: at[1], button: "left", clickCount: 2 });
+      await a.whenSettled();
+      expect(await a.ui(ASSETS)).toBe("photo");
+      expect(await a.ui(`${CLIPS}.length`)).toBe(clips.length);
+    },
+  );
+
+  it("Delete with the focus on Remove Asset removes that asset and no clip", {
+    timeout: room(1),
+  }, async () => {
+    const a = await open(FILES, [picture("a", "photo", 0)]);
+    await clickOn(a, { js: `document.querySelector('${TL} [data-clip="a"]')` });
+    // pressed, and let go elsewhere: no click, and the focus stays on it
+    a.press(await centre(a, remove("voice")));
+    a.release(await centre(a, button("photo")));
+    await a.waitFor(`document.activeElement === ${remove("voice")}`);
+    expect(await a.ui(ASSETS)).toBe("photo,voice,gone,broken");
+    press(a, "Delete");
+    await a.waitFor(`!${row("voice")}`, wait);
+    await a.whenSettled();
+    expect(await a.ui(ASSETS)).toBe("photo,gone,broken");
+    expect(await a.ui(`${CLIPS}.length`)).toBe(1);
+  });
+
+  it("a dragged row that goes away takes the outline and the cursor with it", {
+    timeout: room(1),
+  }, async () => {
+    const a = await open();
+    const to = await onLane(a, "main");
+    a.press(await centre(a, button("photo")));
+    a.moveHeld(to, { steps: 5 });
+    await a.waitFor(GHOST);
+    press(a, "Delete");
+    await a.waitFor(`!${row("photo")}`, wait);
+    await a.waitFor(`!(${GHOST})`);
+    expect(await a.ui(`!!document.querySelector('${PANEL} [data-asset-drag]')`)).toBe(false);
+    a.release(to);
+    await a.whenSettled();
+    expect(await a.ui(`${CLIPS}.length`)).toBe(0);
+  });
+
+  it("a double-click whose second press is a small drag adds one clip", {
+    timeout: room(1),
+  }, async () => {
+    const a = await open();
+    const [x, y] = await centre(a, button("photo"));
+    await clickOn(a, { js: button("photo") });
+    // raw-click: the second press of a double-click, which then moves a little
+    a.input({ type: "mouseDown", x, y, button: "left", clickCount: 2 });
+    for (const by of [4, 8])
+      a.input({ type: "mouseMove", x: x + by, y, modifiers: ["leftbuttondown"] });
+    a.input({ type: "mouseUp", x: x + 8, y, button: "left", clickCount: 2 });
+    await a.waitFor(`${CLIPS}.length === 1`, wait);
+    await a.whenSettled();
+    expect(await a.ui(`${CLIPS}.length`)).toBe(1);
   });
 
   it("with no assets offers Import Files…", {

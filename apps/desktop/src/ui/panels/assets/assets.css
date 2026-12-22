@@ -38,9 +38,6 @@
   left: 0;
   height: var(--k-asset-row-h);
 }
-.k-assets-press {
-  display: block;
-}
 /* The row's cells, on its button: the picture's place, the name, the file's state, the count. */
 .k-assets-cells {
   display: grid;
@@ -51,10 +48,10 @@
   height: var(--k-asset-row-h);
   padding: 0 var(--k-space-2);
   color: var(--k-text);
-  cursor: default;
-}
-.k-assets-press[data-placeable] .k-assets-cells {
   cursor: grab;
+}
+.k-assets-cells[aria-disabled="true"] {
+  cursor: default;
 }
 .k-assets-scroll[data-asset-drag="lands"] .k-assets-cells {
   cursor: grabbing;
