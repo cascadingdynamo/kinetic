@@ -1,0 +1,125 @@
+/**
+ * An asset put on the Timeline from the project (`timeline/place-asset.ts`): at the pointer as a
+ * dropped file lands, else at the playhead by the Add menu's rule; one entry, with no copy.
+ */
+import { applyBatchToText, createOperationContext, type OperationCall } from "@kinetic/project";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+const batches: { calls: OperationCall[]; labelText?: string }[] = [];
+vi.mock("../../src/ui/history.js", async (original) => ({
+  ...(await original<typeof import("../../src/ui/history.js")>()),
+  endGestureFirst: () => {},
+  applyBatch: async (calls: OperationCall[], { labelText }: { labelText?: string }) => {
+    batches.push({ calls, ...(labelText ? { labelText } : {}) });
+    const { project } = useStore.getState();
+    const text = JSON.stringify(project?.load.project);
+    const r = applyBatchToText(text, calls, createOperationContext());
+    if (!("text" in r)) throw new Error(JSON.stringify(r));
+    if (project)
+      useStore.setState({
+        project: { ...project, load: { ...project.load, project: JSON.parse(r.text) } },
+      });
+    return true;
+  },
+}));
+
+import { EMPTY_SELECTION, replaceSelection } from "../../src/shared/selection.js";
+import { placeAsset } from "../../src/ui/panels/timeline/place-asset.js";
+import { useStore } from "../../src/ui/store.js";
+
+type Clip = { id: string; from: number; duration: number; asset?: string; props?: object };
+type Doc = { tracks: { id: string; kind: string; clips: Clip[] }[] };
+const doc = {
+  schemaVersion: 3,
+  settings: { width: 100, height: 200, fps: 30, durationFrames: "fit", background: "#000000" },
+  assets: [
+    { id: "pic", type: "image", path: "assets/images/p.png" },
+    { id: "song", type: "audio", path: "assets/audio/s.wav" },
+    { id: "font", type: "font", path: "assets/fonts/f.ttf" },
+  ],
+  tracks: [
+    { id: "low", name: "Low", kind: "visual", clips: [] },
+    { id: "top", name: "Top", kind: "visual", clips: [] },
+  ],
+};
+const tracks = () => {
+  const now = useStore.getState().project?.load.project as Doc;
+  return now.tracks;
+};
+const soundPiece = vi.fn();
+let size: { w: number; h: number } | null;
+
+beforeEach(() => {
+  batches.length = 0;
+  size = { w: 400, h: 200 };
+  soundPiece.mockReset().mockResolvedValue({ seconds: 1.01 });
+  vi.stubGlobal("window", { kinetic: { project: { soundPiece } } });
+  vi.stubGlobal(
+    "Image",
+    class {
+      onload = () => {};
+      onerror = () => {};
+      naturalWidth = size?.w;
+      naturalHeight = size?.h;
+      set src(_: string) {
+        queueMicrotask(() => (size ? this.onload() : this.onerror()));
+      }
+    },
+  );
+  const file = (id: string, kind: string) => ({ id, kind, bytes: new Uint8Array(1) });
+  useStore.setState((s) => ({
+    selection: EMPTY_SELECTION,
+    playback: { ...s.playback, frame: 40 },
+    project: {
+      length: 300,
+      fps: 30,
+      sessionId: 1,
+      waveSources: { song: "token" },
+      load: { project: doc, assets: [file("pic", "image"), file("font", "font")] },
+    } as never,
+  }));
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  useStore.setState({ project: null, selection: EMPTY_SELECTION });
+});
+
+it("puts a picture where the pointer let go, fitted to the video, as one named entry", async () => {
+  expect(await placeAsset("pic", "p.png", { track: "low", frame: 7 })).toBe(true);
+  expect(batches.map((b) => [b.labelText, b.calls.map((c) => c.type)])).toEqual([
+    ["Add p.png", ["addClip"]],
+  ]);
+  const [clip] = tracks()[0]?.clips ?? [];
+  expect(clip).toMatchObject({ from: 7, duration: 150, props: { asset: "pic", w: 100, h: 50 } });
+  expect(useStore.getState().selection.clips).toEqual([clip?.id]);
+});
+
+it("with no pointer goes to the playhead: the track with focus, else the top one", async () => {
+  await placeAsset("pic", "p.png");
+  useStore.setState({ selection: replaceSelection({ track: "low" }) });
+  await placeAsset("pic", "p.png");
+  expect(tracks().map((x) => x.clips.map((c) => c.from))).toEqual([[40], [40]]);
+});
+
+it("gives a sound its own length and an audio track, reading none of its bytes", async () => {
+  await placeAsset("song", "s.wav");
+  expect(soundPiece).toHaveBeenCalledWith("token", 0, 0, 1);
+  expect(tracks()[2]).toMatchObject({
+    kind: "audio",
+    clips: [{ asset: "song", from: 40, duration: 31 }],
+  });
+});
+
+it("adds nothing for a font, a file that can't be read, or a project closed meanwhile", async () => {
+  expect(await placeAsset("font", "f.ttf")).toBe(false);
+  size = null;
+  expect(await placeAsset("pic", "p.png")).toBe(false);
+  soundPiece.mockResolvedValue({ reason: "missing" });
+  expect(await placeAsset("song", "s.wav")).toBe(false);
+  soundPiece.mockImplementation(async () => {
+    useStore.setState({ project: null });
+    return { seconds: 1 };
+  });
+  expect(await placeAsset("song", "s.wav")).toBe(false);
+  expect(batches).toEqual([]);
+});
