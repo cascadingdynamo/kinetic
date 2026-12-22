@@ -45,6 +45,7 @@ const SERVED: Record<string, { file: string; type: string }> = {
   "/ui.js": { file: "ui.js", type: "text/javascript; charset=utf-8" },
   "/ui.css": { file: "ui.css", type: "text/css; charset=utf-8" },
   "/render-worker.js": { file: "render-worker.js", type: "text/javascript; charset=utf-8" },
+  "/sound-worker.js": { file: "sound-worker.js", type: "text/javascript; charset=utf-8" },
   // the code view's module, loaded on first use (ui/code/load.ts)
   "/code-view.js": { file: "code-view.js", type: "text/javascript; charset=utf-8" },
 };

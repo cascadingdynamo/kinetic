@@ -1,6 +1,6 @@
 /** Reviewing an agent's draft in the real window (#401): accepted as one History entry on the
     others track, taken back by Undo Agent Change; or discarded, with the project left alone. */
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { createOperationContext, type OperationCall } from "@kinetic/project";
 import { expect, it } from "vitest";
@@ -25,8 +25,14 @@ import { realExtraWindows } from "./extra-windows.js";
 const slow = Number(process.env.KINETIC_SLOW_IO || 0);
 const TEST_MS = INTEGRATION_TIMEOUT_MS + slowWritesMs(14, slow);
 const accepted = { timeoutMs: INPUT_WAIT_MS + slowWritesMs(7, slow) };
+/** Two drafts listed and one reviewed take 37 file steps, and the same again when the project's
+    reload comes meanwhile. */
+const reviewed = { timeoutMs: INPUT_WAIT_MS + slowWritesMs(3, slow) };
 const undone = { timeoutMs: INPUT_WAIT_MS + slowWritesMs(2, slow) };
 const discarded = { timeoutMs: INPUT_WAIT_MS + slowWritesMs(4, slow) };
+
+/** Set to a folder to also save pictures of the status bar's count there. */
+const SHOTS = process.env.KINETIC_SHOTS_DIR;
 
 const rows = "[data-drafts] .k-drafts-row";
 const entries = "window.__kineticTest.history.entries()";
@@ -36,7 +42,7 @@ const run = (app: AppHarness, id: string) =>
 /** Waits for the review's two rows; a timeout says what the page and main had instead. */
 const twoRows = (a: AppHarness) =>
   a
-    .waitFor(`document.querySelectorAll('${rows}').length===2`, { label: "two rows" })
+    .waitFor(`document.querySelectorAll('${rows}').length===2`, { ...reviewed, label: "two rows" })
     .catch(async (e: Error): Promise<never> => {
       const page = await a
         .ui(`(() => {
@@ -154,6 +160,16 @@ it("accepts only the changes left on, after asking, and discards another draft u
     await a.whenSettled();
     await run(a, "edit.reviewDrafts");
     await twoRows(a);
+    // with the first off, the second can't go in: its button turns the first on, the focus there
+    await clickOn(a, `${rows}:first-child input`);
+    await a.waitFor(`!!document.querySelector('${rows}:last-child [data-draft-include]')`);
+    const second = `document.querySelector('${rows}:last-child input')`;
+    expect(await a.ui(`${second}.getAttribute('aria-disabled')`)).toBe("true");
+    await clickOn(a, "[data-draft-include]");
+    await a.waitFor(`[...document.querySelectorAll('${rows} input')].every(i=>i.checked)`);
+    expect(await a.ui(`document.activeElement===document.querySelector('${rows} input')`)).toBe(
+      true,
+    );
     // the size's second change off: the first goes in alone (a later settings change can't be
     // taken once an earlier one is off, draft-review.test.ts)
     await clickOn(a, `${rows}:last-child input`);
@@ -486,3 +502,106 @@ it.skipIf(!realExtraWindows())(
     }
   },
 );
+
+it("counts the drafts that wait in the status bar as they come and go, and a click reviews them", {
+  timeout: TEST_MS,
+}, async () => {
+  const dir = copyExample();
+  let app: AppHarness | undefined;
+  const item = "[data-status=drafts]";
+  const box = `(() => {
+    const r = document.querySelector('${item}').getBoundingClientRect();
+    return [r.left, r.width].join();
+  })()`;
+  const counts = (a: AppHarness, n: number, wait = accepted) =>
+    a.waitFor(`document.querySelector('${item}').dataset.count==='${n}'`, {
+      ...wait,
+      label: `${n} waiting`,
+    });
+  const heard = (a: AppHarness, words: string) =>
+    a.waitFor(
+      `document.querySelector('${item} [role=status]').textContent===${JSON.stringify(words)}`,
+    );
+  const shot = async (a: AppHarness, name: string) => {
+    if (SHOTS) writeFileSync(join(SHOTS, `draft-badge-${name}.png`), await a.capture());
+  };
+  try {
+    // none, and the first one makes the drafts folder while the window is open
+    app = await launchApp({ size: [1280, 800], folder: dir });
+    const a = app;
+    await a.whenSettled();
+    await counts(a, 0);
+    const empty = await a.ui(box);
+    await shot(a, "none");
+    const reads = "window.__kineticPreview.store.getState().reads";
+    const read = await a.ui(reads);
+    await staged(dir);
+    await counts(a, 1);
+    await heard(a, "1 agent draft to review");
+    expect(await a.ui(`document.querySelector('${item} button').ariaLabel`)).toBe(
+      "1 agent draft to review",
+    );
+    expect(await a.ui(box)).toBe(empty);
+    expect(await a.ui("!!document.querySelector('[data-drafts]')")).toBe(false);
+    await shot(a, "one");
+    await staged(dir, "r2", sized(800, 450));
+    // one Kinetic can't read needs the creator too
+    writeFileSync(join(dir, ".kinetic", "drafts", `${"a".repeat(64)}.json`), "{");
+    await counts(a, 3);
+    await heard(a, "3 agent drafts to review");
+    expect(await a.ui(box)).toBe(empty);
+    // no draft made the project load again
+    expect(await a.ui(reads)).toBe(read);
+    // gone by another hand
+    unlinkSync(join(dir, ".kinetic", "drafts", `${"a".repeat(64)}.json`));
+    await counts(a, 2);
+    await heard(a, "");
+
+    await clickOn(a, `${item} button`);
+    await twoRows(a);
+    await clickOn(a, "[data-draft-accept]");
+    await counts(a, 1);
+    await a.waitFor(`!document.querySelector('${rows}')`, accepted);
+    await clickOn(a, "[data-drafts] [role=tab]");
+    await twoRows(a);
+    await clickOn(a, "[data-draft-discard]");
+    await a.waitFor("!!document.querySelector('[data-confirm-ok]')");
+    await clickOn(a, "[data-confirm-ok]");
+    await counts(a, 0, discarded);
+    // the count can go before the discard has ended, and until then Close is off
+    await a.waitFor(`!document.querySelector('${rows}')`, discarded);
+    // the badge that opened the review is gone: the keyboard isn't left on nothing
+    await clickOn(a, "[data-dialog-close]");
+    await a.waitFor(
+      "!document.querySelector('[data-drafts]') && document.activeElement!==document.body",
+    );
+    expect(await a.ui(box)).toBe(empty);
+  } finally {
+    await app?.quit();
+    removeTestDir(dirname(dir));
+  }
+});
+
+it("counts the drafts that waited as a project opens, and none of it once another one is open", {
+  timeout: TEST_MS,
+}, async () => {
+  const [dir, other] = [copyExample(), copyExample()];
+  let app: AppHarness | undefined;
+  const counts = (a: AppHarness, n: number) =>
+    a.waitFor(`document.querySelector('[data-status=drafts]').dataset.count==='${n}'`);
+  try {
+    await staged(dir);
+    app = await launchApp({ size: [1280, 800], folder: dir });
+    const a = app;
+    await a.whenSettled();
+    await counts(a, 1);
+    await a.ui(`window.kinetic.project.open(${JSON.stringify(other)}).then(()=>0)`);
+    await counts(a, 0);
+    await a.ui(`window.kinetic.project.open(${JSON.stringify(dir)}).then(()=>0)`);
+    await counts(a, 1);
+  } finally {
+    await app?.quit();
+    removeTestDir(dirname(dir));
+    removeTestDir(dirname(other));
+  }
+});

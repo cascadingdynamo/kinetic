@@ -401,6 +401,7 @@ export type HostReply =
 export const JOB_CHANNEL = "render-host:job";
 export const CHUNK_CHANNEL = "render-host:chunk";
 export const SAMPLE_CHANNEL = "render-host:sample";
+export const SOUND_CHANNEL = "render-host:sound";
 export const REPLY_CHANNEL = "render-host:reply";
 
 /** Diagnostics event as forwarded by the host page to main: tagged with the job it belongs to. */

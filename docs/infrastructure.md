@@ -101,7 +101,7 @@ Details: [rendering](guide/rendering.md), [diagnostics](guide/diagnostics.md).
 
 **Planned.** Naming the extension behind an error, switching off one that keeps failing, safe mode after two crashes, and later a worker for each extension (#16). Storage errors and hardware limits (#17). Checks before an export (#442).
 
-**Missing.** No general memory limit: a component that allocates without end is stopped only if it also hangs or crashes the worker. Single cases are handled: waveforms have size and length limits, and long exports will go to disk as they are made (#441). Video decoders don't exist yet and will need the same treatment as `draw`.
+**Missing.** No general memory limit: a component that allocates without end is stopped only if it also hangs or crashes the worker. Single cases are handled: waveforms have size and length limits, [sounds are decoded in short stretches](guide/rendering.md#sound-files), each file in a worker with a time limit, and long exports will go to disk as they are made (#441). Video decoders don't exist yet and will need the same treatment as `draw`.
 
 **Build when** M4 adds decoders ([ADR 0015](decisions/0015-clip-sources.md) already puts them under the same watchdog) and M5 adds outside code. A memory limit needs a real case first.
 

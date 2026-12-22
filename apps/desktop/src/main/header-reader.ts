@@ -3,6 +3,9 @@ import type { OpenFile } from "./atomic-file.js";
 
 /** The header is cut short, contradicts itself or has no end. */
 export class Damaged extends Error {}
+/** Whether a reader stopped for what the file holds. A number past the end of a small part is Node's
+    own range error; anything else is the disk's. */
+export const isDamaged = (e: unknown) => e instanceof Damaged || e instanceof RangeError;
 
 export const PIECE = 64 * 1024;
 /** Pieces read for one header: 16 MB. A picture's size comes long before. */
@@ -23,7 +26,7 @@ export class Header {
   /** A sound in fragments has a small header every few seconds, each a piece of its own. */
   mostPieces = MOST_PIECES;
   constructor(
-    readonly file: OpenFile,
+    readonly file: Pick<OpenFile, "read">,
     readonly size: number,
     readonly signal?: AbortSignal,
   ) {}

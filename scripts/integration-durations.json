@@ -77,6 +77,7 @@
     "mcp-look.test.ts": 144,
     "mcp-server.test.ts": 160,
     "modifiers.test.ts": 2,
-    "render-host.test.ts": 84
+    "render-host.test.ts": 84,
+    "sound-reader.test.ts": 40
   }
 }

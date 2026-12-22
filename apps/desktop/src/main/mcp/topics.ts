@@ -308,6 +308,7 @@ const importLines = (): string[] => [
   "```\n",
   "`w` and `h` are the box that the picture fills. With `fit` left out it covers the box and is cropped; `contain` shows all of it.\n",
   "For a sound, a track of kind `audio` and a clip with the asset beside its times, not in `props`. Its `duration` is at most `seconds` times the frame rate, rounded down.\n",
+  "For a font, `guide:fonts` has the clip, and the license that must go along.\n",
   "3. Call check, then look.\n",
   'To take an asset out again: `find` with `kind` "asset" says how many clips use each (`used_by`), and `removeAsset` takes one that none uses. The copied file stays in the folder.',
 ];
@@ -317,7 +318,7 @@ const fontLines = (): string[] => [
   "The built-in Text and Caption need a font that is an asset of the project: without one the clip fails to draw. A Blank project has none, and Kinetic doesn't offer the computer's fonts, since another computer may not have them.\n",
   "1. Bring the font's file in with the import tool, which gives the asset's id (`guide:import`). Where to get one:",
   "   - The user has a font they want, and the right to use it. Ask them.",
-  "   - Inter Bold comes with Kinetic's Example template, free to use, as `assets/fonts/Inter-Bold.ttf` with its license, `LICENSE.txt`, beside it. Every project made from Example has both, so import it from one, or ask the user to create one. They are also in the installed app: in its resources folder (on a Mac `Contents/Resources` in the app), under `templates/example`.",
+  "   - Inter Bold comes with Kinetic's Example template, free to use, as `assets/fonts/Inter-Bold.ttf` with its license, `LICENSE.txt`, beside it. Every project made from Example has both, so import it from one, or ask the user to create one. They are also in the installed app: in its resources folder (on a Mac `Contents/Resources` in the app), under `templates/example`. The license must go along, but import takes no text files: copy it to `assets/fonts/Inter-LICENSE.txt` in the project, where Kinetic's Add Text puts it too, or ask the user to.",
   "2. Use its id, with edit:\n",
   "```json",
   '{"type":"addClip","payload":{"track":"<track id>","clip":{"component":"Text","from":0,"duration":90,"props":{"text":"Hello","font":"<asset id>","size":160}}}}',

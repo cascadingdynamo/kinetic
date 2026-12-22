@@ -4,6 +4,7 @@ import type { EasingName } from "@kinetic/engine";
 import type { OperationCall } from "@kinetic/project";
 import { useState } from "react";
 import { t } from "../../../shared/strings/index.js";
+import { easingName } from "../../editing/easing-names.js";
 import { Menu, type MenuEntry, type MenuItemEntry } from "../../look/kit/Menu.js";
 import { easingCalls, easingChoices, type KeyEdit, moveKeys } from "./model/key-edits.js";
 import type { KeyMark } from "./model/model.js";
@@ -29,20 +30,6 @@ export function frameDraft(edit: KeyEdit, text: string) {
   return move.calls;
 }
 
-const names = {
-  linear: () => t("timeline.key.linear"),
-  hold: () => t("timeline.key.hold"),
-  easeInCubic: () => t("timeline.key.easeInCubic"),
-  easeOutCubic: () => t("timeline.key.easeOutCubic"),
-  easeInOutCubic: () => t("timeline.key.easeInOutCubic"),
-  easeInQuad: () => t("timeline.key.easeInQuad"),
-  easeOutQuad: () => t("timeline.key.easeOutQuad"),
-  easeInOutQuad: () => t("timeline.key.easeInOutQuad"),
-  easeInBack: () => t("timeline.key.easeInBack"),
-  easeOutBack: () => t("timeline.key.easeOutBack"),
-  easeInOutBack: () => t("timeline.key.easeInOutBack"),
-};
-
 interface KeyMenuProps {
   at: { x: number; y: number };
   edit: KeyEdit;
@@ -59,7 +46,7 @@ export function KeyMenu({ at, edit, discrete, onClose, commit, more = false }: K
   const choices = easingChoices(edit, discrete);
   const preset = (name: EasingName): MenuItemEntry => ({
     id: name,
-    label: names[name](),
+    label: easingName(name),
     checked: name === choices.checked,
     onSelect: () => commit(easingCalls(edit, name, discrete)),
   });

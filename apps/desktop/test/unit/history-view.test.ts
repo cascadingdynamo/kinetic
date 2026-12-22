@@ -5,8 +5,9 @@
  * list (arrivals and removals wait until it leaves).
  */
 import { describe, expect, it } from "vitest";
+import { namesBefore } from "../../src/shared/names-before.js";
 import type { Entry } from "../../src/ui/history.js";
-import { namesBefore, touchedName, valuesText } from "../../src/ui/history-names.js";
+import { touchedName, valuesText } from "../../src/ui/history-names.js";
 import {
   entryName,
   type HistoryRow,
