@@ -160,8 +160,14 @@ const fieldIn = (tool: Tool, { code, field }: Refusal): string | undefined => {
 };
 
 /** A tool's refusal. `wrong`: what is wrong in the project, which may hold its own words, so it is
-    given as data under Kinetic's sentence, never in it. */
-type ToolRefusal = Refusal & { fix?: Sentence; wrong?: readonly Sentence[] };
+    given as data under Kinetic's sentence, never in it. `reasons`: Kinetic's own sentences, one for
+    each thing refused. They are shown as they are: as JSON, a Windows path the agent is to give next
+    would have each backslash twice, which makes a network path another one. */
+type ToolRefusal = Refusal & {
+  fix?: Sentence;
+  wrong?: readonly Sentence[];
+  reasons?: readonly Sentence[];
+};
 
 /** A refusal as its whole text. The lists come last and fill what is left of the limit. */
 export function refusalText(tool: Tool, refusal: ToolRefusal): string {
@@ -177,9 +183,14 @@ export function refusalText(tool: Tool, refusal: ToolRefusal): string {
     `Fix: ${oneLine(cut(fixFor(code, tool) ?? own, 700))}`,
     ...(code.startsWith("arguments.") ? [`Example: ${jsonLine(tool.example)}`] : []),
   ].join("\n");
-  const list = (title: string, values: readonly unknown[], max = 500) => {
+  const list = <T>(
+    title: string,
+    values: readonly T[],
+    max = 500,
+    line: (v: T) => string = jsonLine,
+  ) => {
     const more = (n: number) => `\n- and ${n} more`;
-    const lines = values.slice(0, MAX_LISTED).map((v) => `\n- ${cut(jsonLine(v), max)}`);
+    const lines = values.slice(0, MAX_LISTED).map((v) => `\n- ${cut(line(v), max)}`);
     let added = `\n${title}:`;
     let n = 0;
     const room = MAX_REFUSAL - text.length - more(values.length).length - 1;
@@ -188,9 +199,10 @@ export function refusalText(tool: Tool, refusal: ToolRefusal): string {
       added += lines[n++];
     text += n < values.length ? added + more(values.length - n) : added;
   };
-  const { accepted, conflicts, wrong } = refusal;
-  // whole: a reason can hold the path to give next
+  const { accepted, conflicts, wrong, reasons } = refusal;
   if (wrong !== undefined) list("What is wrong", wrong, MAX_REFUSAL);
+  // whole: one can hold the path to give next
+  if (reasons !== undefined) list("What is wrong", reasons, MAX_REFUSAL, oneLine);
   if (conflicts?.length)
     list(
       code === "read.refresh" ? "Not shown to you as it is now" : "Changed since you read it",
