@@ -6,7 +6,7 @@
  * what the Timeline doesn't show, and Output names each refused file and why.
  */
 import { createOperationContext } from "@kinetic/project";
-import type { ImportAnswer, ImportWrite, ShownJob } from "../shared/imports.js";
+import type { ImportAnswer, ImportSource, ImportWrite, ShownJob } from "../shared/imports.js";
 import { oneLine } from "../shared/one-line.js";
 import { replaceSelection } from "../shared/selection.js";
 import { t, type UiText, userText } from "../shared/strings/index.js";
@@ -43,28 +43,33 @@ const runs = new Map<number, Run>();
 /** Import Files…: the system's file dialog, then the import. */
 export async function chooseAndImport(place?: PointerPlace): Promise<void> {
   const asked = useStore.getState().project?.sessionId;
-  const files = await window.kinetic.imports.choose(t("import.choose"));
+  const count = await window.kinetic.imports.choose(t("import.choose"));
   // canceled, or another project opened behind the dialog
-  if (files.length === 0 || useStore.getState().project?.sessionId !== asked) return;
-  await importFiles(files, place);
+  if (count === 0 || useStore.getState().project?.sessionId !== asked) return;
+  await importFiles(count, "dialog", place);
 }
 
-/** Imports `files` (full paths) into the open project. */
-export async function importFiles(files: string[], place?: PointerPlace): Promise<void> {
+/** Imports the `count` files just chosen or dropped into the open project. Of a drop, call it
+    while the event is handled: main forgets the files after it. */
+export async function importFiles(
+  count: number,
+  from: ImportSource,
+  place?: PointerPlace,
+): Promise<void> {
   const project = useStore.getState().project;
   if (project?.sessionId === undefined) return;
   if (project.load.readOnly) {
-    failed(files.length, undefined, t("import.readOnly.fix"));
+    failed(count, undefined, t("import.readOnly.fix"));
     return;
   }
   const id = ++lastRun;
   const run: Run = { place, added: false, clips: 0 };
   runs.set(id, run);
   try {
-    const r = await window.kinetic.imports.run(id, project.sessionId, files);
+    const r = await window.kinetic.imports.run(id, project.sessionId, from);
     // all of them were in the project already: only their clips are new
     if (r.ok && !run.added && place) await addImported(run, project.sessionId, [], r.files);
-    report(r, run, files.length);
+    report(r, run, count);
   } catch (e) {
     reportFailure({ id: "file.import", title: t("command.file.import") }, e);
   } finally {

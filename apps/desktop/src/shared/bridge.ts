@@ -17,7 +17,7 @@ import type { CrashReport, CrashSummary } from "../diagnostics/index.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
 import type { DiagMessage, DrawNotice, LoadPayload } from "../worker/protocol.js";
 import type { CodeAnswer, CodeChange, CodeFile } from "./code-files.js";
-import type { ImportAnswer, ImportWrite, ShownJob } from "./imports.js";
+import type { ImportAnswer, ImportSource, ImportWrite, ShownJob } from "./imports.js";
 import type { MachineFacts } from "./machine-facts.js";
 import type { Notice } from "./notices.js";
 import type { OutputEntry } from "./output-entry.js";
@@ -521,11 +521,12 @@ export interface KineticBridge {
   };
   /** Importing files into the open project (main/app-import.ts). */
   imports: {
-    /** The system's file dialog: the files' full paths, none when it is canceled. */
-    choose(title: string): Promise<string[]>;
-    /** Copies `files` (full paths) into the project open as `sessionId` and has the page add them
-        (`onWrite`). `run`: the caller's own number, which `onWrite` gets. */
-    run(run: number, sessionId: number, files: string[]): Promise<ImportAnswer>;
+    /** The system's file dialog: how many files were chosen, 0 when it is canceled. */
+    choose(title: string): Promise<number>;
+    /** Copies the files last chosen, or those of the drop whose event is being handled, into the
+        project open as `sessionId` and has the page add them (`onWrite`). Each choice and each drop
+        is good for one call. `run`: the caller's own number, which `onWrite` gets. */
+    run(run: number, sessionId: number, from: ImportSource): Promise<ImportAnswer>;
     /** Cancels a job until its files are copied. */
     cancel(job: number): Promise<void>;
     /** Main copied the files: add them, then answer with `written`. */

@@ -2,6 +2,10 @@
     copies the files (main/app-import.ts); the page adds the assets and clips (ui/import-files.ts). */
 import type { OperationCall } from "@kinetic/project";
 
+/** Where an import's files come from: the file dialog the page last had opened, or the drop under
+    way. The page never names a path: main knows them. */
+export type ImportSource = "dialog" | "drop";
+
 /** A file that is in the project now. `index`: its place among the files given. */
 export type ImportedAsset = {
   index: number;

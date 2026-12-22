@@ -291,6 +291,20 @@ describe("importing files", () => {
     await a.waitFor(toasted("Imported 1 file"), imported(1));
     expect(await a.ui(`${DOC}.assets.map((x) => x.path)`)).toEqual(["assets/images/photo.png"]);
     expect(await a.ui(`${DOC}.tracks[0].clips.length`)).toBe(0);
+
+    // the page can't have a file read that wasn't just chosen or dropped: not the last one again,
+    // and not one it says was dropped
+    const asks = (from: string) =>
+      a.ui(`window.kinetic.imports.run(99, ${STORE}.project.sessionId, "${from}")
+        .then((r) => r.problem?.code)`);
+    for (const from of ["drop", "dialog"]) expect(await asks(from)).toBe("import.notChosen");
+    await a.ui(`(() => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(["x"], "x.png", { type: "image/png" }));
+      document.body.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true }));
+    })()`);
+    expect(await asks("drop")).toBe("import.notChosen");
+    expect(copies(dir, "images")).toEqual(["photo.png"]);
   });
 
   const snapshotMs = SNAPSHOT_STEPS * slow;

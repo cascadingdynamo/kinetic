@@ -165,7 +165,7 @@ const bridge: KineticBridge = {
   },
   imports: {
     choose: (title) => ipcRenderer.invoke("imports:choose", title),
-    run: (run, sessionId, files) => ipcRenderer.invoke("imports:run", run, sessionId, files),
+    run: (run, sessionId, from) => ipcRenderer.invoke("imports:run", run, sessionId, from),
     cancel: (job) => ipcRenderer.invoke("imports:cancel", job),
     onWrite(cb) {
       const on = (_e: unknown, write: ImportWrite) => cb(write);
@@ -276,3 +276,20 @@ const bridge: KineticBridge = {
   },
 };
 contextBridge.exposeInMainWorld("kinetic", bridge);
+
+// Main imports only what was chosen or dropped (main/app-import.ts), so a drop's paths come from
+// here and not from the page. Heard before any listener of the page; `isTrusted` is false for a
+// drop that a script made, and a file made in the page has no path.
+window.addEventListener(
+  "drop",
+  (e) => {
+    if (!e.isTrusted) return;
+    const paths = Array.from(e.dataTransfer?.files ?? [], (f) => webUtils.getPathForFile(f));
+    const files = paths.filter((path) => path !== "");
+    if (files.length === 0) return;
+    ipcRenderer.send("imports:dropped", files);
+    // over once the page's own listeners have run
+    setTimeout(() => ipcRenderer.send("imports:dropped", []), 0);
+  },
+  true,
+);
