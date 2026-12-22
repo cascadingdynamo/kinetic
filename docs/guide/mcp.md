@@ -167,7 +167,7 @@ While the review is open, only shortcuts that play, move the playhead or change 
 
 Escape closes the review, and leaves full screen in another window. The review opens with the focus on the list of changes: Space plays, and Tab goes to the first change. A list too long to fit scrolls with Up, Down, Home and End while it has the focus. Go to End goes to the last frame of the version shown. Text fields and the code editor keep their own keys, and so does the ruler. A button, a checkbox, a choice such as **Current** or **Proposed** and the list of drafts keep theirs only when you reached them with the keyboard: after a mouse click the same keys play and step the picture. Buttons and menus in the other windows still work, and the review follows what you change there. On a Mac, Cmd+W and Cmd+Q are the menu bar's and still close the window or Kinetic, and your choices in the review go with it. All shortcuts work again once the review closes.
 
-A project keeps up to 8 drafts. Drafts don't work while project.json has a second name on disk (a hard link, which some backup tools make). Kinetic says so; any change you make to the project in Kinetic separates the two, and the other name keeps the old version.
+A project keeps up to 8 drafts. If more files were put in its drafts folder by hand, the review lists the first 8, and the next ones as you accept or discard those. Drafts don't work while project.json has a second name on disk (a hard link, which some backup tools make). Kinetic says so; any change you make to the project in Kinetic separates the two, and the other name keeps the old version.
 
 ### What Ask First shows
 The question says who wants to do what, in Kinetic's words. In Claude Code it looks like this:

@@ -21,8 +21,8 @@ export interface Waiting {
 export const NONE_WAITING: Waiting = { files: [], said: 0, nth: 0 };
 
 function after(was: Waiting, files: readonly string[]): Waiting {
-  if (files.some((f) => !was.files.includes(f)))
-    return { files, said: files.length, nth: was.nth + 1 };
+  const had = new Set(was.files);
+  if (files.some((f) => !had.has(f))) return { files, said: files.length, nth: was.nth + 1 };
   return { ...was, files, said: files.length < was.files.length ? 0 : was.said };
 }
 
@@ -36,8 +36,9 @@ export function watchDrafts(
   let turn = 0;
   const ask = async () => {
     const mine = ++turn;
-    const files = await api.waitingDrafts().catch(() => null);
-    if (!files || mine !== turn) return;
+    // none, not the count before: that may be another project's
+    const files = await api.waitingDrafts().catch(() => []);
+    if (mine !== turn) return;
     now = after(now, files);
     show(now);
   };

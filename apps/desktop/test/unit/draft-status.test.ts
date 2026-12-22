@@ -76,7 +76,7 @@ it("says a draft once as it arrives, and nothing when one goes or only changes",
   expect(await m.become()).toEqual({ count: 0, said: 0, nth: 3 });
 });
 
-it("drops an answer to an earlier ask, keeps the count when one fails, and asks no more once gone", async () => {
+it("drops an answer to an earlier ask, counts none when one fails, and asks no more once gone", async () => {
   const m = main();
   m.tell();
   m.asks[1]?.answer(["b"]);
@@ -86,12 +86,13 @@ it("drops an answer to an earlier ask, keeps the count when one fails, and asks 
   m.tell();
   m.asks[2]?.fail();
   await m.settle();
-  expect(m.now().files).toEqual(["b"]);
+  // "b" may be the project before's
+  expect(m.now()).toEqual({ files: [], said: 0, nth: 1 });
   m.tell();
   m.stop();
-  m.asks[3]?.answer([]);
+  m.asks[3]?.answer(["c"]);
   await m.settle();
-  expect(m.now().files).toEqual(["b"]);
+  expect(m.now().files).toEqual([]);
   m.tell();
   expect(m.asks).toHaveLength(4);
 });

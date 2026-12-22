@@ -669,6 +669,25 @@ describe("an unreadable draft", () => {
     await expect(discardUnreadableDraft(dir, name)).rejects.toMatchObject({ code: "missing" });
   });
 
+  it("lists the first ones when files put there by hand are too many, and the next as one goes", async () => {
+    const dir = project();
+    await saveDraft(dir, key, draft(), null);
+    const mine = basename(onlyFile(dir));
+    const byHand = Array.from(
+      { length: MAX_DRAFTS },
+      (_, i) => `${String(i).padStart(64, "0")}.json`,
+    );
+    for (const name of byHand) writeFileSync(join(folder(dir), name), "{");
+    const problem = (file: string) => ({ problem: "unreadable", file });
+    expect(await waitingDrafts(dir)).toEqual([...byHand, mine].sort());
+    expect(await listDrafts(dir)).toEqual(byHand.map(problem));
+    await discardUnreadableDraft(dir, byHand[0]);
+    expect(await listDrafts(dir)).toEqual([
+      ...byHand.slice(1).map(problem),
+      expect.objectContaining({ id: key.id }),
+    ]);
+  });
+
   it("stops blocking agents once the creator discards it", async () => {
     const dir = project();
     for (let i = 0; i < MAX_DRAFTS; i++)

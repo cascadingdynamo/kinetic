@@ -325,6 +325,20 @@ describe("ProjectSession watching", () => {
     await until("the drafts, looked at again", () => told === before + 1);
   });
 
+  it("tells of the drafts once the folder is gone, also with a change of them still waiting", async () => {
+    const said: string[] = [];
+    const { dir, got } = await openCopy({
+      onDrafts: () => said.push(got.at(-1)?.reason ?? "none"),
+    });
+    renameSync(dir, `${dir}-moved`);
+    temps.push(`${dir}-moved`);
+    changed(dir, join(".kinetic", "drafts"));
+    fw.emit(dirname(dir), "proj");
+    await until("'gone'", () => got.some((p) => p.reason === "gone"));
+    expect(await idle()).toBe(true);
+    expect(said).toEqual(["gone"]);
+  });
+
   it("tells of no drafts once closed", async () => {
     let told = 0;
     const { dir, s } = await openCopy({ onDrafts: () => told++ });

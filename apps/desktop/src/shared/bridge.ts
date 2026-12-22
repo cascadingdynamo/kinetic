@@ -613,7 +613,7 @@ export interface KineticBridge {
     listSnapshots(): Promise<SnapshotInfo[]>;
     /** The open project's pending agent drafts (#401); none with no project open. */
     drafts(): Promise<DraftSummary[]>;
-    /** The file names of the drafts `drafts()` lists, unread: enough to count them. */
+    /** The file names of all drafts that wait, unread: enough to count them. */
     waitingDrafts(): Promise<string[]>;
     /** Calls `cb` when `waitingDrafts` may answer something else: a draft came, changed or went,
         or another project (or none) is open. */

@@ -232,14 +232,8 @@ async function draftFiles(folder: string, io: FileIo) {
   return (await io.readdir(folder)).filter((s) => /^[a-f0-9]{64}\.json$/i.test(s)).sort();
 }
 
-async function names(folder: string, io: FileIo) {
-  const files = await draftFiles(folder, io);
-  if (files.length > MAX_DRAFTS) throw new DraftError("full");
-  return files;
-}
-
 async function requireRoom(folder: string, io: FileIo) {
-  if ((await names(folder, io)).length >= MAX_DRAFTS) throw new DraftError("full");
+  if ((await draftFiles(folder, io)).length >= MAX_DRAFTS) throw new DraftError("full");
 }
 
 // The shared writer guards the file itself. Check the project folders too, including
@@ -369,7 +363,8 @@ export async function listDrafts(dir: string, part: Partial<FileIo> = {}) {
     | { problem: DraftError["code"]; file: string }
   )[] = [];
   if (!(await available(folder, io))) return list;
-  for (const name of await names(folder, io)) {
+  // more than that were put there by hand: the next ones follow as these are ended
+  for (const name of (await draftFiles(folder, io)).slice(0, MAX_DRAFTS)) {
     try {
       const d = await open(folder, name, io);
       if (d) list.push({ agent: d.agent, id: d.id, ...d.version, saved: d.saved });

@@ -455,6 +455,7 @@ export class ProjectSession {
       changed: [],
       reason: "gone",
     });
+    this.onDrafts(); // its drafts went too, and nothing is watched from here on
   }
   private gone = false;
 
