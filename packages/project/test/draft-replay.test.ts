@@ -477,27 +477,40 @@ it("does not follow an omitted draft move as if it were the creator's move", () 
 });
 
 it.each([
-  { what: "move and trim", edits: [move, trim] },
-  { what: "trim", edits: [trim] },
-  { what: "new frame rate", edits: [{ type: "updateSettings", payload: { fps: 60 } }] },
-])("blocks an ambiguous key after $what but allows an independent static value", ({ edits }) => {
-  const base = exampleProject();
-  const current = run(base, ...edits).doc;
-  const text = prop("text", "Clean");
-  // Frame 45 remains free and in range in all cases. Validation alone would accept it.
-  const insert = {
-    type: "setKeyframe",
-    payload: { clip: "title", path: key.payload.path, frame: 45, value: 84 },
-  };
-  const result = replay(
-    base,
-    current,
-    [{ call: insert, ids: ["k_new"] }, { call: text }],
-    noNewIds(),
-  );
-  expect(result.changes.map((c) => c.status)).toEqual(["blocked", "selected"]);
-  expect(result.doc).toEqual(run(current, text).doc);
-});
+  { what: "move and trim", edits: [move, trim], whole: false },
+  { what: "trim", edits: [trim], whole: false },
+  {
+    what: "new frame rate",
+    edits: [{ type: "updateSettings", payload: { fps: 60 } }],
+    whole: true,
+  },
+])(
+  "blocks an ambiguous key after $what but allows an independent static value",
+  ({ edits, whole }) => {
+    const base = exampleProject();
+    const current = run(base, ...edits).doc;
+    const text = prop("text", "Clean");
+    const other = prop("fill", "#112233", "box");
+    // Frame 45 remains free and in range in all cases. Validation alone would accept it.
+    const insert = {
+      type: "setKeyframe",
+      payload: { clip: "title", path: key.payload.path, frame: 45, value: 84 },
+    };
+    const result = replay(
+      base,
+      current,
+      [{ call: insert, ids: ["k_new"] }, { call: text }, { call: other }],
+      noNewIds(),
+    );
+    expect(result.changes.map((c) => c.status)).toEqual([
+      "blocked",
+      // a text for the whole clip isn't one for the part a trim left
+      whole ? "selected" : "blocked",
+      "selected",
+    ]);
+    expect(result.doc).toEqual(run(current, ...(whole ? [text] : []), other).doc);
+  },
+);
 
 it("never treats a changed keyframe or a moved clip's trim as a scalar opt-in", () => {
   const base = exampleProject();

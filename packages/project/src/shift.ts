@@ -81,15 +81,14 @@ export function shiftValueAt(path: readonly string[], value: unknown, d: number)
   return value;
 }
 
-/** Whether `payload` names `clip` anywhere (as a string value); a loop, never recursion (a
-    payload may be as deep as a document). */
+/** Whether `payload` names `clip` anywhere (as a string value); a loop, never recursion or
+    a spread into arguments (a payload may be as deep and as long as a document). */
 export function mentions(payload: unknown, clip: string): boolean {
   const stack: unknown[] = [payload];
   while (stack.length > 0) {
     const x = stack.pop();
     if (x === clip) return true;
-    if (Array.isArray(x)) stack.push(...x);
-    else if (isObj(x)) stack.push(...Object.values(x));
+    if (Array.isArray(x) || isObj(x)) for (const v of Object.values(x)) stack.push(v);
   }
   return false;
 }
@@ -279,8 +278,7 @@ export function unfollowableClips(calls: readonly OperationCall[]): "all" | Set<
     while (stack.length > 0) {
       const x = stack.pop();
       if (typeof x === "string") named.add(x);
-      else if (Array.isArray(x)) stack.push(...x);
-      else if (isObj(x)) stack.push(...Object.values(x));
+      else if (Array.isArray(x) || isObj(x)) for (const v of Object.values(x)) stack.push(v);
     }
     for (const x of named)
       if (rule === undefined || rule === "mention" || (isObj(p) && rule(p, x, 1) === null))

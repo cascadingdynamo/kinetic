@@ -1,17 +1,15 @@
 /** Record a proposal and rebuild a selection from the latest project. */
 import { type Sentence, say } from "@kinetic/engine";
-import { assetUses } from "./asset-uses.js";
 import {
   changedSince,
-  clashOf,
   followMoves,
+  membersIfNew,
   staleCalls,
   unfollowed,
   type Value,
   valueAt,
-  withFrameRate,
 } from "./conflicts.js";
-import { dependence, type Ran } from "./draft-independence.js";
+import { dependence, type HeldBack, type Ran } from "./draft-independence.js";
 import {
   applyBatch,
   type OperationCall,
@@ -26,15 +24,12 @@ import {
 } from "./operations/index.js";
 import { isReason } from "./operations/refusal.js";
 import { sameDocument } from "./operations/self-check.js";
-import { locateValue, valueDef } from "./operations/values.js";
+import { locateValue } from "./operations/values.js";
 import {
-  clashesWith,
   clashing,
-  FPS,
   isShiftMarker,
   mergeTouched,
   type Touched,
-  touchedValues,
   touchesOverlap,
   undoReach,
 } from "./touched.js";
@@ -50,7 +45,8 @@ interface DraftStep extends RecordedStep {
 }
 type Omitted =
   | { status: "unchanged" | "skipped" }
-  | { status: "blocked"; reason: Sentence }
+  /** `held`: what holds it back, when it could run but depends on something that differs. */
+  | { status: "blocked"; reason: Sentence; held?: HeldBack }
   | { status: "conflict"; field: Field };
 type Selected = { status: "selected"; field?: Field };
 type Change = Omitted | Selected;
@@ -83,9 +79,18 @@ function run(
   return sameDocument(pinned.ids, ids) ? result : problem(say`The draft used different ids.`);
 }
 
-// A single clip value can be compared, and offered where the creator changed it too. Its inverse
-// names the whole value, including keys the forward edit didn't write. Any other change goes in
-// only where it is independent of what differs (draft-independence.ts).
+/** Why a change is held back, in words. */
+function heldBack(why: HeldBack): Sentence {
+  const at = "at" in why && "path" in why.at ? why.at : undefined;
+  if (at?.clip === undefined && at?.path[0] === "assets")
+    return say`A referenced asset changed or was omitted.`;
+  if (why.why === "written") return say`The target changed.`;
+  return say`It depends on something that is different now.`;
+}
+
+// Every change goes in only where it is independent of what differs (draft-independence.ts). When
+// all that differs is the very value it sets on a clip, the creator is offered both. Its inverse
+// names the whole value, including keys the forward edit didn't write.
 function review(
   call: OperationCall,
   changed: Touched[],
@@ -94,55 +99,19 @@ function review(
   now: Ran,
   ctx: OperationContext,
 ): Omitted | null {
-  if (!changed.length && !omitted.length) return null;
-  const { before, after } = now;
+  const held = dependence(call, changed, omitted, made, now, ctx);
+  if (!held) return null;
+  const blocked = { status: "blocked" as const, reason: heldBack(held), held };
   const reach = undoReach(now.inverse);
-  const field = reach[0];
-  const target =
-    reach.length === 1 &&
-    field &&
-    "clip" in field &&
-    touchedValues(before, after).every((v) => touchesOverlap([v], reach))
-      ? locateValue(after, field.clip, field.path)
-      : null;
-  if (!target || isReason(target) || !field || !("clip" in field))
-    return dependence(call, [...changed, ...omitted], made, now, ctx)
-      ? { status: "blocked", reason: say`It depends on something that is different now.` }
-      : null;
-  // An id can still validate after its asset was replaced. Both sides of the
-  // comparison depend on the referenced assets, including keys and nested values.
-  const definition = valueDef(after, target, ctx);
-  if (typeof definition === "string") return { status: "blocked", reason: definition };
-  const current = valueAt(before, field);
+  const [field] = reach;
+  if (held.why !== "written" || reach.length !== 1 || !field || !("clip" in field)) return blocked;
+  const target = locateValue(now.after, field.clip, field.path);
+  if (isReason(target)) return blocked;
+  const current = valueAt(now.before, field);
   const proposed = target.value;
-  const references = [current, proposed]
-    .flatMap((value) =>
-      assetUses(definition.def, value === undefined ? definition.fallback : value, []),
-    )
-    .map(({ id }) => ({ path: ["assets", id] }));
-  if (touchesOverlap(changed, references) || touchesOverlap(omitted, references))
-    return { status: "blocked", reason: say`A referenced asset changed or was omitted.` };
-  const planned = withFrameRate(reach, [before, after], ctx);
-  // Only a whole move can carry keys across changed clip timing. A trim, even
-  // combined with a move, must not leave a key on a different content frame.
-  if (touchesOverlap(planned, [FPS])) {
-    const timing = changed.filter(
-      (t) =>
-        "clip" in t &&
-        t.clip === field.clip &&
-        touchesOverlap(withFrameRate([t], [before, after], ctx), [FPS]),
-    );
-    if (clashesWith(timing, changed) || touchesOverlap(timing, omitted))
-      return { status: "blocked", reason: say`The clip timing changed.` };
-  }
-  const conflicts = clashOf(changed, planned);
-  if (!conflicts.length) return null;
-  if (
-    !sameDocument(conflicts, reach) ||
-    typeof current === "object" ||
-    typeof proposed === "object"
-  )
-    return { status: "blocked", reason: say`The target changed.` };
+  if (typeof current === "object" || typeof proposed === "object") return blocked;
+  const still = dependence(call, changed, omitted, made, now, ctx, field);
+  if (still) return { status: "blocked", reason: heldBack(still), held: still };
   return { status: "conflict", field: { ...field, current, proposed } };
 }
 
@@ -254,7 +223,8 @@ function replay(
   const calls: OperationCall[] = [];
   const ids: string[] = [];
   const changes: Change[] = [];
-  const omitted: Touched[] = [];
+  // each value once, however many changes that are out wrote it
+  const omitted = new Map<string, Touched>();
   let original = base;
   let candidate = current;
   for (const [index, input] of steps.entries()) {
@@ -274,7 +244,7 @@ function replay(
       : run(original, [input.call], input.ids ?? [], ctx);
     if ("problem" in staged) return invalid(staged);
     const step = recording?.ids.length ? { call: input.call, ids: recording.ids } : input;
-    const writes = touchedValues(original, staged.doc);
+    const writes = changedSince(original, staged.doc);
     const unlocks = writes.some(
       (t) =>
         "path" in t &&
@@ -282,21 +252,30 @@ function replay(
         t.path[2] === "locked" &&
         valueAt(original, t) === true,
     );
+    const needed = [...omitted.values()].find((t) => touchesOverlap([t], writes));
     let change: ReturnType<typeof plan>;
     if (step.choice === "skip") change = { status: "skipped" };
     else if (!writes.length) change = { status: "unchanged" };
     else if (unlocks) change = { status: "blocked", reason: say`A draft cannot unlock a track.` };
-    else if (touchesOverlap(omitted, writes))
-      change = { status: "blocked", reason: say`A required change was omitted.` };
+    else if (needed)
+      change = {
+        status: "blocked",
+        reason: say`A required change was omitted.`,
+        held: { why: "written", at: needed },
+      };
     // A move back to the original frame still invalidates a placement (#393).
     else if (hasMoves && staleCalls([step.call], seen).length)
       change = { status: "blocked", reason: say`The timing changed.` };
     else {
-      const changed = draftObservations(original, candidate, intervening);
+      // a container the draft made and the candidate lacks (a clip's first transform value) differs
+      // by its members, as one made since does
+      const changed = draftObservations(original, candidate, intervening).flatMap((t) =>
+        "file" in t ? [t] : membersIfNew(candidate, original, t),
+      );
       change = plan(
         step,
         changed,
-        omitted,
+        [...omitted.values()],
         { before: original, after: staged.doc, inverse: staged.inverse },
         candidate,
         ctx,
@@ -314,7 +293,7 @@ function replay(
       changes.push(selected);
     } else {
       if (added && change.status === "blocked") return invalid(problem(change.reason));
-      omitted.push(...writes);
+      for (const t of writes) omitted.set(JSON.stringify(t), t);
       changes.push(change);
     }
     if (added && !sameDocument(staged.doc, candidate))

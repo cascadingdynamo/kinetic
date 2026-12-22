@@ -359,6 +359,7 @@ it("names nothing when a change needs two that are off", async () => {
   expect(review.steps[2]?.change).toEqual({
     status: "blocked",
     reason: "A required change was omitted.",
+    held: { why: "written", at: { clip: "title", path: ["props", "text"] } },
   });
 });
 
@@ -440,7 +441,7 @@ it.each([
 });
 
 it("blocks a later settings change once an earlier one is skipped: nothing to accept", async () => {
-  // the size is one thing (`measuredBy`, draft-independence.ts), so Accept stays off
+  // the size is one thing (`FREE`, draft-independence.ts), so Accept stays off
   const size = (payload: Record<string, number>) => ({ type: "updateSettings", payload });
   const revision = await stage(await stage(null, size({ width: 640 })), size({ height: 360 }));
   const review = await reviewForCreator(dir, key, revision, ["skip"], ctx);

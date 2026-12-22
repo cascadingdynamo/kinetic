@@ -111,7 +111,7 @@ export function changesFrom(from: ProjectDoc, now: ProjectDoc): Touched[] {
 }
 
 /** `[t]`, or each member of the value at `t` when `from` had none there (`changesFrom`). */
-function membersIfNew(from: ProjectDoc, now: ProjectDoc, t: Touched): Touched[] {
+export function membersIfNew(from: ProjectDoc, now: ProjectDoc, t: Touched): Touched[] {
   if (!isValue(t) || isShiftMarker(t) || t.path.length === 0) return [t];
   if ((t.clip === undefined && t.path[0] === "tracks") || t.path.some((p) => p.startsWith("#")))
     return [t];
