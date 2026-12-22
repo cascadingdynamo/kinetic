@@ -8,7 +8,8 @@
  * header inside a section (a modifier's): no band, a plain title.
  *
  * The switch starts where the Inspector's values start, at any width: the title keeps to the name
- * column before it. Without a switch the title may run up to the badges. The badges and `more` end
+ * column before it. Without a switch the title may run up to the badges. In a container too narrow
+ * for all of it, the badges and `more` go on a line of their own under the title and the switch. The badges and `more` end
  * where the rows end (`--k-insp-row-max-w`). The fold button takes the whole band under them, so
  * the free space folds too. Clicking the header (or Enter, Space on it) folds or
  * opens the section; with Alt held it asks for every section to do the same (`onToggle(true)`);
