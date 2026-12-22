@@ -1624,6 +1624,15 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     requireUi(e, "project:audioBytes");
     return session && ownsSession(owner) ? session.audioBytes(id) : null;
   });
+  handle(
+    "project:soundPiece",
+    async (e, source: unknown, position: unknown, length: unknown, owner: unknown) => {
+      requireUi(e, "project:soundPiece");
+      if (!session || !ownsSession(owner)) return null;
+      const piece = await session.soundPiece(source, position, length);
+      return ownsSession(owner) ? piece : null;
+    },
+  );
   handle("project:cacheWrite", async (e, name: unknown, bytes: unknown, owner: unknown) => {
     requireUi(e, "project:cacheWrite");
     if (!(bytes instanceof Uint8Array)) throw new Error("A cache file's bytes are a Uint8Array");

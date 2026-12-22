@@ -43,7 +43,8 @@ import {
   whileNoWrite,
 } from "./project-write.js";
 import { hashOf } from "./revisions.js";
-import { WaveformFiles, type WaveformSource } from "./waveform-files.js";
+import { audioFilesOf } from "./sound-files.js";
+import { WaveformFiles } from "./waveform-files.js";
 import { withWriteLock } from "./write-lock.js";
 
 /** What each file-system error on the user's own folder means, in their words. */
@@ -174,25 +175,6 @@ export function prefsOf(json: unknown): Record<string, unknown> | undefined {
   return typeof prefs === "object" && prefs !== null && !Array.isArray(prefs)
     ? { ...(prefs as Record<string, unknown>) }
     : {};
-}
-
-/** Checked audio files by id. A denial carries only a diagnostic, never an unchecked path. */
-function audioFilesOf(loaded: LoadedProject): Map<string, WaveformSource> {
-  const out = new Map<string, WaveformSource>();
-  const denied = new Set(
-    loaded.problems.filter((p) => p.code === "unreadable-asset-file").map((p) => p.path[1]),
-  );
-  const declared = (loaded.json as { assets?: unknown } | null)?.assets;
-  for (const [index, a] of (Array.isArray(declared) ? declared : []).entries()) {
-    const { id, type, path } = (a ?? {}) as { id?: unknown; type?: unknown; path?: unknown };
-    if (type !== "audio" || typeof id !== "string") continue;
-    const file = loaded.assetFiles.get(id);
-    if (denied.has(index)) {
-      if (typeof path === "string")
-        out.set(id, { denied: createHash("sha256").update(path).digest("hex") });
-    } else if (file) out.set(id, file);
-  }
-  return out;
 }
 
 /** Relative asset paths (posix style) the project lists, for deciding which file events matter. */
@@ -327,6 +309,10 @@ export class ProjectSession {
 
   audioBytes(source: unknown) {
     return this.waves.bytes(source);
+  }
+
+  soundPiece(source: unknown, position: unknown, length: unknown) {
+    return this.waves.piece(this.dir, source, position, length);
   }
 
   /** Starts the folder watch. Returns the error when the OS refuses (unreadable subfolder, limit). */

@@ -62,6 +62,16 @@ Open only projects from people you trust.
 - Each font asset is registered under the family `kinetic-font-<hex of the asset id>` (so two ids never share a family) and fully loaded before any frame is drawn. `h.font(id)` returns that family name.
 - A font or image that fails to load is reported as a problem, and clips that use it get a `missing-asset` clip error and a red placeholder. A clip whose font or image isn't set gets the same, with a message that says which and how to set one. There is never a fallback font.
 
+## Sound files
+Nothing plays or exports sound yet (#434, #435). What reads the files is there:
+- **The list of readable sounds** is `apps/desktop/src/shared/readable-sounds.ts`: WAV, MP3 and M4A. To add one, add its line there.
+- **Main hands out pieces**, at most 1 MiB each (`apps/desktop/src/main/sound-files.ts`), and never a path. The app's page asks with the token its waveforms use (`project.soundPiece`). An export asks with its job and an asset id (`hostApi.sound`), and gets only the sounds of its own read of the project. Main refuses a piece outside the file. Before each read it follows the path's links again, and it checks before and after that the file is still the version the project was read with. It reads at most eight pieces at a time for a project or an export, and none once that has ended.
+- **One reader for both pages**, `SoundFiles` in `apps/desktop/src/shared/sound-reader.ts`: `facts(sound)` gives the sample rate and channels, `samples(sound, from, to)` the samples at that rate, shorter where the sound ends. It decodes a second at a time, always from the same places and with the packets a decoder needs before them, so a sample doesn't depend on who asks or from where. It keeps at most 64 MB of decoded sound and 64 open files with 1 MB each.
+- **When it can't:** a `SoundError` says `missing`, `changed` (not the file the project was read with), `unreadable` (it can't be opened as a sound) or `broken` (it can't be read from sample `at` on; what comes before is fine). A sound with more than 32 channels, or a rate outside 8,000 to 192,000 a second, is unreadable.
+- An MP3 has no index, so the first jump far into a long one reads everything before that place.
+
+The waveforms still read a whole file themselves, with their own limits (`apps/desktop/src/shared/waveform-limits.ts`).
+
 ## The watchdog
 Before each clip the worker tells the host page which clip it is drawing, and when the frame's clips are done. If a clip's `draw()` does not finish within 3 seconds, the host page terminates the worker, starts a new one, and retries the same frame with that clip drawn as a red placeholder. The clip gets a `timed-out` clip error: `draw() took longer than 3000 ms and was stopped` (and while it stays disabled, a `timed-out` error saying so). The session log records a warning (not a crash report).
 
@@ -79,7 +89,7 @@ Before each clip the worker tells the host page which clip it is drawing, and wh
 
 ## Containment of component code
 The render host limits what component code can do.
-- The hidden window is sandboxed, with context isolation and no Node in the page or the worker. Its preload exposes only `hostApi` (receive a job, send a reply, send a video chunk for that job, forward a diagnostics event).
+- The hidden window is sandboxed, with context isolation and no Node in the page or the worker. Its preload exposes only `hostApi` (receive a job, send a reply, send a video chunk for that job, read back a piece of the video or of one of its sounds, forward a diagnostics event).
 - It has its own in-memory session. Pages and the worker are served from the app's own scheme with a strict Content Security Policy (no network at all: `connect-src 'none'`; scripts only from the app or `blob:`). Any request whose scheme is not `blob:`, `data:` or the app's scheme is cancelled, `file:` included (nothing in the page loads from disk).
 - Inside `draw()`, impure calls (`fetch`, `Date.now`, ...) are also refused by the engine's sandbox ([components guide](components.md)).
 - A `fetch` or remote `import()` at module top level fails; a failed component module is a `component-build` problem and its clips get `unknown-component` clip errors.

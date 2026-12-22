@@ -58,6 +58,9 @@ const MISSING = "/no/such/folder";
 /** The open session's reload under way (`whenRead`). */
 let reload: Promise<void> | undefined;
 
+/** Holds back the pieces of sounds that are asked for. */
+let pieceHeld: Promise<void> | undefined;
+
 /** A session that opens at once (no bundling) and counts its writes as the real one does. */
 vi.mock("../../src/main/project-session.js", () => {
   class FakeSession {
@@ -100,6 +103,10 @@ vi.mock("../../src/main/project-session.js", () => {
     }
     async audioBytes(id: string) {
       return id === "tone" ? Uint8Array.of(7) : null;
+    }
+    async soundPiece(_id: string, position: number, length: number) {
+      await pieceHeld;
+      return { size: 9, bytes: Uint8Array.of(position, length) };
     }
     close() {}
     async whenRead() {
@@ -816,6 +823,31 @@ describe("waveform work belongs to one project open (#340)", () => {
     expect(await call("project:cacheRead", name, reopened)).toEqual(bytes);
     expect(await call("project:audioBytes", "tone", b)).toBeNull();
   });
+});
+
+it("gives pieces of a sound only to the app's page, and only of the project it has open", async () => {
+  async function open(dir: string) {
+    expect(await call("project:open", dir)).toEqual({ ok: true });
+    const p = sent.filter((m) => m.channel === "project:payload").at(-1)?.data;
+    return (p as { sessionId: number }).sessionId;
+  }
+  const a = await open(project);
+  const piece = { size: 9, bytes: Uint8Array.of(2, 3) };
+  expect(await call("project:soundPiece", "tone", 2, 3, a)).toEqual(piece);
+  for (const wrong of [a + 1, String(a), undefined, null])
+    expect(await call("project:soundPiece", "tone", 2, 3, wrong)).toBeNull();
+  // a read still under way when the next project opens
+  const held = Promise.withResolvers<void>();
+  pieceHeld = held.promise;
+  const late = call("project:soundPiece", "tone", 2, 3, a);
+  const other = join(home, "other");
+  mkdirSync(other);
+  const b = await open(other);
+  held.resolve();
+  pieceHeld = undefined;
+  expect(await late).toBeNull();
+  expect(await call("project:soundPiece", "tone", 2, 3, a)).toBeNull();
+  expect(await call("project:soundPiece", "tone", 2, 3, b)).toEqual(piece);
 });
 
 describe("project:applyBatch and the open project", () => {

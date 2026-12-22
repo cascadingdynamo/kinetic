@@ -3,33 +3,22 @@
  * As in load-payload.ts, a path may change after the loader's realpath check. Check identity
  * on the open handle too, and never put changed bytes under an earlier content hash. */
 import { createHash } from "node:crypto";
-import type { BigIntStats } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import type { WaveformKey } from "../shared/bridge.js";
+import type { SoundPiece } from "../shared/sound-piece.js";
 import { MAX_WAVEFORM_MB } from "../shared/waveform-limits.js";
+import type { LoadedProject } from "./project-folder.js";
+import { audioFilesOf, identity, readSoundPiece, type WaveformSource } from "./sound-files.js";
 
 const MAX_BYTES = MAX_WAVEFORM_MB * 1_000_000;
-const identity = (file: string, s: BigIntStats) =>
-  createHash("sha256")
-    .update(
-      JSON.stringify([
-        file,
-        String(s.dev),
-        String(s.ino),
-        String(s.size),
-        String(s.mtimeNs),
-        String(s.ctimeNs),
-      ]),
-    )
-    .digest("hex");
-
-/** A denied declaration identifies a notice only. It can never become a readable path. */
-export type WaveformSource = string | { denied: string };
+/** Pieces read at a time. The page asks for at most half as many (shared/sound-reader.ts). */
+const MAX_PIECES = 8;
 
 export class WaveformFiles {
   private files = new Map<string, string | null>();
   private hashes = new Map<string, Promise<WaveformKey>>();
   private closed = false;
+  private pieces = 0;
 
   async refresh(files: ReadonlyMap<string, WaveformSource>): Promise<Record<string, string>> {
     const paths = new Map<string, string | null>();
@@ -131,4 +120,42 @@ export class WaveformFiles {
       return null;
     }
   }
+
+  /** Part of a sound for playing or exporting it, without the waveform's limits on the whole file.
+      `root` is the project's folder. A token that isn't one of its current files' has changed. */
+  async piece(
+    root: string,
+    token: unknown,
+    position: unknown,
+    length: unknown,
+  ): Promise<SoundPiece> {
+    if (this.closed) return null;
+    const file = typeof token === "string" ? this.files.get(token) : undefined;
+    if (file === undefined) return { reason: "changed" };
+    if (file === null || this.pieces >= MAX_PIECES) return { reason: "read" };
+    this.pieces++;
+    try {
+      const piece = await readSoundPiece(root, file, token as string, position, length);
+      if (this.closed) return null;
+      return this.files.has(token as string) ? piece : { reason: "changed" };
+    } finally {
+      this.pieces--;
+    }
+  }
+}
+
+/** The sounds of one export, by asset id: the files of its own read of the project, as they are
+    when it starts. */
+export async function exportSounds(p: LoadedProject) {
+  const files = new WaveformFiles();
+  const tokens = new Map(Object.entries(await files.refresh(audioFilesOf(p))));
+  return {
+    async piece(asset: unknown, position: unknown, length: unknown): Promise<SoundPiece> {
+      const token = tokens.get(asset as string);
+      return token === undefined
+        ? { reason: "missing" }
+        : files.piece(p.dir, token, position, length);
+    },
+    close: () => files.close(),
+  };
 }

@@ -29,6 +29,7 @@ import type {
   PreviousValue,
   SettingsFileProblem,
 } from "./settings-transfer.js";
+import type { SoundPiece } from "./sound-piece.js";
 import type { AppState } from "./state-schema.js";
 import type { SystemMenu } from "./system-menu.js";
 import type { CreateResult, NewProjectRequest, TemplateDef } from "./templates/index.js";
@@ -645,6 +646,14 @@ export interface KineticBridge {
     /** An audio asset's file bytes (for its waveform; the render worker never gets them), or
         null when the session changed, the asset is missing or its file cannot be read. */
     audioBytes(source: string, sessionId: number): Promise<Uint8Array | null>;
+    /** At most `MAX_SOUND_PIECE` bytes of an audio asset's file from `position`, to play it
+        (`SoundFiles` in sound-reader.ts asks for them). `source` as for `audioBytes`. */
+    soundPiece(
+      source: string,
+      position: number,
+      length: number,
+      sessionId: number,
+    ): Promise<SoundPiece>;
     /** A file of the open project's cache folder (`.kinetic/cache/<name>`, view data such as a
         sound's waveform peaks): its bytes, or null when there is none (or the session changed). */
     cacheRead(name: string, sessionId: number): Promise<Uint8Array | null>;

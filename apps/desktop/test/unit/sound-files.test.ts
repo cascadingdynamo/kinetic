@@ -1,0 +1,233 @@
+/** Which bytes of a sound main gives a page that asks: untrusted asks, and files that change. */
+import {
+  appendFileSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  truncateSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { type FileHandle, open } from "node:fs/promises";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { LoadedProject } from "../../src/main/project-folder.js";
+import { exportSounds, WaveformFiles } from "../../src/main/waveform-files.js";
+import { MAX_SOUND_PIECE } from "../../src/shared/sound-piece.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
+
+const SOUND = Buffer.from(Array.from({ length: 5000 }, (_, i) => i % 251));
+let home: string;
+let root: string;
+let file: string;
+let files: WaveformFiles;
+beforeEach(() => {
+  home = realTempDir("kinetic-sound-");
+  root = join(home, "project");
+  mkdirSync(join(root, "audio"), { recursive: true });
+  file = join(root, "audio", "tone.wav");
+  writeFileSync(file, SOUND);
+  files = new WaveformFiles();
+});
+afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+const tokenOf = async (path = file, of = files) =>
+  (await of.refresh(new Map([["tone", path]]))).tone as string;
+const ask = (token: unknown, position: unknown, length: unknown) =>
+  files.piece(root, token, position, length);
+
+describe("a piece of a sound", () => {
+  it("is exactly the bytes asked for, with the file's size", async () => {
+    const token = await tokenOf();
+    const piece = await ask(token, 1200, 300);
+    expect(piece).toEqual({ size: 5000, bytes: new Uint8Array(SOUND.subarray(1200, 1500)) });
+    expect(await ask(token, 0, 0)).toEqual({ size: 5000, bytes: new Uint8Array() });
+    expect(await ask(token, 4999, 1)).toMatchObject({ size: 5000 });
+  });
+
+  it("has no limit on the size of the file, unlike the waveform", async () => {
+    truncateSync(file, 300_000_000);
+    const token = await tokenOf();
+    expect(await files.key(token)).toEqual({ reason: "size" });
+    expect(await ask(token, 299_999_990, 10)).toEqual({
+      size: 300_000_000,
+      bytes: new Uint8Array(10),
+    });
+  });
+
+  it.each([
+    ["before the file", -1, 10],
+    ["past its end", 4999, 2],
+    ["far past its end", Number.MAX_SAFE_INTEGER, 1],
+    ["of a negative length", 10, -5],
+    ["at part of a byte", 0.5, 1],
+    ["at no number", Number.NaN, 1],
+    ["without end", 0, Number.POSITIVE_INFINITY],
+    ["at a text", "0", 1],
+    ["of a big integer", 0, 1n],
+    ["of nothing", 0, undefined],
+  ])("%s is refused", async (_, position, length) => {
+    expect(await ask(await tokenOf(), position, length)).toEqual({ reason: "read" });
+  });
+
+  it("is at most a megabyte, whatever the file holds", async () => {
+    truncateSync(file, MAX_SOUND_PIECE * 2);
+    const token = await tokenOf();
+    expect(await ask(token, 0, MAX_SOUND_PIECE)).toHaveProperty("bytes.length", MAX_SOUND_PIECE);
+    expect(await ask(token, 0, MAX_SOUND_PIECE + 1)).toEqual({ reason: "read" });
+  });
+
+  it("needs a token this project has now: no path, asset id or other project's token", async () => {
+    const token = await tokenOf();
+    const other = new WaveformFiles();
+    const foreign = join(home, "other.wav");
+    writeFileSync(foreign, SOUND);
+    const theirs = await tokenOf(foreign, other);
+    for (const wrong of [file, "tone", "", theirs, undefined, null, 7, {}, [token], "__proto__"])
+      expect(await ask(wrong, 0, 1)).toEqual({ reason: "changed" });
+  });
+
+  it("is refused for a file the project's read couldn't open", async () => {
+    const { tone } = await files.refresh(new Map([["tone", { denied: "x" }]]));
+    expect(await ask(tone, 0, 1)).toEqual({ reason: "read" });
+  });
+});
+
+describe("a file that isn't the same one any more", () => {
+  it.each<[string, () => void]>([
+    ["rewritten", () => writeFileSync(file, Buffer.alloc(5000, 1))],
+    ["longer", () => appendFileSync(file, "more")],
+    ["shorter", () => truncateSync(file, 4000)],
+    [
+      "replaced by one with its size and time",
+      () => {
+        const { atime, mtime } = statSync(file);
+        writeFileSync(`${file}.new`, Buffer.alloc(5000, 1));
+        utimesSync(`${file}.new`, atime, mtime);
+        renameSync(`${file}.new`, file);
+      },
+    ],
+  ])("%s: changed, and its new token reads it", async (_, change) => {
+    const token = await tokenOf();
+    change();
+    expect(await ask(token, 0, 10)).toEqual({ reason: "changed" });
+    const now = await tokenOf();
+    expect(await ask(now, 0, 10)).toMatchObject({
+      bytes: new Uint8Array(readFileSync(file).subarray(0, 10)),
+    });
+    expect(await ask(token, 0, 10)).toEqual({ reason: "changed" });
+  });
+
+  it("written to while it is read: changed", async () => {
+    const token = await tokenOf();
+    const handle = await open(file);
+    const proto = Object.getPrototypeOf(handle) as FileHandle;
+    await handle.close();
+    const read = proto.read;
+    const spy = vi.spyOn(proto, "read").mockImplementationOnce(async function (
+      this: FileHandle,
+      ...asked: unknown[]
+    ) {
+      const got = await (read as (...a: unknown[]) => Promise<unknown>).apply(this, asked);
+      appendFileSync(file, "more");
+      return got as never;
+    });
+    expect(await ask(token, 0, 10)).toEqual({ reason: "changed" });
+    spy.mockRestore();
+  });
+
+  it("gone: missing", async () => {
+    const token = await tokenOf();
+    rmSync(file);
+    expect(await ask(token, 0, 10)).toEqual({ reason: "missing" });
+    rmSync(join(root, "audio"), { recursive: true });
+    expect(await ask(token, 0, 10)).toEqual({ reason: "missing" });
+  });
+
+  it("a folder in its place isn't read", async () => {
+    const token = await tokenOf();
+    rmSync(file);
+    mkdirSync(file);
+    expect(await ask(token, 0, 0)).toHaveProperty("reason");
+  });
+});
+
+describe.skipIf(process.platform === "win32")("links", () => {
+  it("one inside the project is followed", async () => {
+    const link = join(root, "link.wav");
+    symlinkSync("audio/tone.wav", link);
+    expect(await ask(await tokenOf(link), 0, 4)).toMatchObject({ size: 5000 });
+  });
+
+  it("one that leads outside isn't, even when its token was made of the file outside", async () => {
+    const outside = join(home, "secret.wav");
+    writeFileSync(outside, "secret");
+    rmSync(file);
+    symlinkSync(outside, file);
+    expect(await ask(await tokenOf(), 0, 6)).toEqual({ reason: "read" });
+    // the folder on the way, too
+    rmSync(join(root, "audio"), { recursive: true });
+    mkdirSync(join(home, "elsewhere"));
+    writeFileSync(join(home, "elsewhere", "tone.wav"), "secret");
+    symlinkSync(join(home, "elsewhere"), join(root, "audio"));
+    expect(await ask(await tokenOf(), 0, 6)).toEqual({ reason: "read" });
+  });
+});
+
+describe("when it is over", () => {
+  it("gives nothing after the project closed, not even what was being read", async () => {
+    const token = await tokenOf();
+    const late = ask(token, 0, 100);
+    files.close();
+    expect(await late).toBeNull();
+    expect(await ask(token, 0, 1)).toBeNull();
+  });
+
+  it("reads at most eight pieces at a time, and goes on after them", async () => {
+    const token = await tokenOf();
+    const many = await Promise.all(Array.from({ length: 50 }, (_, i) => ask(token, i, 1)));
+    expect(many.filter((p) => p && "bytes" in p)).toHaveLength(8);
+    expect(many.filter((p) => p && "reason" in p)).toHaveLength(42);
+    expect(await ask(token, 0, 1)).toHaveProperty("bytes");
+  });
+});
+
+describe("the sounds of an export", () => {
+  const project = () =>
+    ({
+      dir: root,
+      problems: [],
+      json: {
+        assets: [
+          { id: "tone", type: "audio", path: "audio/tone.wav" },
+          { id: "logo", type: "image", path: "logo.png" },
+          { id: "gone", type: "audio", path: "audio/gone.wav" },
+        ],
+      },
+      assetFiles: new Map([
+        ["tone", file],
+        ["logo", file],
+      ]),
+    }) as unknown as LoadedProject;
+
+  it("are asked for by asset id, and only sounds of its own copy", async () => {
+    const sounds = await exportSounds(project());
+    expect(await sounds.piece("tone", 0, 4)).toEqual({
+      size: 5000,
+      bytes: new Uint8Array([0, 1, 2, 3]),
+    });
+    for (const wrong of ["logo", "gone", "other", file, undefined, 3, "__proto__", "constructor"])
+      expect(await sounds.piece(wrong, 0, 4)).toEqual({ reason: "missing" });
+    sounds.close();
+    expect(await sounds.piece("tone", 0, 4)).toBeNull();
+  });
+
+  it("are the files as they were when it started", async () => {
+    const sounds = await exportSounds(project());
+    writeFileSync(file, Buffer.alloc(5000, 1));
+    expect(await sounds.piece("tone", 0, 4)).toEqual({ reason: "changed" });
+  });
+});
