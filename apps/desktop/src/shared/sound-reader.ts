@@ -6,9 +6,24 @@
  * packets before it that its decoder needs. So a sample is the same whoever asks for it, in blocks
  * of any size and from the middle as from the start.
  */
-import { AudioSampleSink, CustomSource, EncodedPacketSink, Input, MP3 } from "mediabunny";
-import { READABLE_SOUNDS } from "./readable-sounds.js";
+import {
+  AudioSampleSink,
+  CustomSource,
+  EncodedPacketSink,
+  Input,
+  type InputFormat,
+  MP3,
+  MP4,
+  WAVE,
+} from "mediabunny";
+import type { ReadableSound } from "./readable-sounds.js";
 import { MAX_SOUND_PIECE, type SoundPiece } from "./sound-piece.js";
+
+/** What reads each sound on the one list. */
+export const SOUND_FORMATS = { WAV: WAVE, MP3, M4A: MP4 } satisfies Record<
+  ReadableSound,
+  InputFormat
+>;
 
 /** What the mix takes; a header that claims more is refused before anything is decoded. */
 const RATES = { min: 8_000, max: 192_000 };
@@ -86,7 +101,7 @@ class SoundFile {
     private readonly ask: AskSound,
   ) {
     this.input = new Input({
-      formats: READABLE_SOUNDS.map((s) => s.format),
+      formats: Object.values(SOUND_FORMATS),
       source: new CustomSource({
         getSize: async () => (await this.piece(0, 0)).size,
         read: (start, end) => this.bytes(start, end),

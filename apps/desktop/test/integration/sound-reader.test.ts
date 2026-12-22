@@ -38,14 +38,13 @@ describe("the browser's decoders", () => {
         resolveDir: import.meta.dirname,
         contents: `
 import { AudioSampleSink, BufferSource, Input } from "mediabunny";
-import { READABLE_SOUNDS } from "../../src/shared/readable-sounds.js";
-import { SoundFiles } from ${JSON.stringify(src)};
+import { SOUND_FORMATS, SoundFiles } from ${JSON.stringify(src)};
 const files = Object.fromEntries(${JSON.stringify(files)}.map(([n, b]) => [n, Uint8Array.fromBase64
   ? Uint8Array.fromBase64(b) : Uint8Array.from(atob(b), (c) => c.charCodeAt(0))]));
 const reader = () => new SoundFiles(async (n, at, length) =>
   ({ size: files[n].length, bytes: files[n].slice(at, at + length) }));
 async function inOneGo(name, length) {
-  const formats = READABLE_SOUNDS.map((s) => s.format);
+  const formats = Object.values(SOUND_FORMATS);
   const input = new Input({ source: new BufferSource(files[name]), formats });
   const out = new Float32Array(length);
   for await (const s of new AudioSampleSink(await input.getPrimaryAudioTrack()).samples()) {

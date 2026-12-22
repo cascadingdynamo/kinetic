@@ -36,6 +36,7 @@ export const STORE_FS_ALLOWED: Record<string, string[]> = {
     // the seam's own real steps
     "durableWrite",
     "durableWriteNew",
+    "openFile",
     "REAL_IO",
     // a folder flush: best effort, POSIX only
     "syncFolder",

@@ -9,6 +9,7 @@
 import { randomBytes } from "node:crypto";
 import {
   accessSync,
+  type BigIntStats,
   closeSync,
   constants,
   copyFileSync,
@@ -79,6 +80,62 @@ export interface FileIo {
   readlink(path: string): Promise<string>;
   /** Removes an empty folder (rejects when it holds anything, or isn't there). */
   rmdir(path: string): Promise<void>;
+  /** Opens a file to go through it in pieces: a plain one to read (a link isn't followed), or a
+      new one to write (rejects `EEXIST` when there is one). */
+  open(path: string, how: "read" | "new"): Promise<OpenFile>;
+  /** Exactly which file is at `path`, a symlink not followed (rejects when there is nothing). */
+  stamp(path: string): Promise<FileStamp>;
+  /** The bytes this user can still write on the disk of `dir`; undefined when it doesn't say. */
+  freeBytes(dir: string): Promise<number | undefined>;
+}
+
+/** Which file and which version of it: whole 64-bit ids (a plain number rounds those of Windows)
+    and times to the nanosecond. */
+export interface FileStamp {
+  /** A plain file: no link, folder or device. */
+  plain: boolean;
+  dev: bigint;
+  ino: bigint;
+  size: bigint;
+  mtimeNs: bigint;
+}
+
+/** A file too large to hold in memory, open (`FileIo.open`). */
+export interface OpenFile {
+  stamp(): Promise<FileStamp>;
+  /** Fills `into` from `position`; fewer bytes only at the end of the file. */
+  read(into: Uint8Array, position: number): Promise<number>;
+  /** Writes all of `bytes` after what was written before. */
+  append(bytes: Uint8Array): Promise<void>;
+  sync(): Promise<void>;
+  close(): Promise<void>;
+}
+
+const stampOf = (s: BigIntStats): FileStamp => ({
+  plain: s.isFile(),
+  dev: s.dev,
+  ino: s.ino,
+  size: s.size,
+  mtimeNs: s.mtimeNs,
+});
+
+async function openFile(path: string, how: "read" | "new"): Promise<OpenFile> {
+  const fh = await fsp.open(path, how === "new" ? "wx" : PLAIN_READ_FLAGS);
+  return {
+    stamp: async () => stampOf(await fh.stat({ bigint: true })),
+    async read(into, position) {
+      let n = 0;
+      while (n < into.length) {
+        const { bytesRead } = await fh.read(into, n, into.length - n, position + n);
+        if (bytesRead === 0) break;
+        n += bytesRead;
+      }
+      return n;
+    },
+    append: (bytes) => fh.writeFile(bytes),
+    sync: () => fh.sync(),
+    close: () => fh.close(),
+  };
 }
 
 /** The largest settings, machine or state file read or written. The same read limit applies
@@ -169,6 +226,13 @@ export const REAL_IO: FileIo = {
   },
   readlink: (path) => fsp.readlink(path),
   rmdir: (path) => fsp.rmdir(path),
+  open: openFile,
+  stamp: async (path) => stampOf(await fsp.lstat(path, { bigint: true })),
+  freeBytes: async (dir) => {
+    const disk = await fsp.statfs(dir);
+    // some network drives answer with nothing
+    return disk.blocks ? disk.bavail * disk.bsize : undefined;
+  },
 };
 
 /** `io` with the real operation for each one a test left out. */
@@ -208,6 +272,20 @@ export function slowIo(io: FileIo, ms: number): FileIo {
     firstEntry: slow("firstEntry"),
     readlink: slow("readlink"),
     rmdir: slow("rmdir"),
+    // each piece waits too
+    open: async (path, how) => {
+      await wait();
+      const file = await io.open(path, how);
+      return {
+        stamp: () => wait().then(() => file.stamp()),
+        read: (into, position) => wait().then(() => file.read(into, position)),
+        append: (bytes) => wait().then(() => file.append(bytes)),
+        sync: () => wait().then(() => file.sync()),
+        close: () => wait().then(() => file.close()),
+      };
+    },
+    stamp: slow("stamp"),
+    freeBytes: slow("freeBytes"),
   };
 }
 
