@@ -13,6 +13,7 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -371,50 +372,60 @@ describe("the export in the status bar", () => {
     expect(readdirSync(dir).filter((f) => f.startsWith("teaser"))).toEqual([]);
   });
 
-  it("shares its place with an import: each has its own Cancel, and leaves the other alone", {
-    timeout: INTEGRATION_TIMEOUT_MS + 3 * FRAMES_WAIT_MS,
-  }, async () => {
-    const photo = join(outsideFolder(), "photo.png");
-    writeFileSync(photo, pngFile(30, 20));
-    const dir = film(18_000);
-    const a = await openTimeline(dir, true, undefined, [photo]);
-    const width = `${SLOT}.getBoundingClientRect().width`;
-    const idle = await a.ui(width);
-    await listen(a);
-    await exportAs(a, "teaser");
-    await a.waitFor("window.__export?.done > 0", waits);
-    const bring = () => a.ui(`(window.__kineticTest.api.runCommand("file.import"), 0)`);
-    const importing = `document.querySelector('${PLACE}')?.textContent === "Importing 0%"`;
-    await a.holdWrites(true, "imports");
-    await bring();
-    await a.waitFor(importing);
-    expect(await a.ui(width)).toBe(idle);
-    await clickOn(a, PLACE);
-    await a.waitFor(`${words}.includes("Importing 0%") && ${words}.includes("teaser.mp4")`);
-    expect(await a.ui(OUTSIDE)).toEqual([]);
-    await clickOn(a, button("Cancel Import"));
-    // the same way to main as the button's own call, so that one has arrived
-    await a.ui("window.kinetic.imports.cancel(-1).then(() => 0)");
-    await a.holdWrites(false);
-    await a.waitFor(toasted("Import canceled"), waits);
-    await a.waitFor(`document.querySelector('${PLACE} .k-progress') !== null`);
-    // the popover stays, with the export alone
-    expect(await a.ui(words)).not.toContain("Import");
-    const { done: before } = (await a.ui("window.__export")) as { done: number };
-    await a.waitFor(`window.__export.done > ${before}`, waits);
+  const heic = new URL("../fixtures/heic/turned.heic", import.meta.url);
+  // only a Mac converts a HEIC photo
+  const photos = [
+    { name: "photo.png", bytes: () => pngFile(30, 20), says: "Importing 0%" },
+    { name: "IMG_1.HEIC", bytes: () => readFileSync(heic), says: "Converting 0%" },
+  ].slice(0, process.platform === "darwin" ? 2 : 1);
+  it.each(photos)(
+    "shares its place with an import ($says): each has its own Cancel, and leaves the other alone",
+    {
+      timeout: INTEGRATION_TIMEOUT_MS + 3 * FRAMES_WAIT_MS,
+    },
+    async ({ name, bytes, says }) => {
+      const photo = join(outsideFolder(), name);
+      writeFileSync(photo, bytes());
+      const dir = film(18_000);
+      const a = await openTimeline(dir, true, undefined, [photo]);
+      const width = `${SLOT}.getBoundingClientRect().width`;
+      const idle = await a.ui(width);
+      await listen(a);
+      await exportAs(a, "teaser");
+      await a.waitFor("window.__export?.done > 0", waits);
+      const bring = () => a.ui(`(window.__kineticTest.api.runCommand("file.import"), 0)`);
+      const importing = `document.querySelector('${PLACE}')?.textContent === "${says}"`;
+      await a.holdWrites(true, "imports");
+      await bring();
+      await a.waitFor(importing);
+      expect(await a.ui(width)).toBe(idle);
+      await clickOn(a, PLACE);
+      await a.waitFor(`${words}.includes("${says}") && ${words}.includes("teaser.mp4")`);
+      expect(await a.ui(OUTSIDE)).toEqual([]);
+      await clickOn(a, button("Cancel Import"));
+      // the same way to main as the button's own call, so that one has arrived
+      await a.ui("window.kinetic.imports.cancel(-1).then(() => 0)");
+      await a.holdWrites(false);
+      await a.waitFor(toasted("Import canceled"), waits);
+      await a.waitFor(`document.querySelector('${PLACE} .k-progress') !== null`);
+      // the popover stays, with the export alone
+      expect(await a.ui(words)).not.toContain("Import");
+      const { done: before } = (await a.ui("window.__export")) as { done: number };
+      await a.waitFor(`window.__export.done > ${before}`, waits);
 
-    await a.holdWrites(true, "imports");
-    await bring();
-    await a.waitFor(importing);
-    await clickOn(a, button("Cancel Export"));
-    await a.waitFor(toasted("Export canceled"), waits);
-    await a.waitFor(`${SHEET} === null`);
-    expect(await a.ui(`${SLOT}.textContent`)).toContain("Importing 0%");
-    expect(await a.ui(width)).toBe(idle);
-    await a.holdWrites(false);
-    await a.waitFor(toasted("Imported 1 file"), waits);
-    expect(readdirSync(dir).filter((f) => f.startsWith("teaser"))).toEqual([]);
-  });
+      await a.holdWrites(true, "imports");
+      await bring();
+      await a.waitFor(importing);
+      await clickOn(a, button("Cancel Export"));
+      await a.waitFor(toasted("Export canceled"), waits);
+      await a.waitFor(`${SHEET} === null`);
+      expect(await a.ui(`${SLOT}.textContent`)).toContain(says);
+      expect(await a.ui(width)).toBe(idle);
+      await a.holdWrites(false);
+      await a.waitFor(toasted("Imported 1 file"), waits);
+      expect(readdirSync(dir).filter((f) => f.startsWith("teaser"))).toEqual([]);
+    },
+  );
 
   it("keeps showing an export that a quit was turned back for, and a yes ends both", {
     timeout: INTEGRATION_TIMEOUT_MS + 2 * FRAMES_WAIT_MS,

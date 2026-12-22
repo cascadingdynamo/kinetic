@@ -392,7 +392,7 @@ describe("list_settings", () => {
 
 describe("set_setting", () => {
   it("asks nothing about a project that another would read the same as", async () => {
-    const folders = ["x\"'y", 'x"\u2019y'].map((n) => join(root, n));
+    const folders = ["x'\u2019y", "x\u2019\u2019y"].map((n) => join(root, n));
     for (const folder of folders) {
       mkdirSync(folder);
       writeFileSync(join(folder, "project.json"), JSON.stringify(exampleProject()));

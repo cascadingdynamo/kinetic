@@ -7,7 +7,7 @@ import type { ShownJob } from "../../shared/imports.js";
 import { t } from "../../shared/strings/index.js";
 import { exportSaid, shownExport, subscribeExport } from "../export-job.js";
 import { ExportStatus } from "../exporting/ExportStatus.js";
-import { cancelImports, importPercent, shownJobs, subscribeJobs } from "../import-files.js";
+import { cancelImports, importWords, shownJobs, subscribeJobs } from "../import-files.js";
 import { CloseIcon } from "../look/icons.js";
 import { IconButton } from "../look/kit/IconButton.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
@@ -20,7 +20,7 @@ export function JobStatus({ children }: { children: ReactNode }) {
   return (
     <span className="k-job" data-job={jobs.length > 0 || run ? "" : undefined}>
       <span className="k-job-idle">{children}</span>
-      <Announce>{jobs.length > 0 ? t("import.progress") : ""}</Announce>
+      <Announce>{jobs.length > 0 ? importWords(jobs).what : ""}</Announce>
       <Announce>{said}</Announce>
       {run ? (
         <span className="k-job-now k-job-now--export" data-export-state={run.state}>
@@ -34,11 +34,10 @@ export function JobStatus({ children }: { children: ReactNode }) {
 }
 
 function Imports({ jobs }: { jobs: readonly ShownJob[] }) {
+  const { what, how } = importWords(jobs);
   return (
     <span className="k-job-now">
-      <StatusItem tooltip={t("import.progress")}>
-        {t("import.percent", { percent: importPercent(jobs) })}
-      </StatusItem>
+      <StatusItem tooltip={what}>{how}</StatusItem>
       <IconButton
         size="sm"
         icon={<CloseIcon />}

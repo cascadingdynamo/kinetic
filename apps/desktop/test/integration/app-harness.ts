@@ -493,7 +493,7 @@ export interface AppHarness {
   restarts(): Promise<
     { step: "relaunch" | "exit"; plan?: unknown; code?: number; files?: Record<string, unknown> }[]
   >;
-  /** What is on the system clipboard as text. */
+  /** The clipboard's text: the system's, on a developer's Mac the test's (own-clipboard.ts). */
   clipboardText(): Promise<string>;
   /** Runs a text field's edit command in the window as the native Edit menu does (macOS:
       `editKey`). */
