@@ -2,7 +2,8 @@ import { BAD_KEY, pedal } from "./cycling.js";
 
 /**
  * For each task, calls and an answer that pass it: what the stand-in plays in a dry run, so that a
- * task no agent could pass is found without paying for it. `<read>`: the newest read id.
+ * task no agent could pass is found without paying for it. `<read>`: the newest read id;
+ * `<asset>`: the first asset an import gave.
  */
 type Call = readonly [tool: string, input: object];
 
@@ -36,6 +37,28 @@ export const KNOWN_GOOD: Readonly<Record<string, { calls: readonly Call[]; answe
       }),
     ],
     answer: "Done.",
+  },
+  "import-a-picture": {
+    calls: [
+      ["import", { files: ["photos/harbor.png"], request_id: "dry-run" }],
+      ["find", { kind: "asset" }],
+      edit(
+        { type: "addTrack", payload: { track: { id: "photo", name: "Photo", kind: "visual" } } },
+        {
+          type: "addClip",
+          payload: {
+            track: "photo",
+            clip: {
+              component: "Image",
+              from: 0,
+              duration: 90,
+              props: { asset: "<asset>", w: 1080, h: 1920 },
+            },
+          },
+        },
+      ),
+    ],
+    answer: "The picture is in front of everything.",
   },
   "export-a-draft": {
     calls: [["export", { out_file: "draft-2.mp4" }]],

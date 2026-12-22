@@ -176,18 +176,14 @@ How to get a font into a project, which all text needs.
 
 The built-in Text and Caption need a font that is an asset of the project: without one the clip fails to draw. A Blank project has none, and Kinetic doesn't offer the computer's fonts, since another computer may not have them.
 
-<!-- docs-check: ignore-next-line -->
-1. Put the font's file into the project's folder, say in `assets/fonts`. Kinetic's tools don't copy files: use the file access you have, or ask the user to do it. Where to get one:
+1. Bring the font's file in with the import tool, which gives the asset's id (`guide:import`). Where to get one:
    - The user has a font they want, and the right to use it. Ask them.
    <!-- docs-check: ignore-next-line -->
-   - Inter Bold comes with Kinetic's Example template, free to use, as `assets/fonts/Inter-Bold.ttf` with its license, `LICENSE.txt`, beside it. Every project made from Example has both, so copy both from one, or ask the user to create one. They are also in the installed app: in its resources folder (on a Mac `Contents/Resources` in the app), under `templates/example`.
-2. Make it an asset and use its id, with edit. Both can be `calls` of one edit:
+   - Inter Bold comes with Kinetic's Example template, free to use, as `assets/fonts/Inter-Bold.ttf` with its license, `LICENSE.txt`, beside it. Every project made from Example has both, so import it from one, or ask the user to create one. They are also in the installed app: in its resources folder (on a Mac `Contents/Resources` in the app), under `templates/example`.
+2. Use its id, with edit:
 
 ```json
-{"type":"addAsset","payload":{"asset":{"id":"inter","type":"font","path":"assets/fonts/Inter-Bold.ttf"}}}
-```
-```json
-{"type":"addClip","payload":{"track":"<track id>","clip":{"component":"Text","from":0,"duration":90,"props":{"text":"Hello","font":"inter","size":160}}}}
+{"type":"addClip","payload":{"track":"<track id>","clip":{"component":"Text","from":0,"duration":90,"props":{"text":"Hello","font":"<asset id>","size":160}}}}
 ```
 
 3. Call check with the clip's frames, then look.

@@ -169,8 +169,7 @@ export const importTool = defineTool({
   output,
   hints: { readOnly: false, destructive: true },
   example: { files: ["/Users/sam/Pictures/photo.jpg"], request_id: "add-the-photo" },
-  // shortcut: none imports yet; the import task takes this one's place
-  evals: ["find-a-clip"],
+  evals: ["import-a-picture"],
   async run({ project, files, request_id: request, mode }, context) {
     const { importing } = context.can;
     if (!importing) throw new Error("import was given no power to import");

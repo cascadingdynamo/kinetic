@@ -244,7 +244,7 @@ kinetic import <dir> <file>... [--as <name> [--request <id> [--draft]]] [--json]
 
 Bring pictures, sounds and fonts into a project as assets.
 
-Copies each file into the project's `assets` folder, never replacing a file there and never changing the original, and adds all of them to project.json as one change. A file inside the project folder is used where it is. A file the project has already isn't added again: the answer gives the asset it has. An asset shows or plays nothing until a clip uses it: add one with [apply](#apply).
+Copies each file into the project's `assets` folder, never replacing a file there and never changing the original, and adds all of them to project.json as one change. A file inside the project folder is used where it is. A file the project has already isn't added again: the answer gives the asset it has. An asset shows or plays nothing until a clip uses it: add one with [apply](#apply); `kinetic learn guide:import` shows how.
 
 Each file that can't come in is refused with its own reason, and the others still come in: then it exits 1, like a copy that skipped a file. A full disk, a refused change or a stop adds nothing at all, and the copies made are removed. Ctrl+C (SIGINT), SIGTERM or SIGHUP stops it so; a change already being written ends whole.
 

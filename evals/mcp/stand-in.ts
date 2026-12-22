@@ -54,8 +54,11 @@ async function main() {
     answer: "A dry run.",
   };
   let read = "";
+  let asset = "";
   for (const [i, [name, input]] of calls.entries()) {
-    const args = JSON.parse(JSON.stringify(input).replaceAll("<read>", read));
+    const args = JSON.parse(
+      JSON.stringify(input).replaceAll("<read>", read).replaceAll("<asset>", asset),
+    );
     const id = `call-${i}`;
     tell({
       type: "assistant",
@@ -66,6 +69,7 @@ async function main() {
       arguments: args,
     });
     read = structuredContent?.read_id ?? read;
+    asset ||= structuredContent?.assets?.[0]?.id ?? "";
     tell({
       type: "user",
       message: {
