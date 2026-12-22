@@ -7,7 +7,15 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { oneLine } from "../../src/shared/one-line.js";
-import { type AppHarness, clickOn, press, typeText } from "./app-harness.js";
+import { INTEGRATION_TIMEOUT_MS } from "../helpers/test-timeouts.js";
+import {
+  type AppHarness,
+  clickOn,
+  INPUT_WAIT_MS,
+  press,
+  slowWritesMs,
+  typeText,
+} from "./app-harness.js";
 import {
   clipIn,
   inspectorCopies,
@@ -173,7 +181,10 @@ describe("typing in the Inspector, ended from elsewhere", () => {
     },
   );
 
-  it("the press that ends typing still drags: a clip, then a keyframe", async () => {
+  it("the press that ends typing still drags: a clip, then a keyframe", {
+    // two drags, two saves each
+    timeout: INTEGRATION_TIMEOUT_MS + slowWritesMs(4, Number(process.env.KINETIC_SLOW_IO || 0)),
+  }, async () => {
     // one keyframe to grab, well inside cap1 (frames 105 to 165)
     const { a, file, entries } = await typedNotCommitted(ROTATION, "45", ["cap1"], (doc) => {
       for (const t of doc.tracks as { clips: Record<string, unknown>[] }[])
@@ -192,7 +203,8 @@ describe("typing in the Inspector, ended from elsewhere", () => {
         a.input({ type: "mouseMove", ...p(at.x + (dx * i) / 8), modifiers: ["leftbuttondown"] });
       a.input({ type: "mouseUp", ...p(at.x + dx), button: "left", clickCount: 1 });
       await a.settle();
-      await a.whenSettled();
+      // the typed value's save, then the drag's
+      await a.whenSettled(INPUT_WAIT_MS + slowWritesMs(2, await a.slowIoMs()));
     };
     await drag(
       `(() => { const r = document.querySelector('${TIMELINE} [data-clip="cap1"]').getBoundingClientRect(); return { x: r.x + r.width / 4, y: r.y + r.height / 4 }; })()`,
