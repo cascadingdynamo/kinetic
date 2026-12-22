@@ -17,7 +17,8 @@
  * field's own blur commits to the clips and at the frame it was typed for. A selection changed
  * without a press (a command) does the same first (`leaveDrafts`, `ui/selection.ts`). What is
  * left when the field edits other clips (`retarget`: a held draft, or its clip is gone) is dropped,
- * unless the person is typing and only some of the clips went (`DraftWatch.keeps`).
+ * unless the person is typing and only some of the clips went (`DraftWatch.keeps`). A held draft
+ * that a selection change drops is told to the watch (`dropped`), so the person hears of it.
  *
  * Opt-in: a field without a `watch` never holds (the Preview's frame readout). The Inspector's
  * typed fields all pass one (a guard test, `draft-guard.test.ts`). A person is never refused: this
@@ -38,6 +39,8 @@ export interface DraftWatch {
   written(): boolean;
   /** Someone wrote it: the newer value's text, for the row's mark; null: the mark goes. */
   stale(newer: string | null): void;
+  /** Other clips are being selected, so the held draft goes unwritten: its text, and the value's. */
+  dropped?(typed: string, newer: string): void;
 }
 
 export interface DraftGuard {
@@ -47,6 +50,8 @@ export interface DraftGuard {
       `leaving` (a blur, Tab, click away): once held and marked, only an explicit commit (Enter)
       writes, so leaving keeps the draft held. */
   mayWrite(newer: () => string, leaving?: boolean): boolean;
+  /** The draft is held over a newer value (`mayWrite` refused it). */
+  held(): boolean;
   /** The draft was written or dropped. */
   end(): void;
   /** The field now edits `target`: true when its draft must go (always without the focus). */
@@ -78,6 +83,7 @@ export function draftGuard(watch: () => DraftWatch | undefined): DraftGuard {
       w.began?.();
       return false;
     },
+    held: () => marked,
     end,
     retarget(next, focused) {
       if (next === target) return false;
@@ -91,10 +97,11 @@ export function draftGuard(watch: () => DraftWatch | undefined): DraftGuard {
   };
 }
 
-/** The fields with an open draft: each takes the focus off its field, if it is there. */
+/** The fields with an open draft: each leaves its field, and says when its draft stays held. */
 const open = new Set<() => void>();
 
-/** Commits every open draft, as leaving its field does: before what the fields edit changes. */
+/** Commits every open draft, as leaving its field does: before the selection changes, which drops
+    what stays held. */
 export function leaveDrafts(): void {
   for (const leave of [...open]) leave();
 }
@@ -103,12 +110,17 @@ export function leaveDrafts(): void {
 function fieldGuard(
   watch: () => DraftWatch | undefined,
   el: RefObject<HTMLElement | null>,
+  texts: () => readonly [typed: string, newer: string],
 ): DraftGuard {
   const guard = draftGuard(watch);
   let stop: (() => void) | undefined;
   const leave = () => {
     const active = el.current?.ownerDocument.activeElement;
     if (active && el.current?.contains(active)) (active as HTMLElement).blur();
+  };
+  const leaveForGood = () => {
+    leave();
+    if (guard.held()) watch()?.dropped?.(...texts());
   };
   return {
     ...guard,
@@ -123,10 +135,10 @@ function fieldGuard(
         flushSync(() => {});
       };
       doc.addEventListener("pointerdown", press, true);
-      open.add(leave);
+      open.add(leaveForGood);
       stop = () => {
         doc.removeEventListener("pointerdown", press, true);
-        open.delete(leave);
+        open.delete(leaveForGood);
         stop = undefined;
       };
     },
@@ -140,17 +152,25 @@ function fieldGuard(
 /**
  * `draftGuard` made once per field, calling the field's latest `watch`. `el` is the field with its
  * own controls: a press inside it never ends typing. When the watch's target changes, a draft that
- * wasn't typed for it goes: `drop` clears the field's own draft state.
+ * wasn't typed for it goes: `drop` clears the field's own draft state. `texts` gives the draft and
+ * the value it would replace, as the field shows them now.
  */
 export function useDraftGuard(
   watch: DraftWatch | undefined,
   drop: () => void,
   el: RefObject<HTMLElement | null>,
+  texts: () => readonly [typed: string, newer: string],
 ): DraftGuard {
   const latest = useRef(watch);
   latest.current = watch;
+  const latestTexts = useRef(texts);
+  latestTexts.current = texts;
   const guard = useRef<DraftGuard | null>(null);
-  guard.current ??= fieldGuard(() => latest.current, el);
+  guard.current ??= fieldGuard(
+    () => latest.current,
+    el,
+    () => latestTexts.current(),
+  );
   const target = watch?.target;
   // before the next input event: no key or blur may reach the new target with the old draft
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when what the field edits changes

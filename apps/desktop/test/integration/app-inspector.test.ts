@@ -484,6 +484,7 @@ describe("the Inspector", () => {
       if (target === "ruler") expect.soft(after.frame).not.toBe(130);
       else expect.soft(after.clips).toEqual(target === "empty" ? [] : [target]);
       expect.soft(got).toEqual(want);
+      expect.soft(await a.ui(`${STORE}.toasts.length`)).toBe(0);
       expect.soft(await a.ui(`${T}.history.entries().length`)).toBe(entries + 1);
       await a.ui(`${T}.history.undo()`);
       await a.whenSettled();
@@ -532,6 +533,113 @@ describe("the Inspector", () => {
       moved.transform.x.keyframes[0].frame,
     );
     expect(await a.ui(`${T}.history.entries().length`)).toBe(entries + 4);
+  });
+
+  it.each([
+    { what: "a keyframe", at: '[data-key="kx"]', x: "r.width / 2", y: "r.height / 2", dx: 24 },
+    { what: "a clip", at: '[data-clip="cap1"]', x: "r.width / 4", y: "r.height / 4", dx: -60 },
+    { what: "a clip's start", at: '[data-clip="cap1"]', x: "2", y: "r.height / 4", dx: 40 },
+  ])("the press that ends typing drags $what on after the typed value's save", async (c) => {
+    const { a, file, doc, entries } = await typedNotCommitted(ROTATION, "45", ["cap1"], (d) => {
+      for (const t of d.tracks as { clips: Json[] }[])
+        for (const clip of t.clips)
+          if (clip.id === "cap1")
+            clip.transform = { x: { keyframes: [{ id: "kx", frame: 140, value: 0 }] } };
+    });
+    const from = (await a.ui(
+      `(() => { const r = document.querySelector('${TIMELINE} ${c.at}').getBoundingClientRect(); return { x: r.x + ${c.x}, y: r.y + ${c.y} }; })()`,
+    )) as { x: number; y: number };
+    const z = await a.zoom();
+    const p = (i: number) => ({
+      x: Math.round((from.x + (c.dx * i) / 8) * z),
+      y: Math.round(from.y * z),
+    });
+    const reads = (await a.ui(`${STORE}.reads`)) as number;
+    // raw-click: the press that starts a Timeline drag
+    a.input({ type: "mouseDown", ...p(0), button: "left", clickCount: 1 });
+    for (let i = 1; i <= 8; i++) {
+      a.input({ type: "mouseMove", ...p(i), modifiers: ["leftbuttondown"] });
+      // half way the typed value is saved and project.json read again: the drag goes on
+      if (i === 4) await a.waitFor(`${STORE}.reads > ${reads}`, { label: "the save's reload" });
+      await a.settle();
+    }
+    a.input({ type: "mouseUp", ...p(8), button: "left", clickCount: 1 });
+    await a.settle();
+    await a.whenSettled();
+    const was = clipsById(doc).cap1 as Json;
+    const now = clipOf(file, "cap1");
+    expect.soft(now.transform.rotation).toBe(45);
+    const key = now.transform.x.keyframes[0].frame;
+    if (c.what === "a keyframe") expect.soft(key).toBeGreaterThan(140);
+    else if (c.what === "a clip") expect.soft(now.from).toBeLessThan(was.from);
+    else {
+      expect.soft(now.from).toBeGreaterThan(was.from);
+      expect.soft(now.from + now.duration).toBe(was.from + was.duration);
+    }
+    expect.soft(await a.ui(`${T}.history.entries().length`)).toBe(entries + 2);
+  });
+
+  const LONG = "Ranked by the hours played on the Deck this year";
+  const rotation = { field: ROTATION, typed: "45", path: ["transform", "rotation"], newer: 30 };
+  const saidRotation = "Rotation wasn't set to “45”: it became “30” as you typed";
+  it.each([
+    { how: "found on the press", ...rotation, other: "cap2", says: saidRotation },
+    { how: "already marked", ...rotation, marked: 20, other: "cap2", says: saidRotation },
+    { how: "a clip of another kind", ...rotation, other: "chart", says: saidRotation },
+    {
+      how: "a long text, cut short",
+      field: TEXT_FIELD,
+      typed: "Typed",
+      path: ["props", "text"],
+      newer: LONG,
+      other: "cap2",
+      says: `Text wasn't set to “Typed”: it became “${LONG.slice(0, 40)}…” as you typed`,
+    },
+    {
+      how: "a color's alpha, the newer color whole",
+      field: `document.querySelector('${section("inspector.content")} .k-colorfield .k-inline-num input')`,
+      typed: "50",
+      path: ["props", "color"],
+      newer: "#00ff00",
+      other: "cap2",
+      says: "Text Color wasn't set to “50%”: it became “#00ff00” as you typed",
+    },
+  ] as {
+    how: string;
+    field: string;
+    typed: string;
+    path: string[];
+    newer: unknown;
+    /** An agent's value the draft is marked over (Enter) before the newer one comes. */
+    marked?: unknown;
+    other: string;
+    says: string;
+  }[])("a typed value dropped for an agent's newer one says so once: $how", async (c) => {
+    const { a, file } = await typedNotCommitted(c.field, c.typed);
+    const agentSets = async (value: unknown) => {
+      const call = { type: "setProp", payload: { clip: "cap1", path: c.path, value } };
+      await a.ui(
+        `${T}.history.applyBatch([${JSON.stringify(call)}], { by: "agent:Helper" }).then(() => 0)`,
+      );
+      await a.whenSettled();
+    };
+    const toasts = () => a.ui(`${STORE}.toasts.map((t) => t.text)`);
+    if (c.marked !== undefined) {
+      await agentSets(c.marked);
+      press(a, "Enter");
+      await a.waitFor(`!!document.querySelector('${PANEL} [data-insp-finding="stale"]')`, {
+        label: "the held mark",
+      });
+    }
+    await agentSets(c.newer);
+    expect(await toasts()).toEqual([]);
+    await clickOn(a, `${TIMELINE} [data-clip="${c.other}"]`);
+    await a.settle();
+    await a.whenSettled();
+    expect.soft(await a.ui(`${STORE}.selection.clips`)).toEqual([c.other]);
+    expect.soft(await toasts()).toEqual([c.says]);
+    const [group, value] = c.path as [string, string];
+    expect.soft(clipOf(file, "cap1")[group][value]).toBe(c.newer);
   });
 
   it("a press on the field's own name keeps typing; text that is no number is dropped; Space then plays", async () => {

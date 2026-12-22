@@ -183,6 +183,11 @@ export const inspector = {
     slot: "status",
     note: "As inspector.field.stale.agent, when the newest change to the value was an undo. {value}: the value it put back, as the field shows it.",
   },
+  "inspector.field.stale.dropped": {
+    text: "{name} wasn't set to “{typed}”: it became “{newer}” as you typed",
+    slot: "toast",
+    note: "Toast when the user typed a value in an Inspector field, someone else (an agent, another program) changed that value meanwhile, and the user then selected another clip: the newer value stays, the typed one is dropped. {name}: the field's name ('Rotation'). {typed}: what the user typed. {newer}: the value now, as the field shows it.",
+  },
   "inspector.number.what": {
     text: "Not a number.",
     slot: "errorWhat",

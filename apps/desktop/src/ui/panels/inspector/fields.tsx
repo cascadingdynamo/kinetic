@@ -45,6 +45,7 @@ import { Tooltip } from "../../look/kit/Tooltip.js";
 import type { Text } from "../../look/kit/text.js";
 import { useIsCut } from "../../look/kit/use-is-cut.js";
 import { Announce } from "../../look/kit/VisuallyHidden.js";
+import { useStore } from "../../store.js";
 import { commitCalls, type GestureEdit, gestureEdit, type NumberEdit } from "./inspector-edit.js";
 import {
   colorMixed,
@@ -104,9 +105,21 @@ function staleWords({ newer, by, undone }: StaleMark) {
   return t("inspector.field.stale.unknown", { value });
 }
 
+/** The most characters of a value a toast shows (a caption's text can be any length). */
+const MAX_VALUE_SAID = 40;
+const said = (value: string) => {
+  const chars = [...value];
+  return userText(
+    chars.length > MAX_VALUE_SAID ? `${chars.slice(0, MAX_VALUE_SAID).join("")}…` : value,
+  );
+};
+
 /** A row's watch for its typed field (the kit's `DraftWatch`) and the mark it shows: whether
     someone wrote the value since typing began, and who, is the history's newest write to it. */
-export function useStaleMark({ ids, path }: Edited): [DraftWatch, StaleMark | null] {
+export function useStaleMark(
+  { ids, path }: Edited,
+  name: Text<"label">,
+): [DraftWatch, StaleMark | null] {
   const [mark, setMark] = useState<StaleMark | null>(null);
   const since = useRef(0);
   const asked = useRef(0);
@@ -130,8 +143,17 @@ export function useStaleMark({ ids, path }: Edited): [DraftWatch, StaleMark | nu
         const w = newer === null ? undefined : last();
         setMark(newer === null ? null : { newer, by: w?.by, undone: w?.undone ?? false });
       },
+      dropped: (typed, newer) =>
+        useStore.getState().toast(
+          t("inspector.field.stale.dropped", {
+            name,
+            typed: said(typed),
+            newer: said(newer),
+          }),
+          "warn",
+        ),
     };
-  }, [target]);
+  }, [target, name]);
   return [watch, mark];
 }
 
@@ -318,7 +340,7 @@ export function NumberRow({
       callsFor(nextShown(values, n, by, { min: min ?? -Infinity, max: max ?? Infinity })),
     merge,
   );
-  const [watch, stale] = useStaleMark(edits);
+  const [watch, stale] = useStaleMark(edits, name);
   const s = shared(values);
   const value = s.mixed ? (values[0] ?? 0) : (s.value as number);
   const fix =
@@ -383,8 +405,13 @@ export function TextRow({
   const id = useId();
   const row = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState<string | null>(null);
-  const [watch, stale] = useStaleMark(edits);
-  const guard = useDraftGuard(watch, () => setDraft(null), row);
+  const [watch, stale] = useStaleMark(edits, name);
+  const guard = useDraftGuard(
+    watch,
+    () => setDraft(null),
+    row,
+    () => [draft ?? "", value],
+  );
   const drop = () => {
     guard.end();
     setDraft(null);
@@ -649,7 +676,7 @@ export function ValueRows({
     (_next: string, part: ColorPart) => mergeKey(ids, [...prop, ...member], part),
   );
   const edits: Edited = { ids, path: [...prop, ...member] };
-  const [colorWatch, colorStale] = useStaleMark(edits);
+  const [colorWatch, colorStale] = useStaleMark(edits, name);
 
   // an object's member or a list's item is never keyframed on its own: its rows, indented
   // already, give the keyframe column's room to their names
