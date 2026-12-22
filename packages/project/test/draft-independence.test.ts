@@ -22,7 +22,7 @@ import {
 } from "../src/index.js";
 import { sameDocument } from "../src/operations/self-check.js";
 import { audioClipSchema, projectSchema, visualClipSchema } from "../src/schema.js";
-import { isKeyFrameLeaf } from "../src/touched.js";
+import { isKeyFrameLeaf, type Touched } from "../src/touched.js";
 import { editingDoc } from "./fixtures.js";
 import { noNewIds, testContext } from "./operation-kit.js";
 import { clipOf, randomCall, seeded } from "./random-edits.js";
@@ -61,7 +61,8 @@ function run(doc: ProjectDoc, ...calls: OperationCall[]) {
 type Loose = any;
 
 /** The draft of `calls` on the example, replayed without the changes at `off` once the creator
-    made `mine`, and `byHand` what no operation does. */
+    made `mine`, took back the last `undone` of them, and `byHand` what no operation does. `seen`:
+    each edit was seen as it was made, also one that a later edit hides. */
 function review(
   calls: OperationCall[],
   {
@@ -70,12 +71,16 @@ function review(
     base = exampleProject(),
     ctx = testContext(),
     byHand,
+    undone = 0,
+    seen = false,
   }: {
     off?: number[];
     mine?: OperationCall[];
     base?: ProjectDoc;
     ctx?: ReturnType<typeof testContext>;
     byHand?: ((doc: Loose) => void) | undefined;
+    undone?: number;
+    seen?: boolean;
   },
 ) {
   const staged = stageDraft(base, calls, ctx);
@@ -84,16 +89,27 @@ function review(
     off.includes(i) ? { ...s, choice: "skip" as const } : s,
   );
   let n = 0;
-  const applied = applyBatch(base, mine, { ...ctx, newId: (k) => `${k}_mine${++n}` });
-  if ("problem" in applied) throw new Error(applied.problem);
-  const current = byHand ? structuredClone(applied.doc) : applied.doc;
+  const own = { ...ctx, newId: (k: string) => `${k}_mine${++n}` };
+  const edits: Touched[][] = [];
+  const undos: OperationCall[][] = [];
+  let edited = base;
+  const edit = (made: OperationCall[]) => {
+    const applied = applyBatch(edited, made, own);
+    if ("problem" in applied) throw new Error(applied.problem);
+    edits.push(changedSince(edited, applied.doc));
+    edited = applied.doc;
+    return applied.inverse;
+  };
+  for (const c of mine) undos.push(edit([c]));
+  for (let i = 0; i < undone; i++) edit(undos.pop() ?? []);
+  const current = byHand ? structuredClone(edited) : edited;
   byHand?.(current);
   const r = replayDraft(
     base,
     current,
     steps,
     { ...noNewIds(), components: ctx.components },
-    draftObservations(base, current, []),
+    draftObservations(base, current, [], undone || seen ? edits : []),
   );
   if ("problem" in r) throw new Error(r.problem);
   return { ...r, current, statuses: r.changes.map((c) => c.status) };
@@ -747,6 +763,78 @@ describe("says what holds a change back, and whose doing it is", () => {
     const { changes } = review(calls, { off: [0], mine: [trim("box", 170)] });
     expect(changes[1]).toMatchObject({ status: "blocked" });
     expect(changes[1]).toHaveProperty("held", { why: "refused", leftOut: [], edited: false });
+  });
+
+  // the creator's move alone is followed: with only it the key goes in
+  it("not the creator's own move beside one that is left out", () => {
+    const key = call("setAnimated", {
+      clip: "title",
+      path: ["transform", "rotation"],
+      animated: true,
+      frame: 20,
+    });
+    const calls = [move("title", 5), key];
+    const edit = { mine: [move("title", 9)] };
+    expect(review([key], edit).statuses).toEqual(["selected"]);
+    expect(review(calls, { ...edit, off: [0] }).changes[1]).toMatchObject({
+      held: { why: "measured", at: at("title", "from"), ...out },
+    });
+  });
+
+  describe("a deleted clip is gone, not trimmed or moved", () => {
+    const gone = call("removeClip", { clip: "title" });
+    const noTrack = call("removeTrack", { track: "main" });
+    const start = trim("title", 5, "start");
+    const slide = move("title", 5);
+    const long = settings({ durationFrames: 500 });
+    const whole = { at: at("title"), ...mine };
+    const cases: [string, OperationCall[], OperationCall[]][] = [
+      ["a trim after a trim", [trim("title", 50)], [trim("title", 60), gone]],
+      ["a trim after a move", [trim("title", 50)], [slide, gone]],
+      ["a removal after a move", [gone], [slide, gone]],
+      ["a move after both at once", [move("title", 12)], [slide, trim("title", 20, "start"), gone]],
+      ["a trim after its track went", [trim("title", 50)], [slide, noTrack]],
+      ["a project length", [long], [trim("title", 60), gone]],
+      ["a hidden track", [hide], [start, gone]],
+      ["a trim, another left out", [trim("title", 60), trim("title", 50)], [start, gone]],
+      ["a trim, a move left out", [slide, trim("title", 50)], [move("title", 9), gone]],
+    ];
+    it.each(cases)("%s", (_, calls, edits) => {
+      const off = calls.length > 1 ? [0] : [];
+      const { held } = review(calls, { off, mine: edits, seen: true }).changes.at(-1) as Loose;
+      expect(held).toEqual({ why: expect.any(String), ...whole });
+    });
+
+    const last = (calls: OperationCall[], edits: OperationCall[], undone: number) =>
+      review(calls, { mine: edits, undone }).changes.at(-1);
+    it("one that Undo brought back is there: what was done to it before counts again", () => {
+      const cut = [trim("title", 50)];
+      expect(last(cut, [gone], 1)).toMatchObject({ held: { why: "written", ...whole } });
+      expect(last(cut, [trim("title", 60), gone], 1)).toMatchObject({
+        held: { why: "measured", at: at("title", "duration"), ...mine },
+      });
+      expect(last(cut, [slide, gone], 1)).toMatchObject({
+        held: { why: "measured", at: at("title", "from"), ...mine },
+      });
+    });
+
+    it("one the draft puts back, its removal left out", () => {
+      const clip = structuredClone(clipOf(exampleProject(), "title"));
+      const calls = [gone, call("addClip", { track: "main", clip }), trim("title", 50)];
+      expect(review(calls, { off: [0] }).changes[2]).toMatchObject({
+        held: { why: "written", at: at("title"), leftOut: [0, 1], edited: false },
+      });
+    });
+  });
+
+  // so a "from" isn't always a move
+  it("both, when one moved the clip and the other trimmed its start", () => {
+    const calls = [move("title", 5), settings({ durationFrames: 500 })];
+    expect(review(calls, { off: [0], mine: [trim("title", 5, "start")] }).changes[1]).toMatchObject(
+      {
+        held: { at: at("title", "from"), leftOut: [0], edited: true },
+      },
+    );
   });
 
   it("not a change that is only out because of the same edit", () => {
