@@ -778,6 +778,7 @@ it("keeps folded controls reachable and follows keyboard focus through resize (#
     "Forward 1 Frame",
     "Go to Start",
     "Go to End",
+    "Mute Preview Sound",
     "Loop Playback",
     "Safe Zones",
     "Zoom",

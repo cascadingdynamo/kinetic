@@ -12,9 +12,11 @@
  * An attribute on an ancestor, so a row that measures itself can set it without a render.
  * Set it on the button's nearest holder only, never on a whole region: every MoreButton under
  * it goes compact.
+ * `state`: the icon of a state in the list that must be seen (the Preview is muted), in the
+ * chevron's place and size; `label` says it too.
  * `className` is for placement only.
  */
-import type { Ref } from "react";
+import type { ReactNode, Ref } from "react";
 import { ChevronDownIcon } from "../icons.js";
 import { Badge, BadgeSlot } from "./Badge.js";
 import { Tooltip } from "./Tooltip.js";
@@ -30,11 +32,20 @@ export interface MoreButtonProps {
   /** the list is open */
   expanded: boolean;
   onOpen: () => void;
+  state?: ReactNode;
   ref?: Ref<HTMLButtonElement>;
   className?: string;
 }
 
-export function MoreButton({ count, label, expanded, onOpen, ref, className }: MoreButtonProps) {
+export function MoreButton({
+  count,
+  label,
+  expanded,
+  onOpen,
+  state,
+  ref,
+  className,
+}: MoreButtonProps) {
   const empty = count === 0;
   const cls = ["k-morebtn", empty && "k-morebtn--empty", className].filter(Boolean).join(" ");
   const button = (
@@ -55,7 +66,12 @@ export function MoreButton({ count, label, expanded, onOpen, ref, className }: M
       }}
     >
       <BadgeSlot>
-        <Badge tone="dim" icon={<ChevronDownIcon />} count={count} name="more" />
+        <Badge
+          tone={state ? "warn" : "dim"}
+          icon={state ?? <ChevronDownIcon />}
+          count={count}
+          name="more"
+        />
       </BadgeSlot>
     </button>
   );

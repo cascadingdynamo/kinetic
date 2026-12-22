@@ -122,6 +122,7 @@ export class SoundPlayer {
   private output: SoundOutput | undefined;
   private opened = Number.NEGATIVE_INFINITY;
   private resting = true;
+  private muted = false;
   private quiet = 0;
   /** Why nobody hears it: there is no device, or no output moves. */
   private noDevice = false;
@@ -172,6 +173,13 @@ export class SoundPlayer {
       this.breakOff();
       this.clock.followComputer(this.now());
     }
+  }
+
+  /** Silences the output alone: the mix, the blocks and the clock go on as before. */
+  setMuted(muted: boolean): void {
+    if (muted === this.muted) return;
+    this.muted = muted;
+    this.output?.mute(muted, this.output.time());
   }
 
   /** A new anchor: time is 0 again. Null: played without sound. */
@@ -246,6 +254,8 @@ export class SoundPlayer {
       this.output = this.open(() => {
         if (this.output) void this.lookFor(this.output);
       });
+      // silent before the first block, which is given at least `SOONEST` ahead
+      if (this.muted) this.output.mute(true, this.output.time());
       this.output.wake();
       void this.lookFor(this.output);
     } catch {

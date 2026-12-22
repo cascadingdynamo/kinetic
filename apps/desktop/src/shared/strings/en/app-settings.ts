@@ -316,6 +316,11 @@ export const appSettings = {
     slot: "label",
     note: "Name of the setting that remembers, per project on this computer, which tracks are soloed (the Preview draws or plays only those of their kind); listed in the settings doc, changed only with the Solo Track toggles in the Timeline's track headers.",
   },
+  "settings.preview.muted.title": {
+    text: "Mute Preview Sound",
+    slot: "label",
+    note: "Name of the setting that remembers on this computer that the Preview's sound is off; listed in the settings doc and in the message when it can't be saved, changed only with the speaker button under the Preview.",
+  },
   "settings.preview.safeZones.lastSet.title": {
     text: "Chosen Safe Zones",
     slot: "label",

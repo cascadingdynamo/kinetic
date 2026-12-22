@@ -192,6 +192,16 @@ export const palette = {
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Stop and Return.",
   },
+  "command.playback.mute": {
+    text: "Mute Preview Sound",
+    slot: "menu",
+    note: "Command and menu item: on/off item with a check: the Preview plays without sound on this computer; the project and its exports keep theirs. Also the tooltip and name of its speaker button under the Preview, which is pressed while it is on.",
+  },
+  "command.playback.mute.does": {
+    text: "Turns the Preview's sound off or on, never an export's",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Mute Preview Sound.",
+  },
   "command.view.previewFullscreen.does": {
     text: "Fills the screen with the Preview",
     slot: "description",

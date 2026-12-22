@@ -2,11 +2,14 @@
  * The playback and preview-view commands. Registered once for the app; each shows in the
  * Playback or View menu, in Ctrl+K, in the shortcut list and in its transport button's tooltip.
  */
+import { coreSetting, PREVIEW_MUTED_ID } from "../../../shared/settings/core.js";
 import { t } from "../../../shared/strings/index.js";
 import { type Command, registerCommand, runBy } from "../../commands/registry.js";
 import { valueMergeKey } from "../../editing/edit-value.js";
 import { applyBatch, gestureInProgress } from "../../history.js";
 import type { Text } from "../../look/kit/text.js";
+import { saveSetting } from "../../settings/feedback.js";
+import { getValue } from "../../settings/registry.js";
 import { soloTracks } from "../../solo.js";
 import { canPlay, setPlayRangeSource, useStore } from "../../store.js";
 import { requestValue } from "../../values/index.js";
@@ -259,6 +262,25 @@ export function registerPlaybackCommands(): () => void {
       shortcut: "Shift+L",
       checked: () => s().playback.loop,
       run: () => s().setLoop(!s().playback.loop),
+    },
+    {
+      // no key: beside J, K, L, I and O, editors use M to add a marker
+      id: "playback.mute",
+      get title() {
+        return t("command.playback.mute");
+      },
+      get does() {
+        return t("command.playback.mute.does");
+      },
+      category: "Playback",
+      whileReviewing: "elsewhere",
+      checked: () => getValue(PREVIEW_MUTED_ID) === true,
+      run: async () => {
+        await saveSetting(
+          coreSetting(PREVIEW_MUTED_ID, "json"),
+          getValue(PREVIEW_MUTED_ID) !== true,
+        );
+      },
     },
     {
       id: "view.previewFullscreen",

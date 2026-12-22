@@ -5,12 +5,12 @@
  * the output had stood still for longer than what it had been given (`held`). Test apps open the output without a device, so nothing is heard. By hand,
  * KINETIC_SOUND_MINUTES=10 plays the first test for that long, in a loop.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { build } from "esbuild";
 import { describe, expect, it } from "vitest";
 import { soundFixture, wavFile } from "../helpers/sound-bytes.js";
-import type { AppHarness } from "./app-harness.js";
+import { type AppHarness, clickOn } from "./app-harness.js";
 import { timelineProject } from "./timeline-project.js";
 import { STORE, timelineWindows } from "./timeline-window.js";
 
@@ -118,6 +118,32 @@ window.heard = {
       }
     }
     return out;
+  },
+  // a number for what an export of the project would mix of its 1 second from second 2 on
+  exported: async (doc) => {
+    const { left, right } = await mixOf(resolveSound(doc), 96000, 48000);
+    let n = 0;
+    for (const side of [left, right]) for (const x of side) n = (n * 31 + Math.round(x * 1e6)) | 0;
+    return n;
+  },
+  // what the output makes of a press of Mute, of the next, and of two within 3 ms, on a sound that
+  // is 1 throughout. Without a device
+  mute: async () => {
+    const context = new OfflineAudioContext(2, 48000, 48000);
+    const out = blocksTo(context);
+    const ones = () => new Float32Array(48000).fill(1);
+    out.play(0, ones(), ones());
+    for (const [at, on] of [[12032, true], [24064, false], [36096, true], [36224, false]])
+      context.suspend(at / 48000).then(() => { out.mute(on, at); return context.resume(); });
+    const line = (await context.startRendering()).getChannelData(1);
+    const most = (from, to, f) => line.subarray(from, to).reduce((m, x, i) => Math.max(m, f(x, i)), 0);
+    return {
+      before: most(0, 12032, (x) => Math.abs(1 - x)),
+      muted: most(12032 + 1440, 24064, Math.abs),
+      back: most(24064 + 1440, 36096, (x) => Math.abs(1 - x)),
+      end: line.at(-1),
+      step: most(1, 48000, (x, i) => Math.abs(x - line[i])),
+    };
   },
   // what the output makes of a drag: all that is ahead is cut and given anew every 16 ms, as it
   // renders. Without a device; the furthest any sample of either side is from what was meant
@@ -286,6 +312,49 @@ describe("sound in the Preview", () => {
     const all = await compare(a, { frame: 50, lo: 0, hi: 719 }, ["others"]);
     expect(all).toMatchObject(EXACT);
   }, 120_000);
+
+  it("Mute Preview Sound changes neither the blocks, the clock, the project file nor an export's mix", async () => {
+    const a = await open([MUSIC, OTHERS]);
+    const { dir } = (await a.ui(`({ dir: ${STORE}.project.dir })`)) as { dir: string };
+    const state = async () => {
+      await a.whenSettled();
+      const file = readFileSync(join(dir, "project.json"), "utf8");
+      return {
+        file,
+        history: await a.ui("window.__kineticTest.history.entries().length"),
+        mix: await a.ui(`window.heard.exported(${file})`),
+      };
+    };
+    const before = await state();
+    expect(before.mix).not.toBe(0);
+    await a.ui(`window.heard.forget(), ${STORE}.play(), 0`);
+    await blocks(a, 5);
+    const button = "[data-transport=mute]";
+    const pressed = (on: boolean) =>
+      a.waitFor(`document.querySelector('${button}').getAttribute('aria-pressed') === '${on}'`, {
+        label: on ? "muted" : "heard again",
+      });
+    await clickOn(a, button);
+    await pressed(true);
+    await blocks(a, 15);
+    await clickOn(a, button);
+    await pressed(false);
+    await blocks(a, 25);
+    await clickOn(a, button);
+    await pressed(true);
+    await a.ui(`${STORE}.pause()`);
+    expect(await compare(a, { frame: 0, lo: 0, hi: 719 })).toMatchObject(EXACT);
+    expect(await a.ui("window.heard.times().back")).toBe(0);
+    // still muted
+    expect(await state()).toEqual(before);
+  }, 120_000);
+
+  it("the output falls silent and comes back without a click", async () => {
+    const a = await open([MUSIC]);
+    const r = (await a.ui("window.heard.mute()")) as Record<string, number>;
+    expect(r).toMatchObject({ before: 0, muted: 0, back: 0, end: 1 });
+    expect(r.step).toBeLessThan(0.01);
+  });
 
   it("the output joins and cuts blocks at the exact sample, however often", async () => {
     const a = await open([MUSIC]);

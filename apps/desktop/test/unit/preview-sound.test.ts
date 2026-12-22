@@ -24,6 +24,8 @@ vi.mock("@kinetic/engine", async (load) => {
   return { ...engine, mixSound };
 });
 
+const RATE = 48_000;
+
 describe("the clock", () => {
   it("is the computer's to the bit without sound", () => {
     const clock = new PlayClock();
@@ -62,6 +64,54 @@ describe("the clock", () => {
   });
 });
 
+describe("muting the output", () => {
+  const ones = (n: number) => new Float32Array(n).fill(1);
+  const make = () => {
+    const context = new FakeWebAudio(RATE);
+    const out = blocksTo(context as unknown as BaseAudioContext);
+    out.play(0, ones(RATE), ones(RATE));
+    const line = () => context.line()[0];
+    return { context, out, line };
+  };
+  const steepest = (line: Float32Array) =>
+    line.reduce((most, x, i) => Math.max(most, i ? Math.abs(x - (line[i - 1] ?? 0)) : 0), 0);
+
+  it("falls to nothing and comes back without a click, exactly", () => {
+    const { context, out, line } = make();
+    context.advance(4800);
+    out.mute(true, 9600);
+    expect(
+      line()
+        .subarray(0, 9600)
+        .every((x) => x === 1),
+    ).toBe(true);
+    // in time for the first block after it (30 ms)
+    expect(
+      line()
+        .subarray(9600 + 1440)
+        .every((x) => x === 0),
+    ).toBe(true);
+    context.advance(19_200);
+    out.mute(false, 24_000);
+    expect(
+      line()
+        .subarray(24_000 + 1440)
+        .every((x) => x === 1),
+    ).toBe(true);
+    expect(steepest(line())).toBeLessThan(0.01);
+  });
+
+  it("pressed again before it is done, it turns back without a click", () => {
+    const { out, line } = make();
+    out.mute(true, 4800);
+    out.mute(false, 4900);
+    out.mute(true, 5300);
+    out.mute(false, 5300);
+    expect(steepest(line())).toBeLessThan(0.01);
+    expect(line().at(-1)).toBe(1);
+  });
+});
+
 describe("what is played", () => {
   it("a loop's rounds begin where the unwrapped frame says, after 1,000 of them too", () => {
     const p: Played = { frame: 25, lo: 21, hi: 30, loop: true, fps: 7 };
@@ -88,7 +138,6 @@ describe("what is played", () => {
   });
 });
 
-const RATE = 48_000;
 /** A loud sound with a different value at each sample and side. */
 const LENGTH = RATE * 20;
 const waves = new Map(
@@ -133,6 +182,8 @@ describe("the player", () => {
     /** The clock's time that its sample 0 belongs to. */
     began: number;
     resting: boolean;
+    /** Each `mute` it was asked for, and the blocks it had then. */
+    muted: [on: boolean, blocks: number][];
     /** The first sample that isn't rendered yet. */
     time: () => number;
     /** What a loudspeaker plays of it in all, if nothing more happens. */
@@ -164,6 +215,7 @@ describe("the player", () => {
       moves: true,
       began: now,
       resting: true,
+      muted: [],
       time: () => Math.ceil(time() * 48),
       line: () => context.line(),
       meant: [new Float32Array(LENGTH), new Float32Array(LENGTH)],
@@ -195,6 +247,10 @@ describe("the player", () => {
         time();
         for (const side of o.meant) side.fill(0, at);
         blocks.cut(at);
+      },
+      mute: (on, at) => {
+        expect(at).toBe(Math.ceil(time() * 48));
+        o.muted.push([on, sent.length]);
       },
       rest: () => {
         time();
@@ -321,6 +377,41 @@ describe("the player", () => {
     const heardMix = mixOf(items, start + 240, RATE);
     expect(left?.slice(at, at + RATE)).toEqual(heardMix.left);
     expect(right?.slice(at, at + RATE)).toEqual(heardMix.right);
+  });
+
+  it("muted, it plays the same blocks by the same clock, on a new output too", async () => {
+    const play = async (press: () => void) => {
+      player.setSound(soundingOf(TWO), null);
+      player.anchor(from(20));
+      const first = await run(1000);
+      press();
+      const seen = [...first, ...(await run(1000))];
+      const blocks = sent.map((b) => ({ pos: b.pos, left: b.left, right: b.right }));
+      player.stop();
+      await run(1500);
+      sent = [];
+      return { seen, blocks };
+    };
+    // the first one also opens the output
+    await play(() => {});
+    const plain = await play(() => {});
+    const muted = await play(() => player.setMuted(true));
+    expect(muted.blocks).toEqual(plain.blocks);
+    for (const [i, t] of muted.seen.entries()) expect(t).toBeCloseTo(plain.seen[i] ?? -1, 6);
+    expect(outputs[0]?.muted.map(([on]) => on)).toEqual([true]);
+    // the same again asks nothing of it
+    player.setMuted(true);
+    expect(outputs[0]?.muted).toHaveLength(1);
+    // lost while muted: the next output is muted before it is given anything
+    player.anchor(from(0));
+    await run(500);
+    if (outputs[0]) outputs[0].moves = false;
+    sent = [];
+    await run(1000);
+    expect(outputs[1]?.muted).toEqual([[true, 0]]);
+    expect(sent.length).toBeGreaterThan(0);
+    player.setMuted(false);
+    expect(outputs[1]?.muted.map(([on]) => on)).toEqual([true, false]);
   });
 
   it("a jump starts at its frame's sample, and nothing old is heard after it", async () => {

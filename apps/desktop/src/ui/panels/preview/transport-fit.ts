@@ -4,6 +4,7 @@ import { hostWindow } from "../../look/kit/host-window.js";
 
 /** The groups shown in the row; `export`: with its word, as its icon, or in the More menu. */
 interface TransportFit {
+  mute: boolean;
   detail: boolean;
   tools: boolean;
   readout: boolean;
@@ -13,6 +14,7 @@ interface TransportFit {
   export: "word" | "icon" | "menu";
 }
 const wide: TransportFit = {
+  mute: true,
   detail: true,
   tools: true,
   readout: true,
@@ -40,6 +42,7 @@ export interface TransportNeeds {
   time: number;
   frame: number;
   readout: number;
+  mute: number;
   tools: number;
   more: number;
   /** Export with its word, and as its icon. */
@@ -49,24 +52,32 @@ export interface TransportNeeds {
 
 /** Whole groups only. Keep the time and steps longer than the jumps to either end, and Export in
     the row for as long as the time beside it fits: a newcomer looks for it here. Only where the
-    four tools (#378) fit without it and not with it does it give way to them. */
+    four tools (#378) fit without it and not with it does it give way to them. Mute takes the room
+    that is left: nothing gives way to it where More is there to hold it. */
 export function fitTransport(room: number, n: TransportNeeds): TransportFit {
   const controls = n.play + 2 * n.pair;
-  if (room >= controls + n.readout + n.tools + n.word) return wide;
-  if (room >= controls + n.frame + n.tools + n.word) return lean;
-  if (room >= controls + n.frame + n.tools + n.icon) return noWord;
+  if (room >= controls + n.readout + n.tools + n.word + n.mute) return wide;
+  if (room >= controls + n.frame + n.tools + n.word + n.mute) return lean;
+  if (room >= controls + n.frame + n.tools + n.icon + n.mute) return noWord;
   // Keep the choosers and toggles directly accessible in the default dock.
   // With one more cut, all four move together and the step buttons fit again.
   const side = n.frame + n.tools + n.icon + n.more;
-  if (room >= n.play + n.pair + side) return noEnds;
-  if (room >= n.play + side) return playOnly;
-  if (room >= n.play + side - n.icon) return toolsOnly;
-  if (room >= controls + n.readout + n.icon + n.more) return folded;
-  if (room >= controls + n.time + n.icon + n.more) return compact;
-  if (room >= n.play + n.pair + n.time + n.more) return short;
-  if (room >= n.play + n.pair + n.more) return steps;
-  return tiny;
+  const folds: [need: number, fit: TransportFit][] = [
+    [n.play + n.pair + side, noEnds],
+    [n.play + side, playOnly],
+    [n.play + side - n.icon, toolsOnly],
+    [controls + n.readout + n.icon + n.more, folded],
+    [controls + n.time + n.icon + n.more, compact],
+    [n.play + n.pair + n.time + n.more, short],
+    [n.play + n.pair + n.more, steps],
+    [n.play + n.more, tiny],
+  ];
+  const [need, fit] = folds.find(([least]) => room >= least) ?? [n.play + n.more, tiny];
+  return { ...fit, mute: room >= need + n.mute };
 }
+
+const same = (a: TransportFit, b: TransportFit) =>
+  (Object.keys(a) as (keyof TransportFit)[]).every((k) => a[k] === b[k]);
 
 export function useTransportFit() {
   const row = useRef<HTMLDivElement>(null);
@@ -99,12 +110,13 @@ export function useTransportFit() {
         time: margin + clock,
         frame,
         readout: frame + measure(".k-timecode-total") + measure(".k-transport-speed") + gap(left),
+        mute: between + measure("[data-transport=mute]"),
         tools: measure(".k-transport-options"),
         more: between + measure(".k-transport-more"),
         word: between + measure("[data-export=word]"),
         icon: between + measure("[data-export=icon]"),
       });
-      if (next === fit) return;
+      if (same(next, fit)) return;
       follow.current = el.contains(el.ownerDocument.activeElement);
       setFit(next);
     };

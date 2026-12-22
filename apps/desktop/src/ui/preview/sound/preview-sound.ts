@@ -1,8 +1,10 @@
 /** The Preview's sound: what the store's project has to hear, given to the one player. */
 import { resolveSound, type SoundItem } from "@kinetic/engine";
 import { audioTrackSchema } from "@kinetic/project";
+import { PREVIEW_MUTED_ID } from "../../../shared/settings/core.js";
 import { SoundFiles } from "../../../shared/sound-reader.js";
 import { noOutputProblem, type SoundFailure, soundProblems } from "../../../shared/sound-words.js";
+import { getValue } from "../../settings/registry.js";
 import { type StoreState, useStore } from "../../store.js";
 import { openSoundOutput } from "./output.js";
 import type { Played } from "./played.js";
@@ -53,6 +55,7 @@ const NONE = { items: [], sources: {} };
 export function createPreviewSound() {
   let failures: ReadonlyMap<string, SoundFailure> = new Map();
   let noOutput = false;
+  let muted = false;
   let sources: Record<string, string> = {};
   const report = () => {
     const { project, problems, setSoundProblems } = useStore.getState();
@@ -61,7 +64,8 @@ export function createPreviewSound() {
       path: isObj(a) ? String(a.path) : "",
     }));
     const files = soundProblems(assets, sources, failures, problems);
-    setSoundProblems(noOutput && sounds ? [...files, noOutputProblem()] : files);
+    // muted, nobody expects to hear it
+    setSoundProblems(noOutput && sounds && !muted ? [...files, noOutputProblem()] : files);
   };
   const player = new SoundPlayer(
     (changed) => openSoundOutput(window.kinetic.app.testHooks === true, changed),
@@ -86,6 +90,12 @@ export function createPreviewSound() {
     player,
     /** `doc`: the project as the Preview shows it. `played`: what plays of it now, at 1x. */
     sync(s: StoreState, doc: unknown, played: Played | null): void {
+      const mute = getValue(PREVIEW_MUTED_ID) === true;
+      if (mute !== muted) {
+        muted = mute;
+        player.setMuted(mute);
+        if (noOutput) report();
+      }
       const { project } = s;
       if (!project || project.load.readOnly) {
         if (session) player.setFiles(null);
