@@ -8,11 +8,20 @@
  * the system asks for (logout, shutdown, Ctrl+C) is never held: the ending tries once more to save
  * them (`saveUnsavedForEnding`) and logs what it couldn't.
  *
+ * A running export holds the close too, and asks "Stop the export and quit?" first; main's ending
+ * then stops it. Closing the project doesn't touch it.
+ *
  * Code Editor files and Safe Zones drafts join the same count and question
  * through `registerUnsavedSource`.
  */
 import { t, userText } from "../../shared/strings/index.js";
-import { changesAnswered, discardUnsaved, subscribeHistory, unsavedCount } from "../history.js";
+import { confirmStopExport, exportRunning, subscribeExport } from "../export-job.js";
+import {
+  changesAnsweredInTime,
+  discardUnsaved,
+  subscribeHistory,
+  unsavedCount,
+} from "../history.js";
 import { closeHeld } from "../look/kit/close-guard.js";
 import { confirm } from "../look/kit/confirm.js";
 import { mainWindow } from "../look/kit/host-window.js";
@@ -35,7 +44,10 @@ const sources = new Set<UnsavedSource>();
 // A launch can turn back a quit even after the page's final save. Restore
 // the draft holds before main asks the page to open the parked folder.
 const restoreHolds = new Map<UnsavedSource, () => void>();
+/** The user lets this quit stop the running export: it no longer holds the close. */
+let stopExport = false;
 function quitCancelled(): void {
+  stopExport = false;
   for (const restore of restoreHolds.values()) restore();
   restoreHolds.clear();
 }
@@ -99,11 +111,12 @@ let reported: string | undefined;
 // so the retried close never reaches main while the previous hold is still set.
 let acknowledged = Promise.resolve();
 
-/** Tells main whether to hold the close (a question, invalid input or changes unsaved) and how
+/** Tells main whether to hold the close (a question, invalid input, an export or changes unsaved) and how
     many changes are unsaved (a Windows session end, which nothing holds, logs them). */
 function report(): Promise<void> {
   const count = unsavedTotal();
-  const on = question || count > 0 || blockingInputs.size > 0;
+  const exporting = exportRunning() && !stopExport;
+  const on = question || count > 0 || blockingInputs.size > 0 || exporting;
   const next = `${on}/${question}/${count}`;
   if (next === reported) return acknowledged;
   reported = next;
@@ -124,6 +137,7 @@ export function holdCloseWhileUnsaved(): () => void {
   void report();
   const offResume = window.kinetic.app.onRunsOn(quitCancelled);
   const offHistory = subscribeHistory(() => void report());
+  const offExport = subscribeExport(() => void report());
   const offSources = (() => {
     const fn = () => void report();
     sourceListeners.add(fn);
@@ -132,6 +146,7 @@ export function holdCloseWhileUnsaved(): () => void {
   return () => {
     offResume();
     offHistory();
+    offExport();
     offSources();
   };
 }
@@ -144,24 +159,12 @@ function body(count: number, files: readonly string[]) {
   return t("project.unsaved.bothBody", { count, items: files.length, name });
 }
 
-/** How long a close waits for changes still on their way: longer than a write waits for another
-    Kinetic's (10 s). Past it the project stays open: closing then would lose them. */
-export const ANSWER_WAIT_MS = 15_000;
-
 /** True when the project may close (nothing unsaved, or the user chose to drop them). */
 export async function confirmLoseUnsaved(kind: "quit" | "close"): Promise<boolean> {
   // closing forgets the changes still queued, and one the disk is about to refuse: wait for them
-  if (kind === "close") {
-    let bound: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<"late">((r) => {
-      bound = setTimeout(() => r("late"), ANSWER_WAIT_MS);
-    });
-    const first = await Promise.race([changesAnswered(), late]);
-    clearTimeout(bound);
-    if (first === "late") {
-      useStore.getState().toast(t("project.unsaved.stillSaving"), "bad");
-      return false;
-    }
+  if (kind === "close" && !(await changesAnsweredInTime())) {
+    useStore.getState().toast(t("project.unsaved.stillSaving"), "bad");
+    return false;
   }
   const count = unsavedCount();
   const files = sourceFiles();
@@ -206,7 +209,9 @@ export async function closeBlocked(key: string = MAIN_WINDOW, forQuestion = fals
   let requested = false;
   try {
     for (const src of [...sources]) await src.flush?.();
-    if (closeHeld() || showBlockingInput() || !(await confirmLoseUnsaved("quit"))) return;
+    if (closeHeld() || showBlockingInput() || !(await confirmStopExport())) return;
+    stopExport = true;
+    if (showBlockingInput() || !(await confirmLoseUnsaved("quit"))) return;
     // main must know before the close comes back: the window's close then quits the app
     await report();
     if (!question && unsavedTotal() === 0 && !showBlockingInput()) {
@@ -216,6 +221,9 @@ export async function closeBlocked(key: string = MAIN_WINDOW, forQuestion = fals
   } finally {
     quitting = false;
     // New input or a question can stop us before main even starts its ending.
-    if (!requested) quitCancelled();
+    if (!requested) {
+      quitCancelled();
+      void report();
+    }
   }
 }

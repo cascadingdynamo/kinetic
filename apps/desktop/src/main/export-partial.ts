@@ -170,12 +170,17 @@ export interface ClaimOptions {
   beforeTakeAside?: () => Promise<void>;
   /** Runs after the video is flushed, while the mark is still on: whether `<out>` is to be a new file, which
       then never replaces one made since (an error with code EEXIST), or may replace what is there
-      (as without this). What it throws stops the export. */
-  beforeRename?: () => Promise<"new" | "replace">;
+      (as without this), or is to be a new file under the first name that is free. What it throws
+      stops the export. */
+  beforeRename?: () => Promise<"new" | "replace" | Beside>;
   /** Test seams: the file calls used to move a file aside, put it back and delete it. */
   rename?: (from: string, to: string) => Promise<void>;
   link?: (existing: string, made: string) => Promise<void>;
   rm?: (path: string, o: { force: boolean }) => Promise<void>;
+}
+/** Gives a path to save the video at as a new file; asked again when that was taken meanwhile. */
+export interface Beside {
+  beside: () => Promise<string>;
 }
 type Fs = Required<Pick<ClaimOptions, "rename" | "link" | "rm">>;
 
@@ -362,6 +367,36 @@ export async function dropSecondName(
   return (await isVideo(partial)) && removeIfIt(partial, isVideo, fs, platform);
 }
 
+/** Whether a file moved aside is the leftover that was `judged`. */
+const isLeftover =
+  (judged: Identity, alive: (pid: number) => boolean, now: () => number) =>
+  async (aside: string) => {
+    const st = identityOf(await stats(aside));
+    if (sameFile(st, judged)) return true;
+    // a drive where the rename changed the id: judge what it holds again
+    if (!samePlaceSizeTime(st, judged)) return false;
+    return (await inspect(aside, alive, now)).state === "stale";
+  };
+
+/**
+ * Removes what the export to `out` by the process `pid` left when it was killed: its `.partial`
+ * with that process's mark, or the second name of the video it had saved. Nothing else, and never
+ * one that a running export writes.
+ */
+export async function removeLeftover(
+  out: string,
+  pid: number,
+  alive: (pid: number) => boolean = pidAlive,
+): Promise<void> {
+  const partial = `${out}.partial`;
+  if (claimedHere.has(partial)) return;
+  if (await dropSecondName(out)) return;
+  const found = await inspect(partial, alive, Date.now);
+  if (found.state !== "stale" || (await pidOfFile(partial)) !== pid) return;
+  const fs: Fs = { rename, link, rm };
+  await removeIfIt(partial, isLeftover(found.judged, alive, Date.now), fs, process.platform);
+}
+
 /** Removes a leftover at `partial` (only the very file judged) and creates ours exclusively. */
 async function createPartial(
   out: string,
@@ -384,15 +419,8 @@ async function createPartial(
   if (found.state === "running") throw running();
   if (found.state === "stale") {
     await opts.beforeTakeAside?.();
-    const { judged } = found;
-    const isLeftover = async (aside: string) => {
-      const st = identityOf(await stats(aside));
-      if (sameFile(st, judged)) return true;
-      // a drive where the rename changed the id: judge what it holds again
-      if (!samePlaceSizeTime(st, judged)) return false;
-      return (await inspect(aside, alive, now)).state === "stale";
-    };
-    if (!(await removeIfIt(partial, isLeftover, fs, platform))) throw running();
+    if (!(await removeIfIt(partial, isLeftover(found.judged, alive, now), fs, platform)))
+      throw running();
   }
   try {
     // read too: finish checks the mark before cutting it off
@@ -462,6 +490,15 @@ function ownFile(
     const isSecond = async (aside: string) => (await at(aside))?.ours === true;
     await removeIfIt(partial, isSecond, fs, platform).catch(() => {});
   };
+  const publishBeside = async ({ beside }: Beside, free: string, mine: Identity) => {
+    for (let to = free; ; to = await beside()) {
+      try {
+        return await publishNew(to, mine);
+      } catch (e) {
+        if (codeOf(e) !== "EEXIST") throw e;
+      }
+    }
+  };
   return {
     path: partial,
     handle,
@@ -477,6 +514,8 @@ function ownFile(
         signal?.throwIfAborted();
       }
       const as = await beforeRename?.();
+      // looked for while the mark is on, so that a kill meanwhile leaves a file we know
+      const free = typeof as === "object" ? await as.beside() : undefined;
       signal?.throwIfAborted();
       const mine = identityOf(await handle.stat({ bigint: true }));
       const checkName = async (size: bigint) => {
@@ -506,7 +545,8 @@ function ownFile(
         await handle.sync();
         await checkName(BigInt(length));
         signal?.throwIfAborted();
-        if (as === "new") await publishNew(out, mine);
+        if (typeof as === "object" && free !== undefined) await publishBeside(as, free, mine);
+        else if (as === "new") await publishNew(out, mine);
         else await fs.rename(partial, out);
       } catch (e) {
         // only while the name still holds our file: a rename that reported failure but happened

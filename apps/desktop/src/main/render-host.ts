@@ -1341,6 +1341,8 @@ export class RenderHost {
     compare?: readonly number[],
     /** The frames to export, both included. Left out: all of them. */
     range?: { first: number; last: number },
+    /** The project's files as `buildLoadPayload` read them before. Left out: read now. */
+    saved?: LoadPayload,
   ): Promise<
     {
       problems: Problem[];
@@ -1408,7 +1410,7 @@ export class RenderHost {
     };
     try {
       if (signal?.aborted) throw abortError();
-      const load = await this.payload(p);
+      const load = saved ?? (await this.payload(p));
       const started = await this.run(
         p,
         load,

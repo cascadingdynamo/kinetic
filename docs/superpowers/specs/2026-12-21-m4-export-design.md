@@ -1,6 +1,6 @@
 # M4: export from the app
 
-**Status:** approved (owner, 2026-12-21), see [Decisions](#decisions-owner-2026-12-21). No product code is written yet. Covers #440, #441, #442, #65, #308 and #47. #64 waits for a signed Mac app.
+**Status:** approved (owner, 2026-12-21), see [Decisions](#decisions-owner-2026-12-21). Tasks 2, 3 and 4 are built. Covers #440, #441, #442, #65, #308 and #47. #64 waits for a signed Mac app.
 
 ## In short
 
@@ -66,13 +66,14 @@ Done and failed stay until opened or until the next export. A toast says the sam
 
 The place in the status bar keeps its fixed size, but the popup it opens has no fixed height. It grows upward from the status bar with its text, and its buttons always stay inside.
 
-An import uses the same place, through the same job list. What it shows while an import and an export run together isn't settled; Task 4 settles it.
+An import uses the same place, through the same job list. While both run, the place shows the import, which is short and was asked for last, then the export again; the popup lists both, each with its own Cancel. Main sends them apart (`imports:jobs`, `exports:state`), so Task 6 only picks.
 
 ### Editing, closing and quitting
 
 - **Start.** The app waits for pending saves, then loads from disk as the CLI does. If the project can't be saved, Export refuses and says so, since the file on disk would be older than the screen.
 - **Edits, Undo, opening another project:** no effect on the running export. Sounds are the one thing read from disk during it, so a sound file whose bytes change meanwhile stops the export.
 - **Quitting** asks first while an export runs: "Stop the export and quit?" with Keep Exporting and Stop and Quit. Imports are stopped without a question. Jobs stop inside the existing ending's `stopAgents` step, which removes the partial file. If the person then turns the ending back, the app says the export was stopped.
+- **Restart Now** (after a changed setting) doesn't restart while an export runs, and says so.
 - **System shutdown** is never held up. The export stops as well as time allows.
 - **Sleep:** the app asks the system not to suspend it during an export (Electron's `powerSaveBlocker`, `prevent-app-suspension`); the screen may still turn off.
 

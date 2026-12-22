@@ -69,6 +69,7 @@ import {
   projectFileOf,
   waitingDrafts,
 } from "./agent-drafts.js";
+import { type ExportRenderer, registerAppExport } from "./app-export.js";
 import { registerAppImport } from "./app-import.js";
 import { type FileIo, REAL_IO } from "./atomic-file.js";
 import { setCloseHeld } from "./close-hold.js";
@@ -175,8 +176,12 @@ export interface BridgeServices {
   /** The safe-zone library folder. Without it the library is empty and editing is unavailable. */
   safeZonesDir?: string | undefined;
   safeZoneFiles?: JsonFileDialogs | undefined;
-  /** The app's job list (imports); a list of its own when left out. */
+  /** The app's job list (imports, exports); a list of its own when left out. */
   jobs?: ReturnType<typeof createJobs> | undefined;
+  /** Starts the render host of one export; without it no export starts. */
+  exportHost?: (() => Promise<ExportRenderer>) | undefined;
+  /** Keeps the computer from sleeping until the answer is called. */
+  keepAwake?: (() => () => void) | undefined;
   /** The creates running now (the ending settles them, templates/creates-in-flight.ts). */
   creates?: CreatesInFlight | undefined;
   /** Tests only (`testHooks` on): `project:testRegisterTemplates` adds templates to main's registry. */
@@ -320,8 +325,9 @@ export function checkStatePatch(patch: unknown): Partial<AppState> {
   if (typeof patch !== "object" || patch === null || Array.isArray(patch))
     throw new Error("state:update expects an object");
   for (const key of Object.keys(patch)) {
-    // main alone keeps the extra windows' places (window-host.ts) and the update checks' times
-    const own = key === "version" || key === "windows" || key === "updateChecks";
+    // main alone keeps the extra windows' places (window-host.ts), the update checks' times and
+    // where exports go: the page names no path to write to or to clean up
+    const own = ["version", "windows", "updateChecks", "exporting", "exportPlaces"].includes(key);
     if (own || !Object.hasOwn(StateSchema.shape, key))
       throw new Error(`state:update: unknown field ${key}`);
   }
@@ -1485,7 +1491,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     projectWrites = run.catch(() => {});
     return run;
   });
-  // ---- importing files (app-import.ts) ----
+  // ---- importing files (app-import.ts), exporting (app-export.ts) ----
+  const jobs = services.jobs ?? createJobs();
   const imports = registerAppImport({
     handle,
     listen: (channel, fn) => listen(channel, fn),
@@ -1494,11 +1501,29 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       refuseWhileRestarting(call);
     },
     fromUi,
-    jobs: services.jobs ?? createJobs(),
+    jobs,
     folderOf: (id) => (!leaving && ownsSession(id) ? session?.dir : undefined),
     writesDone: () => projectWrites,
     io: services.io,
     testHooks: services.testHooks,
+  });
+  registerAppExport({
+    handle,
+    requireUi(e, call) {
+      requireUi(e, call);
+      if (call === "exports:start") refuseWhileRestarting(call);
+    },
+    page: uiContents,
+    jobs,
+    folderOf: (id) => (!leaving && ownsSession(id) ? session?.dir : undefined),
+    writesDone: () => inTime(writesDone()),
+    state: services.settings.state,
+    startHost: async () => {
+      if (!services.exportHost) throw new Error("exports:start needs services.exportHost");
+      return services.exportHost();
+    },
+    keepAwake: services.keepAwake ?? (() => () => {}),
+    log: (message, data) => services.diagnostics?.log("warn", message, data),
   });
   // ---- agents' drafts (#401) ----
   // Listed, reviewed and discarded for the creator; accepting one is project:applyBatch with

@@ -128,7 +128,7 @@ describe("unsaved changes at the end", () => {
       vi.mocked(window.kinetic.project.applyBatch).mockReturnValueOnce(new Promise(() => {}));
       void keepOne();
       const closing = ending.confirmLoseUnsaved("close");
-      await vi.advanceTimersByTimeAsync(ending.ANSWER_WAIT_MS);
+      await vi.advanceTimersByTimeAsync(h.ANSWER_WAIT_MS);
       expect(await closing).toBe(false);
       const { useStore } = await import("../../src/ui/store.js");
       expect(useStore.getState().toasts).toHaveLength(1);
@@ -193,6 +193,91 @@ describe("unsaved changes at the end", () => {
     await ending.closeBlocked("settings");
     expect(asked).toEqual([]);
     expect(closeRequests).toEqual(["settings"]);
+  });
+});
+
+describe("a running export at the end", () => {
+  let tell: (state: string) => void;
+  const start = vi.fn(async () => ({ ok: true, id: 1 }));
+  /** The page connected to an export that runs. */
+  async function exporting(before: unknown = null) {
+    let hear = (_: unknown) => {};
+    Object.assign(window.kinetic, {
+      exports: {
+        state: async () => before,
+        onState: (cb: (s: unknown) => void) => {
+          hear = cb;
+          return () => {};
+        },
+        start,
+      },
+    });
+    tell = (state) => hear({ id: 1, state });
+    const job = await import("../../src/ui/export-job.js");
+    job.connectExports();
+    ending.holdCloseWhileUnsaved();
+    if (!before) tell("running");
+    await vi.waitFor(() => expect(job.exportRunning()).toBe(true));
+    return job;
+  }
+
+  it("holds the close, and quits only on Stop and Quit", async () => {
+    await exporting();
+    expect(held.at(-1)).toBe(true);
+    await ending.closeBlocked();
+    expect(asked).toMatchObject([
+      { title: "Stop the export and quit?", action: "Stop and Quit", cancel: "Keep Exporting" },
+    ]);
+    expect([closed, held.at(-1)]).toEqual([0, true]);
+    answer = true;
+    await ending.closeBlocked();
+    expect([closed, held.at(-1)]).toEqual([1, false]);
+    // the quit was turned back: the next export is asked about again
+    for (const fn of resumed) fn();
+    tell("cancelled");
+    tell("running");
+    expect(held.at(-1)).toBe(true);
+  });
+
+  it("lets go by itself once the export is over", async () => {
+    await exporting();
+    tell("done");
+    expect(held.at(-1)).toBe(false);
+    await ending.closeBlocked();
+    expect([asked.length, closed]).toEqual([0, 1]);
+  });
+
+  it("holds it for a page that was reloaded meanwhile", async () => {
+    await exporting({ id: 1, state: "running" });
+    expect(held.at(-1)).toBe(true);
+  });
+
+  it("asks about unsaved changes too, and either no keeps the export", async () => {
+    await exporting();
+    await keepOne();
+    const { confirm } = await import("../../src/ui/look/kit/confirm.js");
+    vi.mocked(confirm).mockResolvedValueOnce(true);
+    await ending.closeBlocked();
+    expect(
+      vi
+        .mocked(confirm)
+        .mock.calls.slice(-2)
+        .map(([o]) => o.title),
+    ).toEqual(["Stop the export and quit?", "Quit without saving changes?"]);
+    expect([closed, held.at(-1), h.unsavedCount()]).toEqual([0, true, 1]);
+    await h.discardUnsaved();
+    expect(held.at(-1)).toBe(true);
+  });
+
+  it("doesn't touch closing the project, and refuses to start with changes unsaved", async () => {
+    const job = await exporting();
+    expect(await ending.confirmLoseUnsaved("close")).toBe(true);
+    const ask = { sessionId: 1, name: "a" };
+    expect(await job.startExport(ask)).toEqual({ ok: true, id: 1 });
+    await keepOne();
+    start.mockClear();
+    expect(await job.startExport(ask)).toMatchObject({ problem: { code: "export.notSaved" } });
+    expect(start).not.toHaveBeenCalled();
   });
 });
 

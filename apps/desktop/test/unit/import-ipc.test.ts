@@ -73,6 +73,8 @@ let photo: string;
 /** Held in the test that sets it: the first piece of a copy, or the page's change. */
 let holdCopy: (() => Promise<void>) | undefined;
 let holdChange: (() => Promise<void>) | undefined;
+/** What the render host of an export does. */
+let exportMp4: (...args: unknown[]) => Promise<unknown>;
 /** What the page does when it is asked to add the copies. */
 let onWrite: (w: ImportWrite) => void;
 let sessionId: number;
@@ -122,6 +124,10 @@ beforeEach(async () => {
     recovery: new RenderRecovery(home),
     settings,
     settingsNotices: [],
+    exportHost: async () => ({
+      exportMp4: (...a: unknown[]) => exportMp4(...a),
+      close: async () => {},
+    }),
     getWindow: () => ({ isDestroyed: () => false, webContents: page }) as never,
     io: ioOf({
       async open(path, how) {
@@ -151,6 +157,31 @@ beforeEach(async () => {
 afterEach(async () => {
   await end();
   rmSync(root, { recursive: true, force: true });
+});
+
+it.each(["project:close", "project:open"])("%s lets a running export go on", async (leave) => {
+  const [a, b] = [project("a"), project("b")];
+  writeFileSync(
+    join(a, "project.json"),
+    textOf(a).replace('"fit"', "5").replace("#000", "#000000"),
+  );
+  await call("project:open", a);
+  await call("exports:place", sessionId);
+  const drawing = gate();
+  const signals: AbortSignal[] = [];
+  exportMp4 = async (...args) => {
+    signals.push(args[3] as AbortSignal);
+    await drawing.pass();
+    return { clipErrors: [], video: { bytes: 1 } };
+  };
+  expect(await call("exports:start", { sessionId, name: "x" })).toEqual({ ok: true, id: 1 });
+  await drawing.reached;
+  await call(leave, b);
+  expect(signals[0]?.aborted).toBe(false);
+  drawing.open();
+  await vi.waitFor(async () =>
+    expect(await call("exports:state")).toMatchObject({ state: "done", project: "a" }),
+  );
 });
 
 it.each(["closed", "switched"])(

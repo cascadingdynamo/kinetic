@@ -28,7 +28,7 @@ export type Made = Map<string, BigIntStats>;
 const noStats = (error: unknown) => (isAbsent(error) ? null : undefined);
 const statsOf = (file: string) => lstat(file, { bigint: true }).catch(noStats);
 /** The changed time too: a program can put the size and the modified time back. */
-const unchanged = (a: BigIntStats, b: BigIntStats) =>
+export const unchanged = (a: BigIntStats, b: BigIntStats) =>
   (["dev", "ino", "size", "mtimeNs", "ctimeNs", "birthtimeNs"] as const).every(
     (k) => a[k] === b[k],
   );

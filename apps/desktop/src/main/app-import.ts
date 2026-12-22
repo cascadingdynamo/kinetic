@@ -46,14 +46,16 @@ const NOT_SAVED: Refusal = {
   message: say`The change to the project wasn't made. Nothing was added.`,
 };
 
-/** Tells the page the running jobs: at once when one starts or ends, else a few times a second. */
+/** Tells the page the running imports: at once when one starts or ends, else a few times a second. */
 export function jobsToPage(page: () => WebContents | undefined): (jobs: Job[]) => void {
   let ids = "";
   let last = 0;
-  return (jobs) => {
+  return (all) => {
+    // an export tells the page about itself (app-export.ts)
+    const jobs = all.filter((j) => j.name === "import");
     const now = Date.now();
     const next = jobs.map((j) => j.id).join();
-    if (next === ids && now - last < SHOW_EVERY_MS) return;
+    if (next === ids && (next === "" || now - last < SHOW_EVERY_MS)) return;
     ids = next;
     last = now;
     const shown = jobs.map(({ id, done, total }): ShownJob => ({ id, done, total }));

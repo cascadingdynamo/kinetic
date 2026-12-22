@@ -10,6 +10,7 @@ import { drafts } from "./drafts.js";
 import { engineComponents } from "./engine-components.js";
 import { engineModifiers } from "./engine-modifiers.js";
 import { errorsAndWrites } from "./errors-and-writes.js";
+import { exporting } from "./export.js";
 import { history } from "./history.js";
 import { historyConflict } from "./history-conflict.js";
 import { historyRewind } from "./history-rewind.js";
@@ -73,6 +74,7 @@ export const areas = {
   history: history,
   timeline: timeline,
   "timeline-add": timelineAdd,
+  export: exporting,
   import: importing,
   "timeline-clips": timelineClips,
   "timeline-keys": timelineKeys,
@@ -118,6 +120,7 @@ export const en = {
   ...history,
   ...timeline,
   ...timelineAdd,
+  ...exporting,
   ...importing,
   ...timelineClips,
   ...timelineKeys,

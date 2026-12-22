@@ -291,6 +291,27 @@ describe("restartKinetic", () => {
     expect(restart).toHaveBeenCalledOnce();
   });
 
+  it("doesn't restart while an export runs, and says so", async () => {
+    const restart = vi.fn(async () => {});
+    let hear = (_: unknown) => {};
+    const onState = (cb: typeof hear) => {
+      hear = cb;
+      return () => {};
+    };
+    const exports = { state: async () => null, onState };
+    Object.assign(window.kinetic, { app: { restart }, exports });
+    const { connectExports } = await import("../../src/ui/export-job.js");
+    const { restartKinetic } = await import("../../src/ui/settings/restart.js");
+    connectExports();
+    hear({ id: 1, state: "running" });
+    await expect(restartKinetic()).resolves.toBe("cancelled");
+    expect(restart).not.toHaveBeenCalled();
+    expect(toasts.splice(0).map(([text]) => text)).toEqual(["Restart once the export is done"]);
+    hear({ id: 1, state: "done" });
+    await restartKinetic();
+    expect(restart).toHaveBeenCalledOnce();
+  });
+
   it("blocks direct interaction only after settling input and never holds an OS quit", async () => {
     const guard = await import("../../src/ui/look/kit/close-guard.js");
     const { restartKinetic } = await import("../../src/ui/settings/restart.js");

@@ -1230,6 +1230,23 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
 /** Resolves once every change asked for so far has been answered: written, refused or kept. */
 export const changesAnswered = (): Promise<void> => queue.then(() => {});
 
+/** How long a close or an export waits for changes still on their way: longer than a write waits
+    for another Kinetic's (10 s). Past it neither happens: they would go without them. */
+export const ANSWER_WAIT_MS = 15_000;
+
+/** `changesAnswered`; false when that takes too long. */
+export async function changesAnsweredInTime(): Promise<boolean> {
+  let bound: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<false>((r) => {
+    bound = setTimeout(() => r(false), ANSWER_WAIT_MS);
+  });
+  try {
+    return await Promise.race([changesAnswered().then(() => true), late]);
+  } finally {
+    clearTimeout(bound);
+  }
+}
+
 /** How many changes on screen main couldn't write yet (a disk error): 0 when all are saved. */
 export function unsavedCount(): number {
   return unsaved.length;

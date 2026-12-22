@@ -17,6 +17,7 @@ import type { CrashReport, CrashSummary } from "../diagnostics/index.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
 import type { DiagMessage, DrawNotice, LoadPayload } from "../worker/protocol.js";
 import type { CodeAnswer, CodeChange, CodeFile } from "./code-files.js";
+import type { ExportAsk, ExportPlace, ExportStart, ExportState } from "./exports.js";
 import type { ImportAnswer, ImportSource, ImportWrite, ShownJob } from "./imports.js";
 import type { MachineFacts } from "./machine-facts.js";
 import type { Notice } from "./notices.js";
@@ -538,6 +539,23 @@ export interface KineticBridge {
     written(id: number, made: boolean): void;
     /** The imports under way, each time that changes. */
     onJobs(cb: (jobs: ShownJob[]) => void): () => void;
+  };
+  /** Exporting the open project as a video (main/app-export.ts). One runs at a time. */
+  exports: {
+    /** Where the next export of the project open as `sessionId` goes: the folder and name it had
+        last, first its own folder. Null when that project isn't open. `start` uses this folder. */
+    place(sessionId: number): Promise<ExportPlace | null>;
+    /** The system's folder dialog; the folder chosen, which `start` then uses, or null. */
+    chooseFolder(sessionId: number, title: string): Promise<string | null>;
+    /** Starts an export of the project as it is on disk, once its pending saves have landed. The
+        page asks through `startExport` (ui/export-job.ts), which waits for its own changes. */
+    start(ask: ExportAsk): Promise<ExportStart>;
+    /** Stops the export of that number; `onState` tells when it has cleaned up. */
+    cancel(id: number): Promise<void>;
+    /** The export that runs, or the last one, for a page that was reloaded. */
+    state(): Promise<ExportState | null>;
+    /** Each change of it; progress a few times a second. */
+    onState(cb: (state: ExportState) => void): () => void;
   };
   project: {
     /** Shows the folder picker; the chosen folder, or null when cancelled. */

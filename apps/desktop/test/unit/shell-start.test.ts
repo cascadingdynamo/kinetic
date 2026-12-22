@@ -95,6 +95,7 @@ beforeEach(() => {
   vi.stubGlobal("window", {
     kinetic: {
       imports: { onWrite: () => () => {}, onJobs: () => () => {} },
+      exports: { onState: () => () => {}, state: async () => null },
       settings: {
         notice: () => {
           calls.push("settings.notice");

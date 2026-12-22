@@ -7,6 +7,7 @@ import type {
   ProjectPayload,
 } from "../shared/bridge.js";
 import { DIAGNOSTICS_CHANNEL, DIAGNOSTICS_WORKER_CHANNEL } from "../shared/diagnostics-channel.js";
+import type { ExportState } from "../shared/exports.js";
 import type { ImportWrite, ShownJob } from "../shared/imports.js";
 import { factsFromArgv } from "../shared/machine-facts.js";
 import type { Notice } from "../shared/notices.js";
@@ -177,6 +178,19 @@ const bridge: KineticBridge = {
       const on = (_e: unknown, jobs: ShownJob[]) => cb(jobs);
       ipcRenderer.on("imports:jobs", on);
       return () => ipcRenderer.off("imports:jobs", on);
+    },
+  },
+  exports: {
+    place: (sessionId) => ipcRenderer.invoke("exports:place", sessionId),
+    chooseFolder: (sessionId, title) =>
+      ipcRenderer.invoke("exports:chooseFolder", sessionId, title),
+    start: (ask) => ipcRenderer.invoke("exports:start", ask),
+    cancel: (id) => ipcRenderer.invoke("exports:cancel", id),
+    state: () => ipcRenderer.invoke("exports:state"),
+    onState(cb) {
+      const on = (_e: unknown, state: ExportState) => cb(state);
+      ipcRenderer.on("exports:state", on);
+      return () => ipcRenderer.off("exports:state", on);
     },
   },
   project: {

@@ -328,6 +328,9 @@ describe("state:get and state:update", () => {
     await expect(call("state:update", ui, { version: 9 })).rejects.toThrow("unknown field");
     const updateChecks = { nextAt: 1, retryAt: 1 };
     await expect(call("state:update", ui, { updateChecks })).rejects.toThrow("unknown field");
+    // paths that main writes to, or cleans up at
+    for (const patch of [{ exporting: { out: "/x", pid: 1 } }, { exportPlaces: [] }])
+      await expect(call("state:update", ui, patch)).rejects.toThrow("unknown field");
     await expect(call("state:update", ui, { recent: "x" })).rejects.toThrow();
     await expect(call("state:update", ui, null)).rejects.toThrow("expects an object");
   });

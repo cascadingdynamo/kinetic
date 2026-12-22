@@ -17,6 +17,7 @@
 import { useSyncExternalStore } from "react";
 import type { AnySettingDef } from "../../shared/settings/types.js";
 import { listText, t, type UiText, userText } from "../../shared/strings/index.js";
+import { exportRunning } from "../export-job.js";
 import { notifyAll } from "../listeners.js";
 import { holdClose } from "../look/kit/close-guard.js";
 import { type ConfirmAfterwards, confirm, type HandedOff } from "../look/kit/confirm.js";
@@ -93,8 +94,8 @@ export function showRestartPrompt(): Promise<"failed" | undefined> {
     run: restartThenWait,
     busy: t("settings.restart.saving"),
   }).then(
-    // Restart Now may have returned focus to invalid text. Keep its window open.
-    (yes) => (yes && blockingInput() ? ("failed" as const) : undefined),
+    // Restart Now may have returned focus to invalid text, or an export runs: nothing restarted.
+    (yes) => (yes && blockedRestart() ? ("failed" as const) : undefined),
     () => {
       back(sayRestartFailed);
       return "failed" as const;
@@ -205,8 +206,12 @@ export async function restartKinetic(): Promise<"cancelled" | undefined> {
 
 /** A question must close before its caller can return focus to the field. */
 function startRestart(from: "command" | "question") {
-  return blockingInput() ?? sendRestart(from === "command");
+  return blockedRestart() ?? sendRestart(from === "command");
 }
+
+/** Why it can't restart now, as the step that shows it: a restart would end a running export. */
+const blockedRestart = () =>
+  blockingInput() ?? (exportRunning() ? () => sayFollowUp(t("export.restart"), "info") : undefined);
 
 async function sendRestart(direct: boolean) {
   const focused = direct ? windowDocument(SETTINGS_WINDOW)?.activeElement : undefined;

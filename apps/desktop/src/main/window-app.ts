@@ -15,6 +15,7 @@ import {
   ipcMain,
   Menu,
   powerMonitor,
+  powerSaveBlocker,
   screen,
   shell,
 } from "electron";
@@ -69,6 +70,7 @@ import { machineFacts } from "./machine-facts.js";
 import { type OutputRun, outputLimits, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
 import { endingPage, savePage } from "./page-ending.js";
 import { whenPrefsWritten } from "./project-local.js";
+import { RenderHost } from "./render-host.js";
 import { RenderRecovery, WindowRestarts } from "./render-recovery.js";
 import {
   createRestart,
@@ -399,7 +401,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       wait for one under way. */
   const snapshotMs = SNAPSHOT_STEPS * slowMs;
   const dialogs = jsonFileDialogs(o);
-  // imports, and later exports: whatever outlives a click runs through this list
+  // imports and exports: whatever outlives a click runs through this list
   const jobs = createJobs(
     jobsToPage(() => {
       const win = currentWindow;
@@ -454,6 +456,12 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     onCrashSeen: () => clearFatalCrash(userData),
     localesDir,
     jobs,
+    // one of its own: a crash of its process fails the export only
+    exportHost: () => RenderHost.start({ diagnostics }),
+    keepAwake: () => {
+      const id = powerSaveBlocker.start("prevent-app-suspension");
+      return () => powerSaveBlocker.stop(id);
+    },
     settingsFiles: dialogs,
     safeZoneFiles: dialogs,
     appVersion,
