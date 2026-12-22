@@ -9,6 +9,7 @@ import { ProjectError } from "../shared/project-error.js";
 import { en } from "../shared/strings/index.js";
 import { type FileIo, ioOf } from "./atomic-file.js";
 import { bundleComponents } from "./bundle-components.js";
+import { diskOf, inTurn, noteDisk } from "./disk-turns.js";
 import { kindOf } from "./local-folder.js";
 import { newerProjectHeader, upgradeForReading } from "./project-upgrade.js";
 import {
@@ -189,10 +190,12 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
         path: ["assets", a.index, "path"],
       });
     };
+    // sounds are read from the same disk, and one that is gone may keep only one thread
+    const turn = <T>(look: () => Promise<T>) => inTurn(diskOf(abs, root), false, look);
     // before anything looks at the file itself; links that never end are a missing file
     let out: string | null = null;
     try {
-      if (!refused) out = await wayOut(realRoot, rel, links);
+      if (!refused) out = await turn(() => wayOut(realRoot, rel, links));
     } catch (e) {
       if (e instanceof LinkReadError) {
         unreadable((e.cause as NodeJS.ErrnoException).code);
@@ -220,8 +223,9 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
     let realRel: string | undefined;
     let file: BigIntStats | undefined;
     try {
-      if (!endless) file = await stat(abs, { bigint: true });
-      if (file?.isFile()) realRel = relative(realRoot, await realpath(abs));
+      if (!endless) file = await turn(() => stat(abs, { bigint: true }));
+      if (file) noteDisk(abs, String(file.dev));
+      if (file?.isFile()) realRel = relative(realRoot, await turn(() => realpath(abs)));
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== "ENOENT" && code !== "ENOTDIR" && code !== "ELOOP") {

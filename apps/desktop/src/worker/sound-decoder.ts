@@ -42,6 +42,14 @@ const MAX_WAITING = 8;
 /** How much earlier than it should a sound may end: decoders drop a last packet or two. */
 const LOST_END_SECONDS = 0.15;
 
+/** HE-AAC is coded at half its rate, 1024 samples a packet, and its decoder makes the upper half. */
+const HE_AAC_PACKET = 2048;
+/** Samples by which its decoder is late with everything: a file's times don't count them. */
+const HE_AAC_DELAY = 962;
+/** How the upper half is made is sent once a second (Apple's encoder: 0.94 s), and how the stereo is
+    only counts from the time after that (1.92 s). */
+const HE_AAC_PRE_ROLL_SECONDS = 2;
+
 type Piece = Extract<SoundPiece, { bytes: Uint8Array }>;
 /** What both a browser's decoder and Mediabunny give. */
 type Decoded = Pick<AudioData, "sampleRate" | "numberOfChannels" | "numberOfFrames" | "copyTo">;
@@ -116,7 +124,7 @@ async function openSound(ask: Ask) {
   const config = await track.getDecoderConfig();
   if (!config) throw new Error("Nothing says how it is coded");
   const codec = await track.getCodec();
-  const preRoll = (await track.getPreRollDuration()) ?? 0;
+  let preRoll = (await track.getPreRollDuration()) ?? 0;
   let rate = 0;
   let count = 0;
   /** The samples in a packet. The first ones can be cut: an Opus decoder drops its lead-in. */
@@ -145,7 +153,22 @@ async function openSound(ask: Ask) {
   if (each === 0) throw new Error("It is empty");
   checkFacts(rate, count);
   ready = true;
-  const places = packetPlaces(packets, rate, each, 1 / (await track.getTimeResolution()));
+  const step = 1 / (await track.getTimeResolution());
+  let late = 0;
+  if (codec === "aac" && each === HE_AAC_PACKET) {
+    preRoll += HE_AAC_PRE_ROLL_SECONDS;
+    late = HE_AAC_DELAY;
+    // Apple notes the lead-in in samples as coded. Mediabunny takes them for samples of the track's
+    // rate, and only where no edit list gives the lead-in.
+    const note = (await input.getMetadataTags()).raw?.iTunSMPB;
+    const leadIn =
+      typeof note === "string" ? Number.parseInt(note.trim().split(/\s+/)[1] ?? "", 16) : 0;
+    const taken = leadIn / (await track.getSampleRate());
+    const first = await packets.getFirstPacket({ metadataOnly: true });
+    if (leadIn > 0 && first && Math.abs(first.timestamp + taken) <= step)
+      late += (leadIn * each) / 1024 - taken * rate;
+  }
+  const places = packetPlaces(packets, rate, each, step, late);
 
   /** Gives `use` what is decoded for a second and a little around it, each with its place. */
   const decodeAround = async (second: number, use: (sample: Decoded, at: number) => void) => {
@@ -206,9 +229,10 @@ async function openSound(ask: Ask) {
         length = Math.max(length, to + n);
       });
       if (length === rate) return { channels, length };
-      return (await goesOn(second + length / rate, second + 1 - 0.5 / rate))
-        ? { channels, length, broken: "It ends too early" }
-        : { channels, length };
+      if (await goesOn(second + length / rate, second + 1 - 0.5 / rate))
+        return { channels, length, broken: "It ends too early" };
+      // a pause is silence: only the end of the sound is short
+      return { channels, length: places.reaches((second + 1) * rate) ? rate : length };
     } catch (e) {
       // nothing of it is kept: how far a decoder gets before it reports an error varies
       return { channels: [], length: 0, broken: String(e) };
@@ -228,7 +252,7 @@ async function openSound(ask: Ask) {
     }
     // none: they all come later, or its bytes lie past the end of the file
     const next = await packets.getFirstPacket({ metadataOnly: true });
-    return next !== null && next.timestamp < to;
+    return next !== null && places.of(next.timestamp) / rate < to;
   }
 
   return { rate, channels: count, decode };

@@ -13,12 +13,19 @@ const SLOPPY_SECONDS = 0.005;
 /**
  * The packets are gone through from the first one on, so the answer is the same for whoever asks.
  * One follows the last without a jump unless their times say that there is a pause, or an overlap,
- * of more than sloppy times explain. `step`: the file's own, in seconds.
+ * of more than sloppy times explain. `step`: the file's own, in seconds. `late`: the samples by
+ * which what comes out of the decoder is later than the times say.
  *
  * Without a pause, times that run away from the sound (each packet of 21.3 ms "lasts 21") don't
  * move it: no click is worth being on time. The next pause takes up what it can of the difference.
  */
-export function packetPlaces(sink: EncodedPacketSink, rate: number, length: number, step: number) {
+export function packetPlaces(
+  sink: EncodedPacketSink,
+  rate: number,
+  length: number,
+  step: number,
+  late: number,
+) {
   const slack = Math.min((step + SLOPPY_SECONDS) * rate + 1, length / 2 - 1);
   /** Packets from which on times and places run alike, to less than half a packet: `times` in
       seconds, `starts` in samples. */
@@ -45,7 +52,7 @@ export function packetPlaces(sink: EncodedPacketSink, rate: number, length: numb
         : await sink.getFirstPacket({ metadataOnly: true });
       atEnd = next === null;
       if (!next) return;
-      const said = Math.round(next.timestamp * rate);
+      const said = Math.round(next.timestamp * rate - late);
       if (last) {
         const end = place + length;
         const pause = Math.round((next.timestamp - last.timestamp) * rate) - length;
@@ -66,6 +73,8 @@ export function packetPlaces(sink: EncodedPacketSink, rate: number, length: numb
       walking = done.catch(() => {});
       return done;
     },
+    /** Whether a packet begins at `until` or later. To be asked after `upTo(until)`. */
+    reaches: (until: number) => place >= until,
     /** The place of the first sample of the packet at `time`. */
     of,
     /** A time (seconds) at which the packet that sounds at `place` has begun, or the one before it. */

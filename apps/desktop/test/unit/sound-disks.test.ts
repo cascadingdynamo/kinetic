@@ -4,9 +4,12 @@ import { closeSync, constants, mkdirSync, openSync, rmSync, writeFileSync } from
 import * as fsp from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { loadProjectFolder } from "../../src/main/project-folder.js";
+import { audioFilesOf } from "../../src/main/sound-files.js";
 import { WaveformFiles } from "../../src/main/waveform-files.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 import { wavFile } from "../helpers/sound-bytes.js";
+import { timelineProject } from "../integration/timeline-project.js";
 
 /** The files that were opened on a disk that is gone. Each open waits for a pipe nobody writes to, so
     it keeps one of Node's four real threads, as such a disk does. */
@@ -14,7 +17,7 @@ const dead = vi.hoisted(() => ({ pipe: "", stat: false, opened: [] as string[] }
 vi.mock("node:fs/promises", async (original) => {
   const fs = await original<typeof fsp>();
   /** The disk a file is on, by its folder: 0 is a good one. */
-  const disk = (path: unknown) => Number(/dead(\d)[\\/][^\\/]*$/.exec(String(path))?.[1] ?? 0);
+  const disk = (path: unknown) => Number(/dead(\d)[\\/]/.exec(String(path))?.[1] ?? 0);
   const open = (path: string, ...how: []) => {
     if (disk(path) === 0) return fs.open(path, ...how);
     dead.opened.push(path);
@@ -45,6 +48,15 @@ const file = (folder: string, name: string, samples = 100) => {
   writeFileSync(path, wavFile(samples));
   return path;
 };
+/** A project whose sounds are at these paths in its folder. */
+const project = (name: string, paths: string[]) => {
+  const dir = join(root, name);
+  const assets = paths.map((path, i) => ({ id: `s${i}`, type: "audio", path }));
+  mkdirSync(join(dir, "components"), { recursive: true });
+  for (const path of paths) file(join(name, dirname(path)), basename(path));
+  writeFileSync(join(dir, "project.json"), JSON.stringify({ ...timelineProject([]), assets }));
+  return dir;
+};
 const load = async (files: WaveformFiles, paths: string[]) =>
   Object.values(await files.refresh(new Map(paths.map((path) => [path, path]))));
 
@@ -57,6 +69,7 @@ it.skipIf(process.platform === "win32").each([1, 2, 4])(
       Array.from({ length: 5 }, (_, i) => file(`dead${d + 1}`, `${i}.wav`)),
     ).flat();
     const good = file("good", "good.wav");
+    const dir = project("project", ["new/1.wav"]);
     // two projects or exports share the disks
     const both = [new WaveformFiles(), new WaveformFiles()];
     const tokens: string[][] = [];
@@ -77,6 +90,7 @@ it.skipIf(process.platform === "win32").each([1, 2, 4])(
       await vi.waitFor(() => expect(dead.opened).toHaveLength(Math.min(disks, 3)));
       for (const [n, files] of both.entries()) {
         expect((await fsp.readFile(good)).length).toBe(244);
+        expect((await loadProjectFolder(dir)).problems).toEqual([]);
         if (disks > 2) continue;
         const token = tokens[n]?.[0];
         expect(await files.piece(root, token, 0, 4)).toMatchObject({
@@ -92,6 +106,37 @@ it.skipIf(process.platform === "win32").each([1, 2, 4])(
       // someone writes to the pipe now: every open ends
       const writer = openSync(dead.pipe, constants.O_RDWR | constants.O_NONBLOCK);
       await Promise.allSettled(lost);
+      closeSync(writer);
+    }
+  },
+);
+
+// the first look at a folder can't say which disk it is on, so the project's load tells
+it.skipIf(process.platform === "win32")(
+  "a disk that doesn't answer keeps one thread, however many of its folders are new, in a load too",
+  async () => {
+    execFileSync("mkfifo", [dead.pipe]);
+    const lost = ["a", "b", "c", "d"].map((folder) =>
+      project(`p${folder}`, [`dead1/${folder}/1.wav`]),
+    );
+    const good = project("good", ["new/1.wav"]);
+    const loaded = await Promise.all(lost.map((dir) => loadProjectFolder(dir)));
+    dead.stat = true;
+    const hung: Promise<unknown>[] = [
+      ...loaded.map((p) => new WaveformFiles().refresh(audioFilesOf(p))),
+      ...lost.map((dir) => loadProjectFolder(dir)),
+    ];
+    try {
+      await vi.waitFor(() => expect(dead.opened).toHaveLength(1));
+      const p = await loadProjectFolder(good);
+      expect(p.problems).toEqual([]);
+      const files = new WaveformFiles();
+      const { s0 } = await files.refresh(audioFilesOf(p));
+      expect(await files.key(s0)).toHaveProperty("hash");
+      expect(dead.opened).toHaveLength(1);
+    } finally {
+      const writer = openSync(dead.pipe, constants.O_RDWR | constants.O_NONBLOCK);
+      await Promise.allSettled(hung);
       closeSync(writer);
     }
   },

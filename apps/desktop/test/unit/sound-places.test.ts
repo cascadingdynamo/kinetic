@@ -3,9 +3,9 @@
  * of each packet in steps of its own (its time scale), which can be much coarser than a sample.
  */
 import { beforeEach, describe, expect, it } from "vitest";
-import { m4aBoxes, u32 } from "../helpers/media-files.js";
-import { soundsOf } from "../helpers/sound-bytes.js";
-import { standInDecoder } from "../helpers/stand-in-decoder.js";
+import { box, m4aBoxes, putInto, u32 } from "../helpers/media-files.js";
+import { soundFixture, soundsOf } from "../helpers/sound-bytes.js";
+import { decoders, standInDecoder } from "../helpers/stand-in-decoder.js";
 
 beforeEach(standInDecoder);
 const N = 1024;
@@ -122,6 +122,24 @@ describe("a real gap stays", () => {
     }
   });
 
+  it("a read that ends in it has its silence, and only the end of the sound is short", async () => {
+    const file = timed({
+      rate,
+      scale: rate,
+      packets: 200,
+      gaps: [{ after: 99, samples: rate * 3 }],
+    });
+    const end = 200 * N + rate * 3;
+    for (const to of [100 * N + 5, rate * 3, rate * 4 + 77, rate * 5])
+      for (const from of [0, 100 * N + 1]) {
+        const sound = await read(file, from, to);
+        expect(sound, `${from} ${to}`).toHaveLength(to - from);
+        expect(sound.at(-1)).toBe(0);
+      }
+    expect(await read(file, end - 10, end + 10)).toHaveLength(10);
+    expect(await read(file, end, end + 10)).toHaveLength(0);
+  });
+
   it("sound that comes before the last packet has ended is put over its end", async () => {
     const gaps = [{ after: 200, samples: -400 }];
     for (const scale of [1000, rate]) {
@@ -232,5 +250,40 @@ describe("an edit list counts", () => {
       [rate * 1.5, 1],
     ]);
     await expectSameFromAnywhere(late, rate, whole);
+  });
+});
+
+describe("HE-AAC", () => {
+  const rate = 44_100;
+  // Apple's lead-in, 2112 samples as coded, and the 962 its decoder is late
+  const first = 2112 * 2 + 962 + 1;
+  /** Without what says that the upper half is made by the decoder. */
+  const undeclared = (file: Buffer) => {
+    const out = Buffer.from(file);
+    const at = out.indexOf(Buffer.from([0x56, 0xe5]));
+    out.fill(0, at, at + 3);
+    return out;
+  };
+  const [noted, edited] = [soundFixture("tone-he.m4a"), soundFixture("bright-he2.m4a")];
+  it.each<[how: string, file: Buffer, times: number]>([
+    ["in Apple's note", noted, 1],
+    ["in Apple's note, coded in secret", undeclared(noted), 2],
+    ["in an edit list", edited, 1],
+    // the note doesn't count then
+    [
+      "in both",
+      putInto(
+        noted,
+        ["moov", "trak"],
+        box("edts", box("elst", u32(0), u32(1), u32(0), u32(2112), u32(0x10000))),
+      ),
+      1,
+    ],
+  ])("starts after its lead-in, %s, and is warm at every border", async (_, file, times) => {
+    decoders.he = times;
+    const whole = await read(file, 0, rate * 10);
+    expect(whole.length).toBeGreaterThan(rate * 3.5);
+    expect(jumps(whole)).toEqual([[0, first]]);
+    await expectSameFromAnywhere(file, rate, whole);
   });
 });

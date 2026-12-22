@@ -7,8 +7,8 @@ import { open, stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { WaveformKey } from "../shared/bridge.js";
 import type { SoundPiece } from "../shared/sound-piece.js";
-import { takeTurns } from "../shared/take-turns.js";
 import { MAX_WAVEFORM_MB } from "../shared/waveform-limits.js";
+import { diskOf, inTurn as diskTurn, noteDisk } from "./disk-turns.js";
 import type { LoadedProject } from "./project-folder.js";
 import {
   audioFilesOf,
@@ -21,20 +21,8 @@ import {
 const MAX_BYTES = MAX_WAVEFORM_MB * 1_000_000;
 /** Bytes of a waveform's file read in one turn. */
 const CHUNK = 1_048_576;
-/** Node has four threads for all the app's files, and a disk that doesn't answer keeps those that ask
-    it. So all projects and exports together read sounds one at a time from each disk, and never from
-    more than three: two disks can be gone, and there is a thread for a third and one for the rest. */
-const MAX_READS = 3;
-const reads = takeTurns(MAX_READS);
-const disks = new Map<string, ReturnType<typeof takeTurns>>();
-/** The disk that each folder was last on: it can't be asked which without a turn on it. */
-const folders = new Map<string, string>();
-/** Runs `read`, which has one thread at a time, in the turn of that disk. */
-function inTurn<T>(disk: string, read: () => Promise<T>): Promise<T> {
-  const turns = disks.get(disk) ?? takeTurns(1);
-  disks.set(disk, turns);
-  return turns(() => reads(read));
-}
+/** Every step on the disk is one of the sounds' turns. */
+const inTurn = <T>(disk: string, read: () => Promise<T>) => diskTurn(disk, true, read);
 
 export class WaveformFiles {
   private files = new Map<string, string | null>();
@@ -57,14 +45,14 @@ export class WaveformFiles {
         sources.set(id, token);
         continue;
       }
-      const folder = dirname(file);
-      const token = await inTurn(folders.get(folder) ?? folder, () =>
+      // loadProjectFolder has just noted which disk it is on
+      const token = await inTurn(diskOf(file, dirname(file)), () =>
         stat(file, { bigint: true }),
       ).then(
         (s) => {
           const [token, disk] = [identity(file, s), String(s.dev)];
           on.set(token, disk);
-          folders.set(folder, disk);
+          noteDisk(file, disk);
           return token;
         },
         () => createHash("sha256").update(file).digest("hex"),

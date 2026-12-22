@@ -30,6 +30,7 @@ const FILES = {
   "tone.mp3": soundFixture("tone.mp3"),
   "tone.m4a": soundFixture("tone.m4a"),
   "tone-he.m4a": soundFixture("tone-he.m4a"),
+  "bright-he2.m4a": soundFixture("bright-he2.m4a"),
   "tone.wav": wavFile(48_000 * 3 + 100, { rate: 48_000, channels: 2 }),
 };
 
@@ -260,51 +261,108 @@ window.soundResult = null;
     expect(r.gap).toBeLessThan(2500);
   });
 
-  it("HE-AAC sounds the same from the middle as from the start, and is late by its decoder's delay", async () => {
+  it("HE-AAC is on time to the sample, and at every second's border as from the start", async () => {
     const a = await open(FILES).app;
     await a.ui(
       `${await script(`
+import { ALL_FORMATS, BufferSource, EncodedPacketSink, Input } from "mediabunny";
 const p = ${STORE}.project;
 const ask = (n, at, length) =>
   window.kinetic.project.soundPiece(p.waveSources[n], at, length, p.sessionId);
 window.soundResult = null;
-(async () => {
-  const read = async (from, to) => {
-    const own = new SoundFiles(ask);
-    const [sound] = await own.samples("tone-he.m4a", from, to);
-    own.close();
-    return sound;
-  };
-  const whole = await read(0, 44100 * 5);
-  let unlike = 0;
-  for (const from of [30000, 44100, 100000, 44100 * 3]) {
-    const part = await read(from, from + 5000);
-    part.forEach((v, i) => { unlike = Math.max(unlike, Math.abs(v - whole[from + i])); });
-  }
-  // the delay at which it is most like what it was made of
-  let best = { error: Infinity };
-  for (let late = 0; late < 5000; late++) {
-    let off = 0, loud = 0;
-    for (let i = 60000; i < 64000; i++) {
-      const made = tone(i - late);
-      off += (whole[i] - made) ** 2;
-      loud += made ** 2;
+const read = async (name, from, to) => {
+  const own = new SoundFiles(ask);
+  const sound = await own.samples(name, from, to);
+  own.close();
+  return sound;
+};
+// all packets through one decoder that never starts anew, without the lead-in and the decoder's delay
+const straight = async (name) => {
+  const { size } = await ask(name, 0, 0);
+  const { bytes } = await ask(name, 0, size);
+  const input = new Input({ formats: ALL_FORMATS, source: new BufferSource(bytes) });
+  const track = await input.getPrimaryAudioTrack();
+  const out = [[], []];
+  const decoder = new AudioDecoder({
+    output: (s) => {
+      for (const [c, channel] of out.entries()) {
+        const part = new Float32Array(s.numberOfFrames);
+        s.copyTo(part, { format: "f32-planar", planeIndex: Math.min(c, s.numberOfChannels - 1) });
+        for (const v of part) channel.push(v);
+      }
+      s.close();
+    },
+    error: (e) => { window.soundResult = { error: String(e) }; },
+  });
+  decoder.configure(await track.getDecoderConfig());
+  for await (const packet of new EncodedPacketSink(track).packets())
+    decoder.decode(packet.toEncodedAudioChunk());
+  await decoder.flush();
+  return out.map((channel) => channel.slice(2112 * 2 + 962));
+};
+// the tones and clicks of bright-he2.m4a that both channels have, without its treble
+const click = (t) => 0.4 * Math.exp(-((t % 0.5) * 400)) * Math.sin(2 * Math.PI * 3000 * (t % 0.5));
+const bright = (i) => {
+  const t = i / 44100;
+  return 0.12 * Math.sin(2 * Math.PI * 330 * t) + 0.12 * Math.sin(2 * Math.PI * 523 * t) +
+    click(t) + click(t + 0.21);
+};
+// by how many samples it comes later than what it was made of: where the two are most alike
+const lateBy = (sound, made) => {
+  const [from, to, most] = [60000, 90000, 5000];
+  const all = Float32Array.from({ length: to + most }, (_, i) => made(i));
+  let best = { like: -1 };
+  for (let late = -most; late <= most; late++) {
+    let both = 0, square = 0;
+    for (let i = from; i < to; i += 2) {
+      both += sound[i] * all[i - late];
+      square += all[i - late] ** 2;
     }
-    const error = Math.sqrt(off / loud);
-    if (error < best.error) best = { error, late };
+    if (both / Math.sqrt(square) > best.like) best = { like: both / Math.sqrt(square), late };
   }
-  return { ...best, unlike };
+  return best.late;
+};
+// how many dB what "of" makes of 20 ms is louder or softer in one than in the other, at most.
+// The decoder's own noise depends on where it started, so samples can't be compared.
+const apart = (one, other, of) => {
+  let most = 0;
+  for (let at = 882; at + 882 <= 44100 * 7; at += 882) {
+    let [a, b] = [1e-6, 1e-6];
+    for (let i = at; i < at + 882; i++) {
+      a += of(one, i) ** 2;
+      b += of(other, i) ** 2;
+    }
+    most = Math.max(most, Math.abs(10 * Math.log10(a / b)));
+  }
+  return most;
+};
+(async () => {
+  const [tones, both] = [await read("tone-he.m4a", 0, 44100 * 9), await read("bright-he2.m4a", 0, 44100 * 9)];
+  let unlike = 0;
+  for (const [name, whole] of [["tone-he.m4a", tones], ["bright-he2.m4a", both]])
+    for (const from of [30000, 44100, 100000, 44100 * 3]) {
+      const part = await read(name, from, from + 5000);
+      for (const [c, channel] of part.entries())
+        channel.forEach((v, i) => { unlike = Math.max(unlike, Math.abs(v - whole[c][from + i])); });
+    }
+  const once = await straight("bright-he2.m4a");
+  return {
+    late: [lateBy(tones[0], tone), lateBy(both[0].map((v, i) => v + both[1][i]), bright)],
+    unlike,
+    stereo: apart(both, once, ([left, right], i) => left[i] - right[i]),
+    treble: apart(both, once, ([left], i) => left[i] - left[i - 1]),
+  };
 })().then((r) => { window.soundResult = r; }, (e) => { window.soundResult = { error: String(e) }; });`)};0`,
     );
     await a.waitFor("window.soundResult !== null", { label: "the sounds read", timeoutMs: 60_000 });
     const r = (await a.ui("window.soundResult")) as Record<string, number>;
     console.info("HE-AAC", JSON.stringify(r));
+    // 962 samples are the decoder's delay: another decoder may have another
+    expect(r.late).toEqual([0, 0]);
     expect(r.unlike).toBeLessThan(1e-3);
-    expect(r.error).toBeLessThan(0.1);
-    // shortcut: 3074 samples (70 ms) on a Mac: Mediabunny skips half of the lead-in that Apple's note
-    // gives (2112 at half the rate), and the upper half's decoder adds 962. To be 0 once the reader
-    // makes up for both.
-    expect(r.late).toBeLessThan(3500);
+    // with a second of packets before each border, the 7th has no stereo: 70 dB and 10 dB
+    expect(r.stereo).toBeLessThan(3);
+    expect(r.treble).toBeLessThan(3);
   });
 
   it("the browser gives the sound of each packet in turn, with the time it was given", async () => {
