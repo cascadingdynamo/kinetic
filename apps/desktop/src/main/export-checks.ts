@@ -15,6 +15,7 @@ import {
 } from "@kinetic/engine";
 import type { Refusal } from "@kinetic/project";
 import { SOUND_BITRATE } from "../shared/export-sound.js";
+import { soundUnchecked } from "../shared/sound-words.js";
 import type { BrokenSound, ExportSound, VideoSpec } from "../worker/protocol.js";
 import { partialState } from "./export-partial.js";
 import { freeBytes, RESERVE } from "./free-space.js";
@@ -121,6 +122,7 @@ const leftoverBytes = async (partial: string) =>
 export const checkWarnings = (r: {
   space?: LowSpace;
   software?: true;
+  soundUnchecked?: true;
   sound?: MixedInto | null;
 }): Sentence[] => [
   ...(r.space
@@ -133,6 +135,7 @@ export const checkWarnings = (r: {
         say`The graphics hardware didn't pass a short encoding test in time, so the video was encoded without it, which is slower.`,
       ]
     : []),
+  ...(r.soundUnchecked ? [soundUnchecked()] : []),
   ...(r.sound?.broken ?? []).map(
     ({ clipId, asset, frame }) =>
       say`Audio clip ${quoted(clipId)} is silent in the video from frame ${frame} on: no more of its sound could be read (asset ${quoted(asset)}).`,

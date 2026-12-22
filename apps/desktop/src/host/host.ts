@@ -168,6 +168,13 @@ class Run {
     this.arm(ms, () => this.fatal(`rendering made no progress for ${ms} ms while ${phase}`));
   }
 
+  /** The same for one sound, by name: its disk may be gone. */
+  private soundGuard(asset: string): void {
+    this.arm(this.job.stallTimeoutMs, () =>
+      this.encoderFailed(new BadSoundsError(new Map([[asset, "slow"]]))),
+    );
+  }
+
   private disarm(): void {
     clearTimeout(this.timer);
     this.timer = undefined;
@@ -323,7 +330,11 @@ class Run {
   private encoderFailed(error: unknown) {
     if (error instanceof BadSoundsError) {
       const { assets } = this.job.load.project as { assets: { id: string; path: string }[] };
-      this.fatal(error.message, true, exportSoundProblems(assets, error.sounds));
+      this.fatal(
+        error.message,
+        true,
+        exportSoundProblems(assets, error.sounds, this.job.stallTimeoutMs / 1000),
+      );
       return;
     }
     this.fatal(
@@ -374,8 +385,10 @@ class Run {
         this.mix = new ExportMix(
           job.sound,
           new SoundFiles((asset, at, length) => api.sound(job.jobId, asset, at, length)),
+          (asset) => this.soundGuard(asset),
         );
         await this.mix.open();
+        this.stallGuard("starting the encoder");
       }
       const samples = job.sound?.length;
       await this.encoder.start(job.video, {
@@ -425,6 +438,7 @@ class Run {
         for (let more = true; more && !this.ended; ) {
           this.stallGuard("mixing the sound");
           const block = await this.mix.next(until);
+          this.stallGuard("encoding the sound");
           if (block && !this.ended) await encoder.addSound(block.left, block.right);
           more = block !== null;
         }

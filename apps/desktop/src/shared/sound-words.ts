@@ -2,22 +2,24 @@
 import { quoted, type Sentence, say } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import type { SoundProblem } from "./sound-reader.js";
+import { ownText } from "./strings/index.js";
 
-/** Why a sound isn't heard, or from sample `at` of its `rate` on. `slow`: no answer so far. */
+/** Why a sound isn't heard, or from sample `at` of its `rate` on. `slow`: no answer for `seconds`. */
 export interface SoundFailure {
   problem: SoundProblem | "slow";
   at?: number;
   rate?: number;
+  seconds?: number;
 }
 
-function why({ problem, at = 0, rate = 1 }: SoundFailure): Sentence {
+function why({ problem, at = 0, rate = 1, seconds = 5 }: SoundFailure): Sentence {
   switch (problem) {
     case "missing":
       return say`its file is gone`;
     case "changed":
       return say`its file changed after the project was read`;
     case "slow":
-      return say`its file hasn't answered for 5 seconds`;
+      return say`its file hasn't answered for ${seconds} second${seconds === 1 ? "" : "s"}`;
     case "broken":
       return say`nothing can be read from second ${Math.floor((at / rate) * 10) / 10} on`;
     case "unreadable":
@@ -50,10 +52,12 @@ export function soundProblems(
   });
 }
 
-/** What stops an export, by asset id, in the project's order. */
+/** What stops an export, by asset id, in the project's order. `seconds`: how long it waited for one
+    that is `slow`. */
 export const exportSoundProblems = (
   assets: readonly { id: string; path: string }[],
-  sounds: ReadonlyMap<string, SoundProblem>,
+  sounds: ReadonlyMap<string, SoundProblem | "slow">,
+  seconds: number,
 ): Problem[] =>
   assets.flatMap((asset, index): Problem[] => {
     const problem = sounds.get(asset.id);
@@ -62,11 +66,14 @@ export const exportSoundProblems = (
       {
         severity: "error",
         code: problem === "missing" ? "missing-asset-file" : "unreadable-asset-file",
-        message: say`The export can't use ${quoted(asset.path)}: ${why({ problem })} (asset ${quoted(asset.id)})`,
+        message: say`The export can't use ${quoted(asset.path)}: ${why({ problem, seconds })} (asset ${quoted(asset.id)})`,
         path: ["assets", index, "path"],
       },
     ];
   });
+
+/** An export's warning when the try of the sound's encoder gave no answer. */
+export const soundUnchecked = (): Sentence => ownText("export.soundUnchecked");
 
 /** This computer has nothing to hear the Preview on. Its own words, as no asset is to blame. */
 export const noOutputProblem = (): Problem => ({

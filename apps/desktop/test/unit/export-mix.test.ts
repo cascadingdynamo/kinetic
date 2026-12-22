@@ -1,9 +1,9 @@
 /** The export's own reading and mixing (`ExportMix`), against the engine's mix and what the Preview
     gives its output. The encoded file: integration/export-sound.test.ts. */
 import { mixSound, resolveSound, SOUND_RATE, sampleAtFrame, soundNeeds } from "@kinetic/engine";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { BadSoundsError, ExportMix } from "../../src/host/export-mix.js";
-import type { AskSound, SoundFiles } from "../../src/shared/sound-reader.js";
+import { type AskSound, SoundError, type SoundFiles } from "../../src/shared/sound-reader.js";
 import { pieceOf, soundsOf, wavFile } from "../helpers/sound-bytes.js";
 
 type Clip = { asset: string; from: number; duration: number; offset?: number; volume?: number };
@@ -27,6 +27,7 @@ const soundOf = (p: ReturnType<typeof project>, first: number, last: number) => 
 
 const open: SoundFiles[] = [];
 afterEach(() => {
+  vi.useRealTimers();
   for (const sounds of open.splice(0)) sounds.close();
 });
 const filesOf = (files: Record<string, Buffer>, instead?: AskSound) => {
@@ -159,6 +160,111 @@ it("is silent where a sound breaks, and names each clip that reaches the place",
   ]);
   expect(left.subarray(100_000, 119_000).some((x) => x !== 0)).toBe(true);
   expect(left.subarray(120_001).every((x) => x === 0)).toBe(true);
+});
+
+/** A sound at the mix's own rate that breaks at `breaks.at`, wherever that is when it is read. */
+const breaking = (breaks: { at: number }) => ({
+  facts: async () => ({ rate: SOUND_RATE, channels: 1 }),
+  samples: async (sound: string, from: number, to: number, _?: AbortSignal) => {
+    if (to > breaks.at) throw new SoundError("broken", sound, breaks.at);
+    return [new Float32Array(to - from).fill(0.1)];
+  },
+  close: () => {},
+});
+
+it("doesn't name a clip that was mixed whole before its sound broke", async () => {
+  const breaks = { at: Number.POSITIVE_INFINITY };
+  const clips = [
+    { asset: "s", from: 0, duration: 120 },
+    { asset: "s", from: 120, duration: 120 },
+  ];
+  const mix = new ExportMix(soundOf(project(30, clips), 0, 239), breaking(breaks));
+  await mix.open();
+  for (let s = 0; s < 4; s++) await mix.next(4 * SOUND_RATE);
+  breaks.at = 2 * SOUND_RATE;
+  while (await mix.next(8 * SOUND_RATE));
+  expect(mix.brokenOff(30)).toEqual([{ clipId: "c1", asset: "s", frame: 180 }]);
+});
+
+it("names the frame from which each clip is silent, when another one finds the break", async () => {
+  const breaks = { at: Number.POSITIVE_INFINITY };
+  const clips = [
+    { asset: "s", from: 0, duration: 150 },
+    { asset: "s", from: 60, duration: 60 },
+  ];
+  let seconds = 0;
+  const mix = new ExportMix(soundOf(project(30, clips), 0, 149), {
+    ...breaking(breaks),
+    samples: (...asked) => {
+      // the first clip still gets its third second; then the second one meets the break
+      if (seconds === 2 && asked[1] === 0) breaks.at = SOUND_RATE / 2;
+      return breaking(breaks).samples(...asked);
+    },
+  });
+  await mix.open();
+  for (; seconds < 2; seconds++) await mix.next(2 * SOUND_RATE);
+  const { left } = (await mix.next(3 * SOUND_RATE)) as { left: Float32Array };
+  expect([left[0], left[SOUND_RATE / 2]].map((x) => x?.toFixed(1))).toEqual(["0.2", "0.1"]);
+  while (await mix.next(5 * SOUND_RATE));
+  expect(mix.brokenOff(30)).toEqual([
+    { clipId: "c0", asset: "s", frame: 90 },
+    { clipId: "c1", asset: "s", frame: 75 },
+  ]);
+});
+
+/** 20 sounds on a disk that takes 0.9 s for each piece, one at a time. */
+function slowDisk() {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+  const names = Array.from({ length: 20 }, (_, i) => `s${i}`);
+  const small = wavFile(8000);
+  const asked: string[] = [];
+  let disk = Promise.resolve();
+  const { sounds } = filesOf({}, async (sound, at, n) => {
+    asked.push(sound);
+    disk = disk.then(() => new Promise<void>((go) => setTimeout(go, 900)));
+    await disk;
+    return pieceOf(small, at, n);
+  });
+  const clips = names.map((asset) => ({ asset, from: 0, duration: 30, volume: 0.02 }));
+  return { names, asked, sounds, sound: soundOf(project(30, clips), 0, 29) };
+}
+/** Lets time pass until `work` ends. */
+async function passing<T>(work: Promise<T>): Promise<T> {
+  let over = false;
+  const end = () => {
+    over = true;
+  };
+  work.then(end, end);
+  while (!over) {
+    await vi.advanceTimersByTimeAsync(100);
+    await new Promise((go) => setImmediate(go));
+  }
+  return work;
+}
+
+it("gives no sound up on a slow disk because others are read, and says which it waits for", async () => {
+  const { names, asked, sounds, sound } = slowDisk();
+  const told: string[] = [];
+  const mix = new ExportMix(sound, sounds, (asset) => {
+    // one at a time: whoever limits the wait limits it for this one alone
+    expect(asked.at(-1)).toBe(told.at(-1));
+    told.push(asset);
+  });
+  await passing(mix.open());
+  expect(told).toEqual(names);
+  expect(await passing(mix.next(SOUND_RATE))).not.toBeNull();
+  expect(told).toEqual([...names, ...names]);
+  expect(mix.brokenOff(30)).toEqual([]);
+});
+
+it("stops opening sounds once it is closed", async () => {
+  const { asked, sounds, sound } = slowDisk();
+  const mix = new ExportMix(sound, sounds);
+  const opening = mix.open().catch((e: unknown) => e);
+  await vi.advanceTimersByTimeAsync(100);
+  mix.close();
+  expect(await passing(opening)).toMatchObject({ name: "AbortError" });
+  expect(asked.length).toBeLessThan(2);
 });
 
 it("stops when a sound changes or goes while the video is made", async () => {

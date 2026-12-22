@@ -533,6 +533,7 @@ it("counts the escaped file name and leaves room for the comparison and omitted 
     comparison: Uint8Array.of(1),
     space: { free: most, estimate: most },
     software: true,
+    soundUnchecked: true,
     sound: { clips: most, cut: most, broken },
     // the longest note
     full: { why: "busy", again: last(8) },
