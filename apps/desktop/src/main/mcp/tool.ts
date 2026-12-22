@@ -5,7 +5,13 @@
  * allowed: an arch rule keeps tools from importing those functions themselves.
  */
 import type { Sentence } from "@kinetic/engine";
-import type { OperationCall, OperationContext, Refusal, Touched } from "@kinetic/project";
+import type {
+  ChangeResult,
+  OperationCall,
+  OperationContext,
+  Refusal,
+  Touched,
+} from "@kinetic/project";
 import type { z } from "zod";
 import type { AgentAccessCategory } from "../../shared/agent-access.js";
 import type { DraftKey } from "../agent-drafts.js";
@@ -54,17 +60,15 @@ export interface Asked {
   };
 }
 
-/** An edit a draft took in place of the project (#401). `revision`: the draft's version, null after
-    a dry run, which stages nothing. */
+/** An edit a draft took in place of the project (#401), told as a direct one is (`ApplyResult`).
+    `draft`: the draft's version, null after a dry run and while it has no edits. `wouldWrite`:
+    whether the calls change anything in the draft. */
 export interface Drafted {
   ok: true;
-  draft: {
-    revision: string | null;
-    /** False when the calls changed nothing in the draft, and always in a dry run. */
-    staged: boolean;
-    changed: { id: string; name: string }[];
-    created: { id: string; name: string }[];
-  };
+  written: false;
+  draft: string | null;
+  result: ChangeResult;
+  wouldWrite: boolean;
 }
 
 /** What each category lets a tool do. Both look at the paths again, follow the links as they are
@@ -182,14 +186,15 @@ export interface Reads {
       showed to the last. */
   found(chain: Chain, bytes: Buffer, pages: readonly (readonly Touched[])[]): Promise<string[]>;
   /** A new id for a find of `key`'s draft at `revision`, which counts for that draft alone. */
-  draftFound(key: DraftKey, revision: string): string;
+  draftFound(key: DraftKey, revision: string, inputs: InputEvidence): string;
 }
 
 /** What a read for one request looks at (#401): its draft once it has one, as the author sees it
-    (`bytes`, a project.json), else the project, where its draft would start. */
+    (`bytes`, a project.json), else the project, where its draft would start. `projectChanged`: the
+    project isn't as it was when the draft began. */
 export type ReadView =
   | { draft: null }
-  | { draft: { key: DraftKey; revision: string; bytes: Buffer } };
+  | { draft: { key: DraftKey; revision: string; bytes: Buffer; projectChanged: boolean } };
 
 /** What a handler gets beside its input. */
 export interface ToolContext {

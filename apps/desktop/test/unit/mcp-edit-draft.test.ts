@@ -1,14 +1,30 @@
 /** `edit` with the creator's choice of how a request runs (#401): a draft or a direct edit, under the
     same gate. Through the server's wrapper, over real files. Replay and storage: draft-view.test.ts. */
-import { linkSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  linkSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
-import { exampleProject, isRefusal } from "@kinetic/project";
+import { BUILTIN_COMPONENTS } from "@kinetic/engine";
+import {
+  createOperationContext,
+  exampleProject,
+  isRefusal,
+  type OperationCall,
+  stageDraft,
+} from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { storedUserSettings } from "../../src/main/agent-access.js";
-import { listDrafts } from "../../src/main/agent-drafts.js";
+import { listDrafts, saveDraft } from "../../src/main/agent-drafts.js";
 import { WORK_MODE_ID } from "../../src/main/agent-work-mode.js";
 import { discardForCreator } from "../../src/main/draft-review.js";
 import { ALLOW_ONCE, Approvals } from "../../src/main/mcp/approval.js";
+import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
 import { EditQueue } from "../../src/main/mcp/edit-queue.js";
 import { powersOf, settingsReader } from "../../src/main/mcp/powers.js";
 import { resolveProject } from "../../src/main/mcp/projects.js";
@@ -18,18 +34,23 @@ import type { Tool } from "../../src/main/mcp/tool.js";
 import { check } from "../../src/main/mcp/tools/check.js";
 import { edit } from "../../src/main/mcp/tools/edit.js";
 import { find, findPage } from "../../src/main/mcp/tools/find.js";
+import { learn } from "../../src/main/mcp/tools/learn.js";
 import { look as lookTool } from "../../src/main/mcp/tools/look.js";
 import { setSetting } from "../../src/main/mcp/tools/settings.js";
 import { applyProjectBatch } from "../../src/main/project-write.js";
 import { agentAccess } from "../../src/shared/agent-access.js";
+import { type ComponentTable, tableAfterLoad } from "../../src/shared/component-table.js";
 import { CORE_SETTINGS } from "../../src/shared/settings/core.js";
 import { defineSetting } from "../../src/shared/settings/define.js";
+import { describeComponents } from "../../src/worker/describe-components.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
 let root: string;
 let project: string;
 /** The project.json each read drew or inspected. */
 let drawn: { settings: { width: number } }[] = [];
+/** What an edit knows of the components; null: none could be read. */
+let table: ComponentTable | null = null;
 const host = {
   inspect: async (loaded: { json: unknown }) => {
     drawn.push(loaded.json as (typeof drawn)[number]);
@@ -52,6 +73,7 @@ beforeEach(() => {
   writeFileSync(join(project, "project.json"), JSON.stringify(exampleProject()));
   server = serve();
   drawn = [];
+  table = null;
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -80,7 +102,10 @@ function serve() {
   const queue = new EditQueue();
   const approvals = new Approvals();
   const powers = powersOf([project], () => Promise.reject(new Error("none")), seen, profile);
-  const renderer = () => Promise.reject(new Error("none here"));
+  const renderer = async () => {
+    if (!table) throw new Error("none here");
+    return { ...(host as object), componentTable: () => table } as never;
+  };
   const view = (dir: string, request: string | undefined) =>
     powers.view("agent:Test", dir, request);
   const call = async (input: object, asked?: Answer, tool: Tool = edit): Promise<Answer> => {
@@ -146,7 +171,8 @@ describe("a request's mode", () => {
     const first = await server.call(await editOf(640, { mode: "draft" }));
     expect(first.data).toMatchObject({ saved: false, draft: expect.any(String) });
     expect(first.data.note).toMatch(/Edit > Review Agent Drafts/);
-    expect(first.data.verify).toBeUndefined();
+    expect(first.data).toMatchObject({ verify: { kind: "project" } });
+    expect(first.data).not.toHaveProperty("applied");
     expect(projectText()).toBe(before);
     expect(await drafts()).toMatchObject([{ agent: "Test", revision: first.data.draft }]);
     // the request stays a draft without naming it again, with a read of its draft
@@ -390,4 +416,232 @@ describe("permissions in draft mode", () => {
     expect(direct.asks?.question.text).not.toMatch(/draft/);
     expect(width()).not.toBe(640);
   });
+});
+
+describe("a draft edit beside the same edit made directly", () => {
+  /** The same calls on two copies of the project: directly, and as a draft. */
+  const both = async (calls: OperationCall[], more: object = {}) => {
+    table = tableAfterLoad([], describeComponents(BUILTIN_COMPONENTS));
+    const start = projectText();
+    const run = async (mode: string) => {
+      rmSync(join(project, ".kinetic"), { recursive: true, force: true });
+      writeFileSync(join(project, "project.json"), start);
+      server = serve();
+      const read_id = await server.look();
+      return server.call({ read_id, request_id: "r1", mode, calls, ...more });
+    };
+    const direct = await run("direct");
+    const draft = await run("draft");
+    expect(projectText()).toBe(start);
+    return { direct, draft };
+  };
+  const call = (type: string, payload: object): OperationCall => ({ type, payload });
+  const track = (clip: object) => ({ name: "Overlay", kind: "visual", clips: [clip] });
+  const rect = { component: "Rect", from: 0, duration: 10, props: {} };
+
+  it.each<[string, OperationCall[]]>([
+    ["a nested clip without an id", [call("addTrack", { track: track(rect) })]],
+    [
+      "the second of three calls",
+      [
+        call("updateSettings", { width: 640 }),
+        call("moveClip", { clip: "gone", from: 3 }),
+        call("updateSettings", { height: 640 }),
+      ],
+    ],
+    ["one wrong call", [call("moveClip", { clip: "gone", from: 3 })]],
+    ["a frame rate that isn't one", [call("updateSettings", { fps: -1 })]],
+  ])("refuses %s in the same words, and stores nothing", async (_, calls) => {
+    for (const dry_run of [false, true]) {
+      const { direct, draft } = await both(calls, { dry_run });
+      expect(direct.isError, direct.text).toBe(true);
+      expect(draft.text).toBe(direct.text);
+      expect(await drafts()).toEqual([]);
+    }
+  });
+
+  it.each<[string, OperationCall[]]>([
+    [
+      "a new track and a new asset",
+      [
+        call("addTrack", { track: { name: "Overlay", kind: "visual", clips: [] } }),
+        call("addAsset", { asset: { id: "pic", type: "image", path: "pic.png" } }),
+      ],
+    ],
+    ["a track's name", [call("setTrackMeta", { track: "main", name: "Front" })]],
+    ["the video's size", [call("updateSettings", { width: 640 })]],
+    ["a clip's name", [call("setClipMeta", { clip: "title", name: "Headline" })]],
+    [
+      "a prop that doesn't exist",
+      [
+        call("addClip", {
+          track: "main",
+          clip: { ...rect, id: "extra", from: 900, props: { zzz: 1 } },
+        }),
+      ],
+    ],
+    ["nothing", [call("setProp", { clip: "title", path: ["props", "text"], value: "Hello" })]],
+  ])("answers for %s as a direct edit does", async (_, calls) => {
+    // ids Kinetic makes differ from run to run
+    const told = ({ data, text, isError }: Answer) => {
+      expect(isError, text).toBeUndefined();
+      const { saved: _, note: __, draft: ___, applied: ____, ...rest } = data;
+      return JSON.parse(JSON.stringify(rest).replace(/"([a-z]+_)[\w-]{6,}"/g, '"$1"'));
+    };
+    for (const dry_run of [false, true]) {
+      const { direct, draft } = await both(calls, { dry_run });
+      expect(told(draft)).toEqual(told(direct));
+      expect(draft.data.saved).toBe(false);
+    }
+  });
+
+  it("stays in the budget, and says what it left out", async () => {
+    const calls = Array.from({ length: 500 }, (_, i) =>
+      call("addAsset", { asset: { id: `picture-${i}`, type: "image", path: `pictures/${i}.png` } }),
+    );
+    const { draft } = await both(calls);
+    expect(draft.text.length).toBeLessThanOrEqual(MAX_ANSWER.concise);
+    const { created, left_out } = draft.data as {
+      created: object[];
+      left_out: { created: number };
+    };
+    expect(created.length + left_out.created).toBe(500);
+  });
+});
+
+describe("whose fault it is", () => {
+  const broken = {
+    type: "addTrack",
+    payload: {
+      track: {
+        name: "Top",
+        kind: "visual",
+        clips: [{ component: "Rect", from: 0, duration: 9, props: {} }],
+      },
+    },
+  };
+
+  it("a stored draft that isn't valid is named, not project.json", async () => {
+    // as an older Kinetic stored it
+    const first = await server.call(await editOf(640, { mode: "draft" }));
+    const [saved] = await drafts();
+    if (!saved || "problem" in saved) throw new Error("no draft");
+    const base = exampleProject();
+    const staged = stageDraft(base, [broken], createOperationContext());
+    if ("problem" in staged) throw new Error(staged.problem);
+    const draft = { base, steps: staged.steps, observed: [] };
+    await saveDraft(project, saved, draft, first.data.draft as string);
+    for (const answer of [
+      await server.call({ request_id: "r1" }, undefined, find),
+      await server.call({ request_id: "r1" }, undefined, check),
+      await server.call({ request_id: "r1", frames: [0] }, undefined, lookTool),
+    ]) {
+      expect(code(answer)).toBe("draft.invalid");
+      expect(answer.text).toMatch(/draft/);
+      expect(answer.text).not.toMatch(/project\.json/);
+    }
+    // the project itself can still be read
+    expect((await server.call({}, undefined, find)).isError).toBeUndefined();
+  });
+
+  it("a project.json that can't be read is named, not the draft", async () => {
+    await server.call(await editOf(640, { mode: "draft" }));
+    writeFileSync(join(project, "project.json"), "{");
+    const r = await server.call({ request_id: "r1" }, undefined, find);
+    expect(code(r)).toBe("draft.badProject");
+    expect(r.text).toMatch(/project\.json/);
+  });
+});
+
+describe("what a read of a draft tells", () => {
+  const component = () => {
+    const from = join(import.meta.dirname, "..", "fixtures", "ok", "components");
+    cpSync(from, join(project, "components"), { recursive: true });
+    return join(project, "components", "Badge.ts");
+  };
+  const read = async (tool: Tool, more: object = {}) => {
+    const r = await server.call({ request_id: "r1", ...more }, undefined, tool);
+    expect(r.isError, r.text).toBeUndefined();
+    return r;
+  };
+  const resize = (width: number) =>
+    applyProjectBatch(project, [{ type: "updateSettings", payload: { width } }]);
+
+  it("that component code isn't in it", async () => {
+    await server.call(await editOf(640, { mode: "draft" }));
+    for (const r of [await read(find), await read(check), await read(lookTool, { frames: [0] })])
+      expect(r.text).toMatch(/Component code isn't in a draft.*Discard doesn't take it back/);
+  });
+
+  it("that the project changed since the draft began", async () => {
+    const said = /The project changed since this draft began/;
+    await server.call(await editOf(640, { mode: "draft" }));
+    const all = async () => [
+      (await read(find)).text,
+      (await read(check)).text,
+      (await read(lookTool, { frames: [0] })).text,
+    ];
+    for (const text of await all()) expect(text).not.toMatch(said);
+    await resize(800);
+    for (const text of await all()) expect(text).toMatch(said);
+  });
+
+  it("that component code changed since the find it goes on from, in find and in edit", async () => {
+    const file = component();
+    const said = /Component code changed since that find/;
+    await server.call(await editOf(640, { mode: "draft" }));
+    const first = (await read(find)).data.read_id as string;
+    const same = await read(find, { read_id: first });
+    expect(same.text).not.toMatch(said);
+    writeFileSync(file, readFileSync(file, "utf8").replace("0.5 + 0.5", "0.4 + 0.6"));
+    expect((await read(find, { read_id: first })).text).toMatch(said);
+    for (const value of [650, 660]) {
+      const r = await server.call(await editOf(value, { read_id: first }));
+      expect(r.data).toMatchObject({ warnings: [expect.stringMatching(said)] });
+    }
+  });
+
+  it("which side is the draft, when look compares it with the project", async () => {
+    const seen = await server.look();
+    const name = { type: "setClipMeta", payload: { clip: "title", name: "Headline" } };
+    await server.call({ read_id: seen, request_id: "r1", mode: "draft", calls: [name] });
+    const { text } = await read(lookTool, { frames: [0], before: seen });
+    expect(text).toMatch(/After is your request's draft/);
+    expect(text).not.toMatch(/as it is now, with every change since/);
+    const live = await server.call({ frames: [0], before: seen }, undefined, lookTool);
+    expect(live.text).toMatch(/After as it is now, with every change since/);
+    const inDraft = (await read(find)).data.read_id as string;
+    // an earlier version of a draft isn't kept
+    for (const more of [{ request_id: "r1" }, {}]) {
+      const r = await server.call({ frames: [0], before: inDraft, ...more }, undefined, lookTool);
+      expect(code(r)).toBe("read.draftView");
+      expect(r.text).toMatch(/Argument: before/);
+      expect(r.text).not.toMatch(/Give the request_id/);
+      expect(r.text).toMatch(/find without request_id/);
+    }
+  });
+
+  it("which size is the draft's, when look can't compare them", async () => {
+    await server.call(await editOf(1000, { mode: "draft" }));
+    await resize(800);
+    const now = await server.look();
+    const r = await server.call(
+      { request_id: "r1", frames: [0], before: now },
+      undefined,
+      lookTool,
+    );
+    expect(code(r)).toBe("look.notAlike");
+    expect(r.text).toMatch(
+      /800 by \d+ .* in the project .* 1000 by \d+ .* in your request's draft/,
+    );
+  });
+});
+
+it("says in every place an agent learns of drafts that component code isn't in one", async () => {
+  const live = /component[^.]*\. .*Discard|component[^.]*Discard/is;
+  expect(edit.description).toMatch(live);
+  const listed = await server.call({ query: "draft" }, undefined, learn);
+  expect(listed.text).toContain("guide:limits");
+  for (const topic of ["guide:limits", "guide:components"])
+    expect((await server.call({ topic }, undefined, learn)).text).toMatch(/draft[\s\S]*Discard/i);
 });

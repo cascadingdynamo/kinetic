@@ -58,6 +58,7 @@ export class DraftError extends Error {
   constructor(
     readonly code:
       | "invalid"
+      | "badProject"
       | "unreadable"
       | "oversize"
       | "missing"
@@ -80,8 +81,12 @@ export function draftRefusal(code: DraftError["code"]): {
 } {
   const said = {
     invalid: [
-      say`This request's draft can't be replayed.`,
-      say`Tell the user. Use a new request_id for more changes.`,
+      say`This request's draft holds a change that isn't valid, so Kinetic can't use the draft. The project isn't the cause.`,
+      say`Ask the user to discard the draft in Kinetic: Edit > Review Agent Drafts. Use a new request_id for more changes.`,
+    ],
+    badProject: [
+      say`project.json can't be read as a project, so Kinetic can't use a draft with it.`,
+      say`Call check without request_id: it says what is wrong. Correct project.json, or tell the user.`,
     ],
     unreadable: [
       say`This request's draft can't be read, so Kinetic won't edit for it, not even directly.`,

@@ -85,6 +85,28 @@ describe("apply in a draft", () => {
     expect(await listDrafts(project)).toMatchObject([{ agent: "kinetic apply" }]);
   });
 
+  it("tells what the batch made and how to check it, and which call is refused", async () => {
+    const batch = (calls: object[]) =>
+      writeFileSync(join(at.dir, "batch.json"), JSON.stringify(calls));
+    const width = { type: "updateSettings", payload: { width: 640 } };
+    const track = {
+      type: "addTrack",
+      payload: { track: { name: "Top", kind: "visual", clips: [] } },
+    };
+    batch([width, track]);
+    const r = await apply("--draft", "--request", "r1");
+    expect(r.out).toMatchObject({
+      written: false,
+      staged: true,
+      created: [{ id: expect.any(String) }],
+      verify: { kind: "project" },
+      warnings: [],
+    });
+    batch([width, { type: "moveClip", payload: { clip: "gone", from: 3 } }]);
+    const refused = await apply("--draft", "--request", "r2");
+    expect(refused.out.refused).toMatchObject({ index: 1, type: "moveClip", field: "clip" });
+  });
+
   it("needs a request", async () => {
     expect((await apply("--draft")).code).toBe(2);
     prepareDraft();

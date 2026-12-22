@@ -13,6 +13,7 @@ import {
   quoted,
   type Sentence,
   say,
+  sentences,
 } from "@kinetic/engine";
 import {
   CURRENT_SCHEMA_VERSION,
@@ -49,8 +50,9 @@ import { type Page, pagesOf } from "../pages.js";
 import { quote } from "../quote.js";
 import { readerOf, type Told } from "../shown.js";
 import { type Chain, defineTool, type ReadView, type ToolContext } from "../tool.js";
-import { WRITE_COMPONENT } from "../topics.js";
+import { CODE_NOT_IN_DRAFT, WRITE_COMPONENT } from "../topics.js";
 import { NOT_IN_VALUES, valueItems, valuesAt } from "../values.js";
+import { VERSION } from "../version.js";
 
 /** Each read's `request_id` (#401). */
 export const REQUEST_ID = z
@@ -141,6 +143,7 @@ const common = {
 const on = z.literal(true).optional();
 const output = z.strictObject({
   read_id: z.string(),
+  kinetic_version: z.string(),
   project: z.strictObject({
     width: z.int(),
     height: z.int(),
@@ -462,7 +465,7 @@ export async function findPage(
   if (isRefusal(view)) return view;
   const { draft } = view;
   const reads = context.reads(dir);
-  // a draft is the author's alone: nobody else changes it, and its reads tell nothing of the project
+  // a draft is the author's alone: nobody else changes it, and no value of the project is in it
   const start = draft
     ? {
         loaded: await loadProjectFolder(dir, { bytes: draft.bytes, trackAssets: true }),
@@ -513,12 +516,13 @@ export async function findPage(
   const { bytes } = loaded;
   const inputs = inputsOf(loaded);
   const notes = restarted && !changed_by_others ? restartNote(unseen) : [];
-  const files = given.read_id && chain && inputNote(chain.inputs, inputs);
+  const files =
+    given.read_id && inputNote(draft ? reads.inputsAt(given.read_id) : chain?.inputs, inputs);
   if (files) notes.push(files);
-  if (draft) notes.push(IN_DRAFT);
+  if (draft) notes.push(draftText(draft));
   const pages = answersOf(given, project, doc, components, items, reads.mark, notes);
   const ids = draft
-    ? pages.map(() => reads.draftFound(draft.key, draft.revision))
+    ? pages.map(() => reads.draftFound(draft.key, draft.revision, inputs))
     : await reads.found(
         { ...(chain as Chain), inputs },
         bytes,
@@ -538,7 +542,12 @@ export async function findPage(
 }
 
 /** Said by each read of a draft. */
-export const IN_DRAFT = say`This is your request's draft as you made it: the project is unchanged until the user accepts it.`;
+export const draftText = ({ projectChanged }: NonNullable<ReadView["draft"]>): Sentence =>
+  sentences([
+    say`This is your request's draft as you made it: its edits reach the project only when the user accepts them. ${CODE_NOT_IN_DRAFT}`,
+    projectChanged &&
+      say`The project changed since this draft began, and the draft doesn't show that: the user's review compares the two.`,
+  ]);
 
 /** What a read for `request` looks at (`ToolContext.view`). */
 export async function viewOf(
@@ -645,6 +654,7 @@ function answersOf(
     next: { cursor: string; pages: number } | null,
   ): FoundPage["answer"] => ({
     read_id: "x".repeat(40),
+    kinetic_version: VERSION,
     ...head,
     items: page.items as FoundPage["answer"]["items"],
     ...(page.rest.length > 0 ? { rest: page.rest } : {}),

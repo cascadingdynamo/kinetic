@@ -768,7 +768,7 @@ class Cli {
       if (e instanceof DraftError) return o.refused(asApply(draftRefusal(e.code)));
       throw e;
     }
-    if ("problem" in r) return o.refused(asApply(r.refusal));
+    if ("problem" in r) return o.refused(r.refusal);
     const draft = o.dryRun ? null : r.revision;
     const note = o.dryRun
       ? say`Nothing was staged: this was a dry run.`
@@ -781,12 +781,24 @@ class Cli {
         problems: [],
         clipErrors: [],
         written: false,
-        ...(o.dryRun ? { dryRun: true } : {}),
+        ...(o.dryRun ? { dryRun: true, wouldWrite: r.wouldWrite } : {}),
         staged: r.staged,
+        // the shared ChangeResult, as for a write
+        ...r.result,
         draft,
         note,
       });
-    else await out(draft ? say`${note}\nDraft: ${quoted(draft)}` : note);
+    else
+      await out(
+        joined(
+          [
+            note,
+            ...r.result.warnings.map((w) => say`Warning: ${w}`),
+            ...(draft ? [say`Draft: ${quoted(draft)}`] : []),
+          ],
+          "\n",
+        ),
+      );
     return EXIT.ok;
   }
 
