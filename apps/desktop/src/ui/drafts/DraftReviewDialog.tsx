@@ -145,9 +145,9 @@ function DraftReviewDialog({ open }: { open: boolean }) {
     const row = named[index];
     if (!row) return t("history.op.other");
     // a clip the draft added has a name only in the draft's own names
-    const before = review?.steps[index]?.names;
+    const { names: before, call: asked } = review?.steps[index] ?? {};
     const names = pageNames(theirs, [before]);
-    return changeName(row.call, { names, before, fps: row.fps, format });
+    return changeName(row.call, { names, before, asked, fps: row.fps, format });
   };
   const whyNot = (index: number) =>
     review &&

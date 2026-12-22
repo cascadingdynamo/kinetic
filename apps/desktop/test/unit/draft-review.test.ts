@@ -478,6 +478,16 @@ it("names what each change refers to as the draft had it, also a clip it added o
   expect(steps[0]?.names).toMatchObject({ settings: { fps: 30 } });
 });
 
+it("gives how many clips a track has as the draft had it", async () => {
+  const add = {
+    type: "addClip",
+    payload: { track: "main", clip: { component: "Rect", from: 200, duration: 10, props: {} } },
+  };
+  const revision = await stage(null, add, { type: "removeTrack", payload: { track: "main" } });
+  const { steps } = await reviewForCreator(dir, key, revision, [], ctx);
+  expect(steps[1]?.names).toMatchObject({ clips: 3 });
+});
+
 it("gives the keyframe each change is about as the draft had it", async () => {
   const at = { clip: "title", path: ["props", "size"], key: "k_out", frame: 10 };
   const set = (value: number) => ({ type: "setKeyframe", payload: { ...at, value } });

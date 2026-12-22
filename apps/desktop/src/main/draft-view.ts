@@ -13,7 +13,7 @@ import {
   stageDraft,
   type Touched,
 } from "@kinetic/project";
-import { isObj, keyBefore, namesBefore } from "../shared/names-before.js";
+import { clipsBefore, isObj, keyBefore, namesBefore } from "../shared/names-before.js";
 import {
   DraftError,
   type DraftKey,
@@ -217,6 +217,8 @@ export async function reviewDraft(
         settings: doc.settings,
         // what the call changes of a keyframe: its value, its easing or its place
         key: keyBefore(doc, call.payload),
+        // how many go with a track
+        clips: clipsBefore(doc, call.payload),
       };
       const next = applyBatch(doc, [call], seededContext(ctx, ids));
       if (!("problem" in next)) doc = next.doc;

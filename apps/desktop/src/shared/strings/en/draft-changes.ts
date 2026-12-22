@@ -137,6 +137,11 @@ export const draftChanges = {
     slot: "label",
     note: "A change in the draft review. {track}: the track's name.",
   },
+  "drafts.change.removeTrackWith": {
+    text: "Remove Track {track} and {clips}",
+    slot: "label",
+    note: "As drafts.change.removeTrack. {clips}: how many clips go with it, such as '2 Clips'.",
+  },
   "drafts.change.renameTrack": {
     text: "Rename Track {track} to {to}",
     slot: "label",
@@ -216,6 +221,11 @@ export const draftChanges = {
     text: "Stop Animating {value} of {clip}",
     slot: "label",
     note: "A change in the draft review: the value's keyframes go. {clip}: a clip's name.",
+  },
+  "drafts.change.check": {
+    text: "Check",
+    slot: "label",
+    note: "In place of a check's name in drafts.change.checkMuteOf and the like, when nothing names it ('Mute Check for Title').",
   },
   "drafts.change.checkMute": {
     text: "Mute {name}",
