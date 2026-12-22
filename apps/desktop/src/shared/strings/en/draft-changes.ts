@@ -1,6 +1,6 @@
 import type { StringEntry } from "../types.js";
 
-/** What a change of an agent's draft does (ui/drafts/change-names.ts, #401). */
+/** What a change of an agent's draft does, and why it can't go in (ui/drafts/change-names.ts, #401). */
 export const draftChanges = {
   "drafts.change.move": {
     text: "Move {clip} to {time}",
@@ -211,5 +211,81 @@ export const draftChanges = {
     text: "Unmute {name} for {clip}",
     slot: "label",
     note: "A change in the draft review. {name}: a check in Live Checks. {clip}: a clip's name.",
+  },
+  // why a change can't go in (ui/drafts/change-reasons.ts)
+  "drafts.why.length": {
+    text: "Length of “{clip}”",
+    slot: "label",
+    note: "A clip's length, in drafts.why.changed. {clip}: its name.",
+  },
+  "drafts.why.start": {
+    text: "Start of “{clip}”",
+    slot: "label",
+    note: "Where a clip starts, in drafts.why.changed. {clip}: its name.",
+  },
+  "drafts.why.changed": {
+    text: "{value} changed since the draft was made",
+    slot: "tooltip",
+    note: "Why a change of a draft can't go in. {value}: such as Length of “Title”. Never say who changed it: it may be another agent.",
+  },
+  "drafts.why.removed": {
+    text: "“{clip}” was removed since the draft was made",
+    slot: "tooltip",
+    note: "Why a change of a draft can't go in. {clip}: the name of a clip that isn't in the project any more.",
+  },
+  "drafts.why.project": {
+    text: "The project changed since the draft was made",
+    slot: "tooltip",
+    note: "Why a change of a draft can't go in, when what changed has no name.",
+  },
+  "drafts.why.needsOff": {
+    text: "Needs “{name}”, which is off",
+    slot: "tooltip",
+    note: "Why a change of a draft can't go in. {name}: the earlier change the user turned off.",
+  },
+  "drafts.why.needsProposed": {
+    text: "Needs “{name}” set to Proposed",
+    slot: "tooltip",
+    note: "Why a change of a draft can't go in. {name}: an earlier change set to Current. Proposed: the choice's word.",
+  },
+  "drafts.why.needsBlocked": {
+    text: "Needs “{name}”, which can't go in either",
+    slot: "tooltip",
+    note: "Why a change of a draft can't go in. {name}: an earlier change that is held back too.",
+  },
+  "drafts.why.needsMany": {
+    text: "{count, plural, one {Needs # change that is left out} other {Needs # changes that are left out}}",
+    slot: "tooltip",
+    note: "Why a change of a draft can't go in: it needs earlier ones that are off or can't go in.",
+  },
+  "drafts.why.both": {
+    text: "{changed}, and “{name}” is left out",
+    slot: "tooltip",
+    note: "Two reasons why a change of a draft can't go in. {changed}: the sentence of drafts.why.changed, removed or project. {name}: an earlier change.",
+  },
+  "drafts.why.bothMany": {
+    text: "{changed}, and {count, plural, one {# change is} other {# changes are}} left out",
+    slot: "tooltip",
+    note: "As drafts.why.both, with how many earlier changes.",
+  },
+  "drafts.why.lock": {
+    text: "A draft can't turn off “Lock Track”",
+    slot: "tooltip",
+    note: "Why a change of a draft can't go in. Lock Track: the name of the button on a track.",
+  },
+  "drafts.why.other": {
+    text: "What it depends on is different now",
+    slot: "tooltip",
+    note: "Why a change of a draft can't go in, when nothing more is known.",
+  },
+  "drafts.include": {
+    text: "Include “{name}”",
+    slot: "aria",
+    note: "Button on a change that can't go in without an earlier one: turns that one on. {name}: the earlier change.",
+  },
+  "drafts.includeMany": {
+    text: "{count, plural, one {Include # Change} other {Include # Changes}}",
+    slot: "aria",
+    note: "As drafts.include, for more than one earlier change.",
   },
 } satisfies Record<string, StringEntry>;

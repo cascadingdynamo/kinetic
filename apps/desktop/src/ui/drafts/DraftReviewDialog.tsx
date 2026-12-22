@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
-import { t, userText } from "../../shared/strings/index.js";
+import { listText, t, userText } from "../../shared/strings/index.js";
 import { registerOverlay } from "../commands/overlay-registry.js";
 import { setOverlay } from "../commands/overlays.js";
 import { applyBatchResult, historyEra } from "../history.js";
-import { AgentIcon, AlertIcon, ErrorIcon, HistoryIcon } from "../look/icons.js";
+import { AgentIcon, AlertIcon, ErrorIcon, HistoryIcon, PlusIcon } from "../look/icons.js";
 import { Badge, BadgeSlot } from "../look/kit/Badge.js";
 import { Button } from "../look/kit/Button.js";
 import { Checkbox } from "../look/kit/Checkbox.js";
@@ -12,6 +12,7 @@ import { Dialog } from "../look/kit/Dialog.js";
 import { DialogFoot } from "../look/kit/DialogFoot.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
 import { focusModality, type Modality, noteFocus } from "../look/kit/focus-modality.js";
+import { IconButton } from "../look/kit/IconButton.js";
 import { Notice, type NoticeError } from "../look/kit/Notice.js";
 import { SectionList, sectionTabId } from "../look/kit/SectionList.js";
 import { SegmentedControl } from "../look/kit/SegmentedControl.js";
@@ -24,6 +25,7 @@ import { useTimeFormat } from "../settings/time-format.js";
 import { useStore } from "../store.js";
 import { MAIN_WINDOW } from "../window-scope.js";
 import { changeName } from "./change-names.js";
+import { missingFor, reasonFor } from "./change-reasons.js";
 import { DraftPicture } from "./DraftPicture.js";
 import { countsOf, namedCalls, rowsOf } from "./review-model.js";
 import { acceptable, chosenOf, draftSession, rowOf } from "./review-session.js";
@@ -106,7 +108,7 @@ function DraftReviewDialog({ open }: { open: boolean }) {
   const format = useTimeFormat();
   const [session] = useState(() => draftSession(window.kinetic.project));
   const state = useSyncExternalStore(session.subscribe, session.get);
-  const { drafts, look, failed, busy } = state;
+  const { drafts, look, failed, busy, moved } = state;
   const review = look?.review;
   const error = state.refused || failed;
   const why = error ? explain(error, state.item) : undefined;
@@ -141,6 +143,27 @@ function DraftReviewDialog({ open }: { open: boolean }) {
     // a clip the draft added has a name only in the draft's own names
     const names = pageNames(doc, [review?.steps[index]?.names]);
     return changeName(row.call, { names, fps: row.fps, format });
+  };
+  const whyNot = (index: number) =>
+    review &&
+    t("drafts.blocked", {
+      name: nameOf(index),
+      // the value that changed may be one that only another change names
+      reason: reasonFor(
+        review,
+        index,
+        pageNames(
+          doc,
+          review.steps.map((s) => s.names),
+        ),
+        nameOf,
+      ),
+    });
+  /** Turns on what a blocked change needs. The focus goes there, as the button goes. */
+  const include = (missing: readonly number[]) => {
+    const row = pane.current?.querySelector(`[data-draft-index="${missing[0]}"]`);
+    row?.querySelector<HTMLElement>("input, [tabindex='0']")?.focus();
+    void session.toggle(missing, true);
   };
   const needing = rows.find((r) => r.needs !== undefined);
   const nothingWhy =
@@ -412,8 +435,16 @@ function DraftReviewDialog({ open }: { open: boolean }) {
                 <ul className="k-drafts-list" aria-label={t("drafts.changes")}>
                   {rows.map((row) => {
                     const name = nameOf(row.index);
+                    const why = row.kind === "blocked" && whyNot(row.index);
+                    const missing = review && why ? missingFor(review, row.index) : [];
+                    const [first] = missing;
                     return (
-                      <li key={row.index} className="k-drafts-row" data-draft-row={row.kind}>
+                      <li
+                        key={row.index}
+                        className="k-drafts-row"
+                        data-draft-row={row.kind}
+                        data-draft-index={row.index}
+                      >
                         {row.kind === "both" ? (
                           <>
                             <Tooltip title={userText(name)} shrink>
@@ -445,19 +476,36 @@ function DraftReviewDialog({ open }: { open: boolean }) {
                             shrink
                             checked={row.on}
                             disabled={row.kind !== "take"}
-                            {...(row.kind === "blocked"
-                              ? {
-                                  title:
-                                    row.needs !== undefined
-                                      ? t("drafts.needs", { name: nameOf(row.needs) })
-                                      : t("drafts.blocked", { reason: userText(row.reason ?? "") }),
-                                }
+                            {...(why
+                              ? { title: why }
                               : row.kind === "unchanged"
                                 ? { title: t("drafts.unchanged") }
                                 : {})}
                             onChange={(on) => void session.toggle(row.index, on)}
                           />
                         )}
+                        <span className="k-drafts-slot">
+                          {why && first === undefined && (
+                            <Tooltip title={why} describe={false}>
+                              <span>
+                                <Badge tone="warn" icon={<AlertIcon />} name="draft-blocked" />
+                              </span>
+                            </Tooltip>
+                          )}
+                          {first !== undefined && (
+                            <IconButton
+                              size="row"
+                              icon={<PlusIcon />}
+                              label={
+                                missing.length === 1
+                                  ? t("drafts.include", { name: nameOf(first) })
+                                  : t("drafts.includeMany", { count: missing.length })
+                              }
+                              data-draft-include=""
+                              onClick={() => include(missing)}
+                            />
+                          )}
+                        </span>
                       </li>
                     );
                   })}
@@ -504,7 +552,14 @@ function DraftReviewDialog({ open }: { open: boolean }) {
         <Announce urgent>
           {look?.changed ? t("drafts.changed", { count: look.changed }) : why ? spoken(why) : ""}
         </Announce>
-        <Announce>{drafts?.length && !chosen ? t("drafts.pick") : ""}</Announce>
+        <Announce>
+          {drafts?.length && !chosen
+            ? t("drafts.pick")
+            : listText([
+                ...(moved?.off ? [t("drafts.others.off", { count: moved.off })] : []),
+                ...(moved?.on ? [t("drafts.others.on", { count: moved.on })] : []),
+              ])}
+        </Announce>
       </Dialog>
     </div>
   );

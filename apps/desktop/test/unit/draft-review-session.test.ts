@@ -538,3 +538,30 @@ it("goes back to Current when the draft on screen can't be drawn, until its next
   await session.toggle(0, false);
   expect(undrawnOf(session.get())).toBeUndefined();
 });
+
+it("turns on what a change needs in one step, and counts the other rows that went on or off", async () => {
+  const a = await stage(dir, "a", null, title("A"));
+  const b = await stage(dir, "a", a, title("B"));
+  await stage(dir, "a", b, title("C"));
+  const { session, asked, statuses } = opened();
+  await session.open();
+  expect(session.get().moved).toBeUndefined();
+  await session.toggle(0, false);
+  expect(statuses()).toEqual(["skipped", "blocked", "blocked"]);
+  expect(session.get().moved).toEqual({ on: 0, off: 2 });
+  await session.toggle(0, true);
+  expect(session.get().moved).toEqual({ on: 2, off: 0 });
+  await session.toggle([0, 1], false);
+  expect(session.get().moved).toEqual({ on: 0, off: 1 });
+  const before = asked.reviews.length;
+  const turning = session.toggle([0, 1], true);
+  // cleared first, so that two turns with the same count are both read out
+  expect(session.get().moved).toBeUndefined();
+  await turning;
+  expect(asked.reviews.length).toBe(before + 1);
+  expect(statuses()).toEqual(["selected", "selected", "selected"]);
+  expect(session.get().moved).toEqual({ on: 1, off: 0 });
+  // not the creator's own turn
+  await session.projectChanged();
+  expect(session.get().moved).toBeUndefined();
+});

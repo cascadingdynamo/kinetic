@@ -15,9 +15,11 @@ import { getOverlays } from "../../src/ui/commands/overlay-registry.js";
 import { registerDraftReviewOverlay } from "../../src/ui/drafts/DraftReviewDialog.js";
 import { countsOf, rowsOf } from "../../src/ui/drafts/review-model.js";
 import type { draftSession } from "../../src/ui/drafts/review-session.js";
+import { Badge } from "../../src/ui/look/kit/Badge.js";
 import { Checkbox } from "../../src/ui/look/kit/Checkbox.js";
 import { Dialog } from "../../src/ui/look/kit/Dialog.js";
 import { focusedByKeyboard, noteFocus } from "../../src/ui/look/kit/focus-modality.js";
+import { IconButton } from "../../src/ui/look/kit/IconButton.js";
 import { SectionList } from "../../src/ui/look/kit/SectionList.js";
 import { SegmentedControl } from "../../src/ui/look/kit/SegmentedControl.js";
 import { Announce } from "../../src/ui/look/kit/VisuallyHidden.js";
@@ -275,6 +277,37 @@ it("says in each row what the change does", async () => {
     "Change Text of Text to A",
     "Change Width of Rect to 340 px",
   ]);
+});
+
+it("says why a change can't go in, and offers the one it needs", async () => {
+  await stage(dir, "a", await stage(dir, "a", null, title("A")), title("B"));
+  await reopen();
+  const buttons = () => kind(IconButton).filter((e) => "data-draft-include" in e.props);
+  const reasons = () => kind(Checkbox).map((e) => e.props.title);
+  expect([buttons().length, reasons()]).toEqual([0, [undefined, undefined]]);
+  rows()[0]?.turn(false);
+  await settled();
+  expect(reasons()[1]).toBe(
+    "Change Text of Text to B can't go in: Needs “Change Text of Text to A”, which is off",
+  );
+  expect(buttons().map((e) => e.props.label)).toEqual(["Include “Change Text of Text to A”"]);
+  expect(kind(Announce).map((e) => e.props.children)).toContain("1 other change went off");
+  press("data-draft-include");
+  await settled();
+  expect(on()).toEqual([true, true]);
+  expect(buttons()).toEqual([]);
+});
+
+it("shows a badge, not a button, on a change that nothing left out would bring back", async () => {
+  await stage(dir, "a", null, pics(2));
+  writeProject(dir, undefined, "images/other.png");
+  showProject();
+  await reopen();
+  expect(kind(Badge).filter((e) => e.props.name === "draft-blocked").length).toBe(1);
+  expect(kind(IconButton).filter((e) => "data-draft-include" in e.props)).toEqual([]);
+  expect(kind(Checkbox)[0]?.props.title).toBe(
+    "Change pics of Card can't go in: Asset images/other.png changed since the draft was made",
+  );
 });
 
 it("starts the focus on the changes, before and after they load, and on nothing else", async () => {

@@ -19,7 +19,7 @@ import type {
   DraftVersion,
   KineticBridge,
 } from "../../shared/bridge.js";
-import { carried, choose, type Look, madeOf, onlyTurned } from "./review-model.js";
+import { carried, choose, type Look, madeOf, onlyTurned, othersMoved } from "./review-model.js";
 
 const RELISTS = 3;
 
@@ -46,6 +46,8 @@ export interface ReviewState {
   busy: boolean;
   /** What the picture shows. */
   version: DraftVersion;
+  /** How many other rows went on and off by the creator's last turn; none after anything else. */
+  moved: { on: number; off: number } | undefined;
   /** Why drawing the draft on screen failed (`undrawable`): until its next review. */
   undrawn: Undrawn | undefined;
 }
@@ -80,6 +82,7 @@ export function draftSession(api: Pick<KineticBridge["project"], "drafts" | "rev
     item: "",
     busy: false,
     version: "draft",
+    moved: undefined,
     undrawn: undefined,
   };
   // the newest event: an answer to an earlier one is dropped
@@ -87,7 +90,7 @@ export function draftSession(api: Pick<KineticBridge["project"], "drafts" | "rev
   // the turn of the list on its way
   let listing = 0;
   function set(part: Partial<Omit<ReviewState, "look">>) {
-    state = { ...state, ...part };
+    state = { ...state, moved: undefined, ...part };
     state.look = looks.get(state.picked);
     for (const listener of listeners) listener();
   }
@@ -106,7 +109,8 @@ export function draftSession(api: Pick<KineticBridge["project"], "drafts" | "rev
     await review(relists);
   }
 
-  async function review(relists = RELISTS) {
+  /** `turned`: the rows the creator turned just now. */
+  async function review(relists = RELISTS, turned: readonly number[] = []) {
     const mine = ++turn;
     const { picked } = state;
     const draft = chosenOf(state);
@@ -152,6 +156,7 @@ export function draftSession(api: Pick<KineticBridge["project"], "drafts" | "rev
         failed: "",
         undrawn: undefined,
         ...(moved ? { version: "current" } : {}),
+        ...(look && turned.length > 0 ? { moved: othersMoved(look.review, r, turned) } : {}),
       });
     }
   }
@@ -178,13 +183,15 @@ export function draftSession(api: Pick<KineticBridge["project"], "drafts" | "rev
       set({ picked, refused: "", version: "draft", undrawn: undefined });
       await list();
     },
-    /** Turns the change at `index` on screen on or off. */
-    async toggle(index: number, on: boolean) {
+    /** Turns the changes at `index` on screen on or off, in one step. */
+    async toggle(index: number | readonly number[], on: boolean) {
       const { look, picked, busy } = state;
       if (!look || busy) return;
-      looks.set(picked, { ...look, wanted: choose(look.review, look.wanted, index, on) });
+      const turned = [index].flat();
+      const wanted = turned.reduce((w, i) => choose(look.review, w, i, on), look.wanted);
+      looks.set(picked, { ...look, wanted });
       set({ refused: "", failed: "" });
-      await review();
+      await review(RELISTS, turned);
     },
     /** The creator picks what the picture shows; Draft only while it can be drawn. */
     show(version: DraftVersion) {

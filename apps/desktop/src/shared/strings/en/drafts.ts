@@ -27,6 +27,16 @@ export const drafts = {
     slot: "aria",
     note: "List of the changes of the selected draft.",
   },
+  "drafts.others.off": {
+    text: "{count, plural, one {# other change went off} other {# other changes went off}}",
+    slot: "status",
+    note: "Read by a screen reader after the user turned a change on or off: how many others can't go in now.",
+  },
+  "drafts.others.on": {
+    text: "{count, plural, one {# other change went on} other {# other changes went on}}",
+    slot: "status",
+    note: "Read by a screen reader after the user turned a change on or off: how many others go in now.",
+  },
   "drafts.count": {
     text: "{count, plural, one {# change} other {# changes}}",
     slot: "status",
@@ -103,19 +113,14 @@ export const drafts = {
     note: "Tooltip of a value with that choice. {current}: the value now. {proposed}: the agent's value.",
   },
   "drafts.blocked": {
-    text: "Can't be accepted: {reason}",
+    text: "{name} can't go in: {reason}",
     slot: "tooltip",
-    note: "Tooltip of a change that no longer fits the project. {reason}: why, in English.",
-  },
-  "drafts.needs": {
-    text: "Can't go in without {name}: include that too",
-    slot: "tooltip",
-    note: "Tooltip of a change that only works after an earlier change the user left out (turned off, or kept the current value). {name}: that earlier change, as History names it.",
+    note: "Tooltip of a change that can't be accepted. {name}: what it does, such as Move Title to 2.00s. {reason}: one of drafts.why, or the refusal in English.",
   },
   "drafts.nothing.needs": {
-    text: "{name} can't go in without {needed}. Include {needed} too.",
+    text: "{name} can't go in without “{needed}”. Include that too.",
     slot: "notice",
-    note: "Why Accept is off: a change needs an earlier one the user left out (turned off, or kept the current value). {name}, {needed}: the changes, as History names them.",
+    note: "Why Accept is off: a change needs an earlier one the user left out (turned off, or kept the current value). {name}, {needed}: what the changes do.",
   },
   "drafts.nothing": {
     text: "Nothing to accept. Every change is off or can't go in.",

@@ -9,7 +9,6 @@ export interface Row {
   kind: RowKind;
   /** "take": goes in; "both": the agent's value is taken (else yours stays). */
   on: boolean;
-  reason?: string;
   /** Blocked: the row left out before it that alone keeps it out, when replay found one. */
   needs?: number;
   current?: unknown;
@@ -42,7 +41,6 @@ export function rowsOf(review: DraftReview): Row[] {
         index,
         kind: "blocked",
         on: false,
-        reason: change.reason,
         ...(change.needs === undefined ? {} : { needs: change.needs }),
       };
     return { index, kind: "unchanged", on: false };
@@ -120,7 +118,15 @@ function shownOf(review: DraftReview, turned: (index: number) => boolean) {
   return { interrupted, applied, maybeApplied, shown };
 }
 
-const unexplained = (row: Row | undefined) => ({ ...row, reason: null, needs: null });
+const unexplained = (row: Row | undefined) => ({ ...row, needs: null });
+
+/** How many rows went on and off from `before` to `now`, without the ones just `turned`. */
+export function othersMoved(before: DraftReview, now: DraftReview, turned: readonly number[]) {
+  const was = rowsOf(before);
+  const moved = rowsOf(now).filter((r, i) => !turned.includes(i) && r.on !== was[i]?.on);
+  const on = moved.filter((r) => r.on).length;
+  return { on, off: moved.length - on };
+}
 
 /** Whether `now`, the answer to `choices`, is what is on screen but for the rows these turned. */
 export function onlyTurned(look: Look, now: DraftReview, choices: readonly DraftChoice[]) {
