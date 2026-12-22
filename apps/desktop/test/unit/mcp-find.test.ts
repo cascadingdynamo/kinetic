@@ -178,6 +178,18 @@ describe("the overview", () => {
     expect(answer.items[1]).toMatchObject({ id: "song", asset_id: "s", asset_name: "a/s.wav" });
   });
 
+  it("reads a list longer than a call takes arguments", async () => {
+    const texts = Array.from({ length: 200_000 }, () => "a");
+    texts[0] = "bold";
+    write(
+      doc([visual("v", "Texts", [clip("a", 0, { component: "Gone", props: { texts } })])], {
+        assets: [{ id: "bold", type: "font", path: "a/bold.ttf" }],
+      }),
+    );
+    expect((await page({ kind: "asset" })).answer.items).toMatchObject([{ used_by: 1 }]);
+    expect((await page({ text: "bold", kind: "clip" })).answer.items).toMatchObject([{ id: "a" }]);
+  });
+
   it("says which clips use an asset, and removeAsset agrees on each", async () => {
     const shadow = { id: "m1", type: "Shadow", props: {} };
     const project = doc(

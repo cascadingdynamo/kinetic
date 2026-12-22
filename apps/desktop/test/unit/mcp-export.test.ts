@@ -518,14 +518,31 @@ it("refuses a name too long to report before checking the path or saving a video
 
 it("counts the escaped file name and leaves room for the comparison and omitted errors", async () => {
   const message = say`Could not draw.`;
+  // every number as long as it can be
+  const most = Number.MAX_SAFE_INTEGER;
+  const last = (n: number) => Array.from({ length: n }, (_, i) => most - n + i);
+  const doc = exampleProject();
+  const tracks = doc.tracks as { kind: string; clips: object[] }[];
+  const [sound] = tracks.filter((t) => t.kind === "audio").flatMap((t) => t.clips);
+  const clips = Array.from({ length: 1000 }, (_, i) => ({
+    ...sound,
+    id: `s${i}`,
+    from: most - 1000 + i,
+    duration: 1,
+  }));
+  const settings = { ...(doc.settings as object), durationFrames: most };
+  const many = [...tracks, { id: "many", name: "Many", kind: "audio", clips }];
+  writeFileSync(join(dir, "project.json"), JSON.stringify({ ...doc, settings, tracks: many }));
   exportMp4.mockResolvedValue({
     comparison: Uint8Array.of(1),
-    space: { free: 999_999_999_999, estimate: 999_999_999_999 },
+    space: { free: most, estimate: most },
     software: true,
     // the longest note
-    full: { why: "busy", again: Array.from({ length: 8 }, (_, i) => 1_000_000 + i) },
-    problems: Array.from({ length: 100 }, () => ({
-      severity: "warning",
+    full: { why: "busy", again: last(8) },
+    video: { width: most, height: most, fps: 240, total: most, bytes: most },
+    unlikeFrames: last(1000),
+    problems: Array.from({ length: 200 }, (_, i) => ({
+      severity: i < 100 ? "warning" : "suggestion",
       code: "odd-size",
       message,
       path: [],
@@ -541,13 +558,18 @@ it("counts the escaped file name and leaves room for the comparison and omitted 
   const name = "a\u0085\u2028\u2029.mp4";
   const out_file = "".padEnd(MAX_EXPORT_FILE - sizeOf(name), "./") + name;
   expect(sizeOf(out_file)).toBe(MAX_EXPORT_FILE);
-  const saved = await call({ out_file, compare_frames: [0], to_frame: 299 });
+  const range = { from_frame: 1e15, to_frame: most - 1 };
+  const saved = await call({ out_file, compare_frames: last(8), ...range });
   expect(saved.data).toMatchObject({
     file: out_file,
     comparison_id: expect.any(String),
     note: expect.stringContaining("look"),
     warnings: ["audio", "Space", "graphics hardware"].map((w) => expect.stringContaining(w)),
-    left_out: { problems: 100, clip_errors: expect.any(Number) },
+    video: { frames_unlike_drawn: last(1000).slice(0, 20) },
+    problems: [],
+    suggestions: { count: 100 },
+    clip_errors: [],
+    left_out: { problems: 100, clip_errors: 100, frames_unlike_drawn: 980 },
   });
   expect(saved.text.length).toBe(sizeOf(saved.data));
   expect(saved.text.length).toBeLessThanOrEqual(MAX_ANSWER.concise);

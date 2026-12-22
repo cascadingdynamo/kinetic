@@ -327,6 +327,20 @@ describe("what is asked", () => {
     );
   });
 
+  it("is nothing where another project would read the same in it", async () => {
+    const [first, twin] = ["x\"'y", 'x"\u2019y'].map((n) => join(project, "..", n));
+    for (const p of [first, twin] as string[]) cpSync(OK, p, { recursive: true });
+    project = first as string;
+    server = serving([project, twin as string]);
+    await look();
+    for (const mode of ["direct", "draft"]) {
+      const answer = await call(edit, { ...wide(), mode });
+      expect(answer.asks).toBeUndefined();
+      expect(text(answer)).toContain("path.unusable");
+    }
+    expect(width()).not.toBe(110);
+  });
+
   it("names every kind of thing an edit touches", async () => {
     const calls = [
       { type: "setTrackMeta", payload: { track: "t1", name: "Other" } },

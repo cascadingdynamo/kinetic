@@ -205,12 +205,21 @@ function changesOf({ before, after }: ChangeDocs): string {
   return parts.length > 0 ? `${parts.join(", ")} and ${last}` : last;
 }
 
+const LOOKS_SAME: Refusal & { fix: Sentence } = {
+  code: "path.unusable",
+  message: say`Kinetic must ask the user first, and its question can't tell this project from another one this server reaches: the names of their folders look the same in it.`,
+  field: "project",
+  fix: say`Nothing was changed. Ask the user to rename one of the two folders, then to start the server again with the new name.`,
+};
+
 /** The project as a question names it, of those the server reaches: with its folder when another of
-    them has the same name. */
-function projectNamed(project: string, projects: readonly string[]): string {
-  const name = basename(project);
-  const same = projects.some((p) => p !== project && exactly(basename(p)) === exactly(name));
-  return `${exactly(name)}${same ? ` in ${exactly(dirname(project))}` : ""}`;
+    them has the same name, and a refusal when that one would still read the same. */
+function projectNamed(project: string, projects: readonly string[]): string | typeof LOOKS_SAME {
+  const name = exactly(basename(project));
+  const same = projects.filter((p) => p !== project && exactly(basename(p)) === name);
+  if (same.length === 0) return name;
+  const folder = exactly(dirname(project));
+  return same.some((p) => exactly(dirname(p)) === folder) ? LOOKS_SAME : `${name} in ${folder}`;
 }
 
 /** The most of the files' full paths, in characters, that one question shows: never cut, as a yes
@@ -405,8 +414,10 @@ export function powersOf(
                     };
                     return NOTHING;
                   }
+                  const name = projectNamed(project, projects);
+                  if (typeof name !== "string") return name;
                   return {
-                    wants: `prepare a draft to ${changesOf(changes)} in ${projectNamed(project, projects)}`,
+                    wants: `prepare a draft to ${changesOf(changes)} in ${name}`,
                     exact: {
                       project,
                       mode: "draft",
@@ -463,9 +474,11 @@ export function powersOf(
                   nothing = answer;
                   return NOTHING;
                 }
+                const name = projectNamed(project, projects);
+                if (typeof name !== "string") return name;
                 about = hashOf(plan.bytes);
                 return {
-                  wants: `${changesOf(plan.docs)} in ${projectNamed(project, projects)}`,
+                  wants: `${changesOf(plan.docs)} in ${name}`,
                   exact: { project, revision: about, calls: plan.calls, ...own },
                 };
               },
@@ -508,7 +521,9 @@ export function powersOf(
       // one for the reading and the write, so that one yes covers both
       const action: Action = {
         ask: async () => {
-          const wants = importOf(project, projectNamed(project, projects), given, inDraft);
+          const name = projectNamed(project, projects);
+          if (typeof name !== "string") return name;
+          const wants = importOf(project, name, given, inDraft);
           if (wants === null) return CANT_SHOW;
           return { wants, exact: { project, mode: decided.mode, given, ...own } };
         },
@@ -580,7 +595,9 @@ export function powersOf(
           ? ` and compare frame${frames.length === 1 ? "" : "s"} ${frames.join(", ")}`
           : "";
         const some = part ? `${span(part.first, part.last)} of ` : "";
-        const wants = `export ${some}${projectNamed(project, projects)} to ${where}${over}${compare}`;
+        const name = projectNamed(project, projects);
+        if (typeof name !== "string") return name;
+        const wants = `export ${some}${name} to ${where}${over}${compare}`;
         if (wants.length > MAX_ASKED) return CANT_SHOW_OUT;
         return {
           wants,
@@ -809,13 +826,16 @@ export function powersOf(
               ? setSetting(id, change.value, { ...o, ...more })
               : resetSetting(id, { ...o, ...more });
           if (!asks) return write({});
+          const projectName =
+            typeof project === "string" ? projectNamed(project, projects) : undefined;
+          if (typeof projectName === "object") return { ok: false, refusal: projectName };
           const says = await questionAbout({
             def,
             was: was.value,
             change,
             lost,
-            ...(typeof project === "string"
-              ? { project, projectName: projectNamed(project, projects) }
+            ...(typeof project === "string" && projectName !== undefined
+              ? { project, projectName }
               : {}),
           });
           if (says === null) return { ok: false, refusal: asks.refusal };

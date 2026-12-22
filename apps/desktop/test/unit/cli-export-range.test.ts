@@ -103,6 +103,18 @@ it("warns only of the sound left out in the range", async () => {
   expect(printed).not.toContain("audio clip");
 });
 
+it("hands on Ctrl+C, and says that no file was written", async () => {
+  const before = process.listenerCount("SIGINT");
+  exportMp4.mockImplementation(async (...given: unknown[]) => {
+    process.emit("SIGINT");
+    (given[3] as AbortSignal | undefined)?.throwIfAborted();
+    return { problems: [], clipErrors: [] };
+  });
+  expect(await run([])).toBe(130);
+  expect(printed).toContain("export stopped by SIGINT; no file was written");
+  expect(process.listenerCount("SIGINT")).toBe(before);
+});
+
 it("says why an export has no room or no encoder, as every refusal", async () => {
   exportMp4.mockRejectedValue(noSpace(312e6, "before"));
   expect(await run([])).toBe(1);

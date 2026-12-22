@@ -10,8 +10,9 @@ export const sizeOf = (value: unknown): number => jsonLine(value).length;
 export const MAX_ANSWER = { concise: 8000, detailed: 32_000 } as const;
 /** The value a setting had, as `set_setting` gives it back: an answer has room for it. */
 export const MAX_OLD_VALUE = MAX_ANSWER.detailed - 2000;
-/** Leave room for the duration, range, warnings (sound, space, encoder), comparison id and note, and omitted counts. */
-export const MAX_EXPORT_FILE = MAX_ANSWER.concise - 1280;
+/** Leaves room for all else an export's answer can't leave out, each number at its longest
+    (mcp-export.test.ts builds that answer). */
+export const MAX_EXPORT_FILE = MAX_ANSWER.concise - 1900;
 export const exportFileFits = (file: string) => sizeOf(file) <= MAX_EXPORT_FILE;
 /** How many values the record of what agents have seen keeps, per project, in its chains of reads and
     again in its list of changes. About 20 MB at most. */

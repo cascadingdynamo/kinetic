@@ -1397,15 +1397,18 @@ it("doesn't keep an answer that a GPU process gave as it died", async () => {
   expect(await host.checkExport(forExport(), undefined)).toEqual({ software: false });
 });
 
-it("stops while the encoder is tried, and makes no file", async () => {
+it.each([
+  ["an export", (out: string, s: AbortSignal) => host.exportMp4(forExport(), out, undefined, s)],
+  ["a check", (out: string, s: AbortSignal) => host.checkExport(forExport(), out, undefined, s)],
+])("stops %s while the encoder is tried, and makes no file", async (_, start) => {
   page.encoder = "hangs";
   const claim = vi.spyOn(partial, "claimPartial");
   const stop = new AbortController();
   const out = join(page.profile, "out.mp4");
-  const exporting = host.exportMp4(forExport(), out, undefined, stop.signal);
+  const running = start(out, stop.signal);
   await vi.waitFor(() => expect(page.tried).toHaveLength(1));
   stop.abort();
-  await expect(exporting).rejects.toMatchObject({ name: "AbortError" });
+  await expect(running).rejects.toMatchObject({ name: "AbortError" });
   expect(claim).not.toHaveBeenCalled();
   page.encoder = {};
   await host.checkExport(forExport(), out);

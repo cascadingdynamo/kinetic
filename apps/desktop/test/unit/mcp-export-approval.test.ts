@@ -372,6 +372,51 @@ describe("one question for all an export needs", () => {
     expect(asked[4]).toContain(`"${"n".repeat(150)}"`);
   });
 
+  it.each([
+    ["x\"'y", 'x"\u2019y'],
+    ["a\u00a0 b", "a\u00a0\u0301b"],
+  ])("isn't put about %j beside %j, which would read the same in it", async (...names) => {
+    const folders = names.map((n) => join(base, "p", n));
+    for (const project of folders) {
+      mkdirSync(project, { recursive: true });
+      writeFileSync(join(project, "project.json"), JSON.stringify(exampleProject()));
+    }
+    const serving = (projects: string[]) => {
+      powers = powersOf(
+        projects,
+        async () => ({ exportMp4, checkExport }),
+        new SeenProjects(),
+        NO_SETTINGS,
+      );
+    };
+    for (const project of folders) {
+      dir = project;
+      serving(folders);
+      const answer = await call({ ...A, project });
+      expect(answer.asks).toBeUndefined();
+      expect(text(answer)).toContain("path.unusable");
+      expect(text(answer)).toContain("rename one of the two folders");
+      serving([project]);
+      expect(question(await call({ ...A, project }))).toContain("wants to export");
+    }
+    // nothing is asked, so nothing can be mistaken
+    serving(folders);
+    values[EXPORTS] = "allowed";
+    expect((await call({ ...A, project: dir })).isError).toBeUndefined();
+  });
+
+  it("stops the check before it when the call is stopped", async () => {
+    const stop = new AbortController();
+    checkExport.mockImplementationOnce(async (_project, _out, _range, signal) => {
+      stop.abort();
+      signal?.throwIfAborted();
+      return { software: false };
+    });
+    const answer = await call(A, undefined, { signal: stop.signal });
+    expect(answer.asks).toBeUndefined();
+    expect(checkExport.mock.lastCall?.[3]?.aborted).toBe(true);
+  });
+
   it("is a refusal, as before, for a client that shows no form", async () => {
     const answer = await call({ out_file: "../a.mp4" }, undefined, { form: undefined });
     expect(answer.asks).toBeUndefined();
