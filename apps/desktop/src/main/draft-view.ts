@@ -13,7 +13,7 @@ import {
   stageDraft,
   type Touched,
 } from "@kinetic/project";
-import { isObj, namesBefore } from "../shared/names-before.js";
+import { isObj, keyBefore, namesBefore } from "../shared/names-before.js";
 import {
   DraftError,
   type DraftKey,
@@ -215,6 +215,8 @@ export async function reviewDraft(
       const before = {
         ...Object(namesBefore(doc, [call], named(call))),
         settings: doc.settings,
+        // what the call changes of a keyframe: its value, its easing or its place
+        key: keyBefore(doc, call.payload),
       };
       const next = applyBatch(doc, [call], seededContext(ctx, ids));
       if (!("problem" in next)) doc = next.doc;

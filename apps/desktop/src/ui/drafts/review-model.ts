@@ -48,7 +48,7 @@ export function rowsOf(review: DraftReview): Row[] {
   });
 }
 
-const rateOf = (doc: unknown) =>
+export const rateOf = (doc: unknown) =>
   isObj(doc) && isObj(doc.settings) && typeof doc.settings.fps === "number"
     ? doc.settings.fps
     : undefined;
@@ -71,6 +71,45 @@ export function namedCalls({ steps, calls }: DraftReview, doc: unknown) {
   });
 }
 
+/**
+ * `doc` without the ids of what the draft adds itself: the creator can have given the same id to
+ * something of theirs since, and a row's names must not be of that. An id Kinetic makes is new, so
+ * only the calls' own count.
+ */
+export function withoutAdded(doc: unknown, steps: DraftReview["steps"]): unknown {
+  const ids = new Set<string>();
+  const add = (kind: string, item: unknown) => {
+    if (isObj(item) && typeof item.id === "string") ids.add(`${kind}/${item.id}`);
+  };
+  const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+  for (const { call } of steps) {
+    const p = isObj(call.payload) ? call.payload : {};
+    if (call.type === "addClip") add("clip", p.clip);
+    if (call.type === "addAsset") add("asset", p.asset);
+    if (call.type === "addModifier") add(`modifier/${p.clip}`, p.modifier);
+    if (call.type === "addTrack") {
+      add("track", p.track);
+      for (const clip of list(isObj(p.track) ? p.track.clips : [])) add("clip", clip);
+    }
+  }
+  if (ids.size === 0 || !isObj(doc)) return doc;
+  const without = (kind: string, v: unknown) =>
+    list(v)
+      .filter(isObj)
+      .map((x) => (ids.has(`${kind}/${x.id}`) ? { ...x, id: undefined } : x));
+  return {
+    ...doc,
+    assets: without("asset", doc.assets),
+    tracks: without("track", doc.tracks).map((track) => ({
+      ...track,
+      clips: without("clip", track.clips).map((clip) => ({
+        ...clip,
+        modifiers: without(`modifier/${clip.id}`, clip.modifiers),
+      })),
+    })),
+  };
+}
+
 /** The choices after the creator turned row `index` on or off. */
 export function choose(
   review: DraftReview,
@@ -87,9 +126,14 @@ export function choose(
   return next;
 }
 
-/** When each draft was last written: the time, with the date when it isn't today, and the seconds
-    when two drafts of one agent would read the same. */
-export function draftTimes(drafts: readonly { agent: string; saved: number }[], now = Date.now()) {
+/** When each draft was last written: the time, with the date when it isn't today, the seconds when
+    two drafts of one agent would read the same, and a number when they still do. `said`: what was
+    said of each while the list is open, which stays. */
+export function draftTimes(
+  drafts: readonly { agent: string; id: string; saved: number }[],
+  now = Date.now(),
+  said = new Map<string, string>(),
+) {
   const today = new Date(now).toDateString();
   const say = (saved: number, second?: "2-digit") =>
     new Intl.DateTimeFormat(currentLocale(), {
@@ -102,9 +146,17 @@ export function draftTimes(drafts: readonly { agent: string; saved: number }[], 
       // some versions of the language data have a narrow space before AM and PM
       .replace(/\u202f/g, " ");
   const read = drafts.map((d) => `${d.agent}/${say(d.saved)}`);
-  return drafts.map((d, i) =>
-    say(d.saved, read.filter((r) => r === read[i]).length > 1 ? "2-digit" : undefined),
-  );
+  const listed = drafts.map((d, i) => {
+    const time = say(d.saved, read.filter((r) => r === read[i]).length > 1 ? "2-digit" : undefined);
+    return { agent: d.agent, time, key: JSON.stringify([d.agent, d.id, d.saved, time]) };
+  });
+  return listed.map(({ agent, time, key }) => {
+    const taken = listed.flatMap((d) => (d.agent === agent ? (said.get(d.key) ?? []) : []));
+    let words = time;
+    for (let n = 2; taken.includes(words); n++) words = `${time} (${n})`;
+    if (!said.has(key)) said.set(key, words);
+    return said.get(key) ?? words;
+  });
 }
 
 /** What is on screen of a draft. */

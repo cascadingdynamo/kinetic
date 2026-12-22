@@ -4,13 +4,14 @@
  * (`history-names.ts`), times in the user's format and numbers in the Inspector's units. What no
  * document has a name for falls back to History's plain name ("Move Clip"), never to an id.
  */
-import type { PropDef } from "@kinetic/engine";
-import { CLIP_LABELS, type OperationCall } from "@kinetic/project";
+import { type PropDef, plain } from "@kinetic/engine";
+import { CLIP_LABELS, type OperationCall, sameDocument, zoneText } from "@kinetic/project";
 import { clipName } from "../../shared/clip-name.js";
-import { isObj, type Obj, str } from "../../shared/names-before.js";
+import { isObj, keyBefore, type Obj, str } from "../../shared/names-before.js";
 import { listText, t, type UiText, userText } from "../../shared/strings/index.js";
 import { formatTime, type TimeFormat } from "../../shared/time-format.js";
 import { projectCheckTitle } from "../checks/check-titles.js";
+import { easingName } from "../editing/easing-names.js";
 import { labelName } from "../editing/label-names.js";
 import {
   entryName,
@@ -28,9 +29,12 @@ import {
   TRANSFORM_FIELDS,
   UNIT_TEXT,
 } from "../panels/inspector/inspector-model.js";
+import { rateOf } from "./review-model.js";
 
 export interface ChangeSource {
   names: NameSource;
+  /** The step's `names` (`DraftReview`): the keyframe and the frame rate as the draft had them. */
+  before?: unknown;
   /** The frame rate the call's frames are at. */
   fps: number;
   format: TimeFormat;
@@ -41,7 +45,7 @@ const VALUE_MAX = 60;
 
 export function changeName(call: OperationCall, src: ChangeSource): UiText {
   const words = isObj(call.payload) ? PARTS[call.type]?.(call.payload, src) : undefined;
-  if (words && words.length > 0) return listText(words);
+  if (words && words.length > 0) return userText(zoneText(listText(words)));
   // without its payload it has no id to show
   return entryName({ by: "you", calls: [{ ...call, payload: {} }] });
 }
@@ -52,9 +56,9 @@ const timeOf = (frame: unknown, { fps, format }: ChangeSource) =>
   formatTime(Number(frame), fps, format);
 const one = (text: UiText | undefined | false) => (text ? [text] : undefined);
 
-/** A text on one line, cut when it is very long. */
+/** A text on one line, cut when it is very long; empty when nothing of it can be seen. */
 function short(text: string): UiText {
-  const line = text.trim().replace(/\s+/g, " ");
+  const line = plain(text).trim() && text.trim().replace(/\s+/g, " ");
   return userText(line.length > VALUE_MAX ? `${line.slice(0, VALUE_MAX).trimEnd()}…` : line);
 }
 
@@ -95,6 +99,7 @@ function namedValue(p: Obj, src: ChangeSource) {
   const id = str(p.clip);
   const clip = knownClip(src.names, id);
   const path = Array.isArray(p.path) ? p.path : [];
+  if (path[0] === "modifiers" && !knownModifier(src.names, id, str(path[1]))) return undefined;
   const value = valueName(path, id, src.names);
   if (id === undefined || clip === undefined || value === undefined) return undefined;
   const whole = path.length === (path[0] === "modifiers" ? 4 : 2);
@@ -120,8 +125,15 @@ function modifierOf(p: Obj, src: ChangeSource) {
 /** The name of the track a call names, when it is known. */
 const trackOf = (p: Obj, src: ChangeSource) => {
   const id = str(p.track);
-  return id === undefined ? undefined : knownTrack(src.names, id);
+  return short((id !== undefined && knownTrack(src.names, id)) || "") || undefined;
 };
+
+/** The keyframe a call names, in the project and as the draft had it, each with its frame rate. */
+const keysOf = (p: Obj, { names, before }: ChangeSource) =>
+  [
+    { key: keyBefore(names.doc, p), fps: rateOf(names.doc) },
+    { key: isObj(before) ? before.key : undefined, fps: rateOf(before) },
+  ].flatMap(({ key, fps }) => (isObj(key) ? [{ key, fps }] : []));
 
 const PARTS: Record<string, Parts> = {
   moveClip: (p, src) => {
@@ -141,12 +153,11 @@ const PARTS: Record<string, Parts> = {
     if (clip === undefined) return undefined;
     const by = Number(p.by ?? 0);
     const time = timeOf(Math.abs(by), src);
-    if (by === 0) return one(t("drafts.change.moveTracks", { clip }));
-    return one(
-      by > 0
-        ? t("drafts.change.moveLater", { clip, time })
-        : t("drafts.change.moveEarlier", { clip, time }),
-    );
+    const said: UiText[] = [];
+    if (by > 0) said.push(t("drafts.change.moveLater", { clip, time }));
+    if (by < 0) said.push(t("drafts.change.moveEarlier", { clip, time }));
+    if (p.tracks) said.push(t("drafts.change.moveTracks", { clip }));
+    return said;
   },
   trimClip: (p, src) => {
     const clip = knownClip(src.names, str(p.clip));
@@ -169,18 +180,22 @@ const PARTS: Record<string, Parts> = {
   addClip: (p, src) => {
     const { id: _, ...clip } = isObj(p.clip) ? p.clip : {};
     if ([clip.name, clip.component, clip.asset].every((v) => !str(v))) return undefined;
-    return one(t("drafts.change.addAt", { name: clipName(clip), time: timeOf(clip.from, src) }));
+    const said = { name: clipName(clip), time: timeOf(clip.from, src) };
+    const track = trackOf(p, src);
+    return one(
+      track === undefined
+        ? t("drafts.change.addAt", said)
+        : t("drafts.change.addOn", { ...said, track }),
+    );
   },
   setClipMeta: (p, src) => {
     const clip = knownClip(src.names, str(p.clip));
     if (clip === undefined) return undefined;
     const said: UiText[] = [];
-    if (p.name !== undefined)
-      said.push(
-        str(p.name)
-          ? t("drafts.change.rename", { name: clip, to: short(String(p.name)) })
-          : t("drafts.change.clear", { value: t("inspector.clip.name"), clip }),
-      );
+    if (p.name !== undefined) {
+      const to = short(str(p.name) ?? "");
+      said.push(to ? t("drafts.change.rename", { name: clip, to }) : noName(clip));
+    }
     if (p.label !== undefined) {
       const label = CLIP_LABELS.find((l) => l === p.label);
       const to = label === undefined ? t("clip.color.none") : labelName(label);
@@ -216,8 +231,15 @@ const PARTS: Record<string, Parts> = {
     return said;
   },
   addTrack: (p) => {
-    const track = isObj(p.track) ? str(p.track.name) : undefined;
-    return one(!!track && t("drafts.change.addTrack", { track }));
+    const { name, clips } = isObj(p.track) ? p.track : {};
+    const track = short(str(name) ?? "");
+    const count = Array.isArray(clips) ? clips.length : 0;
+    return one(
+      !!track &&
+        (count > 0
+          ? t("drafts.change.addTrackWith", { track, clips: t("drafts.change.clips", { count }) })
+          : t("drafts.change.addTrack", { track })),
+    );
   },
   removeTrack: (p, src) => {
     const track = trackOf(p, src);
@@ -227,8 +249,10 @@ const PARTS: Record<string, Parts> = {
     const track = trackOf(p, src);
     if (track === undefined) return undefined;
     const said: UiText[] = [];
-    if (p.name !== undefined)
-      said.push(t("drafts.change.renameTrack", { track, to: short(String(p.name)) }));
+    if (p.name !== undefined) {
+      const to = short(String(p.name));
+      said.push(to ? t("drafts.change.renameTrack", { track, to }) : noName(track));
+    }
     if (p.locked !== undefined)
       said.push(
         p.locked ? t("drafts.change.lock", { track }) : t("drafts.change.lockOff", { track }),
@@ -271,21 +295,54 @@ const PARTS: Record<string, Parts> = {
   },
   setProp: (p, src) => one(valueSet(p, src)),
   setKeyframe: (p, src) => {
+    const v = namedValue(p, src);
     const change = valueSet(p, src);
-    return one(change && t("drafts.change.key", { change, time: timeOf(p.frame, src) }));
+    if (!v || !change) return undefined;
+    const { clip, value: prop } = v.names;
+    const time = timeOf(p.frame, src);
+    const keys = keysOf(p, src).map((k) => k.key);
+    // one that moved with its clip is at the call's frame in one of them
+    const moves = keys.length > 0 && keys.every((k) => k.frame !== p.frame);
+    const to = p.easing ?? "linear";
+    const eases =
+      p.easing !== undefined &&
+      (keys.length > 0
+        ? keys.some((k) => !sameDocument(k.easing ?? "linear", to))
+        : p.key !== undefined || to !== "linear");
+    const sets = keys.length === 0 || keys.some((k) => !sameDocument(k.value, p.value));
+    const said: UiText[] = [];
+    if (moves)
+      said.push(t("drafts.change.move", { clip: t("drafts.change.keyOf", { prop, clip }), time }));
+    // the first says the time
+    const say = (text: UiText) =>
+      said.push(said.length > 0 ? text : t("drafts.change.key", { change: text, time }));
+    if (sets || (!moves && !eases)) say(change);
+    if (eases)
+      say(
+        t("drafts.change.set", {
+          value: t("drafts.change.easing", { prop }),
+          clip,
+          to: easingName(to),
+        }),
+      );
+    return said;
   },
   removeKeyframe: (p, src) => {
     const v = namedValue(p, src);
-    return one(v && t("drafts.change.keyRemove", { prop: v.names.value, clip: v.names.clip }));
+    if (!v) return undefined;
+    const change = t("drafts.change.keyRemove", { prop: v.names.value, clip: v.names.clip });
+    const [at] = keysOf(p, src);
+    if (!at) return [change];
+    const time = timeOf(at.key.frame, { ...src, fps: at.fps ?? src.fps });
+    return [t("drafts.change.key", { change, time })];
   },
   setAnimated: (p, src) => {
     const v = namedValue(p, src);
-    return one(
-      v &&
-        (p.animated
-          ? t("drafts.change.animate", v.names)
-          : t("drafts.change.animateStop", v.names)),
-    );
+    if (!v) return undefined;
+    const change = p.animated
+      ? t("drafts.change.animate", v.names)
+      : t("drafts.change.animateStop", v.names);
+    return [t("drafts.change.key", { change, time: timeOf(p.frame, src) })];
   },
   muteCheck: (p, src) => check(p, src, true),
   unmuteCheck: (p, src) => check(p, src, false),
@@ -315,10 +372,21 @@ const PARTS: Record<string, Parts> = {
     return said;
   },
   setProjectPref: (p, src) => {
-    const setting = src.names.settingTitle?.(String(p.id));
-    return one(!!setting && t("history.op.changePref", { setting }));
+    const id = String(p.id);
+    const setting = src.names.settingTitle?.(id);
+    if (!setting) return undefined;
+    if (p.value === undefined) return [t("drafts.change.reset", { setting })];
+    const to = short(src.names.settingValue?.(id, p.value) ?? "");
+    return [
+      to
+        ? t("drafts.change.setting", { value: setting, to })
+        : t("history.op.changePref", { setting }),
+    ];
   },
 };
+
+const noName = (clip: string) =>
+  t("drafts.change.clear", { value: t("inspector.clip.name"), clip });
 
 const turned = (name: string, on: unknown) =>
   on
@@ -328,7 +396,9 @@ const turned = (name: string, on: unknown) =>
 function check(p: Obj, src: ChangeSource, mute: boolean): UiText[] | undefined {
   const name = projectCheckTitle(String(p.check));
   if (name === undefined) return undefined;
-  const clip = knownClip(src.names, str(p.clip));
+  // for one clip, or for one component's file
+  const clip = p.clip === undefined ? str(p.file) : knownClip(src.names, str(p.clip));
+  if (clip === undefined && p.clip !== undefined) return undefined;
   if (clip === undefined)
     return one(
       mute ? t("drafts.change.checkMute", { name }) : t("drafts.change.checkUnmute", { name }),

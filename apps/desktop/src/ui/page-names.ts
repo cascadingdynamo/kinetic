@@ -9,7 +9,7 @@ import { extensionText } from "./extension-api/host.js";
 import type { NameSource } from "./history-names.js";
 import { pageComponents } from "./page-components.js";
 import { listSettings } from "./settings/registry.js";
-import { keyText } from "./settings/text.js";
+import { keyText, valueText } from "./settings/text.js";
 import { useStore } from "./store.js";
 
 /** A project setting's title in the current language, or undefined for an id nothing declares. */
@@ -18,11 +18,24 @@ function settingTitle(id: string): string | undefined {
   return def ? keyText(def.title) || undefined : undefined;
 }
 
+/** A project setting's value as Settings shows it. */
+function settingValue(id: string, value: unknown): string | undefined {
+  const def = listSettings().find((d) => d.id === id);
+  return def ? valueText(def, value) || undefined : undefined;
+}
+
 /** The page's names, read from `doc` (default: the document shown), then from `earlier`
     documents for what `doc` lacks (a clip removed since). */
 export function pageNames(
   doc: unknown = useStore.getState().project?.load.project,
   earlier: readonly unknown[] = [],
 ): NameSource {
-  return { doc, earlier, components: pageComponents(), settingTitle, keyText: extensionText };
+  return {
+    doc,
+    earlier,
+    components: pageComponents(),
+    settingTitle,
+    settingValue,
+    keyText: extensionText,
+  };
 }

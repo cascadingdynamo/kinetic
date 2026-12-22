@@ -477,3 +477,14 @@ it("names what each change refers to as the draft had it, also a clip it added o
   // and the frame rate its frames are at
   expect(steps[0]?.names).toMatchObject({ settings: { fps: 30 } });
 });
+
+it("gives the keyframe each change is about as the draft had it", async () => {
+  const at = { clip: "title", path: ["props", "size"], key: "k_out", frame: 10 };
+  const set = (value: number) => ({ type: "setKeyframe", payload: { ...at, value } });
+  const revision = await stage(null, set(120), set(130));
+  const { steps } = await reviewForCreator(dir, key, revision, [], ctx);
+  expect(steps.map((s) => s.names)).toMatchObject([
+    { key: { value: 96 } },
+    { key: { value: 120 } },
+  ]);
+});

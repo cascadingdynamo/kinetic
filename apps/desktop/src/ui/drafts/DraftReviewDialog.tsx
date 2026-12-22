@@ -1,3 +1,4 @@
+import { zoneText } from "@kinetic/project";
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { listText, t, userText } from "../../shared/strings/index.js";
 import { registerOverlay } from "../commands/overlay-registry.js";
@@ -27,7 +28,7 @@ import { MAIN_WINDOW } from "../window-scope.js";
 import { changeName } from "./change-names.js";
 import { missingFor, reasonFor } from "./change-reasons.js";
 import { DraftPicture } from "./DraftPicture.js";
-import { countsOf, draftTimes, namedCalls, rowsOf } from "./review-model.js";
+import { countsOf, draftTimes, namedCalls, rowsOf, withoutAdded } from "./review-model.js";
 import { acceptable, chosenOf, draftSession, rowOf } from "./review-session.js";
 import "./drafts.css";
 
@@ -61,7 +62,8 @@ function DraftReview({ open }: { open: boolean }) {
   return open || kept ? <DraftReviewDialog key={`${nth} ${dir}`} open={open} /> : null;
 }
 
-const shown = (v: unknown) => userText(typeof v === "string" ? v : (JSON.stringify(v) ?? ""));
+const shown = (v: unknown) =>
+  userText(zoneText((typeof v === "string" ? v : (JSON.stringify(v) ?? "")).replace(/\s+/g, " ")));
 
 function explain(code: string, item: string): NoticeError {
   if (code === "project.asar")
@@ -112,6 +114,7 @@ function DraftReviewDialog({ open }: { open: boolean }) {
   const review = look?.review;
   const error = state.refused || failed;
   const why = error ? explain(error, state.item) : undefined;
+  const [said] = useState(() => new Map<string, string>());
   const panel = useId();
   const pane = useRef<HTMLDivElement>(null);
   /** The control that kept the focus as the window went away, and how it had got it. */
@@ -137,32 +140,37 @@ function DraftReviewDialog({ open }: { open: boolean }) {
   const rows = review ? rowsOf(review) : [];
   const counts = countsOf(rows);
   const named = review ? namedCalls(review, doc) : [];
+  const theirs = review ? withoutAdded(doc, review.steps) : doc;
   const nameOf = (index: number) => {
     const row = named[index];
     if (!row) return t("history.op.other");
     // a clip the draft added has a name only in the draft's own names
-    const names = pageNames(doc, [review?.steps[index]?.names]);
-    return changeName(row.call, { names, fps: row.fps, format });
+    const before = review?.steps[index]?.names;
+    const names = pageNames(theirs, [before]);
+    return changeName(row.call, { names, before, fps: row.fps, format });
   };
   const whyNot = (index: number) =>
     review &&
     t("drafts.blocked", {
       name: nameOf(index),
       // the value that changed may be one that only another change names
-      reason: reasonFor(
-        review,
-        index,
-        pageNames(
-          doc,
-          review.steps.map((s) => s.names),
+      reason: zoneText(
+        reasonFor(
+          review,
+          index,
+          pageNames(
+            doc,
+            review.steps.map((s) => s.names),
+          ),
+          nameOf,
         ),
-        nameOf,
       ),
     });
   /** Turns on what a blocked change needs. The focus goes there, as the button goes. */
   const include = (missing: readonly number[]) => {
     const row = pane.current?.querySelector(`[data-draft-index="${missing[0]}"]`);
-    row?.querySelector<HTMLElement>("input, [tabindex='0']")?.focus();
+    // of a Current/Proposed choice, the one it is about to be on
+    row?.querySelector<HTMLElement>("input, [data-value='agents']")?.focus();
     void session.toggle(missing, true);
   };
   const needing = rows.find((r) => r.needs !== undefined);
@@ -241,7 +249,8 @@ function DraftReviewDialog({ open }: { open: boolean }) {
   const dismiss = () => {
     if (!busy) close();
   };
-  const times = draftTimes((drafts ?? []).flatMap((d) => ("revision" in d ? [d] : [])));
+  const listed = (drafts ?? []).flatMap((d) => ("revision" in d ? [d] : []));
+  const times = draftTimes(listed, Date.now(), said);
   const items = (drafts ?? []).map((d) =>
     "revision" in d
       ? {

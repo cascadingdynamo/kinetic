@@ -58,7 +58,7 @@ function labelText(el: Element): string {
 }
 
 /** The kit's sources of a name, in priority order; a checkbox has its label's words. */
-function accessibleName(el: Element): string {
+export function accessibleName(el: Element): string {
   const labels = el.ariaLabelledByElements
     ?.reduce((all, label) => `${all} ${labelText(label)}`, "")
     .trim();

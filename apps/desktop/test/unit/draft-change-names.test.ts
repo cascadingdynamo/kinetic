@@ -1,12 +1,18 @@
 /** What a row of the draft review says its change does (#401). */
-import { exampleProject, type OperationCall } from "@kinetic/project";
+import {
+  exampleProject,
+  getOperation,
+  type OperationCall,
+  publicOperationTypes,
+} from "@kinetic/project";
 import { describe, expect, it } from "vitest";
+import { keyBefore } from "../../src/shared/names-before.js";
 import { changeName } from "../../src/ui/drafts/change-names.js";
 
 const doc = exampleProject();
 const say = (type: string, payload: object, more: object = {}) =>
   changeName({ type, payload } as OperationCall, {
-    names: { doc },
+    names: { doc, settingTitle: () => "Zoom", settingValue: (_, v) => String(v) },
     fps: 30,
     format: "seconds",
     ...more,
@@ -21,6 +27,11 @@ describe("a change's name", () => {
     ["moveClips", { clips: [clip], by: 30 }, "Move Text 1.00s Later"],
     ["moveClips", { clips: [clip, "box"], by: -15 }, "Move 2 Clips 0.50s Earlier"],
     ["moveClips", { clips: [clip, "box"], tracks: 1 }, "Move 2 Clips to Another Track"],
+    [
+      "moveClips",
+      { clips: [clip, "box"], by: 15, tracks: 1 },
+      "Move 2 Clips 0.50s Later and Move 2 Clips to Another Track",
+    ],
     ["trimClip", { clip, edge: "end", frame: 75 }, "Trim End of Text to 2.50s"],
     ["trimClip", { clip, edge: "start", frame: 15 }, "Trim Start of Text to 0.50s"],
     ["splitClip", { clip, at: 45 }, "Split Text at 1.50s"],
@@ -28,7 +39,7 @@ describe("a change's name", () => {
     [
       "addClip",
       { track: "main", clip: { name: "Badge", component: "Rect", from: 90, duration: 9 } },
-      "Add Badge at 3.00s",
+      "Add Badge at 3.00s on Main",
     ],
     ["setClipMeta", { clip, name: "Intro" }, "Rename Text to Intro"],
     [
@@ -37,10 +48,14 @@ describe("a change's name", () => {
       "Rename Text to Intro and Turn Text Off",
     ],
     ["setClipMeta", { clip, name: null }, "Clear Name of Text"],
+    ["setClipMeta", { clip, name: " \u200b " }, "Clear Name of Text"],
+    ["setTrackMeta", { track: "main", name: " " }, "Clear Name of Main"],
+    ["setClipMeta", { clip, name: "a\u202eb" }, "Rename Text to a?b"],
     ["setClipMeta", { clip, label: "red" }, "Change Color Label of Text to Red"],
     ["setClipGroup", { clips: [clip, "box"], group: "g" }, "Group 2 Clips"],
     ["setClipGroup", { clips: [clip], group: null }, "Ungroup Text"],
     ["addTrack", { track: { name: "Titles", kind: "visual" } }, "Add Track Titles"],
+    ["addTrack", { track: { name: "Titles", clips: [{}, {}] } }, "Add Track Titles with 2 Clips"],
     ["removeTrack", { track: "main" }, "Remove Track Main"],
     ["setTrackMeta", { track: "main", name: "Words" }, "Rename Track Main to Words"],
     ["setTrackMeta", { track: "main", hidden: true }, "Hide Track Main"],
@@ -56,6 +71,15 @@ describe("a change's name", () => {
       "Change Width to 1080 px and Change Frame Rate to 60 fps",
     ],
     ["updateSettings", { durationFrames: 90 }, "Change Length to 3.00s"],
+    [
+      "updateSettings",
+      { fps: 60, durationFrames: 120 },
+      "Change Frame Rate to 60 fps and Change Length to 2.00s",
+    ],
+    ["muteCheck", { check: "hidden-cuts", clip, reason: "r" }, "Mute Hidden cuts for Text"],
+    ["muteCheck", { check: "hidden-cuts", clip: "c_9", reason: "r" }, "Mute Check"],
+    ["setProjectPref", { id: "a.b.zoom", value: 2 }, "Change Zoom to 2"],
+    ["setProjectPref", { id: "a.b.zoom" }, "Reset Zoom"],
     ["updateSettings", { durationFrames: "fit" }, "Match Length to Final Clip"],
   ])("%s %j", (type, payload, words) => {
     expect(say(type, payload)).toBe(words);
@@ -80,11 +104,78 @@ describe("a change's name", () => {
       "Change Scale of Text to 150% at 0.50s",
     );
     expect(say("setAnimated", { clip, path, animated: true, frame: 0 })).toBe(
-      "Animate Scale of Text",
+      "Animate Scale of Text at 0.00s",
     );
     expect(say("removeKeyframe", { clip, path, key: "k_in" })).toBe(
       "Remove Scale Keyframe of Text",
     );
+  });
+
+  describe("a keyframe", () => {
+    const path = ["props", "size"];
+    // k_out: frame 10, value 96, no easing
+    const at = { clip, path, key: "k_out", frame: 10, value: 96 };
+    it.each<[string, object, string]>([
+      ["its easing", { easing: "easeOutCubic" }, "Change Size Easing of Text to Ease Out at 0.33s"],
+      [
+        "a curve",
+        { easing: { cubicBezier: [0, 0, 1, 1] } },
+        "Change Size Easing of Text to Custom at 0.33s",
+      ],
+      ["its value", { value: 100, easing: "linear" }, "Change Size of Text to 100 px at 0.33s"],
+      [
+        "both",
+        { value: 100, easing: "hold" },
+        "Change Size of Text to 100 px at 0.33s and Change Size Easing of Text to Hold",
+      ],
+      ["its place", { frame: 15 }, "Move Size Keyframe of Text to 0.50s"],
+      [
+        "its place and value",
+        { frame: 15, value: 100 },
+        "Move Size Keyframe of Text to 0.50s and Change Size of Text to 100 px",
+      ],
+    ])("says what changes of it: %s", (_, change, words) => {
+      expect(say("setKeyframe", { ...at, ...change })).toBe(words);
+    });
+
+    it("says no move when only its clip moved since", () => {
+      const before = { settings: doc.settings, key: { id: "k_out", frame: 40, value: 96 } };
+      expect(say("setKeyframe", { ...at, frame: 40, easing: "hold" }, { before })).toBe(
+        "Change Size Easing of Text to Hold at 1.33s",
+      );
+    });
+
+    it("says when the one that goes was, at the rate it had", () => {
+      const gone = { clip, path, key: "k_out" };
+      expect(say("removeKeyframe", gone)).toBe("Remove Size Keyframe of Text at 0.33s");
+      const before = { settings: { fps: 60 }, key: { id: "k_new", frame: 30 } };
+      expect(say("removeKeyframe", { ...gone, key: "k_new" }, { before })).toBe(
+        "Remove Size Keyframe of Text at 0.50s",
+      );
+    });
+
+    it("is found in a modifier too", () => {
+      const key = { id: "k", frame: 1, value: 2 };
+      const m = { id: "m", props: { radius: { keyframes: [key] } } };
+      const own = { tracks: [{ clips: [{ id: "c", modifiers: [m] }] }] };
+      const p = { clip: "c", path: ["modifiers", "m", "props", "radius"], key: "k" };
+      expect(keyBefore(own, p)).toBe(key);
+      expect(keyBefore(own, { ...p, key: "other" })).toBeUndefined();
+      expect(keyBefore(own, { ...p, clip: "other" })).toBeUndefined();
+    });
+  });
+
+  it("names a modifier the draft adds to a clip the project has", () => {
+    const m = { id: "m_new", type: "Blur" };
+    const names = { doc, earlier: [{ tracks: [{ clips: [{ id: "box", modifiers: [m] }] }] }] };
+    const path = ["modifiers", "m_new", "props", "radius"];
+    expect(say("setProp", { clip: "box", path, value: 12 }, { names })).toBe(
+      "Change Radius of Blur of Rect to 12 px",
+    );
+    const off = { clip: "box", modifier: "m_new", enabled: false };
+    expect(say("setModifierEnabled", off, { names })).toBe("Turn Blur of Rect Off");
+    // in no document: never its id
+    expect(say("setProp", { clip: "box", path, value: 12 })).toBe("Change");
   });
 
   it("cuts a very long value", () => {
@@ -109,5 +200,173 @@ describe("a change's name", () => {
     expect(say("moveClip", { clip, track: "t_9" })).toBe("Move Clip");
     expect(say("later", {})).toBe("Change");
     expect(say("moveClip", null as never)).toBe("Move Clip");
+  });
+});
+
+/** What a member's text says is a change of it; a text here: why its row needs no word. */
+type Members = Record<string, { to: unknown } | string>;
+const to = (value: unknown) => ({ to: value });
+const PLACE = "a place in a list that shows nowhere: clips of a track never overlap";
+const LAYER = "said as History does, without the place, like reorderTracks";
+const size = ["props", "size"];
+/** Per public operation: a call, and for each member it takes another value of it. */
+const CHANGES: Record<string, { call: object; members: Members } | string> = {
+  reorderTracks: "only History's own name (agreed)",
+  setProjectPref: {
+    call: { id: "a.b.zoom", value: 2 },
+    members: { id: "the test's one title; its own test names it", value: to(3) },
+  },
+  addClip: {
+    call: { track: "main", clip: { component: "Rect", from: 200 } },
+    members: { track: to("background"), clip: to({ name: "Badge", from: 200 }), index: PLACE },
+  },
+  removeClip: { call: { clip }, members: { clip: to("box") } },
+  moveClip: {
+    call: { clip, from: 60, track: "main" },
+    members: { clip: to("box"), from: to(30), track: to("background"), index: PLACE },
+  },
+  moveClips: {
+    call: { clips: [clip], by: 30, tracks: 0 },
+    members: { clips: to(["box"]), by: to(-30), tracks: to(1), indexes: PLACE },
+  },
+  trimClip: {
+    call: { clip, edge: "end", frame: 60 },
+    members: { clip: to("box"), edge: to("start"), frame: to(30) },
+  },
+  splitClip: { call: { clip, at: 45 }, members: { clip: to("box"), at: to(30) } },
+  setProp: {
+    call: { clip, path: ["transform", "x"], value: 5 },
+    members: { clip: to("box"), path: to(["transform", "y"]), value: to(6) },
+  },
+  setKeyframe: {
+    call: { clip, path: size, frame: 60, value: 80 },
+    members: {
+      clip: to("box"),
+      path: to(["transform", "x"]),
+      key: to("k_out"),
+      frame: to(30),
+      value: to(90),
+      easing: to("hold"),
+    },
+  },
+  removeKeyframe: {
+    call: { clip, path: size, key: "k_out" },
+    members: { clip: to("box"), path: to(["transform", "x"]), key: to("k_in") },
+  },
+  setAnimated: {
+    call: { clip, path: size, animated: true, frame: 0 },
+    members: {
+      clip: to("box"),
+      path: to(["transform", "x"]),
+      animated: to(false),
+      frame: to(30),
+    },
+  },
+  setClipMeta: {
+    call: { clip, name: "A" },
+    members: { clip: to("box"), name: to("B"), label: to("red"), enabled: to(false) },
+  },
+  setAudioClip: {
+    call: { clip: "song", volume: 1 },
+    members: { clip: to("box"), volume: to(0.5), asset: to("logo") },
+  },
+  setClipGroup: {
+    call: { clips: [clip], group: "g" },
+    members: { clips: to(["box"]), group: to(null) },
+  },
+  addTrack: {
+    call: { track: { name: "A", kind: "visual" } },
+    members: { track: to({ name: "A", kind: "visual", clips: [{}] }), index: LAYER },
+  },
+  removeTrack: { call: { track: "main" }, members: { track: to("background") } },
+  setTrackMeta: {
+    call: { track: "main", name: "A" },
+    members: {
+      track: to("background"),
+      name: to("B"),
+      locked: to(true),
+      hidden: to(true),
+      muted: to(true),
+    },
+  },
+  addModifier: {
+    call: { clip, modifier: { type: "Blur" } },
+    members: { clip: to("box"), modifier: to({ type: "Shadow" }), index: LAYER },
+  },
+  removeModifier: {
+    call: { clip, modifier: "blur" },
+    members: { clip: "its modifier is not on another clip", modifier: to("shadow") },
+  },
+  moveModifier: {
+    call: { clip, modifier: "blur", index: 0 },
+    members: {
+      clip: "its modifier is not on another clip",
+      modifier: to("shadow"),
+      index: LAYER,
+    },
+  },
+  setModifierEnabled: {
+    call: { clip, modifier: "blur", enabled: true },
+    members: {
+      clip: "its modifier is not on another clip",
+      modifier: to("shadow"),
+      enabled: to(false),
+    },
+  },
+  addAsset: {
+    call: { asset: { type: "image", path: "a.png" } },
+    members: { asset: to({ type: "image", path: "b.png" }), index: PLACE },
+  },
+  removeAsset: { call: { asset: "inter" }, members: { asset: to("logo") } },
+  updateSettings: {
+    call: { width: 640 },
+    members: {
+      width: to(800),
+      height: to(800),
+      fps: to(60),
+      durationFrames: to("fit"),
+      background: to("#000000"),
+    },
+  },
+  muteCheck: {
+    call: { check: "hidden-cuts", clip, reason: "r" },
+    members: {
+      check: to("literal-in-draw"),
+      clip: to("box"),
+      file: "not beside clip; its own test names it",
+      reason: "a note for agents: it changes nothing that is drawn or checked",
+    },
+  },
+  unmuteCheck: {
+    call: { check: "hidden-cuts", clip },
+    members: {
+      check: to("literal-in-draw"),
+      clip: to("box"),
+      file: "not beside clip; its own test names it",
+    },
+  },
+};
+
+describe("every operation an agent can propose", () => {
+  it.each(publicOperationTypes())("%s has words for each of its members", (type) => {
+    const row = CHANGES[type];
+    if (typeof row === "string") return;
+    const fields = Object.keys(getOperation(type)?.about?.fields ?? {});
+    expect(Object.keys(row?.members ?? {}).sort()).toEqual(fields.sort());
+    if (!row) return;
+    const words = say(type, row.call);
+    // more than History's plain name
+    expect(words).not.toBe(say(type, {}));
+    for (const [member, other] of Object.entries(row.members))
+      if (typeof other !== "string")
+        expect(say(type, { ...row.call, [member]: other.to }), member).not.toBe(words);
+  });
+
+  it("says which component's file a check is muted for, and which setting changes", () => {
+    const file = "components/Title.ts";
+    for (const type of ["muteCheck", "unmuteCheck"])
+      expect(say(type, { check: "literal-in-draw", file, reason: "r" })).toContain(` for ${file}`);
+    const names = { settingTitle: (id: string) => id };
+    expect(say("setProjectPref", { id: "a.b.grid", value: [] }, { names })).toContain("a.b.grid");
   });
 });

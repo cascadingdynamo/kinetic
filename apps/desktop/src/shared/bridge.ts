@@ -122,7 +122,8 @@ export interface DraftReview {
   /** Interrupted, and project.json changed since: its changes may be in it, or not. */
   maybeApplied: boolean;
   /** Each call the agent proposed, in order, and what review makes of it. `names`: what it refers
-      to as the draft had it before that call (`namesBefore`), for what the project hasn't got. */
+      to as the draft had it before that call (`namesBefore`), for what the project hasn't got, with its `settings` and the `key` the call
+      changes. */
   steps: { call: OperationCall; change: DraftChange; names?: unknown }[];
   /** What accepting writes, as one batch, and the ids it makes. */
   calls: OperationCall[];

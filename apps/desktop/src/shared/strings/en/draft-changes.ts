@@ -5,7 +5,7 @@ export const draftChanges = {
   "drafts.change.move": {
     text: "Move {clip} to {time}",
     slot: "label",
-    note: "A change in the draft review. {clip}: a clip's name. {time}: in the user's time format.",
+    note: "A change in the draft review. {clip}: a clip's name, or drafts.change.keyOf. {time}: in the user's time format.",
   },
   "drafts.change.moveTrack": {
     text: "Move {clip} to Track {track}",
@@ -67,6 +67,11 @@ export const draftChanges = {
     slot: "label",
     note: "A change in the draft review. {name}: the new clip. {time}: where it starts.",
   },
+  "drafts.change.addOn": {
+    text: "Add {name} at {time} on {track}",
+    slot: "label",
+    note: "As drafts.change.addAt. {track}: the name of the track it goes on.",
+  },
   "drafts.change.rename": {
     text: "Rename {name} to {to}",
     slot: "label",
@@ -92,6 +97,11 @@ export const draftChanges = {
     slot: "label",
     note: "A change in the draft review. {value}: a video setting, such as Width. {to}: what it becomes.",
   },
+  "drafts.change.reset": {
+    text: "Reset {setting}",
+    slot: "label",
+    note: "A change in the draft review: a project setting goes back to its default. {setting}: its title.",
+  },
   "drafts.change.on": {
     text: "On",
     slot: "label",
@@ -116,6 +126,11 @@ export const draftChanges = {
     text: "Add Track {track}",
     slot: "label",
     note: "A change in the draft review. {track}: the new track's name.",
+  },
+  "drafts.change.addTrackWith": {
+    text: "Add Track {track} with {clips}",
+    slot: "label",
+    note: "As drafts.change.addTrack. {clips}: how many clips come with it, such as '2 Clips'.",
   },
   "drafts.change.removeTrack": {
     text: "Remove Track {track}",
@@ -175,7 +190,17 @@ export const draftChanges = {
   "drafts.change.key": {
     text: "{change} at {time}",
     slot: "label",
-    note: "A change in the draft review: a keyframe. {change}: such as 'Change Scale of Title to 150%'. {time}: where it is on the Timeline.",
+    note: "A change in the draft review of a keyframe or of what is animated. {change}: such as 'Change Scale of Title to 150%'. {time}: where it is on the Timeline.",
+  },
+  "drafts.change.keyOf": {
+    text: "{prop} Keyframe of {clip}",
+    slot: "label",
+    note: "What moves, in drafts.change.move ('Move Size Keyframe of Title to 2.00s'). {prop}: the animated value's name. {clip}: a clip's name.",
+  },
+  "drafts.change.easing": {
+    text: "{prop} Easing",
+    slot: "label",
+    note: "The value in drafts.change.set: how a value moves on from a keyframe ('Change Size Easing of Title to Hold'). {prop}: the animated value's name.",
   },
   "drafts.change.keyRemove": {
     text: "Remove {prop} Keyframe of {clip}",
@@ -205,12 +230,12 @@ export const draftChanges = {
   "drafts.change.checkMuteOf": {
     text: "Mute {name} for {clip}",
     slot: "label",
-    note: "A change in the draft review. {name}: a check in Live Checks. {clip}: a clip's name.",
+    note: "A change in the draft review. {name}: a check in Live Checks. {clip}: a clip's name, or a component's file.",
   },
   "drafts.change.checkUnmuteOf": {
     text: "Unmute {name} for {clip}",
     slot: "label",
-    note: "A change in the draft review. {name}: a check in Live Checks. {clip}: a clip's name.",
+    note: "A change in the draft review. {name}: a check in Live Checks. {clip}: a clip's name, or a component's file.",
   },
   // why a change can't go in (ui/drafts/change-reasons.ts)
   "drafts.why.length": {

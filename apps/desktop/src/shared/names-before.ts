@@ -10,6 +10,22 @@ export const str = (v: unknown): string | undefined => (typeof v === "string" ? 
 export const clipIdOf = (c: OperationCall): string | undefined =>
   isObj(c.payload) ? str(c.payload.clip) : undefined;
 
+/** The keyframe a call names (`clip`, `path`, `key`), as `doc` has it. */
+export function keyBefore(doc: unknown, payload: unknown): Obj | undefined {
+  if (!isObj(doc) || !isObj(payload) || !Array.isArray(payload.path)) return undefined;
+  const step = (v: unknown, name: unknown): unknown =>
+    Array.isArray(v)
+      ? v.find((x) => isObj(x) && x.id === name)
+      : isObj(v) && Object.hasOwn(v, String(name))
+        ? v[String(name)]
+        : undefined;
+  const clips = (Array.isArray(doc.tracks) ? doc.tracks : []).flatMap((track) =>
+    isObj(track) && Array.isArray(track.clips) ? track.clips : [],
+  );
+  const key = [payload.clip, ...payload.path, "keyframes", payload.key].reduce(step, clips);
+  return isObj(key) && payload.key !== undefined ? key : undefined;
+}
+
 /** Keep only own strings so an unrelated project field cannot carry an object into History. */
 const pick = (o: Obj, keys: readonly string[]): Obj =>
   Object.fromEntries(

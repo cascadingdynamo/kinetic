@@ -51,6 +51,8 @@ export interface NameSource {
   readonly earlier?: readonly unknown[];
   readonly components?: ComponentTable | null;
   readonly settingTitle?: (id: string) => string | undefined;
+  /** A project setting's value in words; undefined for one that has none (a list and the like). */
+  readonly settingValue?: (id: string, value: unknown) => string | undefined;
   /** A label key's text in the current language, Kinetic's or a running extension's (the page
       gives the extension host's `extensionText`); undefined when no one has it. Without it, only
       Kinetic's own keys have text. */
@@ -143,13 +145,23 @@ function propsOf(clip: Obj | undefined, src: NameSource): Record<string, PropDef
   return def?.props as Record<string, PropDef> | undefined;
 }
 
-/** A modifier of `clip` by its type ("Shadow"), else its id; and its props' definitions. */
+/** The type of a clip's modifier in the first of `src`'s documents whose clip has it: a draft can add
+    one to a clip that the project has without it. */
+function modifierType(src: NameSource, clipId: string | undefined, id: string): string | undefined {
+  for (const doc of docsOf(src)) {
+    const m = byId(clipIn(doc, clipId)?.modifiers, id);
+    if (m) return str(m.type);
+  }
+  return undefined;
+}
+
+/** A clip's modifier by its type ("Shadow"), else its id; and its props' definitions. */
 function modifierNamed(
-  clip: Obj | undefined,
+  src: NameSource,
+  clipId: string | undefined,
   id: string,
 ): { name: UiText; props?: Record<string, PropDef> } {
-  const m = clip ? byId(clip.modifiers, id) : undefined;
-  const type = str(m?.type);
+  const type = modifierType(src, clipId, id);
   if (type === undefined) return { name: userText(id) };
   return { name: userText(type), props: getModifier(type)?.props as Record<string, PropDef> };
 }
@@ -160,8 +172,7 @@ export function knownModifier(
   clipId: string | undefined,
   id: string | undefined,
 ): UiText | undefined {
-  const m = id === undefined ? undefined : byId(clipOf(src, clipId)?.modifiers, id);
-  const type = str(m?.type);
+  const type = id === undefined ? undefined : modifierType(src, clipId, id);
   return type === undefined ? undefined : userText(type);
 }
 
@@ -172,8 +183,10 @@ export function valueDef(
   src: NameSource,
 ): PropDef | undefined {
   const [where, a, , b] = path.map(str);
-  const clip = clipOf(src, clipId);
-  const props = where === "modifiers" ? modifierNamed(clip, a ?? "").props : propsOf(clip, src);
+  const props =
+    where === "modifiers"
+      ? modifierNamed(src, clipId, a ?? "").props
+      : propsOf(clipOf(src, clipId), src);
   const key = where === "modifiers" ? b : a;
   return props && key !== undefined && Object.hasOwn(props, key) ? props[key] : undefined;
 }
@@ -192,10 +205,10 @@ export function valueName(
 ): UiText | undefined {
   const [where, a, , b] = path.map(str);
   if (where === "transform" && a !== undefined) return TRANSFORM_NAMES[a]?.() ?? userText(a);
-  const clip = clipOf(src, clipId);
-  if (where === "props" && a !== undefined) return titleIn(propsOf(clip, src), a) ?? userText(a);
+  if (where === "props" && a !== undefined)
+    return titleIn(propsOf(clipOf(src, clipId), src), a) ?? userText(a);
   if (where === "modifiers" && a !== undefined && b !== undefined) {
-    const modifier = modifierNamed(clip, a);
+    const modifier = modifierNamed(src, clipId, a);
     const prop = titleIn(modifier.props, b) ?? userText(b);
     return t("history.value.modifierProp", { prop, modifier: modifier.name });
   }
@@ -271,7 +284,7 @@ const OP_NAMES: Record<
     const id = first && isObj(first.payload) ? str(first.payload.modifier) : undefined;
     if (ids.size !== 1 || on.size !== 1 || id === undefined)
       return t("history.op.setModifierEnabled");
-    const modifier = modifierNamed(clipOf(src, clipIdOf(first as OperationCall)), id).name;
+    const modifier = modifierNamed(src, clipIdOf(first as OperationCall), id).name;
     return on.has(true)
       ? t("history.op.modifierOn", { modifier })
       : t("history.op.modifierOff", { modifier });
@@ -431,7 +444,7 @@ const settingName = (src: NameSource, id: string): string => src.settingTitle?.(
 function valueOfClip(path: readonly string[], clip: string, src: NameSource): UiText | undefined {
   const [first, second] = path;
   return first === "modifiers" && path[2] !== "props" && second !== undefined
-    ? modifierNamed(clipOf(src, clip), second).name
+    ? modifierNamed(src, clip, second).name
     : valueName(path, clip, src);
 }
 

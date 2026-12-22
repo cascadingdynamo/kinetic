@@ -3,7 +3,7 @@
  * and write. There is no DOM here: React's hooks are replaced by a small stand-in, and the dialog's
  * elements are read and pressed as it returns them.
  */
-import { cpSync, linkSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, linkSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -292,10 +292,56 @@ it("says why a change can't go in, and offers the one it needs", async () => {
   );
   expect(buttons().map((e) => e.props.label)).toEqual(["Include “Change Text of Text to A”"]);
   expect(kind(Announce).map((e) => e.props.children)).toContain("1 other change went off");
+  // it can't be turned, whatever the kit does with a press
+  expect(kind(Checkbox).map((e) => e.props.disabled)).toEqual([false, true]);
   press("data-draft-include");
   await settled();
   expect(on()).toEqual([true, true]);
   expect(buttons()).toEqual([]);
+});
+
+it("moves the focus to Proposed when a change needs that choice, not to Current", async () => {
+  await stage(dir, "a", await stage(dir, "a", null, title("A")), title("B"));
+  writeProject(dir, "Mine");
+  showProject();
+  await reopen();
+  const radios = [
+    { value: "yours", tab: "0", focus: vi.fn() },
+    { value: "agents", tab: "-1", focus: vi.fn() },
+  ];
+  const row = {
+    querySelector: (all: string) =>
+      radios.find(({ value, tab }) =>
+        all.split(", ").some((s) => s.includes(`'${value}'`) || s.includes(`tabindex='${tab}'`)),
+      ),
+  };
+  const pane = screen().find((e) => e.props.role === "tabpanel");
+  (pane?.props.ref as { current: unknown }).current = { querySelector: () => row };
+  press("data-draft-include");
+  await settled();
+  expect(radios.map((r) => r.focus.mock.calls.length)).toEqual([0, 1]);
+  expect(kind(SegmentedControl)[0]?.props.value).toBe("agents");
+});
+
+it("names the draft's own clip, not the creator's that got the same id", async () => {
+  const clip = { id: "new", name: "Badge", component: "Rect", from: 200, duration: 9, props: {} };
+  await stage(
+    dir,
+    "a",
+    null,
+    { type: "addClip", payload: { track: "background", clip: { ...clip, from: 300 } } },
+    { type: "moveClip", payload: { clip: "new", from: 330 } },
+  );
+  const file = join(dir, "project.json");
+  const doc = JSON.parse(readFileSync(file, "utf8"));
+  doc.tracks[1].clips.push({ ...clip, from: 250, name: "My Own Clip" });
+  writeFileSync(file, JSON.stringify(doc));
+  showProject();
+  await reopen();
+  expect(kind(Checkbox).map((e) => e.props.label)).toEqual([
+    "Add Badge at 10.00s on Background",
+    "Move Badge to 11.00s",
+  ]);
 });
 
 it("shows a badge, not a button, on a change that nothing left out would bring back", async () => {

@@ -9,6 +9,7 @@ import {
   namedCalls,
   onlyTurned,
   rowsOf,
+  withoutAdded,
 } from "../../src/ui/drafts/review-model.js";
 
 const field = { clip: "title", path: ["props", "text"], current: "Mine", proposed: "Theirs" };
@@ -81,6 +82,32 @@ describe("the call a row names", () => {
   });
 });
 
+describe("the project's names beside what a draft adds", () => {
+  it("leaves out only the ids the draft gives to its own", () => {
+    const m = [{ id: "m", type: "Blur" }];
+    const clips = ["mine", "same"].map((id) => ({ id, modifiers: m }));
+    const doc = { tracks: [{ id: "t", clips }], assets: [{ id: "a" }, { id: "b" }] };
+    const adds = (type: string, payload: object) => ({
+      call: { type, payload },
+      change: { status: "skipped" as const },
+    });
+    const ids = (d: unknown) => JSON.parse(JSON.stringify(d));
+    expect(withoutAdded(doc, [adds("removeClip", { clip: "same" })])).toBe(doc);
+    expect(
+      ids(
+        withoutAdded(doc, [
+          adds("addTrack", { track: { id: "t", clips: [{ id: "same" }] } }),
+          adds("addAsset", { asset: { id: "a" } }),
+          adds("addModifier", { clip: "mine", modifier: { id: "m" } }),
+        ]),
+      ),
+    ).toEqual({
+      tracks: [{ clips: [{ id: "mine", modifiers: [{ type: "Blur" }] }, { modifiers: m }] }],
+      assets: [{}, { id: "b" }],
+    });
+  });
+});
+
 describe("what a choice shows", () => {
   const at = { clip: "title", path: ["duration"] };
   const held = (leftOut: number[]) => ({ why: "measured" as const, at, leftOut, edited: true });
@@ -108,7 +135,7 @@ describe("the time in the list of drafts", () => {
   const now = at(21, 18, 0);
   const times = (...saved: number[]) =>
     draftTimes(
-      saved.map((s) => ({ agent: "A", saved: s })),
+      saved.map((s, i) => ({ agent: "A", id: `d${i}`, saved: s })),
       now,
     );
   it("is the time of day, with the date when it isn't today", () => {
@@ -120,8 +147,24 @@ describe("the time in the list of drafts", () => {
       "2:32:40 PM",
       "2:33 PM",
     ]);
-    const two = ["A", "B"].map((agent) => ({ agent, saved: at(21, 14, 32) }));
+    const two = ["A", "B"].map((agent) => ({ agent, id: "d", saved: at(21, 14, 32) }));
     expect(draftTimes(two, now)).toEqual(["2:32 PM", "2:32 PM"]);
+  });
+  it("has a number when even the second is the same, which stays with its draft", () => {
+    const said = new Map<string, string>();
+    const saved = at(21, 14, 32, 5);
+    const [a, b, c] = ["a", "b", "c"].map((id) => ({ agent: "A", id, saved })) as [
+      { agent: string; id: string; saved: number },
+      { agent: string; id: string; saved: number },
+      { agent: string; id: string; saved: number },
+    ];
+    const time = "2:32:05 PM";
+    expect(draftTimes([b, c], now, said)).toEqual([time, `${time} (2)`]);
+    expect(draftTimes([c, a, b], now, said)).toEqual([`${time} (2)`, `${time} (3)`, time]);
+    // written again in the same minute it is no second draft
+    const again = { ...a, saved: at(21, 14, 32, 9) };
+    expect(draftTimes([a], now, said)).toEqual(["2:32 PM"]);
+    expect(draftTimes([again], now, said)).toEqual(["2:32 PM"]);
   });
 });
 
