@@ -1,7 +1,8 @@
 /**
  * Importing in the app, main's side (`main/app-import.ts`): the page is asked to make the change
  * and its answer decides whether the copies stay; a cancel, a full disk, a closed project and a
- * page that is gone add nothing and leave nothing; no answer holds a folder outside the project.
+ * page that is gone add nothing and leave nothing; no answer holds a folder outside the project;
+ * and only files picked in the dialog or dropped are read, once, for the project open then.
  * The import itself is real, on real files; only Electron and the page are stand-ins.
  */
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -40,8 +41,13 @@ const page = {
 };
 const call = (channel: string, ...args: unknown[]) =>
   (handlers.get(channel) as (...a: unknown[]) => unknown)({ sender: page }, ...args);
-const run = (files: string[], session: unknown = SESSION) =>
-  call("imports:run", 1, session, files) as Promise<ImportAnswer>;
+const start1 = (from: string, session: unknown = SESSION) =>
+  call("imports:run", 1, session, from) as Promise<ImportAnswer>;
+/** Drops the files, as the preload tells it, and imports them. */
+const run = (files: string[], session: unknown = SESSION) => {
+  call("imports:dropped", files);
+  return start1("drop", session);
+};
 const write = async (calls: OperationCall[]) => {
   const r = await applyProjectBatch(dir, calls);
   if ("problem" in r) throw new Error(r.reason);
@@ -87,7 +93,87 @@ beforeEach(() => {
   showOpenDialog.mockReset();
 });
 
-afterEach(() => rmSync(root, { recursive: true, force: true }));
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(root, { recursive: true, force: true });
+});
+
+const NOT_CHOSEN = { ok: false, problem: { code: "import.notChosen" }, refused: [] };
+
+describe("which files the page can have imported", () => {
+  const pick = async (...filePaths: string[]) => {
+    showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths });
+    return call("imports:choose", "Import Files");
+  };
+
+  it("the ones picked in the dialog, once, and never one it names itself", async () => {
+    start();
+    const secret = file("secret.png");
+    for (const from of ["dialog", "drop"]) expect(await start1(from)).toMatchObject(NOT_CHOSEN);
+    for (const from of [secret, [secret], undefined])
+      await expect(start1(from as string)).rejects.toThrow("dialog or drop");
+    // how many, never where they are
+    expect(await pick(file("a.png"))).toBe(1);
+    expect(await start1("drop")).toMatchObject(NOT_CHOSEN);
+    expect(await start1("dialog")).toMatchObject({ ok: true, files: [{ name: "a.png" }] });
+    expect(await start1("dialog")).toMatchObject(NOT_CHOSEN);
+    expect(copies()).toEqual(["a.png"]);
+  });
+
+  it("forgets them when it refuses, and when others are picked or dropped", async () => {
+    start();
+    await pick(file("a.png"));
+    expect(await start1("dialog", 8)).toMatchObject({ problem: { code: "import.closed" } });
+    expect(await start1("dialog")).toMatchObject(NOT_CHOSEN);
+    await pick(file("b.png"));
+    await pick(file("c.png"));
+    expect(await start1("dialog")).toMatchObject({ files: [{ name: "c.png" }] });
+    call("imports:dropped", [file("d.png")]);
+    call("imports:dropped", []); // the drop is over
+    expect(await start1("drop")).toMatchObject(NOT_CHOSEN);
+  });
+
+  it("not the ones picked or dropped for a project that has closed since", async () => {
+    const { end } = start();
+    await pick(file("a.png"));
+    call("imports:dropped", [file("a.png")]);
+    await end();
+    for (const from of ["dialog", "drop"]) expect(await start1(from)).toMatchObject(NOT_CHOSEN);
+    // the dialog was open meanwhile
+    const answer = Promise.withResolvers<object>();
+    showOpenDialog.mockReturnValueOnce(answer.promise);
+    const choosing = call("imports:choose", "Import Files");
+    await end();
+    answer.resolve({ canceled: false, filePaths: [file("a.png")] });
+    expect(await choosing).toBe(0);
+    expect(await start1("dialog")).toMatchObject(NOT_CHOSEN);
+  });
+
+  it("not the ones of another page, nor what another page says was dropped", async () => {
+    let ours = false;
+    start({ fromUi: () => ours });
+    call("imports:dropped", [file("a.png")]);
+    ours = true;
+    expect(await start1("drop")).toMatchObject(NOT_CHOSEN);
+    call("imports:dropped", [file("a.png")]);
+    const other = (handlers.get("imports:run") as (...a: unknown[]) => unknown)(
+      { sender: { ...page } },
+      1,
+      SESSION,
+      "drop",
+    );
+    expect(await other).toMatchObject(NOT_CHOSEN);
+  });
+
+  it("takes the tests' answer to the dialog only with the test hooks on", async () => {
+    vi.stubEnv("KINETIC_TEST_IMPORT_FILES", JSON.stringify([file("a.png")]));
+    start();
+    showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
+    expect(await call("imports:choose", "Import Files")).toBe(0);
+    start({ testHooks: true });
+    expect(await call("imports:choose", "Import Files")).toBe(1);
+  });
+});
 
 describe("imports:run", () => {
   it("has the page add the copies, and says what came in and what didn't, by name alone", async () => {
@@ -135,7 +221,8 @@ describe("imports:run", () => {
   it("refuses paths that aren't full, and a project that isn't the open one", async () => {
     start();
     for (const files of [[], ["a.png"], [3], ["/a\0b"], "x"])
-      await expect(run(files as string[])).rejects.toThrow("full paths");
+      expect(await run(files as string[])).toMatchObject(NOT_CHOSEN);
+    await expect(run(Array(10_001).fill("/x"))).rejects.toThrow("too many files");
     expect(await run([file("a.png")], 8)).toMatchObject({ problem: { code: "import.closed" } });
     expect(copies()).toEqual([]);
   });
@@ -192,13 +279,13 @@ describe("the project closes, or the page is gone, during an import", () => {
 it("opens the system's file dialog for several files, and gives none when it is canceled", async () => {
   start();
   showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ["/x/a.png"] });
-  expect(await call("imports:choose", "Import Files")).toEqual(["/x/a.png"]);
+  expect(await call("imports:choose", "Import Files")).toBe(1);
   expect(showOpenDialog).toHaveBeenCalledWith({
     title: "Import Files",
     properties: ["openFile", "multiSelections"],
   });
   showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
-  expect(await call("imports:choose", "Import Files")).toEqual([]);
+  expect(await call("imports:choose", "Import Files")).toBe(0);
 });
 
 it("tells the page of a job's start and end at once, and of its progress now and then", () => {

@@ -21,7 +21,7 @@
     "app-harness.test.ts": 608,
     "app-history.test.ts": 875,
     "app-import-memory.test.ts": 1,
-    "app-import.test.ts": 240,
+    "app-import.test.ts": 330,
     "app-inspector-typing.test.ts": 703,
     "app-inspector.test.ts": 1209,
     "app-kit-snapshots.test.ts": 20,
@@ -78,6 +78,7 @@
     "mcp-look.test.ts": 144,
     "mcp-server.test.ts": 160,
     "modifiers.test.ts": 2,
-    "render-host.test.ts": 84
+    "render-host.test.ts": 84,
+    "sound-reader.test.ts": 40
   }
 }

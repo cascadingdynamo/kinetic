@@ -22,6 +22,7 @@ import {
   MAX_DRAFTS,
   readDraft,
   saveDraft,
+  waitingDrafts,
 } from "../../src/main/agent-drafts.js";
 import { REAL_IO } from "../../src/main/atomic-file.js";
 import { LOCAL_DIR } from "../../src/main/local-folder.js";
@@ -77,7 +78,9 @@ describe("pending agent drafts", () => {
       await keepRevision(dir, Buffer.from(original + " ".repeat(i)));
     vi.resetModules();
     const restarted = await import("../../src/main/agent-drafts.js");
-    expect(await restarted.listDrafts(dir)).toEqual([{ ...key, revision }]);
+    expect(await restarted.listDrafts(dir)).toEqual([
+      { ...key, revision, saved: expect.any(Number) },
+    ]);
     const stored = await withWriteLock(dir, () => restarted.readDraft(dir, key));
     expect(stored).toStrictEqual({ draft: proposal, revision });
     expect(stored?.draft.base).not.toBe(proposal.base);
@@ -87,6 +90,26 @@ describe("pending agent drafts", () => {
     expect(await readDraft(dir, key)).toBeNull();
     expect(await listDrafts(dir)).toEqual([]);
     expect(readFileSync(join(dir, "project.json"), "utf8")).toBe(original);
+  });
+
+  it("counts what waits by its files alone, also a draft it can't read or one too many", async () => {
+    const dir = project();
+    expect(await waitingDrafts(dir)).toEqual([]);
+    expect(existsSync(join(dir, LOCAL_DIR))).toBe(false);
+    const revision = await saveDraft(dir, key, draft(), null);
+    const readable = basename(onlyFile(dir));
+    const broken = `${"a".repeat(64)}.json`;
+    writeFileSync(join(folder(dir), broken), "{");
+    writeFileSync(join(folder(dir), `${"b".repeat(64)}.discarded`), "");
+    writeFileSync(join(folder(dir), `.${readable}.tmp`), "");
+    const readFile = vi.fn(REAL_IO.readFile);
+    expect(await waitingDrafts(dir, { readFile })).toEqual([readable, broken].sort());
+    expect(readFile).not.toHaveBeenCalled();
+    await discardDraft(dir, key, revision);
+    expect(await waitingDrafts(dir)).toEqual([broken]);
+    for (let i = 0; i <= MAX_DRAFTS; i++)
+      writeFileSync(join(folder(dir), `${String(i).repeat(64)}.json`), "{");
+    expect(await waitingDrafts(dir)).toHaveLength(MAX_DRAFTS + 2);
   });
 
   it("separates folders, agents and scoped request ids, even on case-insensitive disks", async () => {
@@ -644,6 +667,25 @@ describe("an unreadable draft", () => {
     expect(await listDrafts(dir)).toEqual([expect.objectContaining({ id: "Other" })]);
     await expect(readDraft(dir, key)).rejects.toMatchObject({ code: "discarded" });
     await expect(discardUnreadableDraft(dir, name)).rejects.toMatchObject({ code: "missing" });
+  });
+
+  it("lists the first ones when files put there by hand are too many, and the next as one goes", async () => {
+    const dir = project();
+    await saveDraft(dir, key, draft(), null);
+    const mine = basename(onlyFile(dir));
+    const byHand = Array.from(
+      { length: MAX_DRAFTS },
+      (_, i) => `${String(i).padStart(64, "0")}.json`,
+    );
+    for (const name of byHand) writeFileSync(join(folder(dir), name), "{");
+    const problem = (file: string) => ({ problem: "unreadable", file });
+    expect(await waitingDrafts(dir)).toEqual([...byHand, mine].sort());
+    expect(await listDrafts(dir)).toEqual(byHand.map(problem));
+    await discardUnreadableDraft(dir, byHand[0]);
+    expect(await listDrafts(dir)).toEqual([
+      ...byHand.slice(1).map(problem),
+      expect.objectContaining({ id: key.id }),
+    ]);
   });
 
   it("stops blocking agents once the creator discards it", async () => {

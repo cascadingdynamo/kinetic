@@ -81,7 +81,7 @@ function titleIn(s: ApiCheckSource | undefined, code: string | undefined): strin
 
 /** The name of the check a muted entry names: an extension's by `<source id>/<code>`, Kinetic's
     own by its code (the first of its sources that names it). */
-function titleOfCheck(check: string): string | undefined {
+export function titleOfCheck(check: string): string | undefined {
   const slash = check.indexOf("/");
   const list = sources.list();
   if (slash >= 0)

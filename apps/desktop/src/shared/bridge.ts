@@ -17,7 +17,7 @@ import type { CrashReport, CrashSummary } from "../diagnostics/index.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
 import type { DiagMessage, DrawNotice, LoadPayload } from "../worker/protocol.js";
 import type { CodeAnswer, CodeChange, CodeFile } from "./code-files.js";
-import type { ImportAnswer, ImportWrite, ShownJob } from "./imports.js";
+import type { ImportAnswer, ImportSource, ImportWrite, ShownJob } from "./imports.js";
 import type { MachineFacts } from "./machine-facts.js";
 import type { Notice } from "./notices.js";
 import type { OutputEntry } from "./output-entry.js";
@@ -31,6 +31,7 @@ import type {
   PreviousValue,
   SettingsFileProblem,
 } from "./settings-transfer.js";
+import type { SoundPiece } from "./sound-piece.js";
 import type { AppState } from "./state-schema.js";
 import type { SystemMenu } from "./system-menu.js";
 import type { CreateResult, NewProjectRequest, TemplateDef } from "./templates/index.js";
@@ -104,7 +105,8 @@ export interface DraftAcceptance {
 }
 /** A pending draft of the open project, or one Kinetic can't read. */
 export type DraftSummary =
-  | { agent: string; id: string; revision: string }
+  /** `saved`: when its file was last written, in ms: tells two drafts of one agent apart. */
+  | { agent: string; id: string; revision: string; saved: number }
   | { problem: string /** its file name in the drafts folder, to discard it by */; file: string };
 export type DraftChange =
   | { status: "selected"; field?: DraftField }
@@ -128,8 +130,10 @@ export interface DraftReview {
   applied: boolean;
   /** Interrupted, and project.json changed since: its changes may be in it, or not. */
   maybeApplied: boolean;
-  /** Each call the agent proposed, in order, and what review makes of it. */
-  steps: { call: OperationCall; change: DraftChange }[];
+  /** Each call the agent proposed, in order, and what review makes of it. `names`: what it refers
+      to as the draft had it before that call (`namesBefore`), for what the project hasn't got, with its `settings`, the `key` the call
+      changes and how many `clips` its track has. */
+  steps: { call: OperationCall; change: DraftChange; names?: unknown }[];
   /** What accepting writes, as one batch, and the ids it makes. */
   calls: OperationCall[];
   ids: string[];
@@ -521,11 +525,12 @@ export interface KineticBridge {
   };
   /** Importing files into the open project (main/app-import.ts). */
   imports: {
-    /** The system's file dialog: the files' full paths, none when it is canceled. */
-    choose(title: string): Promise<string[]>;
-    /** Copies `files` (full paths) into the project open as `sessionId` and has the page add them
-        (`onWrite`). `run`: the caller's own number, which `onWrite` gets. */
-    run(run: number, sessionId: number, files: string[]): Promise<ImportAnswer>;
+    /** The system's file dialog: how many files were chosen, 0 when it is canceled. */
+    choose(title: string): Promise<number>;
+    /** Copies the files last chosen, or those of the drop whose event is being handled, into the
+        project open as `sessionId` and has the page add them (`onWrite`). Each choice and each drop
+        is good for one call. `run`: the caller's own number, which `onWrite` gets. */
+    run(run: number, sessionId: number, from: ImportSource): Promise<ImportAnswer>;
     /** Cancels a job until its files are copied. */
     cancel(job: number): Promise<void>;
     /** Main copied the files: add them, then answer with `written`. */
@@ -636,6 +641,11 @@ export interface KineticBridge {
     listSnapshots(): Promise<SnapshotInfo[]>;
     /** The open project's pending agent drafts (#401); none with no project open. */
     drafts(): Promise<DraftSummary[]>;
+    /** The file names of all drafts that wait, unread: enough to count them. */
+    waitingDrafts(): Promise<string[]>;
+    /** Calls `cb` when `waitingDrafts` may answer something else: a draft came, changed or went,
+        or another project (or none) is open. */
+    onDrafts(cb: () => void): () => void;
     /** A draft replayed on the project as it is now, with the creator's choices. */
     reviewDraft(
       agent: string,
@@ -674,6 +684,14 @@ export interface KineticBridge {
     /** An audio asset's file bytes (for its waveform; the render worker never gets them), or
         null when the session changed, the asset is missing or its file cannot be read. */
     audioBytes(source: string, sessionId: number): Promise<Uint8Array | null>;
+    /** At most `MAX_SOUND_PIECE` bytes of an audio asset's file from `position`, to play it
+        (`SoundFiles` in sound-reader.ts asks for them). `source` as for `audioBytes`. */
+    soundPiece(
+      source: string,
+      position: number,
+      length: number,
+      sessionId: number,
+    ): Promise<SoundPiece>;
     /** A file of the open project's cache folder (`.kinetic/cache/<name>`, view data such as a
         sound's waveform peaks): its bytes, or null when there is none (or the session changed). */
     cacheRead(name: string, sessionId: number): Promise<Uint8Array | null>;

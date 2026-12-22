@@ -165,7 +165,7 @@ const bridge: KineticBridge = {
   },
   imports: {
     choose: (title) => ipcRenderer.invoke("imports:choose", title),
-    run: (run, sessionId, files) => ipcRenderer.invoke("imports:run", run, sessionId, files),
+    run: (run, sessionId, from) => ipcRenderer.invoke("imports:run", run, sessionId, from),
     cancel: (job) => ipcRenderer.invoke("imports:cancel", job),
     onWrite(cb) {
       const on = (_e: unknown, write: ImportWrite) => cb(write);
@@ -249,6 +249,12 @@ const bridge: KineticBridge = {
     snapshotCount: () => ipcRenderer.invoke("project:snapshotCount"),
     listSnapshots: () => ipcRenderer.invoke("project:listSnapshots"),
     drafts: () => ipcRenderer.invoke("drafts:list"),
+    waitingDrafts: () => ipcRenderer.invoke("drafts:waiting"),
+    onDrafts(cb) {
+      const on = () => cb();
+      ipcRenderer.on("drafts:changed", on);
+      return () => ipcRenderer.off("drafts:changed", on);
+    },
     reviewDraft: (agent, id, revision, choices) =>
       ipcRenderer.invoke("drafts:review", agent, id, revision, choices),
     previewDraft: (agent, id, revision, choices, version) =>
@@ -264,6 +270,8 @@ const bridge: KineticBridge = {
 
     waveformKey: (source, owner) => ipcRenderer.invoke("project:waveformKey", source, owner),
     audioBytes: (id, owner) => ipcRenderer.invoke("project:audioBytes", id, owner),
+    soundPiece: (source, position, length, owner) =>
+      ipcRenderer.invoke("project:soundPiece", source, position, length, owner),
     cacheRead: (name, owner) => ipcRenderer.invoke("project:cacheRead", name, owner),
     cacheWrite: (name, bytes, owner) =>
       ipcRenderer.invoke("project:cacheWrite", name, bytes, owner),
@@ -276,3 +284,44 @@ const bridge: KineticBridge = {
   },
 };
 contextBridge.exposeInMainWorld("kinetic", bridge);
+
+// Whether a drag that began in this page may still be under way: what it carries is the page's own
+// choice, a file dropped here earlier included, so its drop is no drop from outside. `dragend` goes
+// to the element it began on, which may have left the page. A drag the page calls off as it begins
+// has none: the button's release or next press, which no drag under way lets through, ends it.
+let ownDrag = false;
+const ownDragOver = (e: Event) => {
+  if (e.isTrusted) ownDrag = false;
+};
+const ownDragBegins = (e: Event) => {
+  if (!e.isTrusted) return;
+  ownDrag = true;
+  e.target?.addEventListener("dragend", ownDragOver, { once: true });
+};
+window.addEventListener("dragstart", ownDragBegins, true);
+for (const type of ["dragend", "pointerup", "pointerdown"])
+  window.addEventListener(type, ownDragOver, true);
+
+// Main imports only what was chosen or dropped (main/app-import.ts), so a drop's paths come from
+// here and not from the page. Heard before any listener of the page; `isTrusted` is false for a
+// drop that a script made, and a file made in the page has no path.
+window.addEventListener(
+  "drop",
+  (e) => {
+    if (!e.isTrusted) return;
+    const dropped = Array.from(e.dataTransfer?.files ?? []);
+    if (ownDrag && dropped.length > 0) {
+      // nor may the page open it as a folder, or the window go to it
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
+    const paths = dropped.map((f) => webUtils.getPathForFile(f));
+    const files = paths.filter((path) => path !== "");
+    if (files.length === 0) return;
+    ipcRenderer.send("imports:dropped", files);
+    // over once the page's own listeners have run
+    setTimeout(() => ipcRenderer.send("imports:dropped", []), 0);
+  },
+  true,
+);

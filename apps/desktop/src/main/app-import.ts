@@ -1,6 +1,8 @@
 /**
  * Importing in the app (`imports:*`): the files the user picked or dropped, through the one import
  * (import-files.ts), as a job that can be canceled and that the app's ending waits for. The page
+ * never names a file: main keeps what its own dialog gave and what the preload heard dropped
+ * (ui/preload.ts), each only until it is used, replaced or its project or page is gone. The page
  * writes the change itself (`imports:write`), so an import is one entry of its history like any
  * other edit, with the clips it adds. A project that closes, or a page that goes, ends its
  * imports: they add nothing and take their copies back, unless the change was made by then.
@@ -15,7 +17,13 @@ import {
   type IpcMainInvokeEvent,
   type WebContents,
 } from "electron";
-import type { ImportAnswer, ImportedAsset, ImportWrite, ShownJob } from "../shared/imports.js";
+import type {
+  ImportAnswer,
+  ImportedAsset,
+  ImportSource,
+  ImportWrite,
+  ShownJob,
+} from "../shared/imports.js";
 import type { FileIo } from "./atomic-file.js";
 import { type ImportedFile, importFiles } from "./import-files.js";
 import type { createJobs, Job } from "./jobs.js";
@@ -28,6 +36,10 @@ const SHOW_EVERY_MS = 100;
 const CLOSED: Refusal = {
   code: "import.closed",
   message: say`The project was closed during the import. Nothing was added.`,
+};
+const NOT_CHOSEN: Refusal = {
+  code: "import.notChosen",
+  message: say`No files were chosen or dropped for this import. Choose or drop them again.`,
 };
 const NOT_SAVED: Refusal = {
   code: "import.notSaved",
@@ -64,6 +76,9 @@ export interface AppImportHost {
   testHooks?: boolean | undefined;
 }
 
+const isFullPath = (f: unknown): f is string =>
+  typeof f === "string" && isAbsolute(f) && !f.includes("\0");
+
 const shownFile = (f: ImportedFile): ImportedAsset => {
   const { index, asset, already } = f;
   const base = { index, asset, already, name: basename(f.path) };
@@ -84,35 +99,51 @@ export function registerAppImport(h: AppImportHost): {
   const asked = new Map<number, (refusal: Refusal | null) => void>();
   let era = new AbortController();
   const running = new Set<Promise<unknown>>();
+  /** The files the page may import: the latest of each kind, for the page they were given to. */
+  let offered: Partial<Record<ImportSource, { page: WebContents; files: string[] }>> = {};
+  const offer = (from: ImportSource, page: WebContents, files: unknown): number => {
+    delete offered[from];
+    if (!Array.isArray(files) || files.length === 0 || !files.every(isFullPath)) return 0;
+    offered[from] = { page, files };
+    return files.length;
+  };
 
   h.handle("imports:choose", async (e, title) => {
     h.requireUi(e, "imports:choose");
     if (h.testHooks && process.env.KINETIC_TEST_IMPORT_FILES !== undefined)
-      return JSON.parse(process.env.KINETIC_TEST_IMPORT_FILES) as string[];
+      return offer(
+        "dialog",
+        e.sender,
+        JSON.parse(process.env.KINETIC_TEST_IMPORT_FILES) as unknown,
+      );
     // no filter: a file Kinetic can't use is refused with the reason, not dimmed without one
     const options = {
       ...(typeof title === "string" ? { title } : {}),
       properties: ["openFile" as const, "multiSelections" as const],
     };
+    const asked = era;
     const win = BrowserWindow.fromWebContents(e.sender);
     const r = await (win ? dialog.showOpenDialog(win, options) : dialog.showOpenDialog(options));
-    return r.canceled ? [] : r.filePaths;
+    // the project it was opened for may be gone
+    return r.canceled || era !== asked ? 0 : offer("dialog", e.sender, r.filePaths);
   });
 
-  h.handle("imports:run", async (e, run, sessionId, given): Promise<ImportAnswer> => {
+  h.listen("imports:dropped", (e, files) => {
+    if (h.fromUi(e)) offer("drop", e.sender, files);
+  });
+
+  h.handle("imports:run", async (e, run, sessionId, from): Promise<ImportAnswer> => {
     h.requireUi(e, "imports:run");
     if (typeof run !== "number") throw new Error("imports:run expects a number");
-    if (
-      !Array.isArray(given) ||
-      given.length === 0 ||
-      given.length > MOST_FILES ||
-      !given.every((f): f is string => typeof f === "string" && isAbsolute(f) && !f.includes("\0"))
-    )
-      throw new Error("imports:run expects full paths");
-    const files: string[] = given;
+    if (from !== "dialog" && from !== "drop") throw new Error("imports:run expects dialog or drop");
+    const given = offered[from];
+    delete offered[from]; // good for one import, also a refused one
     const dir = h.folderOf(sessionId);
     if (dir === undefined) return { ok: false, problem: CLOSED, refused: [] };
     const page = e.sender;
+    if (given?.page !== page) return { ok: false, problem: NOT_CHOSEN, refused: [] };
+    const { files } = given;
+    if (files.length > MOST_FILES) throw new Error("imports:run: too many files");
     const left = era.signal;
     const work = h.jobs.run("import", (signal, progress) =>
       importFiles({
@@ -170,6 +201,7 @@ export function registerAppImport(h: AppImportHost): {
     async end() {
       era.abort();
       era = new AbortController();
+      offered = {};
       const waiting = [...asked.values()];
       asked.clear();
       const imports = [...running];

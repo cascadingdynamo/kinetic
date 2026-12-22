@@ -1,5 +1,5 @@
 /** `find`: what an agent sees of a project, page by page, and what each page showed in full. */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -42,13 +42,14 @@ const COMPONENTS = {
     props: { size: { kind: "number", default: 10, animatable: true, unit: "pixels" } },
   },
 };
-const renderer = vi.fn(async () => ({
+const plain = async () => ({
   inspect: async () => ({ problems: [] as Problem[], components: COMPONENTS }),
   renderFrame: () => Promise.reject(new Error("find draws nothing")),
   checkFrames: () => Promise.reject(new Error("find draws nothing")),
   strip: () => Promise.reject(new Error("find draws nothing")),
   componentTable: () => null,
-}));
+});
+const renderer = vi.fn(plain);
 beforeEach(() => renderer.mockClear());
 
 const write = (doc: unknown) => writeFileSync(join(dir, "project.json"), JSON.stringify(doc));
@@ -501,6 +502,37 @@ describe("narrowing", () => {
     [{ query: "cafe\u0301 ol\u00e9" }, ["c2"]],
   ])("%j gives %j", async (input, ids) => {
     expect(names(await page(input))).toEqual(ids);
+  });
+
+  it("finds a component by the name people see, and gives the one to write", async () => {
+    write(doc([visual("t1", "Shapes", [clip("box", 0, { component: "Rect" }), clip("a", 90)])]));
+    const { answer } = await page({ query: "rectangle" });
+    expect(answer.items).toMatchObject([
+      { kind: "clip", id: "box", component: "Rect" },
+      { kind: "component", id: "Rect", name: "Rect" },
+    ]);
+    expect(names(await page({ query: "Rectangle", kind: "clip" }))).toEqual(["box"]);
+    expect(names(await page({ query: "rect", kind: "clip" }))).toEqual(["box"]);
+  });
+
+  it("knows a project's own Rect by its own name, also among clips alone", async () => {
+    write(doc([visual("t1", "Shapes", [clip("box", 0, { component: "Rect" })])]));
+    mkdirSync(join(dir, "components"));
+    writeFileSync(join(dir, "components", "Rect.ts"), "export default {};");
+    const own = { ...COMPONENTS, Rect: { ...COMPONENTS.Badge, file: "components/Rect.ts" } };
+    renderer.mockImplementation(async () => ({
+      ...(await plain()),
+      inspect: async () => ({ problems: [], components: own }),
+    }));
+    try {
+      expect(names(await page({ query: "rectangle" }))).toEqual([]);
+      const { answer } = await page({ query: "rectangle", kind: "clip" });
+      expect(answer.items).toEqual([]);
+      expect(answer.counts).not.toHaveProperty("components");
+      expect(names(await page({ query: "rect", track: "t1" }))).toEqual(["box"]);
+    } finally {
+      renderer.mockImplementation(plain);
+    }
   });
 
   it("says whose the names and texts are, and what a missing prop and a key's frame mean", () => {

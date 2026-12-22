@@ -119,12 +119,11 @@ export function App({ menuBar, children }: AppProps) {
             )
           }
           right={
-            <>
-              {!kit && <JobStatus />}
+            <JobStatus>
               <StatusItem>
                 {t("app.version", { version: userText(window.kinetic?.app.version ?? "") })}
               </StatusItem>
-            </>
+            </JobStatus>
           }
         />
         {/* the command overlays: every one registered (commands/overlay-registry.ts) */}

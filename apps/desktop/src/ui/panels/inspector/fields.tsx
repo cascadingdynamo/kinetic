@@ -74,6 +74,7 @@ import {
   shownDecimals,
   shownUnit,
   typedWrite,
+  UNIT_TEXT,
   valueAtFrame,
   withMember,
 } from "./inspector-model.js";
@@ -970,13 +971,3 @@ function ListItems({
     </>
   );
 }
-
-/** A unit mark's text. */
-const UNIT_TEXT = {
-  px: () => t("inspector.unit.px"),
-  "°": () => t("inspector.unit.deg"),
-  "%": () => t("inspector.unit.percent"),
-  "×": () => t("inspector.unit.times"),
-  fr: () => t("inspector.unit.frames"),
-  fps: () => t("inspector.unit.fps"),
-} as const;

@@ -30,6 +30,7 @@ import {
   validateProject,
 } from "@kinetic/project";
 import { z } from "zod";
+import { componentName } from "../../../shared/clip-name.js";
 import { tableAfterLoad } from "../../../shared/component-table.js";
 import type { ComponentInfo } from "../../../worker/describe-components.js";
 import type { Unseen } from "../../cli-apply.js";
@@ -336,6 +337,15 @@ async function componentsOf(
     however Unicode stores it. */
 const searched = (s: string) => s.normalize("NFKC").toLowerCase().replace(/\s+/g, " ");
 
+/** Whether `query` finds one of Kinetic's components only by the name people see. A project's own of
+    that name has no other, and which it is only the render window knows. */
+const asksShownName = (query: string) =>
+  [...BUILTIN_COMPONENTS.keys()].some(
+    (name) =>
+      searched(componentName(name)).includes(searched(query)) &&
+      !searched(name).includes(searched(query)),
+  );
+
 /** The items the filters leave, or why they can't. */
 function narrowed(
   all: readonly Item[],
@@ -513,8 +523,12 @@ export async function findPage(
     (!changed_by_others && (kind === "component" || (!kind && !ofClips))) ||
     ((isDetailed(given) || values_at_frames !== undefined) && (!kind || kind === "clip"));
   const components = needed ? await componentsOf(loaded, context) : undefined;
+  const names =
+    !needed && loaded.componentFiles.length > 0 && asksShownName(given.query ?? "")
+      ? await componentsOf(loaded, context)
+      : components;
   // from the file itself: loading drops a prop called `__proto__`
-  const found = itemsFor(given, doc as unknown as Project, components, [
+  const found = itemsFor(given, doc as unknown as Project, names, [
     ...unseen.changed,
     ...unseen.unshown,
   ]);

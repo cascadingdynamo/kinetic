@@ -7,6 +7,7 @@ import { cpSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { BUILTIN_COMPONENTS } from "@kinetic/engine";
 import { isRefusal, type Refusal } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -21,6 +22,8 @@ import { edit } from "../../src/main/mcp/tools/edit.js";
 import { findPage } from "../../src/main/mcp/tools/find.js";
 import { withWriteLock } from "../../src/main/write-lock.js";
 import { AGENT_ACCESS_SETTINGS, agentAccess, chooseAgain } from "../../src/shared/agent-access.js";
+import { componentTable } from "../../src/shared/component-table.js";
+import { describeComponents } from "../../src/worker/describe-components.js";
 import { sharedTempDir } from "../helpers/shared-temp-dir.js";
 
 const freshDir = sharedTempDir("kinetic-mcp-approval-");
@@ -460,6 +463,43 @@ describe("what is asked", () => {
       const clip = { component: "Text", from: 70, duration: 5, props: { text: "a" } };
       const add = { type: "addClip", payload: { track: "t1", clip } };
       expect(await wants(add)).toBe('add 1 clip ("Text")');
+    });
+
+    it("and a sound by its file, as it was before the edit or as the edit brings it in", async () => {
+      const asset = (id: string, path: string) => ({ id, type: "audio", path });
+      const sound = (id: string) => ({ id: `s_${id}`, asset: id, from: 0, duration: 5 });
+      await save((doc) => {
+        doc.assets.push(asset("a1", "assets/audio/voice.wav"));
+        doc.tracks.push({ id: "s", name: "Sounds", kind: "audio", clips: [sound("a1")] });
+      });
+      expect(await wants(label("s_a1"))).toBe('change 1 clip ("voice.wav")');
+      const add = [
+        { type: "addAsset", payload: { asset: asset("a2", "assets/audio/bell.wav") } },
+        { type: "addClip", payload: { track: "s", clip: { ...sound("a2"), from: 9 } } },
+      ];
+      expect(await wants(...add)).toBe('add 1 clip ("bell.wav") and change other things');
+    });
+
+    it("and a component by the Timeline's name for it, unless it is the project's own", async () => {
+      await named([undefined]);
+      await save((doc) => {
+        doc.tracks[0].clips[0].component = "Rect";
+      });
+      const asked = async (own: object, input: object) => {
+        const info = { ...describeComponents(BUILTIN_COMPONENTS), ...own };
+        const window = {
+          inspect: async () => ({ problems: [], components: info }),
+          componentTable: () => componentTable(info),
+        };
+        const renderer = async () => window as never;
+        return form(await call(edit, { calls: [label("c1")], ...input }, undefined, { renderer }))
+          .question.text;
+      };
+      const own = { Rect: { source: "project", file: "components/Rect.ts", props: {} } };
+      for (const input of [{}, { mode: "draft" }]) {
+        expect(await asked({}, input)).toContain('change 1 clip ("Rectangle") in');
+        expect(await asked(own, input)).toContain('change 1 clip ("Rect") in');
+      }
     });
 
     it("never by an id that is another clip's name", async () => {

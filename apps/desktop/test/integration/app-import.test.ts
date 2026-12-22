@@ -1,8 +1,9 @@
 /**
  * Importing in the real window (design 2026-12-21, "One import"): Import Files… with the file
- * dialog's answer, a drop on the Timeline's lanes and one outside them, one refused file among
- * several, Cancel, one Undo, and a project closed in the middle of an import. The copies are held
- * at a gate (`holdWrites`) where a test acts during one.
+ * dialog's answer, a drop on the Timeline's lanes, below them and outside them (also where more
+ * tracks than fit would lie), one refused file among several, Cancel, one Undo, and a project
+ * closed in the middle of an import. The copies are held at a gate (`holdWrites`) where a test
+ * acts during one.
  */
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -159,6 +160,9 @@ describe("importing files", () => {
     expect(tracks.filter((x) => x.kind === "audio").map((x) => x.clips)).toMatchObject([
       [{ asset: ids[2], from, duration: 30 }],
     ]);
+    // a sound's clip reads as its file, not its asset's id
+    const shown = `[...document.querySelectorAll('${TL} .k-tlclip-name')].map((x) => x.textContent)`;
+    expect(await a.ui(shown)).toContain("voice.wav");
     expect(await a.ui(`${STORE}.selection.clips.length`)).toBe(3);
     // clips show themselves: no toast
     expect(await a.ui("window.__kineticTest.toasts().filter((x) => /import/i.test(x))")).toEqual(
@@ -186,6 +190,74 @@ describe("importing files", () => {
     expect(copies(dir, "images")).toEqual(["one.png", "two.png"]);
   });
 
+  it("with more tracks than fit, a drop beside the Timeline makes no clip on a hidden one", {
+    timeout: room(2, 2),
+  }, async () => {
+    const track = (n: number) => ({ id: `t${n}`, name: `t${n}`, kind: "visual", clips: [] });
+    const many = Array.from({ length: 30 }, (_, n) => track(n));
+    const dir = project(timelineProject(many));
+    const files = outside({ "one.png": pngFile(30, 20), "two.png": pngFile(60, 40) });
+    const a = await openTimeline(dir, false);
+    // half way down, so tracks are hidden above the panel's lanes and below them
+    await a.ui(`(() => { const b = document.querySelector('${TL} .k-tl-body');
+      b.scrollTop = (b.scrollHeight - b.clientHeight) / 2; })()`);
+    await a.settle();
+    const box = (await a.ui(`(() => {
+      const r = (s) => document.querySelector(s).getBoundingClientRect();
+      const [lanes, body] = [r('${TL} .k-tl-lanes'), r('${TL} .k-tl-body')];
+      return { x: Math.round(lanes.left + lanes.width / 2), top: body.top, bottom: body.bottom,
+        above: lanes.top, below: lanes.bottom, page: innerHeight };
+    })()`)) as Record<"x" | "top" | "bottom" | "above" | "below" | "page", number>;
+    const ruler = { x: box.x, y: Math.round(box.top - 6) };
+    const under = { x: box.x, y: Math.round(Math.min(box.bottom + 6, box.page - 2)) };
+    // both points are inside the lanes' whole box, or this proves nothing
+    expect(box.above).toBeLessThan(ruler.y);
+    expect(under.y).toBeGreaterThan(box.bottom);
+    expect(box.below).toBeGreaterThan(under.y);
+    const clips = `${DOC}.tracks.flatMap((x) => x.clips).length`;
+    for (const [n, at] of [ruler, under].entries()) {
+      await dragOver(a, files.slice(n, n + 1), at, DROP);
+      expect(await a.ui(`!!document.querySelector('${TL} .k-tl-ghost')`)).toBe(false);
+      await a.dragFiles("drop", files.slice(n, n + 1), at);
+      await a.waitFor(`${DOC}.assets.length === ${n + 1}`, imported(1));
+      expect(await a.ui(clips)).toBe(0);
+    }
+    expect(await a.ui(`${DOC}.tracks.length`)).toBe(30);
+  });
+
+  it("below the last lane the new track's outline shows, moves nothing, and the drop makes it", {
+    timeout: room(1, 1),
+  }, async () => {
+    const rect = { id: "r", component: "Rect", from: 0, duration: 300, props: {} };
+    const dir = project(
+      timelineProject([{ id: "low", name: "low", kind: "visual", clips: [rect] }]),
+    );
+    const files = outside({ "one.png": pngFile(30, 20) });
+    const a = await openTimeline(dir);
+    const at = (await a.ui(`(() => {
+      const r = document.querySelector('${TL} .k-tl-lanes').getBoundingClientRect();
+      const h = document.querySelector('${TL} .k-tl-head').getBoundingClientRect().height;
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + h * 1.5) };
+    })()`)) as Point;
+    const sizes = `(() => { const b = document.querySelector('${TL} .k-tl-body');
+      const c = document.querySelector('${TL} [data-clip="r"]').getBoundingClientRect();
+      return [b.scrollHeight, b.scrollWidth, b.scrollTop, c.left, c.top, c.width]; })()`;
+    const before = await a.ui(sizes);
+    await dragOver(a, files, at, `!!document.querySelector('${TL} .k-tl-ghost')`);
+    expect(await a.ui(DROP)).toBe(false);
+    expect(await a.ui(sizes)).toEqual(before);
+    // under the last lane, and over nothing of it
+    expect(
+      await a.ui(`document.querySelector('${TL} .k-tl-ghost').getBoundingClientRect().top >=
+        document.querySelector('${TL} .k-tl-head').getBoundingClientRect().bottom - 1`),
+    ).toBe(true);
+    await a.dragFiles("drop", files, at);
+    await a.waitFor(`${DOC}.tracks.length === 2`, imported(1));
+    expect(await a.ui(`${DOC}.tracks[1].clips.length`)).toBe(1);
+    expect(await a.ui(`${DOC}.tracks[0].clips.length`)).toBe(1);
+    await a.whenSettled();
+  });
+
   it("dropped outside the lanes they are only imported, and Cancel leaves nothing behind", {
     timeout: room(2, 1),
   }, async () => {
@@ -202,9 +274,13 @@ describe("importing files", () => {
       await a.waitFor(`!${DROP}`);
     };
 
+    const slot = "document.querySelector('.k-job').getBoundingClientRect().width";
+    const idle = await a.ui(slot);
     await a.holdWrites(true, "imports");
     await drop();
     await a.waitFor(JOB);
+    // the room it holds is enough, so nothing beside it moves
+    expect(await a.ui(slot)).toBe(idle);
     expect(await a.ui("document.querySelector('[data-job]').textContent")).toContain(
       "Importing 0%",
     );
@@ -222,6 +298,45 @@ describe("importing files", () => {
     await a.waitFor(toasted("Imported 1 file"), imported(1));
     expect(await a.ui(`${DOC}.assets.map((x) => x.path)`)).toEqual(["assets/images/photo.png"]);
     expect(await a.ui(`${DOC}.tracks[0].clips.length`)).toBe(0);
+
+    // the page can't have a file read that wasn't just chosen or dropped: not the last one again,
+    // and not one it says was dropped
+    const asks = (from: string) =>
+      a.ui(`window.kinetic.imports.run(99, ${STORE}.project.sessionId, "${from}")
+        .then((r) => r.problem?.code)`);
+    for (const from of ["drop", "dialog"]) expect(await asks(from)).toBe("import.notChosen");
+    await a.ui(`(() => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(["x"], "x.png", { type: "image/png" }));
+      document.body.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true }));
+    })()`);
+    expect(await asks("drop")).toBe("import.notChosen");
+    expect(copies(dir, "images")).toEqual(["photo.png"]);
+  });
+
+  it("dropped on a full-screen Preview they make no clip on the Timeline it covers", {
+    timeout: room(1, 1),
+  }, async () => {
+    const dir = project(EMPTY);
+    const a = await openTimeline(dir, false);
+    const files = outside({ "photo.png": pngFile(30, 20) });
+    const lane = `document.querySelector('${TL} .k-tl-lanes')`;
+    await a.ui("window.__kineticTest.api.runCommand('view.previewFullscreen'), 0");
+    await a.waitFor("!!document.querySelector('[data-preview-full]')");
+    await a.settle();
+    const at = await centreOf(a, `${TL} .k-tl-head`);
+    const x = (await a.ui(`(() => { const r = ${lane}.getBoundingClientRect();
+      return Math.round(r.left + r.width / 2); })()`)) as number;
+    // the covered lanes keep their box there, or this proves nothing
+    expect(
+      await a.ui(`(() => { const r = ${lane}.getBoundingClientRect();
+        return ${x} > r.left && ${x} < r.right && ${at.y} > r.top && ${at.y} < r.bottom; })()`),
+    ).toBe(true);
+    await dragOver(a, files, { x, y: at.y }, DROP);
+    await a.dragFiles("drop", files, { x, y: at.y });
+    await a.waitFor(`${DOC}.assets.length === 1`, imported(1));
+    expect(await a.ui(`${DOC}.tracks.flatMap((x) => x.clips).length`)).toBe(0);
+    await a.whenSettled();
   });
 
   const snapshotMs = SNAPSHOT_STEPS * slow;

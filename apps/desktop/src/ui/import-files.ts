@@ -6,16 +6,17 @@
  * what the Timeline doesn't show, and Output names each refused file and why.
  */
 import { createOperationContext } from "@kinetic/project";
-import type { ImportAnswer, ImportWrite, ShownJob } from "../shared/imports.js";
+import { roomToFree } from "../shared/disk-room.js";
+import type { ImportAnswer, ImportSource, ImportWrite, ShownJob } from "../shared/imports.js";
 import { oneLine } from "../shared/one-line.js";
-import { replaceSelection } from "../shared/selection.js";
+import { type ProjectSelection, replaceSelection, sameSelection } from "../shared/selection.js";
 import { t, type UiText, userText } from "../shared/strings/index.js";
 import { reportFailure } from "./command-errors.js";
 import { type Command, isTextEntry } from "./commands/registry.js";
 import { applyBatch, gestureInProgress, subscribeGesture } from "./history.js";
 import { notifyAll } from "./listeners.js";
 import { modalOpen } from "./look/kit/close-guard.js";
-import { keepFocusAcross } from "./look/kit/focus-modality.js";
+import { isParkedFocus, keepFocusAcross } from "./look/kit/focus-modality.js";
 import { mainDocument } from "./look/kit/host-window.js";
 import { appendOutput } from "./output/log.js";
 import { newClipLength, newTrack } from "./panels/timeline/add-clip.js";
@@ -25,13 +26,16 @@ import type { PointerPlace } from "./panels/timeline/model/landing.js";
 import { currentTimelineModel } from "./panels/timeline/use-model.js";
 import { timelineViewport } from "./panels/timeline/viewport-handle.js";
 import { isSwitchingProject, subscribeProjectSwitch } from "./project.js";
-import { setProjectSelection } from "./selection.js";
+import { getProjectSelection, setProjectSelection } from "./selection.js";
 import { useStore } from "./store.js";
 import { videoSizeOf } from "./video-size.js";
 
 /** An import the page asked for. `place`: where its clips go; none are made without one. */
 interface Run {
   place?: PointerPlace | undefined;
+  /** What had the focus, and what was selected, as it began. */
+  focus: Element | null;
+  selection: ProjectSelection;
   /** The change was made. */
   added: boolean;
   /** How many clips it made. */
@@ -43,28 +47,39 @@ const runs = new Map<number, Run>();
 /** Import Files…: the system's file dialog, then the import. */
 export async function chooseAndImport(place?: PointerPlace): Promise<void> {
   const asked = useStore.getState().project?.sessionId;
-  const files = await window.kinetic.imports.choose(t("import.choose"));
+  const count = await window.kinetic.imports.choose(t("import.choose"));
   // canceled, or another project opened behind the dialog
-  if (files.length === 0 || useStore.getState().project?.sessionId !== asked) return;
-  await importFiles(files, place);
+  if (count === 0 || useStore.getState().project?.sessionId !== asked) return;
+  await importFiles(count, "dialog", place);
 }
 
-/** Imports `files` (full paths) into the open project. */
-export async function importFiles(files: string[], place?: PointerPlace): Promise<void> {
+/** Imports the `count` files just chosen or dropped into the open project. Of a drop, call it
+    while the event is handled: main forgets the files after it. */
+export async function importFiles(
+  count: number,
+  from: ImportSource,
+  place?: PointerPlace,
+): Promise<void> {
   const project = useStore.getState().project;
   if (project?.sessionId === undefined) return;
   if (project.load.readOnly) {
-    failed(files.length, undefined, t("import.readOnly.fix"));
+    failed(count, undefined, t("import.readOnly.fix"));
     return;
   }
   const id = ++lastRun;
-  const run: Run = { place, added: false, clips: 0 };
+  const run: Run = {
+    place,
+    focus: mainDocument().activeElement,
+    selection: getProjectSelection(),
+    added: false,
+    clips: 0,
+  };
   runs.set(id, run);
   try {
-    const r = await window.kinetic.imports.run(id, project.sessionId, files);
+    const r = await window.kinetic.imports.run(id, project.sessionId, from);
     // all of them were in the project already: only their clips are new
     if (r.ok && !run.added && place) await addImported(run, project.sessionId, [], r.files);
-    report(r, run, files.length);
+    report(r, run, count);
   } catch (e) {
     reportFailure({ id: "file.import", title: t("command.file.import") }, e);
   } finally {
@@ -86,9 +101,18 @@ function whenQuiet(): Promise<void> {
   });
 }
 
-/** Whether the user is in the middle of something the new clips' selection would take away. */
-function busyElsewhere(): boolean {
-  return modalOpen() || isTextEntry(mainDocument().activeElement);
+/** Whether the user is in the middle of something the new clips' selection would take away: a
+    dialog, typing, or a control they went to or something they selected since the import began (a
+    click on a clip moves no focus). */
+function busyElsewhere({ focus, selection }: Run): boolean {
+  const { activeElement: now, body } = mainDocument();
+  const nowhere = now === null || now === body || isParkedFocus(now);
+  return (
+    modalOpen() ||
+    isTextEntry(now) ||
+    !(nowhere || now === focus) ||
+    !sameSelection(getProjectSelection(), selection)
+  );
 }
 
 /** Adds what was copied (`calls`) and the clips, as one change. False when it wasn't made. */
@@ -117,18 +141,20 @@ async function addImported(
   if (all.length === 0) return true;
   // a refusal has its own toast
   if (!(await applyBatch(all, { by: "you", label: "command.file.import" }))) return false;
-  if (run) Object.assign(run, { added: true, clips: made.clips.length });
-  showClips(made.clips);
+  if (run) {
+    Object.assign(run, { added: true, clips: made.clips.length });
+    showClips(made.clips, run);
+  }
   return true;
 }
 
-function showClips(ids: string[]): void {
+function showClips(ids: string[], run: Run): void {
   const after = currentTimelineModel();
   const boxes = ids.flatMap((id) => after.clips.get(id) ?? []);
   const [first] = boxes;
   if (!first) return;
   const track = after.tracks[first.track];
-  if (!busyElsewhere()) {
+  if (!busyElsewhere(run)) {
     setProjectSelection(replaceSelection({ clips: ids }));
     if (track) timelineViewport()?.reveal?.(track.id, first.id);
   }
@@ -180,9 +206,8 @@ function fixFor(code: string): UiText<"errorFix"> {
 }
 
 function amount(bytes: number): UiText<"errorFix"> {
-  return bytes >= 1e9
-    ? t("import.diskFull.fixGB", { gb: Math.ceil(bytes / 1e8) / 10 })
-    : t("import.diskFull.fixMB", { mb: Math.ceil(bytes / 1e6) });
+  const room = roomToFree(bytes);
+  return "gb" in room ? t("import.diskFull.fixGB", room) : t("import.diskFull.fixMB", room);
 }
 
 function failed(count: number, name: string | undefined, fix: UiText<"errorFix">): void {

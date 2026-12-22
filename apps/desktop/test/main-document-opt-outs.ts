@@ -42,6 +42,21 @@ const MAIN_TIMERS =
 
 export const MAIN_DOCUMENT_OPT_OUTS: MainDocumentOptOut[] = [
   {
+    file: `${UI}/preload.ts`,
+    line: "window.addEventListener(",
+    reason: "the preload runs in the main window alone and can't import the kit; it hears drops.",
+  },
+  {
+    file: `${UI}/preload.ts`,
+    line: 'window.addEventListener("dragstart", ownDragBegins, true);',
+    reason: "as above; it hears the drags that begin in the page.",
+  },
+  {
+    file: `${UI}/preload.ts`,
+    line: "window.addEventListener(type, ownDragOver, true);",
+    reason: "as above; it hears them end.",
+  },
+  {
     file: `${UI}/code/load.ts`,
     line: 'const url = new URL("code-view.js", document.baseURI).href;',
     reason:

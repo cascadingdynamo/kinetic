@@ -20,6 +20,7 @@ import {
   ProjectSession,
   projectFsError,
   RELOAD_DEBOUNCE_MS,
+  type SessionOptions,
 } from "../../src/main/project-session.js";
 import { applyProjectBatch } from "../../src/main/project-write.js";
 import type { ProjectPayload } from "../../src/shared/bridge.js";
@@ -251,20 +252,26 @@ describe("ProjectSession watching", () => {
     vi.useRealTimers();
   });
 
-  async function openAt(dir: string): Promise<{ got: ProjectPayload[]; s: ProjectSession }> {
+  async function openAt(
+    dir: string,
+    more: SessionOptions = {},
+  ): Promise<{ got: ProjectPayload[]; s: ProjectSession }> {
     const got: ProjectPayload[] = [];
     const s = await ProjectSession.open(dir, (p) => got.push(p), {
       io: ft.io,
       watch: fw.watch,
       bundle,
+      ...more,
     });
     sessions.push(s);
     return { got, s };
   }
-  async function openCopy(): Promise<{ dir: string; got: ProjectPayload[]; s: ProjectSession }> {
+  async function openCopy(
+    more?: SessionOptions,
+  ): Promise<{ dir: string; got: ProjectPayload[]; s: ProjectSession }> {
     const dir = join(temp(), "proj");
     cpSync(fx("ok"), dir, { recursive: true });
-    return { dir, ...(await openAt(dir)) };
+    return { dir, ...(await openAt(dir, more)) };
   }
   /** The folder's own watch hears a change of `rel`. */
   const changed = (dir: string, rel: string | null) => fw.emit(dir, rel);
@@ -290,6 +297,55 @@ describe("ProjectSession watching", () => {
     changed(dir, "images/new.png");
     expect(await idle()).toBe(true);
     expect(reloads(got)).toHaveLength(1);
+  });
+
+  it("tells of the drafts folder's changes, together, and reads nothing of the project for them", async () => {
+    let told = 0;
+    const { dir, got } = await openCopy({ onDrafts: () => told++ });
+    for (const rel of ["drafts", "drafts/a.json.tmp", "drafts/a.json"])
+      changed(dir, join(".kinetic", rel));
+    await until("the drafts", () => told > 0);
+    expect(await idle()).toBe(true);
+    expect(told).toBe(1);
+    // an agent that writes all the time doesn't hold it back
+    for (let i = 0; i < 4; i++) {
+      changed(dir, join(".kinetic", "drafts", "a.json"));
+      await ft.advance(RELOAD_DEBOUNCE_MS / 2);
+    }
+    expect(told).toBeGreaterThan(1);
+    expect(await idle()).toBe(true);
+    const before = told;
+    changed(dir, join(".kinetic", "requests", "a.json"));
+    changed(dir, join(".kinetic", "drafts-old"));
+    expect(await idle()).toBe(true);
+    expect(told).toBe(before);
+    expect(reloads(got)).toEqual([]);
+    // the OS doesn't say what changed
+    changed(dir, null);
+    await until("the drafts, looked at again", () => told === before + 1);
+  });
+
+  it("tells of the drafts once the folder is gone, also with a change of them still waiting", async () => {
+    const said: string[] = [];
+    const { dir, got } = await openCopy({
+      onDrafts: () => said.push(got.at(-1)?.reason ?? "none"),
+    });
+    renameSync(dir, `${dir}-moved`);
+    temps.push(`${dir}-moved`);
+    changed(dir, join(".kinetic", "drafts"));
+    fw.emit(dirname(dir), "proj");
+    await until("'gone'", () => got.some((p) => p.reason === "gone"));
+    expect(await idle()).toBe(true);
+    expect(said).toEqual(["gone"]);
+  });
+
+  it("tells of no drafts once closed", async () => {
+    let told = 0;
+    const { dir, s } = await openCopy({ onDrafts: () => told++ });
+    changed(dir, join(".kinetic", "drafts", "a.json"));
+    s.close();
+    expect(await idle()).toBe(true);
+    expect(told).toBe(0);
   });
 
   it.each(["opening", "refreshing"])(

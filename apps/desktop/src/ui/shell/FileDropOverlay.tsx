@@ -64,102 +64,107 @@ function answer(e: DragEvent, dt: DataTransfer): { over: Over | null; lanes: boo
   return { over: { files: what.count }, lanes: place !== null };
 }
 
+/** Answers the drags of files over the window. `tell`: what the overlay says now, and whether the
+    Timeline shows it instead. Returns its end. */
+export function watchFileDrags(tell: (over: Over | null, lanes: boolean) => void): () => void {
+  // dragenter/dragleave fire for every element crossed; count them to know when the drag leaves.
+  let depth = 0;
+  const clear = () => {
+    tell(null, false);
+    endTimelineDrag();
+  };
+  const hide = () => {
+    depth = 0;
+    clear();
+  };
+  const show = (e: DragEvent, dt: DataTransfer) => {
+    const now = answer(e, dt);
+    // Always cancel, or the page would navigate to a dropped file.
+    e.preventDefault();
+    dt.dropEffect = now.over ? "copy" : "none";
+    tell(now.over, now.lanes);
+  };
+  const onEnter = (e: DragEvent) => {
+    if (!carriesFiles(e.dataTransfer)) return;
+    depth++;
+    show(e, e.dataTransfer);
+  };
+  const onOver = (e: DragEvent) => {
+    if (carriesFiles(e.dataTransfer)) show(e, e.dataTransfer);
+  };
+  const onLeave = (e: DragEvent) => {
+    if (!carriesFiles(e.dataTransfer)) return;
+    depth = Math.max(0, depth - 1);
+    if (depth === 0) clear();
+  };
+  const onDrop = (e: DragEvent) => {
+    const dt = e.dataTransfer;
+    if (!carriesFiles(dt)) return;
+    e.preventDefault();
+    const { project } = useStore.getState();
+    const what = draggedIn(dt);
+    const place =
+      timelineViewport()?.dragFiles?.({ x: e.clientX, y: e.clientY }, what) ?? undefined;
+    hide();
+    if (project && covered()) return;
+    const items = Array.from(dt.items).filter((i) => i.kind === "file");
+    const [item, ...others] = items;
+    if (!item) {
+      refuse(t("drop.empty.what"), t("drop.several.fix"), "warn");
+      return;
+    }
+    if (others.length > 0 && !project) {
+      const count = items.length;
+      refuse(t("drop.several.what", { count }), t("drop.several.fix"), "warn");
+      return;
+    }
+    const file = item.getAsFile();
+    const folder = others.length === 0 && item.webkitGetAsEntry()?.isDirectory === true;
+    if (!project && !(file && folder)) {
+      const what = file ? t("drop.fileNamed.what", { file: file.name }) : t("drop.file.what");
+      refuse(what, t("drop.file.fix"), "warn");
+      return;
+    }
+    if (file && folder) {
+      const dir = window.kinetic.project.pathForFile(file);
+      if (dir === "") refuse(t("drop.path.what", { folder: file.name }), t("drop.path.fix"), "bad");
+      else void openProjectFolder(dir);
+      return;
+    }
+    // main has their paths from the preload, which leaves out the same ones
+    const onDisk = Array.from(dt.files).filter((f) => window.kinetic.project.pathForFile(f));
+    if (onDisk.length === 0) {
+      // such as a picture dragged out of a web page, which has no place on the disk
+      refuse(t("import.noPath.what"), t("import.noPath.fix"), "bad");
+      return;
+    }
+    void importFiles(onDisk.length, "drop", place === "refused" ? undefined : place);
+  };
+  window.addEventListener("dragenter", onEnter);
+  window.addEventListener("dragover", onOver);
+  window.addEventListener("dragleave", onLeave);
+  window.addEventListener("drop", onDrop);
+  window.addEventListener("dragend", hide);
+  return () => {
+    window.removeEventListener("dragenter", onEnter);
+    window.removeEventListener("dragover", onOver);
+    window.removeEventListener("dragleave", onLeave);
+    window.removeEventListener("drop", onDrop);
+    window.removeEventListener("dragend", hide);
+  };
+}
+
 export function FileDropOverlay() {
   const [over, setOver] = useState<Over | null>(null);
   const [lanes, setLanes] = useState(false);
-
-  useEffect(() => {
-    // dragenter/dragleave fire for every element crossed; count them to know when the drag leaves.
-    let depth = 0;
-    const clear = () => {
-      setOver(null);
-      setLanes(false);
-      endTimelineDrag();
-    };
-    const hide = () => {
-      depth = 0;
-      clear();
-    };
-    const show = (e: DragEvent, dt: DataTransfer) => {
-      const now = answer(e, dt);
-      // Always cancel, or the page would navigate to a dropped file.
-      e.preventDefault();
-      dt.dropEffect = now.over ? "copy" : "none";
-      setOver((was) => (JSON.stringify(was) === JSON.stringify(now.over) ? was : now.over));
-      setLanes(now.lanes);
-    };
-    const onEnter = (e: DragEvent) => {
-      if (!carriesFiles(e.dataTransfer)) return;
-      depth++;
-      show(e, e.dataTransfer);
-    };
-    const onOver = (e: DragEvent) => {
-      if (carriesFiles(e.dataTransfer)) show(e, e.dataTransfer);
-    };
-    const onLeave = (e: DragEvent) => {
-      if (!carriesFiles(e.dataTransfer)) return;
-      depth = Math.max(0, depth - 1);
-      if (depth === 0) clear();
-    };
-    const onDrop = (e: DragEvent) => {
-      const dt = e.dataTransfer;
-      if (!carriesFiles(dt)) return;
-      e.preventDefault();
-      const { project } = useStore.getState();
-      const what = draggedIn(dt);
-      const place =
-        timelineViewport()?.dragFiles?.({ x: e.clientX, y: e.clientY }, what) ?? undefined;
-      hide();
-      if (project && covered()) return;
-      const items = Array.from(dt.items).filter((i) => i.kind === "file");
-      const [item, ...others] = items;
-      if (!item) {
-        refuse(t("drop.empty.what"), t("drop.several.fix"), "warn");
-        return;
-      }
-      if (others.length > 0 && !project) {
-        const count = items.length;
-        refuse(t("drop.several.what", { count }), t("drop.several.fix"), "warn");
-        return;
-      }
-      const file = item.getAsFile();
-      const folder = others.length === 0 && item.webkitGetAsEntry()?.isDirectory === true;
-      if (!project && !(file && folder)) {
-        const what = file ? t("drop.fileNamed.what", { file: file.name }) : t("drop.file.what");
-        refuse(what, t("drop.file.fix"), "warn");
-        return;
-      }
-      if (file && folder) {
-        const dir = window.kinetic.project.pathForFile(file);
-        if (dir === "")
-          refuse(t("drop.path.what", { folder: file.name }), t("drop.path.fix"), "bad");
-        else void openProjectFolder(dir);
-        return;
-      }
-      // read now: the items are gone once this handler returns
-      const paths = Array.from(dt.files)
-        .map((f) => window.kinetic.project.pathForFile(f))
-        .filter((path) => path !== "");
-      if (paths.length === 0) {
-        // such as a picture dragged out of a web page, which has no place on the disk
-        refuse(t("import.noPath.what"), t("import.noPath.fix"), "bad");
-        return;
-      }
-      void importFiles(paths, place === "refused" ? undefined : place);
-    };
-    window.addEventListener("dragenter", onEnter);
-    window.addEventListener("dragover", onOver);
-    window.addEventListener("dragleave", onLeave);
-    window.addEventListener("drop", onDrop);
-    window.addEventListener("dragend", hide);
-    return () => {
-      window.removeEventListener("dragenter", onEnter);
-      window.removeEventListener("dragover", onOver);
-      window.removeEventListener("dragleave", onLeave);
-      window.removeEventListener("drop", onDrop);
-      window.removeEventListener("dragend", hide);
-    };
-  }, []);
+  useEffect(
+    () =>
+      watchFileDrags((now, onLanes) => {
+        setOver((was) => (JSON.stringify(was) === JSON.stringify(now) ? was : now));
+        setLanes(onLanes);
+      }),
+    [],
+  );
 
   const said =
     over === null

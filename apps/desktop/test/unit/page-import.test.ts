@@ -10,7 +10,8 @@ let dragging = false;
 let made = true;
 const gestures = new Set<() => void>();
 const batches: { calls: OperationCall[]; label?: string }[] = [];
-vi.mock("../../src/ui/history.js", () => ({
+vi.mock("../../src/ui/history.js", async (original) => ({
+  ...(await original<typeof import("../../src/ui/history.js")>()),
   gestureInProgress: () => dragging,
   subscribeGesture: (fn: () => void) => {
     gestures.add(fn);
@@ -27,10 +28,6 @@ vi.mock("../../src/ui/history.js", () => ({
     show(JSON.parse(r.text));
     return true;
   },
-}));
-vi.mock("../../src/ui/project.js", () => ({
-  isSwitchingProject: () => false,
-  subscribeProjectSwitch: () => () => {},
 }));
 
 import { applyBatchToText, createOperationContext } from "@kinetic/project";
@@ -50,6 +47,7 @@ import {
 } from "../../src/ui/import-files.js";
 import { listOutput } from "../../src/ui/output/log.js";
 import { clipAdded } from "../../src/ui/panels/timeline/clip-added.js";
+import { duringSwitch } from "../../src/ui/project.js";
 import { useStore } from "../../src/ui/store.js";
 
 const doc = {
@@ -160,7 +158,7 @@ afterEach(() => {
 describe("an import", () => {
   it("adds only the assets, as one entry, and says so", async () => {
     imports([picture(0), picture(1)]);
-    await importFiles(["/x/p0.png", "/x/p1.png"]);
+    await importFiles(2, "drop");
     expect(batches.map((b) => [b.label, b.calls.map((c) => c.type)])).toEqual([
       ["command.file.import", ["addAsset", "addAsset"]],
     ]);
@@ -169,7 +167,7 @@ describe("an import", () => {
 
   it("adds the clips of a drop in the same entry, selected and said, with no toast", async () => {
     imports([picture(0), picture(1)]);
-    await importFiles(["/x/p0.png", "/x/p1.png"], { track: "main", frame: 3 });
+    await importFiles(2, "drop", { track: "main", frame: 3 });
     expect(batches).toHaveLength(1);
     const ids = tracks()[0]?.clips.map((c) => c.id);
     expect(ids).toHaveLength(2);
@@ -181,26 +179,91 @@ describe("an import", () => {
   it("makes the clips of files the project had already", async () => {
     show({ ...doc, assets: [{ id: "a0", type: "image", path: "assets/p0.png" }] });
     imports([picture(0, { already: true })]);
-    await importFiles(["/x/p0.png"], { track: null, frame: 0 });
+    await importFiles(1, "drop", { track: null, frame: 0 });
     expect(tracks()).toHaveLength(2);
     expect(toasts()).toEqual([]);
 
-    await importFiles(["/x/p0.png"]);
+    await importFiles(1, "drop");
     expect(toasts()).toEqual(["The file is in the project already"]);
   });
 
   it("leaves the selection to someone who is typing", async () => {
     typing = { tagName: "TEXTAREA" };
     imports([picture(0)]);
-    await importFiles(["/x/p0.png"], { track: "main", frame: 0 });
+    await importFiles(1, "drop", { track: "main", frame: 0 });
     expect(tracks()[0]?.clips).toHaveLength(1);
     expect(useStore.getState().selection.clips).toEqual([]);
+  });
+
+  it("leaves the focus and the selection where the user has gone meanwhile", async () => {
+    const at = { track: "main", frame: 0 };
+    const [button, slider] = [{ tagName: "BUTTON" }, { tagName: "DIV" }];
+    typing = button;
+    imports([picture(0)]);
+    const done = importFiles(1, "drop", at);
+    typing = slider;
+    await done;
+    expect(tracks()[0]?.clips).toHaveLength(1);
+    expect(useStore.getState().selection.clips).toEqual([]);
+    // still on the control it was on, or on none since that one went away: the clips take it
+    for (const [n, later] of [slider, null].entries()) {
+      useStore.setState({ selection: EMPTY_SELECTION });
+      imports([picture(n + 1)]);
+      typing = slider;
+      const next = importFiles(1, "drop", at);
+      typing = later;
+      await next;
+      expect(useStore.getState().selection.clips).toHaveLength(1);
+    }
+  });
+
+  it("leaves the selection made during the import, also with no focus moved", async () => {
+    const at = { track: "main", frame: 0 };
+    imports([picture(0), picture(1)]);
+    await importFiles(2, "drop", at);
+    const [one = "", two = ""] = tracks()[0]?.clips.map((c) => c.id) ?? [];
+    const select = (...clips: string[]) =>
+      useStore.setState({ selection: { ...EMPTY_SELECTION, clips } });
+    select(one);
+    imports([picture(2)]);
+    const done = importFiles(1, "drop", at);
+    select(two);
+    await done;
+    expect(useStore.getState().selection.clips).toEqual([two]);
+    // the same one as at the start: the new clips take it
+    imports([picture(3)]);
+    await importFiles(1, "drop", at);
+    expect(useStore.getState().selection.clips).not.toContain(two);
+  });
+
+  it("waits while the project is being closed, and adds only if it stays open", async () => {
+    for (const leaves of [false, true]) {
+      batches.length = 0;
+      show(doc);
+      const [asked, answered] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+      const switching = duringSwitch(() => answered.promise);
+      imports([picture(0)]);
+      const run = main;
+      main = (...a) => {
+        asked.resolve();
+        return run(...a);
+      };
+      const done = importFiles(1, "drop", { track: "main", frame: 0 });
+      await asked.promise;
+      for (let n = 0; n < 5; n++) await Promise.resolve();
+      expect(batches).toEqual([]);
+      if (leaves) show(doc, { sessionId: 2 });
+      answered.resolve();
+      await switching;
+      await done;
+      expect(batches).toHaveLength(leaves ? 0 : 1);
+    }
   });
 
   it("waits for a drag to end", async () => {
     dragging = true;
     imports([picture(0)]);
-    const done = importFiles(["/x/p0.png"]);
+    const done = importFiles(1, "drop");
     await vi.waitFor(() => expect(gestures.size).toBe(1));
     expect(batches).toEqual([]);
     dragging = false;
@@ -213,7 +276,7 @@ describe("an import", () => {
   it("never adds to another project opened meanwhile", async () => {
     dragging = true;
     imports([picture(0)]);
-    const done = importFiles(["/x/p0.png"]);
+    const done = importFiles(1, "drop");
     await vi.waitFor(() => expect(gestures.size).toBe(1));
     show(doc, { sessionId: 2 });
     dragging = false;
@@ -222,11 +285,18 @@ describe("an import", () => {
     expect(batches).toEqual([]);
   });
 
+  it("asks main within the drop itself: main forgets the files after it", async () => {
+    imports([picture(0)]);
+    const done = importFiles(1, "drop");
+    expect(window.kinetic.imports.run).toHaveBeenCalledWith(expect.any(Number), 1, "drop");
+    await done;
+  });
+
   it("starts nothing in a read-only project, nor after a canceled dialog", async () => {
-    choose.mockResolvedValue([]);
+    choose.mockResolvedValue(0);
     await chooseAndImport();
     show(doc, { readOnly: "newer" });
-    await importFiles(["/x/p0.png"]);
+    await importFiles(1, "drop");
     expect(window.kinetic.imports.run).not.toHaveBeenCalled();
     expect(toasts()).toEqual(["Couldn't import the file. The project is read-only."]);
   });
@@ -236,7 +306,7 @@ describe("what is said when files are refused", () => {
   const heic = { name: "photo.heic", code: "import.heic" };
   it("one: its name and what to do, and the rest comes in", async () => {
     imports([picture(0)], [heic]);
-    await importFiles(["/x/p0.png", "/x/photo.heic"]);
+    await importFiles(2, "drop");
     expect(toasts()).toEqual([
       "Couldn't import photo.heic. This computer can't read HEIC photos. Save it as JPEG.",
       "Imported 1 file",
@@ -249,35 +319,35 @@ describe("what is said when files are refused", () => {
 
   it("several: one toast, with the reason when it is the same for all", async () => {
     imports([picture(0)], [heic, { ...heic, name: "b.heic" }]);
-    await importFiles(["1", "2", "3"]);
+    await importFiles(3, "drop");
     expect(toasts()[0]).toMatch(/^Couldn't import 2 files\. This computer/);
     useStore.setState({ toasts: [] });
     imports([picture(1)], [heic, { name: "a.svg", code: "import.svg" }]);
-    await importFiles(["1", "2", "3"]);
+    await importFiles(3, "drop");
     expect(toasts()[0]).toBe("Couldn't import 2 files. Output has the reason for each.");
   });
 
   it("a full disk: how much to free; a cancel: that it was; the change's own refusal: nothing", async () => {
     const full = { code: "import.diskFull", message: "The disk is full." };
     refuses({ problem: full, short: 1.15e9, refused: [] });
-    await importFiles(["1", "2", "3"]);
+    await importFiles(3, "drop");
     expect(toasts()).toEqual([
       "Couldn't import 3 files. The disk is full. Free 1.2 GB, then import again.",
     ]);
     useStore.setState({ toasts: [] });
     refuses({ problem: { code: "import.canceled", message: "x" }, refused: [] });
-    await importFiles(["1"]);
+    await importFiles(1, "drop");
     expect(toasts()).toEqual(["Import canceled"]);
     useStore.setState({ toasts: [] });
     made = false;
     imports([picture(0)]);
-    await importFiles(["1"]);
+    await importFiles(1, "drop");
     expect(toasts()).toEqual([]);
   });
 
   it("a moving picture: that only its first frame shows", async () => {
     imports([picture(0, { moving: true })]);
-    await importFiles(["1"], { track: "main", frame: 0 });
+    await importFiles(1, "drop", { track: "main", frame: 0 });
     expect(toasts()).toEqual(["1 picture shows only the first frame"]);
   });
 });

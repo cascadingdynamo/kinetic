@@ -5,8 +5,9 @@
  * list (arrivals and removals wait until it leaves).
  */
 import { describe, expect, it } from "vitest";
+import { namesBefore } from "../../src/shared/names-before.js";
 import type { Entry } from "../../src/ui/history.js";
-import { namesBefore, touchedName, valuesText } from "../../src/ui/history-names.js";
+import { touchedName, valuesText } from "../../src/ui/history-names.js";
 import {
   entryName,
   type HistoryRow,
@@ -183,13 +184,16 @@ describe("History names clips as the Timeline does (#552)", () => {
     [{ name: "Title", component: "Badge" }, "Title"],
     [{ name: "   ", component: "Badge" }, "Badge"],
     [{ component: "Rect" }, "Rectangle"],
+    [{ asset: "a1" }, "voice.wav"],
+    [{ name: "Narrator", asset: "a1" }, "Narrator"],
     [{ asset: "music" }, "music"],
     [{}, "c1"],
   ] as const)("keeps the shown name after removing %o", (clip, name) => {
     const calls = [{ type: "removeClip", payload: { clip: "c1" } }];
     const kind = "asset" in clip ? "audio" : "visual";
     const clips = [{ id: "c1", from: 0, duration: 5, ...clip }];
-    const doc = { tracks: [{ id: "t1", kind, clips }] };
+    const assets = [{ id: "a1", type: "audio", path: "assets/audio/voice.wav" }];
+    const doc = { tracks: [{ id: "t1", kind, clips }], assets };
     expect(buildTimeline(doc).clips.get("c1")?.name).toBe(name);
     const before = namesBefore(doc, calls, []);
     const removed = entry({ by: "you", seq: 1, calls, before });

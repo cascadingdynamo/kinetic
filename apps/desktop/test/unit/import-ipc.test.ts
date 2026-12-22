@@ -88,7 +88,10 @@ const page = {
 };
 const call = async (channel: string, ...args: unknown[]) =>
   on.get(channel)?.({ sender: page, senderFrame: mainFrame }, ...args);
-const importPhoto = () => call("imports:run", 1, sessionId, [photo]) as Promise<ImportAnswer>;
+const importPhoto = async () => {
+  await call("imports:dropped", [photo]);
+  return (await call("imports:run", 1, sessionId, "drop")) as ImportAnswer;
+};
 
 function project(name: string): string {
   const dir = join(root, name);
@@ -169,7 +172,7 @@ it.each(["closed", "switched"])(
     const leaving = (how === "closed" ? call("project:close") : call("project:open", b)).then(gone);
     // main has let go of it once another import into it is refused
     await vi.waitFor(async () => {
-      const r = (await call("imports:run", 2, old, [join(root, "missing.png")])) as ImportAnswer;
+      const r = (await call("imports:run", 2, old, "drop")) as ImportAnswer;
       expect(r).toMatchObject({ problem: { code: "import.closed" } });
     });
     expect(gone).not.toHaveBeenCalled(); // the folder isn't free yet

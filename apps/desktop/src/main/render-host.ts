@@ -3,7 +3,7 @@
  *
  * Containment for AI-written component code (it runs in the host page's worker only):
  * - the window has no Node (sandbox, contextIsolation, no nodeIntegration in page or worker) and
- *   a preload that exposes only `hostApi` (onJob, reply, chunk, sample, diagnostics);
+ *   a preload that exposes only `hostApi` (onJob, reply, chunk, sample, sound, diagnostics);
  * - its own in-memory session serves the page from a custom scheme with a strict CSP
  *   (`connect-src 'none'`, scripts only from the app and blob:) and cancels every request whose
  *   scheme is not blob:, data: or that custom scheme (see request-filter.ts);
@@ -70,6 +70,7 @@ import {
   MAX_FULL_BYTES,
   REPLY_CHANNEL,
   SAMPLE_CHANNEL,
+  SOUND_CHANNEL,
 } from "../worker/protocol.js";
 import {
   checkSpace,
@@ -98,6 +99,7 @@ import { newerProjectHeader } from "./project-upgrade.js";
 import { RenderRecovery, recoveryFile, verifiedDraw } from "./render-recovery.js";
 import { RENDER_HOST_ALLOWED, RENDER_HOST_SCHEME, requestScheme } from "./request-filter.js";
 import { registerSchemes } from "./schemes.js";
+import { exportSounds } from "./waveform-files.js";
 
 declare const __APP_VERSION__: string | undefined;
 
@@ -116,6 +118,7 @@ const SERVED: Record<string, string> = {
   "/host.html": "text/html; charset=utf-8",
   "/host.js": "text/javascript; charset=utf-8",
   "/render-worker.js": "text/javascript; charset=utf-8",
+  "/sound-worker.js": "text/javascript; charset=utf-8",
 };
 
 /** Must run before the app is ready. Importing this module does it automatically. */
@@ -281,6 +284,8 @@ interface FrameCheck {
   unlikeFrames: number[] | null;
 }
 
+type ExportSounds = Awaited<ReturnType<typeof exportSounds>>;
+
 interface Pending {
   recovery: string;
   disabled: DisabledClip[];
@@ -289,6 +294,7 @@ interface Pending {
   loading?: string | null;
   stream?: ExportStream;
   reader?: ReturnType<typeof sampleReader>;
+  sounds?: ExportSounds;
   /** Only jobs that draw have a range. Its notice stays undefined until the load reply. */
   draw: { frame: number; last: number; notice?: DrawNotice | null } | undefined;
   /** Task 8 load problems of the project, reported along with the worker's. */
@@ -540,6 +546,11 @@ export class RenderHost {
         return null;
       }
     });
+    wc.ipc.handle(
+      SOUND_CHANNEL,
+      async (_e, id: number, asset: unknown, position: unknown, length: unknown) =>
+        (current() && (await this.pending.get(id)?.sounds?.piece(asset, position, length))) || null,
+    );
     wc.ipc.on(DIAGNOSTICS_CHANNEL, (_e, msg: unknown) => {
       if (current()) this.relay.accept(msg, (id) => this.pending.has(id));
     });
@@ -678,6 +689,7 @@ export class RenderHost {
   private finish(jobId: number): Pending | undefined {
     const p = this.pending.get(jobId);
     this.pending.delete(jobId);
+    p?.sounds?.close();
     this.relay.endJob(jobId);
     return p;
   }
@@ -940,6 +952,7 @@ export class RenderHost {
     o: JobOptions & {
       stream?: ExportStream;
       reader?: ReturnType<typeof sampleReader>;
+      sounds?: ExportSounds;
       onProgress?: ((done: number, total: number) => void) | undefined;
       onChecked?: OnChecked;
       onFull?: OnFull | undefined;
@@ -1004,6 +1017,7 @@ export class RenderHost {
         reject: rej,
         ...(o.stream ? { stream: o.stream } : {}),
         ...(o.reader ? { reader: o.reader } : {}),
+        ...(o.sounds ? { sounds: o.sounds } : {}),
         ...(o.onProgress ? { onProgress: o.onProgress } : {}),
         ...(o.onChecked ? { onChecked: o.onChecked } : {}),
         ...(o.onFull ? { onFull: o.onFull } : {}),
@@ -1409,7 +1423,7 @@ export class RenderHost {
           ...(pairs ? { pairs } : {}),
         }),
         signal,
-        { onProgress, stream, onFull: full?.keep("drawn") },
+        { onProgress, stream, sounds: await exportSounds(p), onFull: full?.keep("drawn") },
       );
       const r = await started.result;
       if (r.type !== "done") throw new Error("render host sent an unexpected reply");
