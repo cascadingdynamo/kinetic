@@ -28,6 +28,7 @@ const TITLES: Record<ProblemCode, () => UiText<"status">> = {
   crashed: () => t("checks.title.crashed"),
   "unreadable-asset-file": () => t("checks.title.unreadableAssetFile"),
   "missing-asset-file": () => t("checks.title.missingAssetFile"),
+  "no-sound-output": () => t("checks.title.noSoundOutput"),
   "project-folder-gone": () => t("checks.title.projectFolderMissing"),
   "invalid-prefs": () => t("checks.title.invalidPrefs"),
   "unknown-modifier": () => t("checks.title.unknownModifier"),

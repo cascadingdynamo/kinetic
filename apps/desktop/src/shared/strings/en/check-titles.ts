@@ -100,6 +100,11 @@ export const checkTitles = {
     slot: "status",
     note: "Name of the Live Checks warning that a project's own component has the same name as a built-in component (Rect, Text...), so the project's one is used instead, shown in quotes in its Mute and Unmute buttons.",
   },
+  "checks.title.noSoundOutput": {
+    text: "No sound output",
+    slot: "status",
+    note: "Name of the Live Checks check for a computer with nothing to play the Preview's sound on.",
+  },
   "checks.title.unreadableAssetFile": {
     text: "Unreadable asset file",
     slot: "status",

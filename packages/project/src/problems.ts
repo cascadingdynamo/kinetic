@@ -22,6 +22,7 @@ export type ProblemCode =
   | "crashed"
   | "unreadable-asset-file"
   | "missing-asset-file"
+  | "no-sound-output"
   | "project-folder-gone"
   | "invalid-prefs"
   | "unknown-modifier"
