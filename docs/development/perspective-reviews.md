@@ -37,22 +37,39 @@ Not part of this practice: a milestone of its own, a review on every PR or relea
 
 The record a fresh session reads. After a review, replace the last-review lines (keep the commit line's form: `docs:size` reads it) and move the old entry to History in one line.
 
-- **Last review:** 2026-12-20. Perspective: a newcomer making a first edit, then ordinary editing. Method: hands-on; an independent AI agent used the packaged app (v0.56.0) on a Mac through desktop control, with a Blank and an Example project. It edited text, trimmed, moved and split clips, made keyframes, played back, and used Undo and Redo.
-- Last review commit: `24eab280c598bfad08ccf059f57b7ed41e219d11`
-- **Findings:**
-  - Blocker for a newcomer: a Blank project is a dead end, with no way to add a first element through the menus, the Timeline or the palette (hands-on; covered by #438).
-  - Meaningful friction: Split selects the wrong half, so the next edit changes a clip that isn't on screen (hands-on and code; #683).
-  - Meaningful friction: the palette lists titles that have nothing to do with the search (hands-on and code; #684).
-  - Meaningful friction: keyframe rows show no names in view, and their order differs from the Inspector's (hands-on, the names confirmed in code; #685).
-  - Meaningful friction: nothing shows that the selected clip is away from the playhead (hands-on; #686). The playhead and the Timeline must not move on every selection.
-- **Worked well, keep:** making keyframes from the Inspector, exact clip timing edits, History's names, going to a frame by number, and the visual identity. The review's conclusion: no visual redesign.
-- **Set aside by me for separate consideration, as matters of taste:** the contrast of quiet controls and the Timeline, transform handles over small text, and how History shows Redo.
-- **Limitations:** one tester and one session. Safe Zones, export and hover feedback were not covered. Dragging, scrubbing and dragging keyframes could not be tested fairly, because of a window targeting problem in the testing tool. Frame pacing and input delay could not be judged. The review's scores are impressions. I don't plan to repeat the whole audit after these fixes.
-- **Relevant changes since:** the fixes for #683 and #684 came with this record.
-- **Next checkpoint:** about 20 substantive merged PRs after that commit; and the milestone checkpoints at the end of Pre-M4 and of M4 (M4's question: can a person complete a production from creation to export?).
+- **Last review:** 2026-12-21, the closing review of Pre-M4, on v0.61.0. Four perspectives, one pass each, all by AI: a first-time user (two sessions controlling the installed app on a Mac), a returning user last seen at v0.56.0 (hands-on in the test harness on a Mac), an unfamiliar agent (the real tools in unit tests, with drawing stubbed), and a new contributor on a Mac (docs, the fast check, two recipes tried).
+- Last review commit: `7becd0b2145049a26b9623bd0142e33f47c57bbf`
+- **Conclusion:** one finding was taken up before M4, the typed text; its fix is in [PR 721](https://github.com/cascadingdynamo/kinetic/pull/721), open when this was written. No other finding held M4 up, and I started it on 2026-12-21.
+- **Findings.** "Observed" was seen in use; "read" was only found in code or docs.
+  - **First-time user:**
+    - Blocker for the task: no way to export a video in the app (observed; #440), and none to add a first element to a Blank project (observed; #438). Both are M4's own work.
+    - Meaningful friction: text typed in the Inspector stayed uncommitted when the Timeline ruler was pressed. Following it up confirmed that pressing another clip wrote the text to that clip (observed; PR 721).
+    - Minor: a longer title ran off the Example template at 100% scale (observed; #146). Some hover states and tooltips felt subdued (preference).
+  - **Drafts (#401),** from the agent and the returning user:
+    - Meaningful friction: a draft accepts an edit that a direct edit refuses, such as a new track whose clip has no id. The agent isn't told, and can't read the draft afterwards. Accept refuses it, Discard works, and the project is never damaged (observed).
+    - Meaningful friction: leaving out one change, or making one edit of your own while a draft waits, blocks most of its other changes, with a reason that is wrong or unclear (observed).
+    - Meaningful friction: the answer to a draft edit leaves out what a direct one gives: new track ids, warnings, which call was wrong, frames to check, the size limit (observed; the command line only read).
+    - Meaningful friction: nothing tells an agent that component code isn't part of a draft and is live at once (the missing words observed, the consequence inferred).
+    - Meaningful friction: the review's rows don't name the clip or the value, and nothing in the window says a draft is waiting (observed; near #484).
+    - Minor: comparing a draft with `look` gives misleading advice, and reads of a draft don't say that the code or the project moved on (observed). No eval task uses a draft or `look` at "motion" (read).
+  - **Returning user, all minor:** after a trim, Next Keyframe goes to keys the Timeline no longer shows; one value has different names in the Inspector and in History; History cuts long names mid-letter; the safe zone editor's question on Escape doesn't match its button (observed).
+  - **Agent, outside drafts, minor:** an import alias from a settings file outside the project gets the advice to install a package that doesn't exist (observed).
+  - **New contributor:**
+    - Meaningful friction: the README calls the app not yet usable, and the handoff to read first is about 30 releases old and wrong about the Mac (read).
+    - Meaningful friction: no path from a fork to a merged PR, and the Node version isn't in the README or guides (read). The release preview check probably fails on every PR from a fork (inferred from the workflow).
+    - Meaningful friction: the setting recipe leaves out edits that four unit tests demand (observed).
+    - Meaningful friction: the golden-frame step can't be done as written on a Mac, and neither a Mac nor CI has reference pictures to compare with, so a green run doesn't show that a new picture is right (read).
+    - Meaningful friction, partly a preference: the app shell guide is too dense to find things in.
+    - Minor: two extension points, `AgentBackend` and an encoder registry, are listed as if they exist, and the hubs and the roadmap have small mismatches (read). Lint on a clean checkout prints 66 warnings (observed).
+  - **From follow-up work;** how each was confirmed isn't recorded here: Split while still typing puts the text only in the left half; the first Preview handle drag after typing Opacity saves the value but moves nothing; agents can't see which Kinetic version they are connected to (the server tells only the AI app; read).
+- **Suggested homes, not commitments:** the draft findings with #401 in M4; reference pictures in CI early in M4; the agent version with the draft work; the contributor docs as a small docs change; the rest in Polish.
+- **Worked well, keep:** splitting, dragging, trimming, selection, keyframe rows, palette search, Undo and Redo. An old project opened, was edited, undone and reopened without loss. An export matched the Preview at the frame compared. Direct refusals lead an agent to the right next step. Setup and the fast check passed the first time.
+- **Limitations:** one pass per perspective, on Macs only. The first-time user didn't test reopening saved safe zones or playing an exported file. No model was run for the agent part, so what an agent would do is inferred. The contributor's machine already had Node and a warm npm cache. Not covered: sound, screen readers, smoothness of playback, Windows and Linux.
+- **Next checkpoint:** about 20 substantive merged PRs after that commit; and the milestone checkpoint at the end of M4 (its question: can a person complete a production from creation to export?).
 - **Scheduled review, in addition to M4's milestone checkpoint:** Settings and User Preferences ([#710](https://github.com/cascadingdynamo/kinetic/issues/710)), toward the end of M4, once its major media, audio and export workflows are in place. Not during Pre-M4. I committed to the review, not to building what it finds; the findings come to me before substantial additions. Neither this review nor the M4 checkpoint stands in for the other.
 - **Deferrals:** none.
 
 ### History
 
+- 2026-12-20: a newcomer making a first edit, then ordinary editing; hands-on in v0.56.0 on a Mac by an independent AI agent, at `24eab280`. New issues #683, #684, #685 and #686; also referenced: #438. Its conclusion: no visual redesign.
 - 2026-12-20: human experience compared with agent experience, direct manipulation and feedback; a read-only code review by a fresh agent at `b27279db`. New issues #663, #664, #665, #666, #667, #668 (related to #514), #669 and #670; comments on #323, #438, #484, #577 and #578; also referenced: #440 and #576 to #583.

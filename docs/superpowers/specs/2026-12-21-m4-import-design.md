@@ -1,6 +1,6 @@
 # M4 group 2: bring files in and place them
 
-**Status:** design, waiting for the owner's approval. No product code is written yet. Covers #436, #437, #438, #439 and #62 of the [approved scope](2026-12-16-m4-scope.md). Code facts were read at `e2caffc1`.
+**Status:** approved (owner, 2026-12-21), with the conditions under [Decisions](#decisions-owner-2026-12-21). No product code is written yet. Covers #436, #437, #438, #439 and #62 of the [approved scope](2026-12-16-m4-scope.md). Code facts were read at `e2caffc1`.
 
 ## In short
 
@@ -46,7 +46,7 @@ After this group:
 | Room | None | A panel that is always open | None |
 | New parts | None: the kit's filtered `Menu`, as Add Modifier uses | A panel and drag source | Tiles |
 
-**Recommended: A.** It needs no new kit part and looks the same on day one and day one hundred. The Assets panel later covers what B is good at, dragging things you can see.
+**Chosen: A.** It needs no new kit part and looks the same on day one and day one hundred. The Assets panel later covers what B is good at, dragging things you can see.
 
 ### What it looks like
 
@@ -152,7 +152,7 @@ Compared:
 | **Ship `libheif` as WebAssembly** | Works by its documentation | Same | Same | `libheif-js` 1.23.7 is [LGPL-3.0](https://github.com/strukturag/libheif), 9 MB unpacked, with [`libde265`](https://github.com/strukturag/libde265), also LGPL. HEIC holds HEVC, whose patents are a question licences don't answer. Not run |
 | **Refuse everywhere** | | | | The usual iPhone photo never opens |
 
-**Recommended: `sips` on a Mac, a clear refusal elsewhere** (decision 1). The photo becomes a JPEG at quality 90, or a PNG when it has transparency, since JPEG drops that. It counts as a machine fact, so no UI code asks which system it is on. Its exit code can't be trusted (see Tests run), so the result's header, size and end are checked before it is published. A copied or converted photo keeps its details, which can include where it was taken.
+**Decided: `sips` on a Mac, a clear refusal elsewhere** (decision 1). The photo becomes a JPEG at quality 90, or a PNG when it has transparency, since JPEG drops that. It counts as a machine fact, so no UI code asks which system it is on. Its exit code can't be trusted (see Tests run), so the result's header, size and end are checked before it is published. A copied or converted photo keeps its details, which can include where it was taken.
 
 ## Assets panel
 
@@ -168,7 +168,7 @@ Thumbnails are made small once per file identity, and only for rows on screen, s
 
 ## Starter fonts
 
-Proposed, six files of about 1.5 MB together (decision 3):
+Six files of about 1.5 MB together (decision 3):
 
 | Font | For | File size |
 |---|---|---|
@@ -208,7 +208,7 @@ The project keeps no fingerprint of a missing file, so a different file of the s
 ## What agents get
 
 - **`kinetic import <dir> <file>…`** and an MCP tool **`import`**: `files`, or `starter_fonts` by name. The answer lists each asset with its id, path and kind, and width, height and transparency or seconds. It says which were already there and which were refused, each with a code and what would work. If nothing came in, the whole call is a refusal.
-- **Access:** Agent Edits, and also Files Outside the Project when any file is outside. As with exports, nobody looks at an outside path before the yes, and the question shows the full path (decision 2).
+- **Access:** Agent Edits, and also Files Outside the Project when any file is outside. As with exports, nobody looks at an outside path before the yes, and the question shows the full path. When this arrives, an existing Allowed goes back to Ask First once, and the app explains why (decision 2).
 - With drafts on, the files are copied and the edit is staged like any other.
 - **`edit`** gets `setAssetPath`. An agent relinks by importing, then setting the path.
 - **`find`** shows each asset's size or length, the clips using it, and those unused.
@@ -247,11 +247,20 @@ So a stream costs nothing over `copyFile`, which gives neither progress nor canc
 
 **Reading:** `mediabunny` 1.66.5, already installed, gave the length and codec of a 10-minute WAV and M4A in 2 and 4 ms in plain Node, and refused AIFF, CAF and HEIC. Reading 40 JPEGs (156 MB), as each project load does, took 26 to 72 ms.
 
+## Required before import is called complete
+
+These are requirements, not optional follow-ups (owner, 2026-12-21):
+
+- **Memory with realistic large images,** measured in task 4 with 10, 20 and 40 photos of 12 and 48 MP. Report four numbers separately: during import, while editing idle, in the Preview and during export. The results decide whether an improvement is needed at once or deeper optimization belongs in M6.
+- **Photos from a real iPhone,** with their HDR layer and wide color.
+- **Windows and Linux:** import run there, and the HEIC explanation seen there.
+
 ## Not tested
 
-- **Memory with many large photos. This matters most.** The renderer keeps every picture decoded, at 4 bytes a pixel: 49 MB for 12 MP and 195 MB for 48 MP. By that arithmetic forty 48 MP photos need 7.8 GB. Task 4 measures 10, 20 and 40 before it is called done. If it fails, decoding at a smaller size is its own task, as it touches exact rendering.
-- HEIC from a real iPhone, with its HDR layer and wide color. Only generated files were used.
-- Anything on Windows or Linux, `libheif-js`, and slow, network or nearly full drives.
+- **Memory with many large photos. This matters most.** The renderer keeps every picture decoded, at 4 bytes a pixel: 49 MB for 12 MP and 195 MB for 48 MP. By that arithmetic forty 48 MP photos need 7.8 GB. Task 4 measures it (see above). If an improvement is needed at once, decoding at a smaller size is its own task, as it touches exact rendering.
+- HEIC from a real iPhone (required, see above). Only generated files were used.
+- Anything on Windows or Linux (required, see above).
+- `libheif-js`, and slow, network or nearly full drives.
 - Which picture formats really open in the app's worker. The table follows the [HTML standard](https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html) and [MDN](https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Image_types).
 - Dragging, focus and screen readers: this design was made without opening a window. The mockup wasn't rendered either.
 - Whether the design works for a new person. After task 2, repeat the first-time test with someone who hasn't seen it.
@@ -269,13 +278,13 @@ Each is one PR. Test-first, and disk failures are tested from the first commit o
 **Task 3: the import engine.** Reading headers, names, same-file check, copying, clean-up and the job list, with no UI.
 **Risk:** High. It writes and removes files in the user's project.
 
-**Task 4: import in the app.** Import Files…, dropping, progress, messages, clips on the Timeline, and the memory test above.
+**Task 4: import in the app.** Import Files…, dropping, progress, messages, clips on the Timeline, and the memory measurements [required](#required-before-import-is-called-complete) above, reported separately for import, idle editing, Preview and export.
 **Risk:** High. It changes what a drop does and brings large files into the renderer.
 
-**Task 5: HEIC on a Mac.**
+**Task 5: HEIC on a Mac,** the clear explanation on Windows and Linux, and the check with real iPhone photos.
 **Risk:** Medium. An outside program whose exit code can't be trusted, behind one check.
 
-**Task 6: `kinetic import` and the MCP tool,** with the settings text, `find`, `learn`, the guides and an eval task.
+**Task 6: `kinetic import` and the MCP tool,** with the settings text, `find`, `learn`, the guides and an eval task. An existing Allowed for Files Outside the Project goes back to Ask First once; Blocked stays. The app explains that the permission now also covers reading, and why it asks again.
 **Risk:** High. An agent reads files outside the project; permission is the point.
 
 **Task 7: Assets panel, first version.**
@@ -284,13 +293,13 @@ Each is one PR. Test-first, and disk failures are tested from the first commit o
 **Task 8: `setAssetPath`, Find File… and Replace File….**
 **Risk:** High. A new public operation that must follow Undo, conflicts and drafts.
 
-**Task 9: the other starter fonts** and choosing them in the Inspector.
+**Task 9: the other starter fonts,** each with its licence and notices, and choosing them in the Inspector.
 **Risk:** Low. Task 1's way of copying, with more files.
 
 **Task 10: Assets panel, second version.**
 **Risk:** Low. Views over data the panel already has, and the sound group's player.
 
-**Order.** Tasks 1 and 3 can start now, side by side. Then:
+**Order.** Tasks 1 and 3 go first, in parallel (owner, 2026-12-21). Then:
 
 | Task | Needs |
 |---|---|
@@ -304,14 +313,20 @@ Each is one PR. Test-first, and disk failures are tested from the first commit o
 
 **The sound group:** only playing a sound in task 10 needs it. Tasks 3 and 4 need its list of readable sounds; if that isn't settled, they start with WAV, MP3 and M4A.
 
-## Decisions for the owner
+## Decisions (owner, 2026-12-21)
+
+The design is approved, with all three recommended choices. The options stay here for the record.
 
 1. **iPhone photos (HEIC) on Windows and Linux.**
    (a) A Mac converts them; the others say why not. (b) Ship a converter for all three: about 9 MB, LGPL duties, and an open question about HEVC patents. (c) Refuse them everywhere.
-   **Recommended: (a).** It costs nothing and covers the computers where most such photos arrive. (b) can be added later behind the same step.
+   **Decided: (a).** Native conversion on macOS, and a clear explanation where it isn't supported. (b) can be added later behind the same step.
 2. **Files Outside the Project, for someone who already set it to Allowed.** Today it only covers saving. With import it also covers reading, so an old yes would grant more than was asked.
    (a) Let the old yes cover both, and say so in the release notes. (b) One setting for both, but an old Allowed goes back to Ask First once. Blocked stays. (c) A separate setting for reading.
-   **Recommended: (b).** One setting is easier to understand, and nobody grants something they weren't asked.
+   **Decided: (b).** It happens once, when reading outside the project is introduced. The app must clearly explain what the permission now covers and why it asks for consent again (task 6).
 3. **Which starter fonts.**
    (a) Inter only. (b) The six above. (c) A larger set.
-   **Recommended: (b).** Enough to give videos a different character for about 1.5 MB. Swap any you dislike; this is taste.
+   **Decided: (b),** with the notices their licences require for redistribution (tasks 1 and 9).
+
+**Also decided:**
+- Add Text (task 1) and the import engine (task 3) are built in parallel.
+- Import isn't complete before the measurements and checks in [Required before import is called complete](#required-before-import-is-called-complete).
