@@ -972,6 +972,10 @@ textarea {
 .k-rowbtn:active:not([aria-disabled="true"]) {
   background: var(--k-press);
 }
+/* The row a list's keys act on (`treeItem.selected`), pointed at or not. */
+.k-rowbtn[role="treeitem"][aria-selected="true"] {
+  background: var(--k-press);
+}
 /* Nothing to choose now: no hover, and the pointer says so; the row's words keep their colour. */
 .k-rowbtn[aria-disabled="true"] {
   cursor: default;

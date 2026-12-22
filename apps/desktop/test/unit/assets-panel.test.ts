@@ -38,6 +38,7 @@ import { RowButton } from "../../src/ui/look/kit/RowButton.js";
 import { AssetList, useRowDrag } from "../../src/ui/panels/assets/AssetsPanel.js";
 import type { AssetRow } from "../../src/ui/panels/assets/assets-view.js";
 import { setTimelineViewport } from "../../src/ui/panels/timeline/viewport-handle.js";
+import { useStore } from "../../src/ui/store.js";
 
 const picture = (id: string): AssetRow => ({
   key: id,
@@ -58,16 +59,15 @@ afterEach(() => {
 
 describe("a row", () => {
   /** The handlers of each row, by its asset. */
-  function rows(...ids: string[]) {
+  function rows(...given: (string | AssetRow)[]) {
     drawn.length = 0;
-    renderToStaticMarkup(
-      createElement(AssetList, { rows: ids.map(picture), focused: { current: null } }),
-    );
+    const ids = given.map((r) => (typeof r === "string" ? picture(r) : r));
+    renderToStaticMarkup(createElement(AssetList, { rows: ids, focused: { current: null } }));
     const of = (type: unknown) => drawn.filter((x) => x.type === type).map((x) => x.props);
     const buttons = of(RowButton);
     const removes = of(IconButton).filter((p) => p["size"] === "row");
     const items = of("li");
-    for (const each of [buttons, removes, items]) expect(each).toHaveLength(ids.length);
+    for (const each of [buttons, items]) expect(each).toHaveLength(ids.length);
     const call = (p: Props | undefined, name: string, e: object) =>
       (p?.[name] as ((e: object) => void) | undefined)?.(e);
     const box = { left: 0, top: 0, right: 100, bottom: 30 };
@@ -83,8 +83,8 @@ describe("a row", () => {
       click: (i: number, detail: number, x?: number) => click(buttons[i], detail, x),
       remove: (i: number, detail: number) => click(removes[i], detail),
       /** A key heard by the row, whatever in it has the focus. */
-      key: (i: number, key: string) => {
-        const e = { key, preventDefault: vi.fn() };
+      key: (i: number, key: string, repeat = false) => {
+        const e = { key, repeat, preventDefault: vi.fn() };
         call(items[i], "onKeyDown", e);
         return e.preventDefault.mock.calls.length > 0;
       },
@@ -143,6 +143,17 @@ describe("a row", () => {
     const r = rows("a", "b");
     expect(r.key(1, "Delete")).toBe(true);
     expect(applyOp).toHaveBeenCalledWith({ type: "removeAsset", payload: { asset: "b" } }, "you");
+  });
+
+  it("in use is left by Delete, which says why once, however long the key is held", () => {
+    useStore.setState({ toasts: [] });
+    const r = rows({ ...picture("a"), uses: 2 });
+    expect(r.key(0, "Delete")).toBe(true);
+    expect(r.key(0, "Delete", true)).toBe(true);
+    expect(applyOp).not.toHaveBeenCalled();
+    expect(useStore.getState().toasts.map((x) => [x.tone, x.text])).toEqual([
+      ["bad", "Couldn't remove a.png. Change or delete the 2 clips using it first."],
+    ]);
   });
 });
 

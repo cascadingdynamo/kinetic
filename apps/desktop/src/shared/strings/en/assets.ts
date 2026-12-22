@@ -47,6 +47,16 @@ export const assets = {
     slot: "menu",
     note: "Icon button at the end of an unused asset's row, its tooltip and accessible name: takes the asset out of the project. The file stays in the folder.",
   },
+  "assets.remove.what": {
+    text: "Couldn't remove {file}.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: Delete was pressed on an asset that clips use. {file}: the file's name.",
+  },
+  "assets.remove.fix": {
+    text: "Change or delete the {count, plural, one {clip} other {# clips}} using it first.",
+    slot: "errorFix",
+    note: "Error toast, second sentence, after 'Couldn't remove photo.jpg.' {count}: how many clips use the asset, 1 or more. Change: give the clip another picture, sound or font.",
+  },
   "assets.search": {
     text: "Search assets",
     slot: "placeholder",

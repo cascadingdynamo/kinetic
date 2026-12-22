@@ -9,7 +9,8 @@
  * choosing a row can do nothing: it says so (`aria-disabled`) and ignores a click and a press, but stays
  * focusable, so the keyboard isn't dropped to the page when a row turns disabled under it.
  * `treeItem`: a row of a tree (`role="treeitem"`, its list `role="tree"`): its level, its place
- * among the rows beside it, and, only on a row with rows under it, whether they show.
+ * among the rows beside it, only on a row with rows under it whether they show, and, in a list whose
+ * keys act on one row, whether it is that one (`selected`).
  */
 import type { KeyboardEvent, MouseEvent, PointerEvent, ReactNode } from "react";
 import type { Text } from "./text.js";
@@ -33,6 +34,8 @@ export interface TreeItem {
   setSize: number;
   posInSet: number;
   expanded?: boolean;
+  /** The row the list's keys act on, on the quiet band of a chosen one. */
+  selected?: boolean;
   /** The id of its rows' `role="group"` while they show (it is not inside the row). */
   owns?: string;
 }
@@ -57,6 +60,7 @@ export function RowButton({
     "aria-setsize": treeItem.setSize,
     "aria-posinset": treeItem.posInSet,
     "aria-expanded": treeItem.expanded,
+    "aria-selected": treeItem.selected,
     "aria-owns": treeItem.owns,
   };
   return (

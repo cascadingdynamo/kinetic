@@ -145,9 +145,13 @@ describe("the Assets panel", () => {
     await a.waitFor("!!document.activeElement?.closest('[data-clip]')");
     await a.whenSettled();
 
-    // in use, so Delete leaves it; the next one is unused, and the row after it takes the keyboard
+    // in use, so Delete leaves it and says why; the next one is unused, and the row after it takes
+    // the keyboard
     await a.ui(`(${button("photo")}.focus(), 0)`);
     press(a, "Delete");
+    await a.waitFor(
+      `${STORE}.toasts.some((x) => x.text === "Couldn't remove photo.png. Change or delete the clip using it first.")`,
+    );
     press(a, "Down");
     await a.waitFor(`${FOCUSED} === "voice"`);
     press(a, "Delete");
@@ -159,6 +163,50 @@ describe("the Assets panel", () => {
     await a.ui("window.__kineticTest.api.runCommand('app.undo').then(() => 0)");
     await a.waitFor(`!!${row("voice")}`, wait);
     await a.whenSettled();
+  });
+
+  it("a clicked row is marked while the list has the focus, and Delete is its own, not the clip's", {
+    timeout: room(2),
+  }, async () => {
+    const a = await open(FILES, [picture("a", "photo", 0)]);
+    const marked = `[...document.querySelectorAll('${PANEL} [aria-selected="true"]')]
+      .map((b) => b.closest("[data-asset]").dataset.asset).join()`;
+    const ground = (id: string) => a.ui(`getComputedStyle(${button(id)}).backgroundColor`);
+    const clip = { js: `document.querySelector('${TL} [data-clip="a"]')` };
+    await clickOn(a, clip);
+    await a.waitFor(`${STORE}.selection.clips.join() === "a"`);
+    expect(await a.ui(marked)).toBe("");
+    const plain = await ground("voice");
+
+    await clickOn(a, { js: button("voice") });
+    await a.waitFor(`${marked} === "voice"`);
+    // as chosen as a pressed one, also with the pointer still on it
+    const pressed = await a.ui(`(() => { const d = document.createElement("i");
+      d.style.background = "var(--k-press)"; document.body.append(d);
+      const c = getComputedStyle(d).backgroundColor; d.remove(); return c; })()`);
+    expect(await ground("voice")).toBe(pressed);
+    expect(await ground("photo")).toBe(plain);
+    // a file that can't be placed can still be removed, so it is marked too
+    await clickOn(a, { js: button("gone") });
+    await a.waitFor(`${marked} === "gone"`);
+    expect(await ground("gone")).toBe(pressed);
+
+    // the clip is still selected and keeps its place; the marked asset goes
+    expect(await a.ui(`${STORE}.selection.clips.join()`)).toBe("a");
+    press(a, "Delete");
+    await a.waitFor(`!${row("gone")}`, wait);
+    await a.waitFor(`${marked} === "broken"`);
+    await a.whenSettled();
+    expect(await a.ui(`${CLIPS}.map((c) => c.id).join()`)).toBe("a");
+    expect(await a.ui(`${DOC}.assets.map((x) => x.id).join()`)).toBe("photo,voice,broken");
+
+    // and the other way round: a click on the clip, though it was selected already, gives it Delete
+    await clickOn(a, clip);
+    await a.waitFor(`${marked} === ""`);
+    press(a, "Delete");
+    await a.waitFor(`${CLIPS}.length === 0`, wait);
+    await a.whenSettled();
+    expect(await a.ui(`${DOC}.assets.map((x) => x.id).join()`)).toBe("photo,voice,broken");
   });
 
   it("one click chooses a row and adds nothing; a double-click adds a clip", {

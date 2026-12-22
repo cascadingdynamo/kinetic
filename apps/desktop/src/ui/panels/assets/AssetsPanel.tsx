@@ -23,7 +23,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { t } from "../../../shared/strings/index.js";
+import { t, userText } from "../../../shared/strings/index.js";
 import { formatShortcut } from "../../commands/keys.js";
 import { commandName, getCommands, runCommand } from "../../commands/registry.js";
 import { applyOp, awaitedAssets } from "../../history.js";
@@ -66,8 +66,16 @@ import {
 const SPARE = 4;
 
 const place = (row: AssetRow, at?: PointerPlace) => void placeAsset(row.id, row.name, at);
-const remove = (row: AssetRow) =>
-  void applyOp({ type: "removeAsset", payload: { asset: row.id } }, "you");
+/** One a clip uses stays, and a toast says why. */
+function remove(row: AssetRow): void {
+  if (row.uses === 0) {
+    void applyOp({ type: "removeAsset", payload: { asset: row.id } }, "you");
+    return;
+  }
+  const what = t("assets.remove.what", { file: userText(row.name) });
+  const fix = t("assets.remove.fix", { count: row.uses });
+  useStore.getState().toast(t("app.error.toast", { what, fix }), "bad");
+}
 
 /** Whether a click's button came up on the row: it held the pointer, so it also gets the click of a
     press that was dragged away. */
@@ -216,6 +224,20 @@ export function AssetList({
   const [current, setCurrent] = useState<{ key: string; at: number } | null>(null);
   const found = rows.findIndex((r) => r.key === current?.key);
   const stop = found >= 0 ? found : Math.min(current?.at ?? 0, count - 1);
+  // while the list has the focus that row is marked: Delete and Enter act on it
+  const [active, setActive] = useState(false);
+  // a press on the Timeline's lanes moves no focus: without this, Delete on a clip just clicked
+  // would still be the list's
+  useEffect(() => {
+    const box = scroller.current;
+    if (!active || !box) return;
+    const elsewhere = (e: Event) => {
+      if (!box.contains(e.target as Node)) focused.current?.blur();
+    };
+    const doc = box.ownerDocument;
+    doc.addEventListener("pointerdown", elsewhere, true);
+    return () => doc.removeEventListener("pointerdown", elsewhere, true);
+  }, [active, focused]);
   // that row stays drawn when it is scrolled out of view, so the keyboard is never lost
   const drawn = rows
     .map((row, i) => ({ row, i }))
@@ -272,10 +294,13 @@ export function AssetList({
             onFocus={(e) => {
               focused.current = e.target;
               setCurrent({ key: row.key, at: i });
+              setActive(true);
             }}
             onBlur={(e) => {
               // the window going to the background keeps the focus on the row
-              if (e.target.ownerDocument.activeElement !== e.target) focused.current = null;
+              if (e.target.ownerDocument.activeElement === e.target) return;
+              focused.current = null;
+              setActive(false);
             }}
             onPointerEnter={() => entered.enter(row.key)}
             // on the whole row: a press on Remove Asset leaves the keyboard there
@@ -286,7 +311,7 @@ export function AssetList({
               if (e.key === "Delete" || e.key === "Backspace") {
                 // the list's key, never the Timeline's as well
                 e.preventDefault();
-                if (row.uses === 0 && !e.repeat) remove(row);
+                if (!e.repeat) remove(row);
                 return;
               }
               const to = rowForKey(e.key, i, count);
@@ -309,7 +334,12 @@ export function AssetList({
                 describedBy={hintId}
                 tabIndex={i === stop ? 0 : -1}
                 disabled={!placeable(row)}
-                treeItem={{ level: 1, setSize: count, posInSet: i + 1 }}
+                treeItem={{
+                  level: 1,
+                  setSize: count,
+                  posInSet: i + 1,
+                  selected: active && i === stop,
+                }}
                 onPointerDown={(e) => start(row, e)}
                 onClick={(e) => {
                   const again = clicked.current === row.key;
