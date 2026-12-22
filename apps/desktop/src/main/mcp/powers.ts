@@ -276,7 +276,7 @@ function noneCameIn(refused: readonly RefusedFile[]) {
     message: say`None of the ${refused.length} \`files\` could be imported: the list says what to change.`,
     field: "files",
     fix: say`Nothing was added. Correct what the list says of each file, then call again.`,
-    wrong: refused.map(whyNot),
+    reasons: refused.map(whyNot),
   };
 }
 const whyNot = ({ file, refusal }: RefusedFile) =>
@@ -568,7 +568,7 @@ export function powersOf(
         return { files, refused, saved, ...(draft ? { draft } : {}) };
       }
       if (!r.whole) return noneCameIn(refused);
-      return { ...r.refusal, ...(refused.length > 0 ? { wrong: refused.map(whyNot) } : {}) };
+      return { ...r.refusal, ...(refused.length > 0 ? { reasons: refused.map(whyNot) } : {}) };
     },
     async exporting(dir, outFile, { overwrite = false, onProgress, compareFrames, range }) {
       type Target = { loaded: LoadedProject; file: string; as: "new" | "replace" };

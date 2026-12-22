@@ -334,6 +334,7 @@ throw new Error("no such thing");`,
       stopped: string[];
     }>({ cmd: "render-stopped", dir, frame: 0, afterMs: 5000 });
     expect(r).toMatchObject({ ok: false, error: { name: "AbortError" }, stopped: ["a"] });
+    // before the second one's watchdog could end it: two of 3 s, one after the other
     expect(r.ms).toBeLessThan(6000);
     const whole = await d.call<RenderResult>({ cmd: "render", dir, frame: 0 });
     expect(whole.clipErrors.map((e) => [e.clipId, e.kind]).sort()).toEqual(
