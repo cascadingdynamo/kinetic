@@ -55,7 +55,7 @@ beforeEach(() => {
     if (n === 999) throw new Error("no picture");
     return bitmap(n);
   };
-  setThumbIo({ identity: async (b) => b.join(), image: draw, font: draw });
+  setThumbIo({ image: draw, font: draw });
 });
 afterEach(() => {
   playing(false);
@@ -71,6 +71,14 @@ describe("the Assets panel's thumbnails", () => {
     expect(most).toBe(1);
     await made(2);
     expect(decodes).toEqual([1, 2, 3]);
+  });
+
+  it("knows the same bytes by main's hash, and draws them anew as another kind", async () => {
+    await made(1);
+    await new Promise((r) => wantThumb({ ...picture(1), id: "copy", bytes: new Uint8Array(2) }, r));
+    expect(decodes).toEqual([1]);
+    await new Promise((r) => wantThumb({ ...picture(1), kind: "font" }, r));
+    expect(decodes).toEqual([1, 1]);
   });
 
   it("draws one that is kept at once, before the row is painted", async () => {
@@ -114,55 +122,6 @@ describe("the Assets panel's thumbnails", () => {
     expect(decodes).toEqual([]);
     crashPaused(false);
     await vi.waitFor(() => expect(draw).toHaveBeenCalledOnce());
-  });
-
-  /** Asks for picture 1 and stops while its bytes are hashed; `hashed` lets that end. */
-  async function hashing() {
-    let end = (_: string) => {};
-    const identity = vi.fn(
-      () =>
-        new Promise<string>((r) => {
-          end = r;
-        }),
-    );
-    const image = vi.fn(async () => bitmap(1));
-    setThumbIo({ identity, image, font: image });
-    const draw = vi.fn();
-    const drop = wantThumb(picture(1), draw);
-    await settled();
-    expect(identity).toHaveBeenCalledOnce();
-    const hashed = async () => {
-      end("one");
-      await settled();
-    };
-    return { identity, image, draw, drop, hashed };
-  }
-
-  it("decodes nothing when Play starts while the bytes are hashed, and goes on after", async () => {
-    const { identity, image, draw, hashed } = await hashing();
-    playing(true);
-    await hashed();
-    expect(image).not.toHaveBeenCalled();
-    playing(false);
-    await vi.waitFor(() => expect(draw).toHaveBeenCalledOnce());
-    expect(image).toHaveBeenCalledOnce();
-    expect(identity).toHaveBeenCalledOnce();
-  });
-
-  it("decodes nothing for a row that left while its bytes were hashed, or after", async () => {
-    const before = await hashing();
-    before.drop();
-    await before.hashed();
-    expect(before.image).not.toHaveBeenCalled();
-
-    const after = await hashing();
-    playing(true);
-    await after.hashed();
-    after.drop();
-    playing(false);
-    await settled();
-    expect(after.image).not.toHaveBeenCalled();
-    expect(after.draw).not.toHaveBeenCalled();
   });
 
   it("keeps a set number and closes the one unused longest", async () => {
@@ -247,7 +206,7 @@ describe("decoding a picture", () => {
 
   it("hands a file's own bytes to the browser, copying none itself", async () => {
     browser(400, 200);
-    resetThumbs(); // the page's own hash and decoders
+    resetThumbs(); // the page's own decoders
     const files = [JPEG.slice(), Uint8Array.from([0x89, 0x50])];
     const copies = files.map((bytes) => vi.spyOn(bytes, "slice"));
     for (const [n, bytes] of files.entries()) {
