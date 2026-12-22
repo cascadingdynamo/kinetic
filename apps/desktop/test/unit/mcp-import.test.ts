@@ -190,12 +190,24 @@ describe("what comes in", () => {
     ]);
     expect(assets().map((a) => a.id)).toEqual(r.data.assets.map((a) => a.id));
     expect(r.data.refused).toMatchObject([
-      { file: files[4], code: "import.heic" },
+      // only a Mac looks further, and finds nothing behind the header
+      { file: files[4], code: process.platform === "darwin" ? "import.damaged" : "import.heic" },
       { file: files[5], code: "import.notFound" },
     ]);
     expect(steps.at(-1)).toBe(1);
     const note = JSON.parse(readFileSync(join(project, ".kinetic", "agent-write.json"), "utf8"));
     expect(JSON.stringify(note)).toContain("agent:Claude");
+  });
+
+  it.runIf(process.platform === "darwin")("gives a HEIC photo as find then does", async () => {
+    allowOutside();
+    const bytes = readFileSync(join(import.meta.dirname, "../fixtures/heic/turned.heic"));
+    const r = await server.call(given(source("photo.heic", bytes)));
+    const path = "assets/images/photo.jpg";
+    expect(r.data.assets, r.text).toMatchObject([{ path, width: 48, height: 64 }]);
+    const found = await server.call({ kind: "asset" }, { tool: find });
+    expect(found.text).toContain(path);
+    expect(found.text).toContain(r.data.assets[0]?.id);
   });
 
   it("caps the length a sound claims, and says so", async () => {
