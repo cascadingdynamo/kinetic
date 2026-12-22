@@ -28,7 +28,7 @@ import { cut } from "../items.js";
 import { cutSentence } from "../quote.js";
 import { defineTool, type ToolContext } from "../tool.js";
 import { WRITE_COMPONENT } from "../topics.js";
-import { IN_DRAFT, REQUEST_ID, viewOf } from "./find.js";
+import { draftText, REQUEST_ID, viewOf } from "./find.js";
 
 /** How long one call takes, loading included: an MCP client gives a call up after 60 s by default. */
 export const MAX_CALL_MS = 30_000;
@@ -591,7 +591,7 @@ export const check = defineTool({
         told: last?.told ?? new Set(),
         all: given.all === true,
       });
-      if (draft) result.head.note += ` ${IN_DRAFT}`;
+      if (draft) result.head.note += ` ${draftText(draft)}`;
       lastOf.set(at, result);
       return nextAnswer(
         result,

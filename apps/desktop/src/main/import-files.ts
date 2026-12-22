@@ -1,0 +1,812 @@
+/**
+ * Brings files into a project (M4, #436): the one import behind the button, the drop, the command
+ * and the agents' tool. It copies each file into the project's assets folder and adds all of them
+ * as one batch, which the caller writes through its own write path, so one Undo takes them back.
+ *
+ * What it promises about the disk:
+ * - It never replaces a file. A copy is made under a marked temporary name and gets its own name
+ *   only where nothing has it, and where no asset waits for a file that is missing.
+ * - It removes only what it made: a temporary copy, or a published one when the import fails, and
+ *   only while the name still holds that very file and project.json doesn't list it.
+ * - A kill leaves a marked temporary file, or a whole copy that nothing lists, which the next
+ *   import of the same file uses again. On a drive without hard links it can also leave a line of
+ *   text under the copy's name, which names that temporary file (`claimText`). A later import into
+ *   the folder removes both once their process is gone. Only a kill in the instant between making
+ *   that small file and writing its line leaves an empty one, which nobody can tell from a
+ *   person's own, so it stays.
+ */
+import { basename, join, relative, resolve, sep } from "node:path";
+import { BUILTIN_MODIFIERS, fileNamed, type Sentence, say } from "@kinetic/engine";
+import {
+  assetPathProblem,
+  createOperationContext,
+  type OperationCall,
+  type Refusal,
+} from "@kinetic/project";
+import { asarItem } from "../shared/asar-name.js";
+import { copyName, nameKey } from "../shared/file-name.js";
+import {
+  type FileIo,
+  type FileStamp,
+  ioOf,
+  type OpenFile,
+  renameWithRetry,
+  syncFolder,
+  tempBeside,
+  unlinkWithRetry,
+} from "./atomic-file.js";
+import { pidAlive } from "./export-partial.js";
+import { reasonOf } from "./keyed-file.js";
+import { isInside } from "./library.js";
+import { type MediaFacts, mediaFacts } from "./media-header.js";
+import { LOCAL_DIR } from "./project-local.js";
+import { planWrite, writeDocumentOf } from "./project-write.js";
+import { AsarPathError, LinkReadError, refuseAsarFile, traceLinks } from "./way-out.js";
+
+type AssetType = MediaFacts["kind"];
+const FOLDERS = {
+  image: "assets/images",
+  audio: "assets/audio",
+  font: "assets/fonts",
+} as const satisfies Record<AssetType, string>;
+
+/** One file that is in the project now. */
+export type ImportedFile = {
+  /** The file as the caller named it. */
+  file: string;
+  /** Its asset's id, and its path in the project. */
+  asset: string;
+  path: string;
+  /** The project had it as an asset before; nothing was added for it. */
+  already: boolean;
+} & MediaFacts;
+
+export interface RefusedFile {
+  file: string;
+  refusal: Refusal;
+}
+
+export type ImportResult =
+  | { ok: true; files: ImportedFile[]; refused: RefusedFile[] }
+  /** Nothing came in. `refused`: the files that had a reason of their own. */
+  | { ok: false; refusal: Refusal; refused: RefusedFile[] };
+
+export interface ImportOptions {
+  /** The project folder. */
+  dir: string;
+  /** Full paths. */
+  files: readonly string[];
+  /**
+   * Writes `calls` (one `addAsset` for each new file) as one batch; the caller may add its own
+   * after them, such as clips of `files`. Null once written, or why it was refused. It settles only
+   * when the write is decided: the copies are removed after a refusal or an error.
+   */
+  write(calls: OperationCall[], files: readonly ImportedFile[]): Promise<Refusal | null>;
+  io?: Partial<FileIo>;
+  /** Cancels until the write starts. */
+  signal?: AbortSignal;
+  /** Bytes copied, of all there are to copy. */
+  progress?(done: number, total: number): void;
+  /** Whether a process runs; tests pass a fake. */
+  alive?: (pid: number) => boolean;
+}
+
+/** Copied and compared in pieces of this size. */
+const PIECE = 1024 * 1024;
+/** Each load of a project reads its pictures and fonts whole, and Node reads at most 2 GB so. */
+const MOST_WHOLE = 1e9;
+
+/** This one file can't come in; the others can. */
+class Refused extends Error {
+  constructor(readonly problem: { code: string; why: Sentence }) {
+    super(problem.why);
+  }
+}
+/** The import as a whole can't go on. */
+class Stopped extends Error {
+  constructor(readonly refusal: Refusal) {
+    super(refusal.message);
+  }
+}
+/** The system's code of a disk error (a canceled signal's error has a number there). */
+function codeOf(e: unknown): string | undefined {
+  const code: unknown = (e as NodeJS.ErrnoException | undefined)?.code;
+  return typeof code === "string" ? code : undefined;
+}
+const isFull = (e: unknown) => codeOf(e) === "ENOSPC" || codeOf(e) === "EDQUOT";
+
+/** A step on the file to import: its failure is that file's, never the project's. */
+async function ofSource<T>(step: Promise<T>): Promise<T> {
+  try {
+    return await step;
+  } catch (e) {
+    if (codeOf(e) === undefined) throw e;
+    if (codeOf(e) === "ENOENT")
+      throw new Refused({
+        code: "import.notFound",
+        why: say`There is no such file. Check its path.`,
+      });
+    throw new Refused({
+      code: "import.unreadable",
+      why: say`Kinetic can't read it: ${reasonOf(e)}.`,
+    });
+  }
+}
+
+const changedMeanwhile = () =>
+  new Refused({
+    code: "import.changed",
+    why: say`Another program was still writing it. Wait until it has finished, then import again.`,
+  });
+
+/** The same version of a file, whatever its id: some network drives give a new one at each look. */
+const sameVersion = (a: FileStamp, b: FileStamp) =>
+  b.plain && a.size === b.size && a.mtimeNs === b.mtimeNs;
+/** The very same file. No id (0) proves nothing. */
+const sameFile = (a: FileStamp, b: FileStamp) => a.ino !== 0n && a.dev === b.dev && a.ino === b.ino;
+
+/** Temporary copies end in the mark every temporary file of Kinetic has, which names its process. */
+const TEMP = "kinetic-import";
+const TEMP_NAME = /^\.kinetic-import\.(\d{1,10})\.[0-9a-z]+[0-9a-f]{8}\.tmp$/;
+/** What stands under a copy's name until the copy takes it, on a drive without hard links. */
+const claimText = (temp: string) => `Kinetic import in progress: ${temp}\n`;
+/** This process's temporary copies in use, and its published copies not yet in a project: another
+    import must neither remove the first nor count on the second. */
+const inUse = new Set<string>();
+
+/** A file to import that was looked at. */
+interface Source {
+  /** Its place among the files given. */
+  index: number;
+  real: string;
+  stamp: FileStamp;
+  facts: MediaFacts;
+}
+/** An asset of the project, or one this import adds. */
+interface Known {
+  id: string;
+  type: unknown;
+  path: string;
+  /** Where its file is; null when it is missing or not in the project. */
+  file: { at: string; stamp: FileStamp } | null;
+  mine: boolean;
+}
+/** A copy this import gave its name. */
+interface Copy {
+  at: string;
+  path: string;
+  stamp: FileStamp;
+}
+
+const amount = (bytes: number): Sentence =>
+  bytes >= 1e9 ? say`${Math.ceil(bytes / 1e8) / 10} GB` : say`${Math.ceil(bytes / 1e6)} MB`;
+const diskFull = (short?: number): Refusal => ({
+  code: "import.diskFull",
+  message:
+    short !== undefined && short > 0
+      ? say`The disk is full. Free ${amount(short)}, then import again.`
+      : say`The disk is full. Free some space, then import again.`,
+});
+const CANCELED: Refusal = {
+  code: "import.canceled",
+  message: say`The import was canceled. Nothing was added.`,
+};
+
+/** Imports `files` into the project at `dir`: some, all or none of them come in. Throws only on a
+    fault of Kinetic's own, after its copies are removed. */
+export async function importFiles(o: ImportOptions): Promise<ImportResult> {
+  const io = ioOf(o.io);
+  const copies: Copy[] = [];
+  const refused: RefusedFile[] = [];
+  const refuse = (file: string, { code, why }: Refused["problem"]) =>
+    refused.push({
+      file,
+      refusal: { code, message: say`Couldn't import ${fileNamed(basename(file))}. ${why}` },
+    });
+  let saving = false;
+  const run = new Import(o, io, copies, refuse);
+  try {
+    const files = await run.bringIn();
+    if (files.length === 0) return { ok: false, refusal: noneOf(refused), refused };
+    // by asset: the same file given twice is one
+    const fresh = new Map(files.filter((f) => !f.already).map((f) => [f.asset, f]));
+    if (fresh.size > 0) {
+      const calls = [...fresh.values()].map(
+        (f): OperationCall => ({
+          type: "addAsset",
+          payload: { asset: { id: f.asset, type: f.kind, path: f.path } },
+        }),
+      );
+      await run.stillThere();
+      o.signal?.throwIfAborted();
+      saving = true;
+      const refusal = await o.write(calls, files);
+      if (refusal) throw new Stopped(refusal);
+    }
+    return { ok: true, files, refused };
+  } catch (e) {
+    await run.removeCopies();
+    if (e instanceof Stopped) return { ok: false, refusal: e.refusal, refused };
+    if (!saving && o.signal?.aborted) return { ok: false, refusal: CANCELED, refused };
+    if (codeOf(e) === undefined) throw e;
+    if (isFull(e)) return { ok: false, refusal: diskFull(), refused };
+    const message = say`Couldn't copy into the project folder: ${reasonOf(e)}.`;
+    return { ok: false, refusal: { code: "import.disk", message }, refused };
+  } finally {
+    for (const c of copies) inUse.delete(c.at);
+  }
+}
+
+function noneOf(refused: readonly RefusedFile[]): Refusal {
+  const [only] = refused;
+  if (only && refused.length === 1) return only.refusal;
+  return {
+    code: "import.none",
+    message: only
+      ? say`None of the ${refused.length} files could be imported.`
+      : say`No files were given to import.`,
+  };
+}
+
+/** Removes a file while it is the one `stamp` tells. Its folder may be gone: then so is the file.
+    shortcut: a file put at the name between the look and the removal is lost; Node can't remove a
+    file by its id, and moving it aside first could hide a file of the user's after a kill. */
+async function removeOurs({ at, stamp }: Pick<Copy, "at" | "stamp">, io: FileIo): Promise<void> {
+  await unlinkWithRetry(io, at, async (path) => {
+    const now = await io.stamp(path);
+    if (now.plain && sameFile(stamp, now) && sameVersion(stamp, now)) await io.unlink(path);
+  }).catch(() => {});
+}
+
+class Import {
+  #root = "";
+  #known: Known[] = [];
+  #ids = new Set<string>();
+  readonly #context = createOperationContext(null, BUILTIN_MODIFIERS);
+  /** Each folder's names by `nameKey`, as listed once and kept up to date. */
+  readonly #names = new Map<string, Map<string, string[]>>();
+  readonly #added: { at: string; stamp: FileStamp }[] = [];
+  /** The places project.json listed at the start, by `nameKey`. */
+  #listed = new Set<string>();
+  /** Where each asset path leads, by path. */
+  readonly #places = new Map<string, string>();
+
+  constructor(
+    readonly o: ImportOptions,
+    readonly io: FileIo,
+    readonly copies: Copy[],
+    readonly refuse: (file: string, problem: Refused["problem"]) => void,
+  ) {}
+
+  /** Every file that can be used, in the order given, copied where it has to be. */
+  async bringIn(): Promise<ImportedFile[]> {
+    const { o, io } = this;
+    await this.#openProject();
+    const found = new Map<number, ImportedFile>();
+    const each = async <T>(list: readonly T[], index: (t: T) => number, fn: (t: T) => unknown) => {
+      for (const item of list) {
+        o.signal?.throwIfAborted();
+        try {
+          await fn(item);
+        } catch (e) {
+          if (!(e instanceof Refused)) throw e;
+          this.refuse(o.files[index(item)] ?? "", e.problem);
+        }
+      }
+    };
+    const answer = (s: Source, k: Known, already: boolean) =>
+      found.set(s.index, {
+        file: o.files[s.index] ?? "",
+        asset: k.id,
+        path: k.path,
+        already,
+        ...s.facts,
+      });
+
+    const sources: Source[] = [];
+    await each(
+      o.files.map((file, index) => ({ file, index })),
+      (f) => f.index,
+      async (f) => sources.push(await this.#look(f.file, f.index)),
+    );
+    // what is in the project already needs no room
+    const toCopy: Source[] = [];
+    await each(
+      sources,
+      (s) => s.index,
+      async (s) => {
+        const had = await this.#assetOf(s, this.#known);
+        if (had) return answer(s, had, !had.mine);
+        const here = await this.#inProject(s);
+        if (here) return answer(s, this.#add(s, here), false);
+        return toCopy.push(s);
+      },
+    );
+    if (toCopy.length > 0) {
+      // the same file given twice is copied once
+      const once = new Set(
+        toCopy.filter(
+          (s, i) =>
+            !toCopy.slice(0, i).some((t) => t.real === s.real || sameFile(t.stamp, s.stamp)),
+        ),
+      );
+      const cost = (s: Source) => (once.has(s) ? Number(s.stamp.size) : 0);
+      const total = toCopy.reduce((sum, s) => sum + cost(s), 0);
+      const free = await io.freeBytes(this.#root).catch(() => undefined);
+      if (free !== undefined && free < total) throw new Stopped(diskFull(total - free));
+      let done = 0;
+      o.progress?.(0, total);
+      const folders = new Set<string>();
+      await each(
+        toCopy,
+        (s) => s.index,
+        async (s) => {
+          const before = done;
+          try {
+            // the same file, or the same bytes, given twice
+            const twin = await this.#assetOf(
+              s,
+              this.#known.filter((k) => k.mine),
+            );
+            if (twin) return answer(s, twin, false);
+            const folder = await this.#folder(s.facts.kind);
+            if (!folders.has(folder)) {
+              await io.mkdir(folder, true);
+              folders.add(folder);
+            }
+            const copy = await this.#copy(s, folder, (n) => {
+              done = Math.min(done + n, before + cost(s));
+              o.progress?.(done, total);
+            });
+            return answer(s, this.#add(s, copy), false);
+          } finally {
+            // one refused halfway counts as gone through, so the total stays right
+            done = before + cost(s);
+            o.progress?.(done, total);
+          }
+        },
+      );
+      for (const folder of folders) await syncFolder(folder);
+    }
+    return [...found].sort(([a], [b]) => a - b).map(([, f]) => f);
+  }
+
+  /** The files to add are still what was looked at, right before they are listed, and no other
+      edit listed one meanwhile. */
+  async stillThere(): Promise<void> {
+    const listed = await this.#listedNow();
+    for (const { at, stamp } of this.#added) {
+      const now = await this.io.stamp(at).catch(() => null);
+      const place = nameKey(at);
+      const theirs = !listed || (listed.has(place) && !this.#listed.has(place));
+      if (theirs || !now || !sameVersion(stamp, now))
+        throw new Stopped({
+          code: "import.changed",
+          message: say`Another program changed ${fileNamed(basename(at))} in the project during the import. Import again.`,
+        });
+    }
+  }
+
+  /** The places of every asset path project.json lists now, by `nameKey`: a missing file's too,
+      as a new file there would become that asset's. Null when it can't be read. */
+  async #listedNow(): Promise<Set<string> | null> {
+    const bytes = await this.io.readFile(join(this.#root, "project.json")).catch(() => null);
+    const assets = bytes && writeDocumentOf(bytes)?.assets;
+    if (!Array.isArray(assets)) return null;
+    const listed = new Set<string>();
+    for (const a of assets) {
+      const path: unknown = a?.path;
+      if (typeof path !== "string") continue;
+      let place = this.#places.get(path);
+      if (place === undefined) {
+        // a path that can't be followed counts as written
+        const traced = await this.#trace(path).catch(() => null);
+        place = nameKey(traced?.path ?? resolve(this.#root, path));
+        this.#places.set(path, place);
+      }
+      listed.add(place);
+      listed.add(nameKey(resolve(this.#root, path)));
+    }
+    return listed;
+  }
+
+  /** Removes the copies of an import that failed, each only while it is that very file and
+      project.json, read now, doesn't list it: the write may have landed all the same, and another
+      program may have added the file itself. One that stays is whole, and used again. */
+  async removeCopies(): Promise<void> {
+    if (this.copies.length === 0) return;
+    const listed = await this.#listedNow();
+    if (!listed) return;
+    for (const c of this.copies) if (!listed.has(nameKey(c.at))) await removeOurs(c, this.io);
+  }
+
+  /** Reads the project, and refuses before any copying what the write would refuse after it. */
+  async #openProject(): Promise<void> {
+    const { o, io } = this;
+    const cannot = (why: Sentence) =>
+      new Stopped({ code: "import.project", message: say`Can't add to this project: ${why}` });
+    let bytes: Buffer;
+    try {
+      refuseAsarFile(o.dir);
+      this.#root = await io.realpath(resolve(o.dir));
+      bytes = await io.readFile(join(this.#root, "project.json"));
+    } catch (e) {
+      throw cannot(say`Kinetic can't read project.json: ${reasonOf(e)}.`);
+    }
+    const trial = { asset: { type: "image", path: "assets/images/a.png" } };
+    const plan = planWrite(bytes, [{ type: "addAsset", payload: trial }], this.#context);
+    if ("problem" in plan) throw plan.refusal ? new Stopped(plan.refusal) : cannot(plan.reason);
+    this.#listed = (await this.#listedNow()) ?? new Set();
+    const { assets } = plan.docs.before;
+    for (const a of Array.isArray(assets) ? assets : []) {
+      if (typeof a?.id !== "string") continue;
+      this.#ids.add(a.id);
+      if (typeof a.path !== "string" || assetPathProblem(a.path) !== null) continue;
+      const file = await this.#fileIn(a.path);
+      this.#known.push({ id: a.id, type: a.type, path: a.path, file, mine: false });
+    }
+  }
+
+  /** The plain file at a path of the project, unless it leads out of it. */
+  async #fileIn(path: string): Promise<Known["file"]> {
+    try {
+      const { path: at, outside } = await this.#trace(path);
+      if (outside) return null;
+      const stamp = await this.io.stamp(at);
+      return stamp.plain ? { at, stamp } : null;
+    } catch {
+      return null; // missing, or can't be told: nothing to compare with
+    }
+  }
+
+  #trace(path: string) {
+    const readlink = (p: string) => this.io.readlink(p);
+    return traceLinks(this.#root, path, { readlink, also: resolve(this.o.dir) });
+  }
+
+  async #look(given: string, index: number): Promise<Source> {
+    const { io, o } = this;
+    let real: string;
+    try {
+      refuseAsarFile(given);
+      real = await ofSource(io.realpath(resolve(given)));
+      refuseAsarFile(real);
+    } catch (e) {
+      if (e instanceof AsarPathError) throw new Refused({ code: "import.asar", why: e.why });
+      throw e;
+    }
+    const entry = await ofSource(io.lstat(real));
+    if (entry.isDirectory())
+      throw new Refused({
+        code: "import.folder",
+        why: say`It is a folder. Import the files in it.`,
+      });
+    if (!entry.isFile())
+      throw new Refused({ code: "import.notFile", why: say`It is not a regular file.` });
+    const file = await ofSource(io.open(real, "read"));
+    try {
+      const stamp = await ofSource(file.stamp());
+      const size = Number(stamp.size);
+      const facts = await ofSource(mediaFacts(file, size, o.signal));
+      if ("why" in facts) throw new Refused(facts);
+      if (facts.kind !== "audio" && size > MOST_WHOLE)
+        throw new Refused({
+          code: "import.tooLarge",
+          why: say`Pictures and fonts can have at most ${amount(MOST_WHOLE)}. Save it smaller, then import that.`,
+        });
+      return { index, real, stamp, facts };
+    } finally {
+      await file.close().catch(() => {});
+    }
+  }
+
+  /** The asset that already is this file, or holds the same bytes. */
+  async #assetOf(s: Source, among: readonly Known[]): Promise<Known | undefined> {
+    const alike = among.filter(
+      (k) => k.type === s.facts.kind && k.file?.stamp.size === s.stamp.size,
+    );
+    for (const k of alike)
+      if (k.file && (k.file.at === s.real || sameFile(k.file.stamp, s.stamp))) return k;
+    for (const k of alike) if (k.file && (await this.#sameBytes(s, k.file.at))) return k;
+    return undefined;
+  }
+
+  /** The file's own place in the project, or that of a copy an earlier import left there. */
+  async #inProject(s: Source): Promise<Copy | null> {
+    if (isInside(this.#root, s.real)) {
+      const path = relative(this.#root, s.real).split(sep).join("/");
+      // a place no asset may name, or that other computers don't get, is copied like any other
+      const local = nameKey(path).startsWith(`${LOCAL_DIR}/`);
+      if (!local && assetPathProblem(path) === null && asarItem(path) === null)
+        return { at: s.real, path, stamp: s.stamp };
+    }
+    const folder = await this.#folder(s.facts.kind);
+    const names = await this.#namesIn(folder);
+    for (let n = 1; ; n++) {
+      const wanted = this.#nameFor(s, n);
+      const taken = names.get(nameKey(wanted));
+      if (!taken && !this.#listed.has(nameKey(join(folder, wanted)))) return null;
+      for (const name of taken ?? []) {
+        const at = join(folder, name);
+        // shortcut: a copy another process's running import may yet take back isn't known here;
+        // `stillThere` looks once more. A lock across processes would close the rest.
+        if (inUse.has(at)) continue;
+        const stamp = await this.io.stamp(at).catch(() => null);
+        if (stamp?.plain && stamp.size === s.stamp.size && (await this.#sameBytes(s, at)))
+          return { at, path: `${FOLDERS[s.facts.kind]}/${name}`, stamp };
+      }
+    }
+  }
+
+  #nameFor(s: Source, n: number): string {
+    return copyName(basename(this.o.files[s.index] ?? ""), n);
+  }
+
+  #add(s: Source, copy: Copy): Known {
+    let id: string;
+    do id = this.#context.newId("a");
+    while (this.#ids.has(id));
+    this.#ids.add(id);
+    const file = { at: copy.at, stamp: copy.stamp };
+    const known: Known = { id, type: s.facts.kind, path: copy.path, file, mine: true };
+    this.#known.push(known);
+    this.#added.push(file);
+    return known;
+  }
+
+  /** Opens the file again; it must be the version that was looked at. */
+  async #reopen(s: Source): Promise<OpenFile> {
+    const file = await ofSource(this.io.open(s.real, "read"));
+    try {
+      if (!sameVersion(s.stamp, await ofSource(file.stamp()))) throw changedMeanwhile();
+      return file;
+    } catch (e) {
+      await file.close().catch(() => {});
+      throw e;
+    }
+  }
+
+  async #sameBytes(s: Source, at: string): Promise<boolean> {
+    const other = await this.io.open(at, "read").catch(() => null);
+    if (!other) return false;
+    try {
+      const source = await this.#reopen(s);
+      try {
+        const [a, b] = [Buffer.alloc(PIECE), Buffer.alloc(PIECE)];
+        for (let from = 0; ; ) {
+          this.o.signal?.throwIfAborted();
+          const n = await ofSource(source.read(a, from));
+          const m = await other.read(b, from).catch(() => -1);
+          if (n !== m || !a.subarray(0, n).equals(b.subarray(0, n))) return false;
+          from += n;
+          if (n < PIECE) return from === Number(s.stamp.size);
+        }
+      } finally {
+        await source.close().catch(() => {});
+      }
+    } finally {
+      await other.close().catch(() => {});
+    }
+  }
+
+  /** The real folder a kind of file goes to: inside the project, also through a link. */
+  async #folder(kind: AssetType): Promise<string> {
+    const name = FOLDERS[kind];
+    const cannot = (why: Sentence) =>
+      new Stopped({ code: "import.folderOutside", message: say`Can't copy into ${name}: ${why}` });
+    try {
+      const { path, outside } = await this.#trace(name);
+      if (!outside) return path;
+    } catch (e) {
+      if (e instanceof AsarPathError || e instanceof LinkReadError) throw cannot(e.why);
+      throw e;
+    }
+    throw cannot(say`it leads out of the project folder. Replace the link with a folder.`);
+  }
+
+  async #namesIn(folder: string): Promise<Map<string, string[]>> {
+    let names = this.#names.get(folder);
+    if (!names) {
+      names = new Map();
+      const listed = await this.io.readdir(folder).catch((e) => {
+        if (codeOf(e) === "ENOENT") return [];
+        throw e;
+      });
+      const gone = await this.#dropStale(folder, listed);
+      for (const name of listed) if (!gone.has(name)) take(names, name);
+      this.#names.set(folder, names);
+    }
+    return names;
+  }
+
+  /** Removes temporary copies whose process is gone, with the names those had claimed, and gives
+      what it removed.
+      shortcut: a process on another computer, on a shared drive, counts as gone; its import then
+      fails and nothing of the user's is lost. */
+  async #dropStale(folder: string, names: readonly string[]): Promise<Set<string>> {
+    const gone = new Set<string>();
+    const alive = this.o.alive ?? pidAlive;
+    const drop = async (name: string) => {
+      await this.io.unlink(join(folder, name));
+      gone.add(name);
+    };
+    for (const name of names) {
+      const pid = Number(TEMP_NAME.exec(name)?.[1] ?? Number.NaN);
+      const at = join(folder, name);
+      if (Number.isNaN(pid) || inUse.has(at) || (pid !== process.pid && alive(pid))) continue;
+      const stamp = await this.io.stamp(at).catch(() => null);
+      if (!stamp?.plain) continue;
+      try {
+        // first the claim: without the temporary file nothing would tell it
+        for (const n of names) if (await this.#isClaim(join(folder, n), name)) await drop(n);
+        await drop(name);
+      } catch {
+        // in use, or not allowed: a later import tries again
+      }
+    }
+    return gone;
+  }
+
+  /** Whether a file is only the claim that the temporary copy `temp` made on that name. */
+  async #isClaim(at: string, temp: string): Promise<boolean> {
+    const text = Buffer.from(claimText(temp));
+    const size = (await this.io.stamp(at).catch(() => null))?.size;
+    if (size !== BigInt(text.length)) return false;
+    const file = await this.io.open(at, "read").catch(() => null);
+    if (!file) return false;
+    try {
+      const bytes = Buffer.alloc(text.length);
+      await file.read(bytes, 0);
+      return bytes.equals(text);
+    } catch {
+      return false;
+    } finally {
+      await file.close().catch(() => {});
+    }
+  }
+
+  /** Copies the file into `folder` and gives it the first free name. */
+  async #copy(s: Source, folder: string, copied: (bytes: number) => void): Promise<Copy> {
+    const { io } = this;
+    const temp = tempBeside(join(folder, TEMP), true);
+    inUse.add(temp);
+    let made: FileStamp | undefined;
+    try {
+      const source = await this.#reopen(s);
+      try {
+        const out = await io.open(temp, "new");
+        try {
+          made = await out.stamp();
+          await this.#pour(s, source, out, copied);
+          await out.sync();
+          made = await out.stamp();
+        } catch (e) {
+          // still open, so it is our file: on FAT its id changes at its first write
+          made = await out.stamp().catch(() => made);
+          await out.close().catch(() => {});
+          // a FAT drive takes no file over 4 GB
+          if (codeOf(e) === "EFBIG")
+            throw new Refused({
+              code: "import.tooLarge",
+              why: say`The project's drive can't hold a file this large.`,
+            });
+          throw e;
+        }
+        // a network drive can report a failed write only here
+        await out.close();
+      } finally {
+        await source.close().catch(() => {});
+      }
+      const stamp = await io.stamp(temp);
+      if (!stamp.plain || stamp.size !== s.stamp.size || !sameId(made, stamp)) throw lostCopy();
+      return await this.#publish(s, folder, temp, stamp);
+    } finally {
+      // the temporary name is random and marked, so its id is enough: its size and time change
+      const mine = made;
+      if (mine)
+        await unlinkWithRetry(io, temp, async (path) => {
+          const now = await io.stamp(path);
+          if (now.plain && sameId(mine, now)) await io.unlink(path);
+        }).catch(() => {});
+      inUse.delete(temp);
+    }
+  }
+
+  async #pour(s: Source, from: OpenFile, to: OpenFile, copied: (bytes: number) => void) {
+    const piece = Buffer.alloc(PIECE);
+    const size = Number(s.stamp.size);
+    for (let at = 0; at < size; ) {
+      this.o.signal?.throwIfAborted();
+      const n = await ofSource(from.read(piece.subarray(0, Math.min(PIECE, size - at)), at));
+      if (n === 0) throw changedMeanwhile();
+      await to.append(piece.subarray(0, n));
+      at += n;
+      copied(n);
+    }
+    this.o.signal?.throwIfAborted();
+    if (!sameVersion(s.stamp, await ofSource(from.stamp()))) throw changedMeanwhile();
+  }
+
+  async #publish(s: Source, folder: string, temp: string, stamp: FileStamp): Promise<Copy> {
+    const names = await this.#namesIn(folder);
+    // read once more: an edit may have landed while this file was copied
+    const listed = await this.#listedNow();
+    if (!listed)
+      throw new Stopped({
+        code: "import.project",
+        message: say`Can't add to this project: Kinetic can't read project.json any more.`,
+      });
+    for (let n = 1; ; n++) {
+      const name = this.#nameFor(s, n);
+      if (names.has(nameKey(name)) || listed.has(nameKey(join(folder, name)))) continue;
+      const copy = { at: join(folder, name), path: `${FOLDERS[s.facts.kind]}/${name}`, stamp };
+      inUse.add(copy.at);
+      const placed = await placeNew(this.io, temp, copy).catch((e) => {
+        // it may have its name all the same; it is removed only if that is our file
+        this.copies.push(copy);
+        throw e;
+      });
+      take(names, name);
+      if (placed) {
+        this.copies.push(copy);
+        return copy;
+      }
+      inUse.delete(copy.at);
+    }
+  }
+}
+
+function take(names: Map<string, string[]>, name: string): void {
+  const key = nameKey(name);
+  names.set(key, [...(names.get(key) ?? []), name]);
+}
+
+/** The same file by its id; where a drive gives none (0), the random name has to do. */
+const sameId = (a: FileStamp, b: FileStamp) => a.dev === b.dev && a.ino === b.ino;
+
+const lostCopy = () =>
+  new Stopped({
+    code: "import.changed",
+    message: say`Another program changed Kinetic's copy during the import. Import again.`,
+  });
+
+/**
+ * Gives `temp` the name `copy.at` if nothing has it, never replacing a file: a hard link, or on a
+ * drive without them a small file made only where there is none, which the copy then replaces.
+ * False when the name is taken. `copy.stamp` is the published file's from here on.
+ */
+async function placeNew(io: FileIo, temp: string, copy: Copy): Promise<boolean> {
+  const { at, stamp } = copy;
+  const linked = await io.link(temp, at).then(
+    () => null,
+    (error: unknown) => ({ error }),
+  );
+  const now = linked ? await io.stamp(at).catch(() => null) : await io.stamp(at);
+  // a network drive can make the link and still report a failure
+  if (now && sameFile(stamp, now) && sameVersion(stamp, now)) return true;
+  if (!linked) throw lostCopy(); // someone put another file at the temporary name
+  if (now || codeOf(linked.error) === "EEXIST") return false;
+
+  try {
+    await io.writeNew(at, claimText(basename(temp)));
+  } catch (e) {
+    if (codeOf(e) === "EEXIST") return false;
+    throw e;
+  }
+  const claim = await io.stamp(at);
+  const claimed = async () => {
+    const there = await io.stamp(at);
+    return sameId(claim, there) && sameVersion(claim, there) ? "same" : "changed";
+  };
+  try {
+    if ((await claimed()) !== "same") return false;
+    await renameWithRetry(io, temp, at, claimed);
+  } catch (e) {
+    await removeOurs({ at, stamp: claim }, io);
+    throw e;
+  }
+  // a rename changes a file's id on FAT under Windows
+  copy.stamp = await io.stamp(at);
+  if (!sameVersion(stamp, copy.stamp)) throw lostCopy();
+  return true;
+}

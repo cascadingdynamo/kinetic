@@ -48,7 +48,7 @@ The first line, `Revision: <revision>` (JSON: `revision`), names this read of pr
 
 JSON fields with `--clip`: `clip` (as the MCP server's `find` tool lists it: `from_frame`, `to_frame`, `not_on_screen` and more), `frames` (each with `at_frame`, `props`, `transform`, `modifiers`, which leaves out those that are off, and `not_valid`, the values that can't be used, so that the default is drawn) and `note`. There is no `revision`.
 
-`--request <id>` (with `--as` when apply had it): once that request has a draft (`apply --draft`), inspect shows the draft instead of the project, and `revision` is the draft's version: the `--base` of the request's next apply. A request without a draft shows the project.
+`--request <id>` (with `--as` when apply had it): once that request has a draft (`apply --draft`), inspect shows the draft instead of the project, and `revision` is the draft's version: the `--base` of the request's next apply. A `note` then says that component code isn't in the draft, and when the project changed since the draft began. A request without a draft shows the project.
 
 | Argument | Required | Meaning |
 |---|---|---|
@@ -213,7 +213,7 @@ Ctrl+C (SIGINT), SIGTERM or SIGHUP never cuts a write: before it starts, and whi
 
 Every apply is an agent's, so it follows "Agent Edits" in Settings > Agents, a dry run too: Ask First refuses it (`agentAccess.ask`: ask the user), Blocked too (`agentAccess.blocked`), and so does a setting that can't be read (`agentAccess.unreadable`). The batch is not read then and nothing is written.
 
-`--draft` (with `--request`) puts the batch in the request's draft instead of the project: the user reviews it in Kinetic, and the project stays as it is. So does every apply while the user chose Prepare Draft for Agent Work in Settings > Agents (without `--request` it is refused `workMode.noRequest`), and every later apply of a request that has a draft. Its `--base`, when given, is the draft's version (`inspect --request`, or the last apply's `draft`); another is refused `read.draftChanged`. JSON fields then: `written` (false), `staged` (false when the batch changed nothing, and in a dry run), `draft` (the draft's version; null after a dry run) and `note`.
+`--draft` (with `--request`) puts the batch in the request's draft instead of the project: the user reviews it in Kinetic, and the project stays as it is. So does every apply while the user chose Prepare Draft for Agent Work in Settings > Agents (without `--request` it is refused `workMode.noRequest`), and every later apply of a request that has a draft. Its `--base`, when given, is the draft's version (`inspect --request`, or the last apply's `draft`); another is refused `read.draftChanged`. JSON fields then: `written` (false), `staged` (false when the batch changed nothing, and in a dry run), `applied`, `changed`, `created`, `verify` and `warnings` as for a write, about the draft, `draft` (the draft's version; null after a dry run) and `note`. With `--dry-run` also `dryRun` and `wouldWrite`. A batch is refused as the same write would be. Component code isn't in a draft: a change to a component file is live in the project at once, and Discard doesn't take it back.
 
 | Argument | Required | Meaning |
 |---|---|---|

@@ -22,7 +22,6 @@ import {
   isRefusal,
   type ProjectDoc,
   type Refusal,
-  sameDocument,
   touchedValues,
   validateProject,
 } from "@kinetic/project";
@@ -117,27 +116,6 @@ const NO_REQUEST_ID: Refusal & { fix: Sentence } = {
 };
 
 const listOf = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter(isObj) : []);
-
-/** The clips a draft's edit changes and makes, by the names the Timeline gives them. */
-function clipChanges(
-  before: ProjectDoc,
-  after: ProjectDoc,
-): Omit<Drafted["draft"], "revision" | "staged"> {
-  const clips = (doc: ProjectDoc) =>
-    new Map(
-      listOf(doc.tracks)
-        .flatMap((t) => listOf(t.clips))
-        .map((c) => [String(c.id), c]),
-    );
-  const [was, now] = [clips(before), clips(after)];
-  const named = ([id, clip]: [string, Obj]) => ({ id, name: clipName(clip) });
-  const differs = ([id, clip]: [string, Obj]) =>
-    JSON.stringify(clip) !== JSON.stringify(now.get(id));
-  return {
-    changed: [...was].filter(differs).map(named),
-    created: [...now].filter(([id]) => !was.has(id)).map(named),
-  };
-}
 
 /** How many names the question gives for each thing done to clips. */
 const MAX_NAMED = 3;
@@ -340,15 +318,13 @@ export function powersOf(
                   });
                   if ("problem" in preview) return preview.refusal;
                   const changes = { before: view.doc, after: preview.doc };
-                  if (sameDocument(changes.before, changes.after)) {
+                  if (!preview.wouldWrite) {
                     nothing = {
                       ok: true,
-                      draft: {
-                        revision: decided.revision,
-                        staged: false,
-                        changed: [],
-                        created: [],
-                      },
+                      written: false,
+                      draft: decided.revision,
+                      result: preview.result,
+                      wouldWrite: false,
                     };
                     return NOTHING;
                   }
@@ -380,10 +356,8 @@ export function powersOf(
           const revision = dryRun ? null : r.revision;
           // its own edit is seen: the read goes on in the draft
           if (readId !== undefined && revision !== null) reads.draftSeen(readId, key, revision);
-          return {
-            ok: true,
-            draft: { revision, staged: r.staged, ...clipChanges(view.doc, r.doc) },
-          };
+          const { result, wouldWrite } = r;
+          return { ok: true, written: false, draft: revision, result, wouldWrite };
         } catch (e) {
           if (!(e instanceof DraftError)) throw e;
           return refused((e.code === "denied" && no) || draftRefusal(e.code));

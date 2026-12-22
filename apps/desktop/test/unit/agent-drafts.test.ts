@@ -223,7 +223,7 @@ describe("pending agent drafts", () => {
     ]) {
       await expect(
         saveDraft(dir, key, { ...draft(), ...bad } as Draft, null),
-      ).rejects.toMatchObject({ code: "invalid" });
+      ).rejects.toMatchObject({ code: "notStorable" });
     }
     expect(await listDrafts(dir)).toEqual([]);
   });

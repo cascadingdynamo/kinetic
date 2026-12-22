@@ -110,6 +110,14 @@ describe("slowIo", () => {
   });
 
   it("delays every member and returns the inner result", async () => {
+    const stamp = { plain: true, dev: 1n, ino: 2n, size: 3n, mtimeNs: 4n };
+    const file = {
+      stamp: vi.fn(async () => stamp),
+      read: vi.fn(async () => 1),
+      append: vi.fn(async () => {}),
+      sync: vi.fn(async () => {}),
+      close: vi.fn(async () => {}),
+    };
     const inner: FileIo = {
       rename: vi.fn(async () => {}),
       writeFile: vi.fn(async () => {}),
@@ -133,8 +141,24 @@ describe("slowIo", () => {
       firstEntry: vi.fn(async () => "x"),
       readlink: vi.fn(async () => "t"),
       rmdir: vi.fn(async () => {}),
+      open: vi.fn(async () => file),
+      stamp: vi.fn(async () => stamp),
+      freeBytes: vi.fn(async () => 5),
     };
     const io = slowIo(inner, 10);
+    const opened = await io.open("/p", "read");
+    const before = Date.now();
+    expect(await opened.read(new Uint8Array(1), 7)).toBe(1);
+    // timing-budget: slowIo's own delay, a lower bound: each piece of an open file waits too
+    expect(Date.now() - before).toBeGreaterThanOrEqual(8);
+    expect(await opened.stamp()).toBe(stamp);
+    await opened.append(new Uint8Array(1));
+    await opened.sync();
+    await opened.close();
+    expect(file.read).toHaveBeenCalledWith(new Uint8Array(1), 7);
+    for (const step of [file.append, file.sync, file.close]) expect(step).toHaveBeenCalledOnce();
+    expect(await io.stamp("/p")).toBe(stamp);
+    expect(await io.freeBytes("/p")).toBe(5);
     expect(await io.realpath("/p")).toBe("/real");
     expect(await io.stat("/p")).toEqual({ mode: 0o644, mtimeMs: 0, size: 0 });
     expect(await io.readdir("/d")).toEqual(["x"]);
@@ -220,6 +244,18 @@ describe("slowIo", () => {
       }
       async rmdir() {
         this.bump();
+      }
+      async open() {
+        this.bump();
+        return REAL_IO.open("nowhere", "read");
+      }
+      async stamp() {
+        this.bump();
+        return { plain: true, dev: 1n, ino: 1n, size: 0n, mtimeNs: 0n };
+      }
+      async freeBytes() {
+        this.bump();
+        return 0;
       }
     }
     const inner = new Counting();
