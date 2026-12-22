@@ -76,8 +76,12 @@ export type Reason = Dependence & { about?: readonly Touched[] };
  * - It can't be told: no `at`, `leftOut: [], edited: false`. Say only that something it depends on
  *   is different, never whose doing it is.
  *
- * Without an `at` but with a cause, only which value it is can't be told. A clip that was trimmed or
- * split has its "duration" at `at`, one that only moved its "from".
+ * Without an `at` but with a cause, only which value it is can't be told. In a clip `at` is:
+ *
+ * - Its "duration": each one named trimmed or split it.
+ * - Its "from": its start changed. One named alone moved it; of several, some may have trimmed it.
+ * - The whole clip, `path: []`: it came, went or was replaced. One that isn't in the project now is
+ *   gone, never trimmed or moved. One that is there may have been taken out and brought back.
  */
 export interface HeldBack extends Dependence {
   /** The changes of the draft that are out and hold it back, by index. */

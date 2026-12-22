@@ -90,14 +90,29 @@ function run(
   return sameDocument(pinned.ids, ids) ? result : problem(say`The draft used different ids.`);
 }
 
+/** `t`, or the whole clip it is in when `doc` has no such clip: then that is what differs, whatever
+    was done to the clip before it went. */
+function wholeIfGone<T extends Touched>(doc: ProjectDoc, t: T): T | Value {
+  if (!("clip" in t) || t.clip === undefined) return t;
+  const clip = { clip: t.clip, path: [] };
+  return valueAt(doc, clip) === undefined ? clip : t;
+}
+
 /** `call` was decided from a start or length that is another now: the rate first, which moves them. */
-function timingChanged(call: OperationCall, changed: readonly Touched[]): Blocked {
+function timingChanged(
+  call: OperationCall,
+  changed: readonly Touched[],
+  candidate: ProjectDoc,
+): Blocked {
   const stale = staleCalls([call], changed);
-  const at = stale.find((t) => touchesOverlap([t], [FPS])) ?? stale[0];
+  const first = stale.find((t) => touchesOverlap([t], [FPS])) ?? stale[0];
   const reason = say`The timing changed.`;
-  if (!at) return { status: "blocked", reason, held: { why: "unknown" } };
+  if (!first) return { status: "blocked", reason, held: { why: "unknown" } };
+  const at = wholeIfGone(candidate, first);
   // moved and trimmed in a way no frame follows: one may have moved it and another trimmed it
-  const lost = changed.some((t) => "clip" in t && t.clip === at.clip && isUnfollowable(t));
+  const lost =
+    at.path.length > 0 &&
+    changed.some((t) => "clip" in t && t.clip === at.clip && isUnfollowable(t));
   return {
     status: "blocked",
     reason,
@@ -150,9 +165,11 @@ function withCause(
   out: readonly { index: number; writes: readonly Touched[] }[],
   roots: readonly number[],
   since: readonly Touched[],
+  candidate: ProjectDoc,
 ): HeldBack {
-  const { at, ...rest } = held;
-  const values = about ?? (at ? [at] : []);
+  const { at: value, ...rest } = held;
+  const at = value && wholeIfGone(candidate, value);
+  const values = about?.map((t) => wholeIfGone(candidate, t)) ?? (at ? [at] : []);
   const wrote = (writes: readonly Touched[]) => values.some((t) => touchesCover(writes, [t]));
   const by = out.filter((o) => wrote(o.writes));
   // a clip the creator moved whole is followed: then it is the move that is out
@@ -177,8 +194,8 @@ function withCause(
   // a start that changed with the length is a trim
   const trimmed = "clip" in at && sameDocument(at.path, ["from"]) && named.every(has(cut));
   return {
-    ...held,
-    ...(trimmed ? { at: cut } : {}),
+    ...rest,
+    at: trimmed ? cut : at,
     leftOut: named.flatMap((w) => w.index),
     edited: named.some((w) => !w.index.length),
   };
@@ -229,7 +246,7 @@ function plan(
   ctx: OperationContext,
 ): Judged | (Selected & { call: OperationCall; doc: ProjectDoc }) {
   const next = followMoves([call], changed)?.calls[0];
-  if (!next) return timingChanged(call, changed);
+  if (!next) return timingChanged(call, changed, candidate);
   const trial = run(candidate, [next], ids, ctx);
   if ("problem" in trial)
     return {
@@ -380,7 +397,7 @@ function replay(
       };
     // A move back to the original frame still invalidates a placement (#393).
     else if (hasMoves && staleCalls([step.call], seen).length) {
-      change = timingChanged(step.call, seen);
+      change = timingChanged(step.call, seen, candidate);
       edits = true;
     } else {
       // a container the draft made and the candidate lacks (a clip's first transform value) differs
@@ -412,7 +429,7 @@ function replay(
       let held: HeldBack | undefined;
       if (change.status === "blocked" && change.held) {
         since ??= draftObservations(base, current, observed);
-        held = withCause(change.held, edits ? [] : out, edits ? [] : roots, since);
+        held = withCause(change.held, edits ? [] : out, edits ? [] : roots, since, candidate);
       } else if (change.status === "skipped" || change.status === "blocked") roots.push(index);
       for (const t of writes) omitted.set(JSON.stringify(t), t);
       // one the project has already isn't missing
