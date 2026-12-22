@@ -19,6 +19,8 @@ export interface SoundOutput {
   rest(): void;
   wake(): void;
   close(): void;
+  /** Whether there is anything to hear it on. */
+  device(): Promise<boolean>;
 }
 
 /** Plays blocks through `context`; an offline one in tests. */
@@ -44,8 +46,12 @@ export function blocksTo(context: BaseAudioContext) {
     },
     cut(at: number): void {
       // a stop is rounded up to a sample: a quarter less, so no division makes it one too late
-      for (const [source, { at: start, end }] of playing)
-        if (end > at) source.stop((Math.max(start, at) - 0.25) / SOUND_RATE);
+      for (const [source, block] of playing) {
+        if (block.end <= at) continue;
+        // the last stop counts: without its new end, a later cut would bring the block back
+        block.end = Math.max(block.at, at);
+        source.stop((block.end - 0.25) / SOUND_RATE);
+      }
     },
   };
 }
@@ -71,5 +77,15 @@ export function openSoundOutput(silent: boolean): SoundOutput {
     rest: () => void context.suspend().catch(() => {}),
     wake: () => void context.resume().catch(() => {}),
     close: () => void context.close().catch(() => {}),
+    async device() {
+      // without one the browser may go on as if it were heard, so the clock doesn't tell
+      if (silent) return true;
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        return devices.some((d) => d.kind === "audiooutput");
+      } catch {
+        return true;
+      }
+    },
   };
 }

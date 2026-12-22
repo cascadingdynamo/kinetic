@@ -49,3 +49,11 @@ export function soundProblems(
     ];
   });
 }
+
+/** This computer has nothing to hear the Preview on. Its own words, as no asset is to blame. */
+export const noOutputProblem = (): Problem => ({
+  severity: "warning",
+  code: "no-sound-output",
+  message: say`The Preview played without sound: this computer had no working sound output. Connect one and press Play again`,
+  path: [],
+});

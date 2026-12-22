@@ -1,7 +1,8 @@
 /**
  * Sound in the Preview, in the real window with the browser's own decoders and output: what goes
  * to the output is compared, sample for sample, with the engine's mix of the same project read by a
- * reader of its own. Test apps open the output without a device, so nothing is heard. By hand,
+ * reader of its own. A break in the sound counts as a fault unless the player noted that the page or
+ * the output had stood still for longer than what it had been given (`held`). Test apps open the output without a device, so nothing is heard. By hand,
  * KINETIC_SOUND_MINUTES=10 plays the first test for that long, in a loop.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -55,8 +56,8 @@ const project = () => store.getState().project;
 let runs = [];
 sound.watch = (b) => {
   if (b.pos === 0 || runs.length === 0) runs.push([]);
-  runs.at(-1).push({ at: b.at, pos: b.pos, step: b.step, late: b.late,
-    left: b.mix.left.slice(), right: b.mix.right.slice() });
+  runs.at(-1).push({ at: b.at, pos: b.pos, step: b.step, late: b.late, held: b.held,
+    left: b.mix.left.slice(), right: b.mix.right.slice(), given: [b.left.slice(), b.right.slice()] });
 };
 let times = [];
 const look = () => {
@@ -91,12 +92,21 @@ window.heard = {
   compare: async (played, solo = []) => {
     const run = runs.at(-1);
     const items = resolveSound(soloView(project().load.project, solo));
-    const out = { blocks: run.length, first: run[0].pos, late: 0, wrong: 0, gaps: 0, steps: 0, loud: 0 };
+    const out = { blocks: run.length, first: run[0].pos, late: 0, wrong: 0, gaps: 0, steps: 0, held: 0, loud: 0 };
     for (const [i, b] of run.entries()) {
       const before = run[i - 1];
-      if (before && b.at !== before.at + before.left.length) out.gaps++;
-      if (b.at - b.pos !== run[0].at - run[0].pos) out.gaps++;
-      if (before && !b.late && !before.late && (b.step[0] || b.step[1])) out.steps++;
+      if (b.held) out.held++;
+      else if (before) {
+        if (b.at !== before.at + before.left.length) out.gaps++;
+        if (b.at - b.pos !== before.at - before.pos) out.gaps++;
+        if (!b.late && !before.late && (b.step[0] || b.step[1])) out.steps++;
+      }
+      // what the output was given is the mix, and the step before it fading out
+      for (const [c, mix] of [b.left, b.right].entries())
+        for (let s = 0; s < mix.length; s++) {
+          const fade = s < 240 ? b.step[c] * (1 - (s + 1) / 240) : 0;
+          if (Math.abs(b.given[c][s] - mix[s] - fade) > 1e-6) out.wrong++;
+        }
       if (b.late) { out.late++; continue; }
       let at = 0;
       for (const { start, length } of partsAt({ fps: project().fps, loop: false, ...played }, b.pos, b.left.length)) {
@@ -109,24 +119,34 @@ window.heard = {
     }
     return out;
   },
-  // what the output makes of blocks, one of them cut, rendered without a device
-  cut: async () => {
-    const context = new OfflineAudioContext(2, 20000, 48000);
+  // what the output makes of a drag: all that is ahead is cut and given anew every 16 ms, as it
+  // renders. Without a device; the furthest any sample of either side is from what was meant
+  drag: async () => {
+    const context = new OfflineAudioContext(2, 96000, 48000);
     const out = blocksTo(context);
-    const noise = (n) => Float32Array.from({ length: n }, () => Math.random() - 0.5);
-    const [a, b, late, c] = [noise(4800), noise(4800), noise(4800), noise(4800)];
-    out.play(1001, a, a);
-    out.play(5801, b, b);
-    out.play(10601, late, late);
-    out.cut(7003);
-    out.play(7003, c, c);
-    const got = (await context.startRendering()).getChannelData(0);
-    const want = new Float32Array(20000);
-    want.set(a, 1001);
-    want.set(b, 5801);
-    want.fill(0, 7003);
-    want.set(c, 7003);
-    return want.reduce((most, v, i) => Math.max(most, Math.abs(v - got[i])), 0);
+    const want = [new Float32Array(96000), new Float32Array(96000)];
+    const noise = () => Float32Array.from({ length: 4800 }, () => Math.random() - 0.5);
+    for (let q = 0; q < 60; q++) {
+      const now = q * 768;
+      const change = () => {
+        // never the same place within a sample, sometimes sooner than the last cut
+        const from = now + 1440 + ((q * 1009) % 4800);
+        out.cut(from);
+        for (const side of want) side.fill(0, from);
+        for (let i = 0; i < 5; i++) {
+          const sides = [noise(), noise()];
+          out.play(from + i * 4800, ...sides);
+          for (const c of [0, 1]) want[c].set(sides[c], from + i * 4800);
+        }
+      };
+      if (q === 0) change();
+      else context.suspend(now / 48000).then(() => { change(); return context.resume(); });
+    }
+    const got = await context.startRendering();
+    return Math.max(...want.map((side, c) => {
+      const heard = got.getChannelData(c);
+      return side.reduce((most, v, i) => Math.max(most, Math.abs(v - heard[i])), 0);
+    }));
   },
 };`;
 
@@ -167,7 +187,7 @@ describe("sound in the Preview", () => {
     a.waitFor(`window.heard.blocks() >= ${n}`, { label: `${n} blocks of sound`, timeoutMs });
   const compare = (a: AppHarness, played: Record<string, unknown>, solo: string[] = []) =>
     a.ui(`window.heard.compare(${JSON.stringify(played)}, ${JSON.stringify(solo)})`) as Promise<
-      Record<"blocks" | "first" | "late" | "wrong" | "gaps" | "steps" | "loud", number>
+      Record<"blocks" | "first" | "late" | "wrong" | "gaps" | "steps" | "held" | "loud", number>
     >;
   const EXACT = { wrong: 0, gaps: 0, steps: 0 };
   const MUSIC = audio("music", [
@@ -188,7 +208,9 @@ describe("sound in the Preview", () => {
       const times = (await a.ui("window.heard.times()")) as { back: number; drift: number };
       await a.ui(`${STORE}.pause()`);
       const r = await compare(a, { frame: 0, lo: 0, hi: 719, loop: MINUTES > 0 });
-      console.info(`late blocks: ${r.late}, drift against the computer's clock: ${times.drift} ms`);
+      console.info(
+        `${r.blocks} blocks, late: ${r.late}, held up: ${r.held}, drift against the computer's clock: ${times.drift} ms`,
+      );
       expect(r).toMatchObject(EXACT);
       expect(r.loud).toBeGreaterThan(48_000);
       // a cold disk may take longer than Play waits
@@ -204,15 +226,21 @@ describe("sound in the Preview", () => {
     const a = await open([MUSIC, OTHERS]);
     await a.ui(`${STORE}.play()`);
     await blocks(a, 3);
-    // twice: the second time all is decoded, so nothing may be late
-    for (const again of [false, true])
-      for (const frame of [77, 203, 391, 60]) {
-        await a.ui(`window.heard.forget(), ${STORE}.setFrame(${frame}), 0`);
-        await blocks(a, 8);
-        const r = await compare(a, { frame, lo: 0, hi: 719 });
-        expect(r, `frame ${frame}`).toMatchObject(EXACT);
-        if (again) expect(r, `frame ${frame}`).toMatchObject({ first: 0, late: 0 });
-      }
+    const seek = async (frame: number) => {
+      await a.ui(`window.heard.forget(), ${STORE}.setFrame(${frame}), 0`);
+      await blocks(a, 8);
+      const r = await compare(a, { frame, lo: 0, hi: 719 });
+      expect(r, `frame ${frame}`).toMatchObject(EXACT);
+      return r;
+    };
+    const FRAMES = [77, 203, 391, 60];
+    for (const frame of FRAMES) await seek(frame);
+    // now all is decoded: nothing is late, unless the machine was held up just then
+    for (const frame of FRAMES) {
+      let r = await seek(frame);
+      for (let i = 0; i < 2 && r.first + r.late > 0; i++) r = await seek(frame);
+      expect(r, `frame ${frame} again`).toMatchObject({ first: 0, late: 0 });
+    }
     // paused: nothing more goes out
     await a.ui(`${STORE}.pause(), window.heard.forget(), 0`);
     await a.ui(`${STORE}.setFrame(100)`);
@@ -258,8 +286,12 @@ describe("sound in the Preview", () => {
     expect(all).toMatchObject(EXACT);
   }, 120_000);
 
-  it("the output joins and cuts blocks at the exact sample", async () => {
+  it("the output joins and cuts blocks at the exact sample, however often", async () => {
     const a = await open([MUSIC]);
-    expect(await a.ui("window.heard.cut()")).toBeLessThan(1e-6);
+    expect(await a.ui("window.heard.drag()")).toBeLessThan(1e-6);
+    console.info(
+      "devices:",
+      await a.ui("navigator.mediaDevices.enumerateDevices().then((d) => d.map((x) => x.kind))"),
+    );
   });
 });

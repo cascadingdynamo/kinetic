@@ -29,10 +29,14 @@ const AHEAD = samples(500);
 const PLANNED = 10;
 /** The output needs a block this long before it is heard. */
 const SOONEST = samples(30);
-/** Now or never: a block goes out with the sounds that are there. */
-const LATEST = samples(50);
+/** Now or never: a block goes out with the sounds that are there. Well over a `PUMP_MS` before
+    `SOONEST`, so a timer that comes late doesn't miss it. */
+const LATEST = samples(75);
 /** Where a sound joins playback that goes on already: time to read what was decoded before. */
-const JOIN = samples(100);
+const JOIN = samples(125);
+/** With this much given ahead, one more block is mixed at each turn of the timer, not all that are
+    due: an edit mixes everything ahead anew, and a drag does so many times a second. */
+const ENOUGH = samples(150);
 const FADE = samples(5);
 const PUMP_MS = 25;
 /** A new output that nothing is heard from after this long is opened again. */
@@ -72,6 +76,8 @@ export interface Sent {
   step: Sides;
   /** A sound wasn't there in time. */
   late: boolean;
+  /** The page or the output stood still for longer than what was given, so there is a gap before. */
+  held: boolean;
 }
 
 const keyOf = (token: string, from: number, to: number) => `${from} ${to} ${token}`;
@@ -91,6 +97,11 @@ export class SoundPlayer {
   /** The frames have ended; what was to be heard still is. */
   private ending = false;
   private stale = false;
+  /** The timer has come round since a block was mixed. */
+  private turn = false;
+  /** The page must be back before this sample of the output, or there is a gap. */
+  private safe = Number.POSITIVE_INFINITY;
+  private held = false;
   private base: number | undefined;
   private plans: Planned[] = [];
   private planned = 0;
@@ -101,6 +112,10 @@ export class SoundPlayer {
   private opened = Number.NEGATIVE_INFINITY;
   private resting = true;
   private quiet = 0;
+  /** Why nobody hears it: there is no device, or no output moves. */
+  private noDevice = false;
+  private unheard = false;
+  private toldMissing = false;
   private timer: ReturnType<typeof setInterval> | undefined;
   private readonly clock = new PlayClock();
   private readonly heardTime = new HeardTime();
@@ -108,8 +123,8 @@ export class SoundPlayer {
   constructor(
     private readonly open: () => SoundOutput,
     private readonly now: () => number,
-    /** Called when the failures, by source name, have changed. */
-    private readonly report: (failures: ReadonlyMap<string, SoundFailure>) => void,
+    /** Called when the failures, by source name, or whether there is no output have changed. */
+    private readonly tell: (failures: ReadonlyMap<string, SoundFailure>, noOutput: boolean) => void,
   ) {}
 
   /** Another project, or none: nothing of the last one sounds or stays open. */
@@ -131,7 +146,7 @@ export class SoundPlayer {
     let gone = false;
     for (const name of this.failures.keys())
       if (!names.has(name)) gone = this.failures.delete(name) || gone;
-    if (gone) this.report(this.failures);
+    if (gone) this.report();
     for (const name of new Set(sounding.items.map((i) => sounding.sources[i.asset])))
       if (name !== undefined && !this.facts.has(name) && !this.given.has(name))
         void this.inTurn(() => this.factsOf(name));
@@ -197,10 +212,14 @@ export class SoundPlayer {
       this.heardTime.reset(this.output.heard());
       this.opened = this.now();
       this.output.wake();
+      void this.lookFor(this.output);
     }
     this.resting = false;
     this.quiet = 0;
-    this.timer ??= setInterval(() => this.pump(), PUMP_MS);
+    this.timer ??= setInterval(() => {
+      this.turn = true;
+      this.pump();
+    }, PUMP_MS);
     this.pump();
   }
 
@@ -210,13 +229,33 @@ export class SoundPlayer {
     this.heardTime.reset();
     this.opened = this.now();
     this.base = undefined;
+    this.safe = Number.POSITIVE_INFINITY;
     this.sent = [];
     try {
       this.output = this.open();
       this.output.wake();
+      void this.lookFor(this.output);
     } catch {
       // as an output that nothing is heard from: the picture goes on, and it is tried again
     }
+  }
+
+  private async lookFor(output: SoundOutput): Promise<void> {
+    const there = await output.device();
+    if (output !== this.output) return;
+    this.noDevice = !there;
+    this.tellMissing();
+  }
+
+  private tellMissing(): void {
+    const missing = this.noDevice || this.unheard;
+    if (missing === this.toldMissing) return;
+    this.toldMissing = missing;
+    this.report();
+  }
+
+  private report(): void {
+    this.tell(this.failures, this.toldMissing);
   }
 
   /** What isn't heard yet is dropped, with a short fade. */
@@ -228,6 +267,8 @@ export class SoundPlayer {
     this.stale = false;
     if (this.output && this.base !== undefined) this.fadeOut(this.output.time() + SOONEST);
     this.base = undefined;
+    this.safe = Number.POSITIVE_INFINITY;
+    this.held = false;
   }
 
   /** Ends what was given to the output at sample `at`, without a click. */
@@ -296,23 +337,29 @@ export class SoundPlayer {
         this.stop();
         return;
       }
-      if (this.base !== undefined || now - this.opened >= REOPEN_MS) {
+      const lost = this.base !== undefined;
+      if (lost || now - this.opened >= REOPEN_MS) {
+        this.held = true;
+        this.unheard ||= !lost;
         this.dropPlans();
         this.reopen();
       }
-    }
+    } else this.unheard = false;
+    this.tellMissing();
     const { output } = this;
     if (!output) return;
     const time = output.time();
+    // it stood still for a moment and the picture went on without it: it joins again
+    const stood = heard !== null && this.base !== undefined && !this.clock.followsSound;
+    if (stood) this.base = undefined;
+    if (stood || time > this.safe) this.held = true;
     // an edit, or the page was held up for longer than what was planned
     const [next] = this.plans;
     const behind = this.base !== undefined && next && this.base + next.pos + BLOCK < time;
-    if (this.stale || behind) {
+    const anew = this.stale || behind || stood;
+    if (anew) {
       this.dropPlans();
       this.planned = this.base === undefined ? 0 : Math.max(0, time + JOIN - this.base);
-      // the project may end sooner now
-      if (this.base !== undefined && this.end() > this.base + playedLength(run))
-        this.fadeOut(Math.max(time + SOONEST, this.base + playedLength(run)));
     }
     if (heard !== null && this.base === undefined) {
       if (this.clock.waits) {
@@ -329,7 +376,11 @@ export class SoundPlayer {
     }
     this.plan(run);
     if (this.base === undefined) return;
-    this.hand(run, time, this.base);
+    // it may end sooner now
+    const end = this.base + playedLength(run);
+    if (anew && this.end() > end) this.fadeOut(Math.max(time + SOONEST, end));
+    this.hand(output, run, this.base);
+    this.safe = Math.max(this.end(), time + LATEST) - SOONEST;
     this.sent = this.sent.filter((b) => b.at + b.left.length > time - SOUND_RATE);
     if (this.ending && this.base + playedLength(run) + FADE < time) this.stop();
   }
@@ -342,24 +393,35 @@ export class SoundPlayer {
   }
 
   /** Gives the output the blocks that are due. */
-  private hand(run: Played, time: number, base: number): void {
+  private hand(output: SoundOutput, run: Played, base: number): void {
     for (let block = this.plans[0]; block; block = this.plans[0]) {
+      const time = output.time();
       const due = Math.max(base + block.pos, this.end());
       if (base + block.pos > time + AHEAD) return;
       if (!block.ready && due > time + LATEST) return;
+      // the page was held up, or an edit's block took its time: it begins later, in step
+      let skip = Math.max(0, time + SOONEST - (base + block.pos));
+      if (skip < block.length) {
+        if (this.end() >= time + ENOUGH && !this.turn) return;
+        this.turn = false;
+      }
       this.plans.shift();
       this.plan(run);
-      // the page was held up, or an edit's block took its time: it begins later, in step
-      const skip = Math.max(0, time + SOONEST - (base + block.pos));
       if (skip >= block.length) continue;
       const mix = this.mix(block);
+      // the same for a mix that took long: a block given too late would play over the next
+      skip = Math.max(skip, output.time() + FADE - (base + block.pos));
+      if (skip >= block.length) continue;
       const at = base + block.pos + skip;
       const before = this.valueAt(at - 1);
       const step: Sides = [before[0] - (mix.left[skip] ?? 0), before[1] - (mix.right[skip] ?? 0)];
       const own = { left: mix.left.subarray(skip + 1), right: mix.right.subarray(skip + 1) };
       this.cut(at);
       const [left, right] = this.give(at, own.left, own.right, step);
-      this.watch?.({ at, pos: block.pos + skip, left, right, mix: own, step, late: !block.ready });
+      const { held } = this;
+      this.held = false;
+      const pos = block.pos + skip;
+      this.watch?.({ at, pos, left, right, mix: own, step, late: !block.ready, held });
       if (block.pos + block.length >= playedLength(run)) this.fadeOut(this.end());
     }
   }
@@ -466,7 +528,7 @@ export class SoundPlayer {
       const got = await work;
       // it is there after all; a broken place stays
       if (current() && this.failures.get(name)?.at === undefined && this.failures.delete(name))
-        this.report(this.failures);
+        this.report();
       return got;
     } catch (e) {
       if (current() && e instanceof SoundError) {
@@ -483,6 +545,6 @@ export class SoundPlayer {
 
   private fail(name: string, failure: SoundFailure): void {
     this.failures.set(name, failure);
-    this.report(this.failures);
+    this.report();
   }
 }

@@ -765,6 +765,27 @@ describe("the project's sound", () => {
     expect(setSound.mock.calls).toHaveLength(times);
   });
 
+  it("starts anew where it is when the frame rate changes while it plays", async () => {
+    const { anchor } = await withSound(audio("a"));
+    st().play();
+    await step(1000);
+    anchor.mockClear();
+    st().showDocument({ settings: { fps: 60, durationFrames: 450 }, tracks: [audio("a")] });
+    expect(anchor).toHaveBeenLastCalledWith({ frame: 30, lo: 0, hi: 449, loop: false, fps: 60 });
+  });
+
+  it("no output is told in Live Checks, as long as there is something to hear", async () => {
+    const { player } = sound;
+    await withSound(audio("a"));
+    const codes = () => st().soundProblems.map((p) => p.code);
+    // what the player says when it finds none
+    Object.assign(player, { noDevice: true });
+    (player as unknown as { tellMissing(): void }).tellMissing();
+    expect(codes()).toEqual(["no-sound-output"]);
+    st().showDocument({ settings: { fps: 30, durationFrames: 450 }, tracks: [] });
+    expect(codes()).toEqual([]);
+  });
+
   it("plays at 1x only, anew from each jump, and lets the last frame be heard", async () => {
     const { anchor, stop: cut, letOut } = await withSound(audio("a"));
     st().play();

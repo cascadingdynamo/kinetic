@@ -2,7 +2,7 @@
 import { resolveSound, type SoundItem } from "@kinetic/engine";
 import { audioTrackSchema } from "@kinetic/project";
 import { SoundFiles } from "../../../shared/sound-reader.js";
-import { type SoundFailure, soundProblems } from "../../../shared/sound-words.js";
+import { noOutputProblem, type SoundFailure, soundProblems } from "../../../shared/sound-words.js";
 import { type StoreState, useStore } from "../../store.js";
 import { openSoundOutput } from "./output.js";
 import type { Played } from "./played.js";
@@ -44,22 +44,27 @@ const NONE = { items: [], sources: {} };
 
 export function createPreviewSound() {
   let failures: ReadonlyMap<string, SoundFailure> = new Map();
+  let noOutput = false;
   const report = () => {
     const { project, problems, setSoundProblems } = useStore.getState();
     const assets = listOf(project?.load.project, "assets").map((a) => ({
       id: isObj(a) ? String(a.id) : "",
       path: isObj(a) ? String(a.path) : "",
     }));
-    setSoundProblems(soundProblems(assets, project?.waveSources ?? {}, failures, problems));
+    const files = soundProblems(assets, project?.waveSources ?? {}, failures, problems);
+    setSoundProblems(noOutput && sounds ? [...files, noOutputProblem()] : files);
   };
   const player = new SoundPlayer(
     () => openSoundOutput(window.kinetic.app.testHooks === true),
     () => performance.now(),
-    (next) => {
+    (next, missing) => {
       failures = next;
+      noOutput = missing;
       report();
     },
   );
+  /** The project has something to hear. */
+  let sounds = false;
   let session: { opens: number; id: number | undefined } | undefined;
   let last = { key: JSON.stringify(NONE), doc: undefined as unknown, project: null as unknown };
   const forget = () => {
@@ -96,8 +101,9 @@ export function createPreviewSound() {
       const key = JSON.stringify([sounding, project.length]);
       const changed = key !== last.key;
       last = { key, doc, project };
+      sounds = sounding.items.length > 0;
       if (changed) player.setSound(sounding, played);
-      if (failures.size > 0) report();
+      if (failures.size > 0 || noOutput) report();
     },
     close(): void {
       player.close();

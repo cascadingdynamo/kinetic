@@ -56,6 +56,10 @@ export class PlayClock {
     return this.leads === "nobody";
   }
 
+  get followsSound(): boolean {
+    return this.leads === "sound";
+  }
+
   /** The sound leads: `zero` is the place in the output that belongs to time 0. */
   followSound(zero: number): void {
     this.leads = "sound";
