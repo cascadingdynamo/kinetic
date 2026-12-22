@@ -45,7 +45,7 @@ export const AAC_ENCODER = {
   wasm: "023cd419e4cf6d95ca3342f0d5b5e0ee3678bef3c393bc1bf7a8fa94f2a33b0f",
   bridge: "fcc0fddf1cb32c384d7807f18902c8d5f2dd5fd2708fa212c27e7688edab23ed",
   /** `tree`: git's hash of all files of the commit. `without`: folders left out, with theirs:
-      sound, video and pictures for Mediabunny's tests and website, which no build uses. */
+      Mediabunny's tests (code and media), development pages and website media. No build uses them. */
   sources: [
     {
       folder: "ffmpeg",
@@ -81,6 +81,10 @@ export const AAC_ENCODER = {
   },
 };
 
+/** For one fetch, in seconds: its longest time, and the pause before each new try. Two sources that
+    never answer take 21 minutes of the package job's 45. */
+const FETCH = { seconds: 180, pauses: [20, 60] };
+
 /** The archive's name in a release of `version`, and its one folder. */
 export const sourceName = (version) => `Kinetic-${version}-aac-encoder-source.tar.gz`;
 const ROOT = "aac-encoder-source";
@@ -90,7 +94,7 @@ const readme = ({ version, file, sources }) => `# The source of Kinetic's sound 
 Kinetic's packages contain \`${file}\` in \`resources/app.asar\`. It is the worker file of the npm
 package @mediabunny/aac-encoder ${version}, unchanged. This archive has the source it was built from:
 
-${sources.map((s) => `- \`${s.folder}/\`: ${s.url} at commit ${s.commit}${Object.keys(s.without).length ? `, without ${Object.keys(s.without).join(", ")} (media for its tests and website)` : ", complete"}`).join("\n")}
+${sources.map((s) => `- \`${s.folder}/\`: ${s.url} at commit ${s.commit}${Object.keys(s.without).length ? `, without ${Object.keys(s.without).join(", ")} (its tests with their code and media, development pages and the media of its website; the build uses none of them)` : ", complete"}`).join("\n")}
 
 FFmpeg is under the LGPL 2.1 or later (\`ffmpeg/COPYING.LGPLv2.1\`), Mediabunny under the MPL 2.0
 (\`mediabunny/LICENSE\`). Kinetic's THIRD_PARTY_NOTICES.md has both.
@@ -138,12 +142,17 @@ export function treeHash(dir, without = {}, at = "") {
 }
 
 /** Runs git or tar without the caller's git settings, or a hook's GIT_DIR. */
-function run(cmd, args) {
+function run(cmd, args, timeout) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/.test(k)));
   Object.assign(env, { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" });
   // no "._" files from a Mac's tar
   env.COPYFILE_DISABLE = "1";
-  return execFileSync(cmd, args, { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  return execFileSync(cmd, args, {
+    env,
+    timeout,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
 }
 
 function inTemp(work) {
@@ -185,8 +194,30 @@ export function checkSource(file, encoder = AAC_ENCODER) {
   });
 }
 
+/** Fetches `commit` from `url` into the repository `into`. */
+function fetchCommit(into, url, commit, { seconds, pauses }) {
+  for (let tried = 1; ; tried++) {
+    try {
+      run("git", ["-C", into, "fetch", "-q", "--depth", "1", url, commit], seconds * 1000);
+      return;
+    } catch (e) {
+      const why =
+        e.code === "ETIMEDOUT" ? `no end after ${seconds} s` : (e.stderr || e.message).trim();
+      const pause = pauses[tried - 1];
+      if (pause === undefined)
+        throw new Error(
+          `could not fetch ${commit} from ${url}, tried ${tried} times: ${why}\n` +
+            "Nothing is released without this source. Re-run the failed job later. If the repository " +
+            'is gone, see "The sound encoder\'s source" in docs/guide/packaging.md.',
+        );
+      console.error(`fetching from ${url} failed, trying again in ${pause} s: ${why}`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pause * 1000);
+    }
+  }
+}
+
 /** Fetches the sources by commit and writes the checked archive for `version` into `dir`. */
-export function makeSource(dir, version, encoder = AAC_ENCODER) {
+export function makeSource(dir, version, encoder = AAC_ENCODER, limits = FETCH) {
   const out = join(resolve(dir), sourceName(version));
   inTemp((tmp) => {
     const root = join(tmp, ROOT);
@@ -194,15 +225,7 @@ export function makeSource(dir, version, encoder = AAC_ENCODER) {
     for (const { folder, url, commit, tree, without } of encoder.sources) {
       const git = (...args) => run("git", ["-C", join(root, folder), ...args]);
       run("git", ["init", "-q", join(root, folder)]);
-      for (let left = 2; ; left--) {
-        try {
-          git("fetch", "-q", "--depth", "1", url, commit);
-          break;
-        } catch (e) {
-          if (left === 0) throw e;
-          console.error(`fetching ${url} failed, trying again: ${e.stderr || e.message}`);
-        }
-      }
+      fetchCommit(join(root, folder), url, commit, limits);
       const got = git("rev-parse", `${commit}^{tree}`).trim();
       if (got !== tree) throw new Error(`${url} at ${commit} has the files ${got}, not ${tree}`);
       git("checkout", "-q", commit);

@@ -102,7 +102,7 @@ So replacing the library is no obstacle, because all of Kinetic's source is publ
 3. The encoder as a file of its own beside the app's code (`mediabunny-aac-encoder.worker.js`, about 0.9 MB), so it can be replaced.
 4. A release check that the source corresponds to the distributed binary (task 6).
 
-Built so: the archive is 21 MB and leaves out only media for Mediabunny's tests and website. How each point is checked: [packaging](../../guide/packaging.md#the-sound-encoders-source).
+Built so: the archive is 21 MB and leaves out only what no build uses: Mediabunny's tests (code and media), development pages and website media. How each point is checked: [packaging](../../guide/packaging.md#the-sound-encoders-source).
 
 Patents are a separate matter: [FFmpeg says](https://ffmpeg.org/legal.html) it can't tell whether any apply.
 

@@ -143,6 +143,11 @@ export async function run([step, job, dir], env, gh, checkArchive = checkSource)
     throw new Error("Unexpected asset or existing proof on this release");
   const hasRecord = matches(assets, record);
   if (claim) {
+    // Its Mac app has the encoder too. A release from before it has no script that makes a source.
+    const at = `contents/scripts/package?ref=${manifest.commit}`;
+    const scripts = JSON.parse(gh("api", `repos/${env.GH_REPO}/${at}`));
+    if (scripts.some((s) => s.name === "aac-source.mjs") && !assets.some((a) => a.name === source))
+      throw new Error(`Missing asset: ${source}`);
     // The tagged checkout never runs here. Re-read only the expected DMG from the artifact.
     const downloaded = await measurePackages(join(env.RUNNER_TEMP, "pkg"), identity, "mac");
     if (!isDeepStrictEqual(downloaded, reports[0])) throw new Error("Changed Mac artifact");

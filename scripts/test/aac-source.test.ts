@@ -11,10 +11,11 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Worker } from "node:worker_threads";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 // @ts-expect-error plain .mjs script
 import * as defines from "../../apps/desktop/build-defines.mjs";
 // @ts-expect-error plain .mjs script
@@ -40,7 +41,12 @@ interface Encoder {
 const { AAC_ENCODER, makeSource, checkSource, missingTexts, packagedProblems, sourceName } =
   source as {
     AAC_ENCODER: Encoder;
-    makeSource: (dir: string, version: string, encoder?: Encoder) => string;
+    makeSource: (
+      dir: string,
+      version: string,
+      encoder?: Encoder,
+      limits?: { seconds: number; pauses: number[] },
+    ) => string;
     checkSource: (file: string, encoder?: Encoder) => void;
     missingTexts: (notices: string) => string[];
     packagedProblems: (asar: string, notices: string) => Promise<string[]>;
@@ -48,6 +54,9 @@ const { AAC_ENCODER, makeSource, checkSource, missingTexts, packagedProblems, so
   };
 const { AAC_ADD_ON } = defines as { AAC_ADD_ON: { file: string; worker(): string } };
 
+// The archive is made and checked on Linux only (a Mac can too). Windows has no executable bit for
+// chmod to set, and its GNU tar reads "D:\..." as a remote host.
+const windows = process.platform === "win32";
 const root = join(import.meta.dirname, "../..");
 const read = (file: string) => readFileSync(join(root, file));
 const sha = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
@@ -145,6 +154,7 @@ function repository(name: string, fill: (at: string) => void) {
 let encoder: Encoder;
 let good: string;
 beforeAll(() => {
+  if (windows) return;
   const ffmpeg = repository("ffmpeg-repo", (at) => {
     put(join(at, "configure"), "#!/bin/sh\n");
     chmodSync(join(at, "configure"), 0o755);
@@ -185,7 +195,7 @@ beforeAll(() => {
   good = makeSource(join(dir, "out"), "1.2.3", encoder);
 });
 
-it("makes an archive of both sources and the build steps, without the media", () => {
+it.skipIf(windows)("makes an archive of both sources and the build steps, without the rest", () => {
   expect(good).toBe(join(dir, "out", "Kinetic-1.2.3-aac-encoder-source.tar.gz"));
   const files = run("tar", ["-tzf", good])
     .split("\n")
@@ -215,7 +225,7 @@ function changed(change: (at: string) => void) {
   run("tar", ["-czf", file, "-C", work, "aac-encoder-source"]);
   return file;
 }
-it.each<[string, string, (at: string) => void]>([
+it.skipIf(windows).each<[string, string, (at: string) => void]>([
   ["a changed file", "ffmpeg is not", (at) => put(join(at, "ffmpeg/lib/aac.c"), "int bad;\n")],
   ["a missing file", "ffmpeg is not", (at) => rmSync(join(at, "ffmpeg/lib.c"))],
   ["a file too many", "mediabunny is not", (at) => put(join(at, "mediabunny/x"), "x")],
@@ -232,26 +242,65 @@ it.each<[string, string, (at: string) => void]>([
   expect(() => checkSource(changed(change), encoder)).toThrow(why);
 });
 
-it("refuses a missing archive, one that is no archive, and the source of another version", () => {
-  expect(() => checkSource(join(dir, "none.tar.gz"), encoder)).toThrow("no such file");
-  put(join(dir, "page.tar.gz"), "<html>not found</html>");
-  expect(() => checkSource(join(dir, "page.tar.gz"), encoder)).toThrow();
-  expect(() => checkSource(good)).toThrow("is not the source");
-  // pins that don't fit each other: a new version with half of them changed
-  for (const [other, why] of [
-    [{ version: "9.9.8" }, "it is version 9.9.9"],
-    [{ bridge: sha("another") }, "bridge.c"],
-    [{ wasm: "another" }, "does not name another"],
-  ] as const)
-    expect(() => makeSource(join(dir, "none"), "1.2.3", { ...encoder, ...other })).toThrow(why);
-});
+it.skipIf(windows)(
+  "refuses a missing archive, no archive, and the source of another version",
+  () => {
+    expect(() => checkSource(join(dir, "none.tar.gz"), encoder)).toThrow("no such file");
+    put(join(dir, "page.tar.gz"), "<html>not found</html>");
+    expect(() => checkSource(join(dir, "page.tar.gz"), encoder)).toThrow();
+    expect(() => checkSource(good)).toThrow("is not the source");
+    // pins that don't fit each other: a new version with half of them changed
+    const old = { ...encoder, version: "9.9.8" };
+    expect(() => makeSource(join(dir, "none"), "1.2.3", old)).toThrow("it is version 9.9.9");
+    for (const [other, why] of [
+      [{ bridge: sha("another") }, "bridge.c"],
+      [{ wasm: "another" }, "does not name another"],
+    ] as const)
+      expect(() => checkSource(good, { ...encoder, ...other })).toThrow(why);
+  },
+);
 
-it("makes nothing from a commit with other files, or one that isn't there", () => {
+const quick = { seconds: 30, pauses: [0] };
+it.skipIf(windows)("makes nothing from a commit with other files, or one that isn't there", () => {
   const [ffmpeg, mediabunny] = encoder.sources as [Source, Source];
   for (const wrong of [{ tree: mediabunny.tree }, { commit: "a".repeat(40) }]) {
     const out = join(dir, "none");
     const sources = [{ ...ffmpeg, ...wrong }, mediabunny];
-    expect(() => makeSource(out, "1.2.3", { ...encoder, sources })).toThrow();
+    expect(() => makeSource(out, "1.2.3", { ...encoder, sources }, quick)).toThrow();
     expect(() => readFileSync(join(out, sourceName("1.2.3")))).toThrow("ENOENT");
   }
 });
+
+it.skipIf(windows).each([
+  ["never answers", true, 0.5, "no end after 0.5 s"],
+  ["refuses the connection", false, 30, "unable to access"],
+])(
+  "gives up on a server that %s, after pauses, and says what to do",
+  async (_, open, seconds, why) => {
+    // the fetch blocks this process, so an open server here takes the connection and says nothing
+    const server = createServer();
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/x.git`;
+    const close = () => new Promise((done) => server.close(done));
+    if (!open) await close();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const wait = vi.spyOn(Atomics, "wait");
+    try {
+      const sources = encoder.sources.map((s) => ({ ...s, url }));
+      const limits = { seconds, pauses: [0.1, 0.2] };
+      const make = () => makeSource(join(dir, "none"), "1.2.3", { ...encoder, sources }, limits);
+      expect(make).toThrow(
+        new RegExp(`from ${url}, tried 3 times: .*${why}[^]*Re-run[^]*docs/guide/packaging.md`),
+      );
+      expect(wait.mock.calls.map(([, , , ms]) => ms)).toEqual([100, 200]);
+      expect(log.mock.calls.map(([line]) => /again in [\d.]+ s/.exec(line)?.[0])).toEqual([
+        "again in 0.1 s",
+        "again in 0.2 s",
+      ]);
+    } finally {
+      log.mockRestore();
+      wait.mockRestore();
+      if (open) await close();
+    }
+  },
+);
