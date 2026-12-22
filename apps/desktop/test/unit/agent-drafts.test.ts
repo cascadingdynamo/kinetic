@@ -77,7 +77,9 @@ describe("pending agent drafts", () => {
       await keepRevision(dir, Buffer.from(original + " ".repeat(i)));
     vi.resetModules();
     const restarted = await import("../../src/main/agent-drafts.js");
-    expect(await restarted.listDrafts(dir)).toEqual([{ ...key, revision }]);
+    expect(await restarted.listDrafts(dir)).toEqual([
+      { ...key, revision, saved: expect.any(Number) },
+    ]);
     const stored = await withWriteLock(dir, () => restarted.readDraft(dir, key));
     expect(stored).toStrictEqual({ draft: proposal, revision });
     expect(stored?.draft.base).not.toBe(proposal.base);

@@ -1,5 +1,6 @@
 /** A proposal's author works on its recorded base. Review alone replays it on the latest project. */
 import {
+  applyBatch,
   createOperationContext,
   draftObservations,
   isWritableJson,
@@ -8,9 +9,11 @@ import {
   projectSchema,
   replayDraft,
   sameDocument,
+  seededContext,
   stageDraft,
   type Touched,
 } from "@kinetic/project";
+import { isObj, namesBefore } from "../shared/names-before.js";
 import {
   DraftError,
   type DraftKey,
@@ -160,6 +163,16 @@ async function neededChanges(
 
 const changesOf = (r: ReturnType<typeof replayDraft>) => ("problem" in r ? [] : r.changes);
 
+/** What `call` names in lists and values, besides its own clip and track. */
+function named({ payload }: OperationCall): Touched[] {
+  if (!isObj(payload)) return [];
+  const { clips, asset, value } = payload;
+  return [
+    ...(Array.isArray(clips) ? clips.map((clip) => ({ clip: String(clip), path: [] })) : []),
+    ...[asset, value].flatMap((id) => (typeof id === "string" ? [{ path: ["assets", id] }] : [])),
+  ];
+}
+
 /** Choices belong to this review only. Keep the exact project bytes for the acceptance check.
     `needed` looks for what each blocked change needs: for the creator's eyes, never at Accept. */
 export async function reviewDraft(
@@ -194,5 +207,23 @@ export async function reviewDraft(
       now,
     );
   const proposed = steps.map((s) => s.call);
-  return { ...result, steps: proposed, needed, revision, project, interrupted: saved.interrupted };
+  /** What each change refers to, as the draft had it before that change. For the creator's eyes. */
+  const names = () => {
+    let doc = base;
+    return steps.map(({ call, ids = [] }) => {
+      const before = namesBefore(doc, [call], named(call));
+      const next = applyBatch(doc, [call], seededContext(ctx, ids));
+      if (!("problem" in next)) doc = next.doc;
+      return before;
+    });
+  };
+  return {
+    ...result,
+    steps: proposed,
+    needed,
+    names,
+    revision,
+    project,
+    interrupted: saved.interrupted,
+  };
 }

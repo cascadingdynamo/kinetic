@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { DraftReview } from "../../src/shared/bridge.js";
-import { carried, choose, countsOf, rowsOf } from "../../src/ui/drafts/review-model.js";
+import {
+  carried,
+  choose,
+  countsOf,
+  madeOf,
+  onlyTurned,
+  rowsOf,
+} from "../../src/ui/drafts/review-model.js";
 
 const field = { clip: "title", path: ["props", "text"], current: "Mine", proposed: "Theirs" };
 const call = { type: "setProp", payload: {} };
@@ -50,6 +57,27 @@ describe("a change that can't go in alone", () => {
     const off = [{ status: "skipped" as const }, { status: "conflict" as const, field }];
     expect(rowsOf(review(...off, { ...blocked, needs: 0 }))[2]).toMatchObject({ needs: 0 });
     expect(rowsOf(review(...off, blocked))[2]?.needs).toBeUndefined();
+  });
+});
+
+describe("what a choice shows", () => {
+  const at = { clip: "title", path: ["duration"] };
+  const held = (leftOut: number[]) => ({ why: "measured" as const, at, leftOut, edited: true });
+  const blocked = (leftOut: number[]) => ({
+    status: "blocked" as const,
+    reason: "inputs",
+    held: held(leftOut),
+  });
+  const seen = review({ status: "selected" }, blocked([]));
+  const look = { review: seen, choices: [], wanted: [], changed: 0, made: madeOf(seen) };
+
+  it("is no change but the creator's own when a blocked row only gets another reason", () => {
+    const now = review({ status: "skipped" }, blocked([0]));
+    expect(onlyTurned(look, now, ["skip"])).toBe(true);
+  });
+  it("is another change when a row they didn't turn goes in or out", () => {
+    const now = review({ status: "skipped" }, { status: "selected" });
+    expect(onlyTurned(look, { ...now, calls: [call] }, ["skip"])).toBe(false);
   });
 });
 

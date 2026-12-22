@@ -456,3 +456,22 @@ it("blocks a later settings change once an earlier one is skipped: nothing to ac
   const second = await reviewForCreator(dir, key, revision, [null, "skip"], ctx);
   expect(second.calls).toEqual([size({ width: 640 })]);
 });
+
+it("names what each change refers to as the draft had it, also a clip it added or took out", async () => {
+  const add = {
+    type: "addClip",
+    payload: { track: "main", clip: { component: "Rect", from: 200, duration: 10, props: {} } },
+  };
+  const first = await stage(null, add);
+  const { doc } = await readDraftView(dir, key, first, ctx);
+  const tracks = doc.tracks as { clips: { id: string; from: number }[] }[];
+  const id = tracks.flatMap((t) => t.clips).find((c) => c.from === 200)?.id;
+  const rename = { type: "setClipMeta", payload: { clip: id, name: "Badge" } };
+  const revision = await stage(first, rename, { type: "removeClip", payload: { clip: id } });
+  const { steps } = await reviewForCreator(dir, key, revision, ["skip"], ctx);
+  const names = steps.map((s) =>
+    (s.names as { tracks: typeof tracks }).tracks.flatMap((t) => t.clips),
+  );
+  expect(names[1]).toMatchObject([{ id, component: "Rect" }]);
+  expect(names[2]).toMatchObject([{ id, name: "Badge" }]);
+});

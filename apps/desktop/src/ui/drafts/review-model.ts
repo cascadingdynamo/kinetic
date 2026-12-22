@@ -80,8 +80,8 @@ export interface Look {
 export const madeOf = (r: Pick<DraftReview, "revision" | "project" | "components">) =>
   `${r.revision}/${r.project}/${r.components}`;
 
-/** All a review shows and writes, by row: not `needs`, which main looks for only as long as it has
-    time. Of a row just `turned`, not whether it is on. */
+/** All a review offers and writes, by row. Not why a change is blocked: it stays out either way, and
+    turning another row can add a reason. Of a row just `turned`, not whether it is on. */
 function shownOf(review: DraftReview, turned: (index: number) => boolean) {
   const { interrupted, applied, maybeApplied, steps } = review;
   const rows = rowsOf(review);
@@ -90,11 +90,13 @@ function shownOf(review: DraftReview, turned: (index: number) => boolean) {
   const shown = steps.map(({ call, change }, i) => {
     const written = change.status === "selected" ? writes.shift() : null;
     return turned(i)
-      ? { call, row: { ...rows[i], on: null } }
-      : { call, change: { ...change, needs: null }, written };
+      ? { call, row: { ...unexplained(rows[i]), on: null } }
+      : { call, change: change.status === "blocked" ? { status: "blocked" } : change, written };
   });
   return { interrupted, applied, maybeApplied, shown };
 }
+
+const unexplained = (row: Row | undefined) => ({ ...row, reason: null, needs: null });
 
 /** Whether `now`, the answer to `choices`, is what is on screen but for the rows these turned. */
 export function onlyTurned(look: Look, now: DraftReview, choices: readonly DraftChoice[]) {

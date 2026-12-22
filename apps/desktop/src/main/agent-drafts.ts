@@ -256,7 +256,7 @@ async function inspect(path: string, io: FileIo) {
   if (bytes.length > limit) throw new DraftError("oversize");
   await requireFolder(folder, io);
   await file.check(path);
-  return { bytes, check: file.check };
+  return { bytes, saved: file.entry.mtimeMs ?? 0, check: file.check };
 }
 
 async function open(folder: string, name: string, io: FileIo) {
@@ -341,12 +341,15 @@ async function endByName(folder: string, name: string, ending: Ending | null, io
 export async function listDrafts(dir: string, part: Partial<FileIo> = {}) {
   const io = ioOf(part);
   const folder = folderOf(dir);
-  const list: ((DraftKey & Version) | { problem: DraftError["code"]; file: string })[] = [];
+  const list: (
+    | (DraftKey & Version & { saved: number })
+    | { problem: DraftError["code"]; file: string }
+  )[] = [];
   if (!(await available(folder, io))) return list;
   for (const name of await names(folder, io)) {
     try {
       const d = await open(folder, name, io);
-      if (d) list.push({ agent: d.agent, id: d.id, ...d.version });
+      if (d) list.push({ agent: d.agent, id: d.id, ...d.version, saved: d.saved });
     } catch (e) {
       if (!(e instanceof DraftError)) throw e;
       list.push({ problem: e.code, file: name });

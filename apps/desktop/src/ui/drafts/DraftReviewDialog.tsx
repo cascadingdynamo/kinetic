@@ -3,7 +3,7 @@ import { t, userText } from "../../shared/strings/index.js";
 import { registerOverlay } from "../commands/overlay-registry.js";
 import { setOverlay } from "../commands/overlays.js";
 import { applyBatchResult, historyEra } from "../history.js";
-import { entryName, namesBefore } from "../history-names.js";
+import { entryName } from "../history-names.js";
 import { AgentIcon, AlertIcon, ErrorIcon, HistoryIcon } from "../look/icons.js";
 import { Badge, BadgeSlot } from "../look/kit/Badge.js";
 import { Button } from "../look/kit/Button.js";
@@ -133,10 +133,10 @@ function DraftReviewDialog({ open }: { open: boolean }) {
   const counts = countsOf(rows);
   const by = draft ? (`agent:${draft.agent}` as const) : "you";
   const nameOf = (index: number) => {
-    const call = review?.steps[index]?.call;
-    return call
-      ? entryName({ by, calls: [call], before: namesBefore(doc, [call], []) })
-      : t("history.op.other");
+    const step = review?.steps[index];
+    if (!step) return t("history.op.other");
+    // a clip the draft added has a name only there
+    return entryName({ by, calls: [step.call] }, { doc, earlier: [step.names], components: table });
   };
   const needing = rows.find((r) => r.needs !== undefined);
   const nothingWhy =

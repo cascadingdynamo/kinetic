@@ -594,12 +594,13 @@ async function sequence(
   const grow = async (id: string) => {
     revisions[id] = await stage(dir, id, revisions[id] ?? null, value());
   };
+  /** A step without why it is blocked, which writes nothing. */
+  const plain = ({ call, change }: DraftReview["steps"][number]) => ({
+    call,
+    change: change.status === "blocked" ? change.status : change,
+  });
   const shows = (r?: DraftReview) =>
-    JSON.stringify([
-      r?.steps.map((s) => ({ ...s, change: { ...s.change, needs: null } })),
-      r?.calls,
-      r && rowsOf(r).map((row) => row.on),
-    ]);
+    JSON.stringify([r?.steps.map(plain), r?.calls, r && rowsOf(r).map((row) => row.on)]);
   const display = () => shows(look()?.review);
   const idOf = () => picked().slice("Agent/".length);
   /** The project and components as the creator knew them, by draft. */
@@ -635,10 +636,7 @@ async function sequence(
     if (idOf() !== id || !now || now === before) return;
     const at = all.indexOf(row as (typeof all)[number]);
     const others = (r: DraftReview) =>
-      JSON.stringify([
-        r.steps.map((s, i) => i !== at && { ...s, change: { ...s.change, needs: null } }),
-        rowsOf(r)[at]?.kind,
-      ]);
+      JSON.stringify([r.steps.map((s, i) => i !== at && plain(s)), rowsOf(r)[at]?.kind]);
     const world = worlds[id];
     if (known[id] !== saw || !world) return;
     declareCard(world.card);

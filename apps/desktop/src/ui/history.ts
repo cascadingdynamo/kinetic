@@ -99,6 +99,7 @@ import {
   MAX_CODE_BYTES,
   NO_PROJECT_REFUSAL,
 } from "../shared/code-files.js";
+import { namesBefore } from "../shared/names-before.js";
 import {
   keepsChange,
   type ProjectWriteProblem,
@@ -112,7 +113,6 @@ import {
   entryName,
   type Named,
   type NameSource,
-  namesBefore,
   redoAfterUndoneText,
   redoRefusedText,
 } from "./history-names.js";
