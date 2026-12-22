@@ -36,7 +36,8 @@ import { stripComments, UI_DIR } from "./look-scan.js";
 const widths = (file: string): string[] =>
   [
     ...stripComments(readFileSync(join(UI_DIR, file), "utf8"), "css").matchAll(
-      /@container\s*\(\s*max-width:\s*([^)]+?)\s*\)/g,
+      // in ch: the section header's own narrower rule is in px
+      /@container\s*\(\s*max-width:\s*([^)]+?ch)\s*\)/g,
     ),
   ].map((m) => m[1] ?? "");
 

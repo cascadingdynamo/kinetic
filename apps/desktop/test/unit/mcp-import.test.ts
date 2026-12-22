@@ -11,6 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, join } from "node:path";
+import { say } from "@kinetic/engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { storedUserSettings } from "../../src/main/agent-access.js";
 import { listDrafts } from "../../src/main/agent-drafts.js";
@@ -22,7 +23,8 @@ import { EditQueue } from "../../src/main/mcp/edit-queue.js";
 import { knownCode } from "../../src/main/mcp/friction.js";
 import { powersOf, settingsReader } from "../../src/main/mcp/powers.js";
 import { resolveProject } from "../../src/main/mcp/projects.js";
-import { runTool, type ToolAnswer } from "../../src/main/mcp/run-tool.js";
+import { pathToGive } from "../../src/main/mcp/quote.js";
+import { refusalText, runTool, type ToolAnswer } from "../../src/main/mcp/run-tool.js";
 import { SeenProjects } from "../../src/main/mcp/seen.js";
 import { systemPath } from "../../src/main/mcp/system-path.js";
 import type { Tool } from "../../src/main/mcp/tool.js";
@@ -302,11 +304,12 @@ describe("the question", () => {
     const r = await server.call(given(...files));
     expect(code(r)).toBe("import.cantShow");
     expect(r.asks).toBeUndefined();
-    // it would read as another file's, also when it is in the project
+    // it would read as another file's, also when it is in the project. Not made: Windows has no name
+    // with a line break, but an agent can give one
     for (const c of "\u200b\u200c\u200d\ufe0f\u034f\ufeff\u2800\u3164\u202e\n\t") {
-      const r = await server.call(given(own("own.png"), source(`pho${c}to.png`)));
+      const r = await server.call(given(own("own.png"), join(from, `pho${c}to.png`)));
       expect(code(r), JSON.stringify(c)).toBe("import.cantShow");
-      expect(code(await server.call(given(own(`o${c}wn.png`), source("photo.png"))))).toBe(
+      expect(code(await server.call(given(`o${c}wn.png`, source("photo.png"))))).toBe(
         "import.cantShow",
       );
     }
@@ -319,9 +322,11 @@ describe("the question", () => {
       (c) => `a b${c}c.png`,
     );
     const texts = await Promise.all(names.map(asks));
-    expect(texts[0]).toMatch(/\/a b c\.png"\.$/);
+    expect(texts[0]).toMatch(/[\\/]a b c\.png"\.$/);
     const at = join(from, "a b").length + 1;
-    expect(texts[1]).toMatch(new RegExp(`/a b c\\.png" \\(character ${at} is U\\+00A0\\)\\.$`));
+    expect(texts[1]).toMatch(
+      new RegExp(`[\\\\/]a b c\\.png" \\(character ${at} is U\\+00A0\\)\\.$`),
+    );
     expect(new Set(texts).size).toBe(names.length);
     const file = join(from, names[2] as string);
     expect((await withYes(given(file))).data).toMatchObject({ saved: true });
@@ -362,6 +367,26 @@ describe("the question", () => {
     for (const p of ["/tmpfile", "/Users/tmp/a", "/private/tmp/a"]) expect(mac(p)).toBe(p);
     expect(systemPath("/tmp/a.png", "linux")).toBe("/tmp/a.png");
   });
+
+  it("names a Windows drive by its capital letter, as the disk does", () => {
+    const win = (p: string) => systemPath(p, "win32");
+    expect(win("c:\\Users\\sam\\a.png")).toBe("C:\\Users\\sam\\a.png");
+    for (const p of ["D:\\a.png", "\\\\server\\share\\a.png", "photos\\a.png"])
+      expect(win(p)).toBe(p);
+    expect(systemPath("c:/a.png", "linux")).toBe("c:/a.png");
+  });
+
+  it.runIf(process.platform === "win32")(
+    "asks once about a file given with a small drive letter, by its real path",
+    async () => {
+      const real = source("photo.png");
+      const small = real.charAt(0).toLowerCase() + real.slice(1);
+      expect(small).not.toBe(real);
+      const asked = await server.call(given(small));
+      expect(asked.asks?.question.text).toContain(`"${real}"`);
+      expect((await server.call(given(small), { asked })).data).toMatchObject({ saved: true });
+    },
+  );
 
   it.runIf(process.platform === "darwin")(
     "asks once about a file given through /var, by its real path",
@@ -680,6 +705,20 @@ describe("when something goes wrong", () => {
     const r = await server.call(given(...links.map((l) => l.link)));
     expect(code(r)).toBe("import.none");
     for (const { real } of links) expect(r.text).toContain(real);
+  });
+
+  it("nor escaped a second time in the list: a Windows path is there as it is", async () => {
+    allowOutside();
+    const odd = source("pho\u00a0to.png");
+    symlinkSync(odd, join(from, "link.png"));
+    const r = await server.call(given(join(from, "link.png"), join(from, "none.png")));
+    expect(code(r)).toBe("import.none");
+    const said = /leads to (".*") \(as JSON\)\. Import/.exec(r.text)?.[1];
+    expect(JSON.parse(said as string), r.text).toBe(odd);
+    const share = "\\\\server\\share\\a.png";
+    const reasons = [say`It leads to ${pathToGive(share)}.`];
+    const text = refusalText(importTool, { code: "import.none", message: say`None.`, reasons });
+    expect(text).toContain(`- It leads to "${share}".`);
   });
 
   it.each(["pho\u200bto.png", "pho\u00a0to.png", "x\u{e0001}.png", 'a"b.png'])(

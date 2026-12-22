@@ -559,7 +559,8 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
   };
   const fits = { scroll: 0, out: [], thin: [] };
 
-  it.each([240, 200])(
+  // 118: a 512 px page's Inspector (1024 px at 200%)
+  it.each([240, 200, 118])(
     "at %i px nothing scrolls sideways, every badge slot is in view, no name is cut away (I2, R3)",
     async (width) => {
       const { a } = await openCopy(withColour);
@@ -580,7 +581,7 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
           const parts = [".k-toggle", ".k-fold-badges", ".k-fold-more button"].map((s) => f.querySelector(s)).filter(Boolean);
           const at = parts.map((e) => e.getBoundingClientRect());
           const hit = (e, r) => { const x = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!x && f.contains(x) && (e.matches(".k-fold-badges") || e.contains(x)); };
-          return at.every((r, i) => r.right <= end + 0.5 && (i === 0 || r.left >= at[i - 1].right - 0.5) && (r.width === 0 || hit(parts[i], r)));
+          return at.every((r, i) => r.right <= end + 0.5 && (i === 0 || r.left >= at[i - 1].right - 0.5 || r.top >= at[i - 1].bottom - 0.5) && (r.width === 0 || hit(parts[i], r)));
         })()`),
         ).toBe(true);
       }

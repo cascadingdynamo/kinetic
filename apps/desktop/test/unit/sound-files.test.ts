@@ -1,6 +1,7 @@
 /** Which bytes of a sound main gives a page that asks: untrusted asks, and files that change. */
 import {
   appendFileSync,
+  type BigIntStats,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -21,6 +22,29 @@ import { m4aBoxes, wavFormat, wavOf } from "../helpers/media-files.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 import { wavFile } from "../helpers/sound-bytes.js";
 
+/** The step of the disk's times in ns, where a test sets one: Windows' clock moves every 15.6 ms. */
+const clock = vi.hoisted(() => ({ step: 0n }));
+vi.mock("node:fs/promises", async (original) => {
+  const fs = await original<typeof import("node:fs/promises")>();
+  const coarse = (s: BigIntStats) => {
+    if (clock.step === 0n) return s;
+    s.mtimeNs -= s.mtimeNs % clock.step;
+    s.ctimeNs -= s.ctimeNs % clock.step;
+    return s;
+  };
+  return {
+    ...fs,
+    stat: async (path: string, how: { bigint: true }) => coarse(await fs.stat(path, how)),
+    open: async (path: string, flags?: number) => {
+      const handle = await fs.open(path, flags);
+      const stat = handle.stat.bind(handle);
+      return Object.assign(handle, {
+        stat: async (how: { bigint: true }) => coarse(await stat(how)),
+      });
+    },
+  };
+});
+
 const hostile = m4aBoxes({ fragments: Array(190).fill({ count: 2 ** 20 }) });
 /** 5000 bytes. */
 const SOUND = wavFile(2478);
@@ -39,7 +63,10 @@ beforeEach(() => {
   writeFileSync(file, SOUND);
   files = new WaveformFiles();
 });
-afterEach(() => rmSync(home, { recursive: true, force: true }));
+afterEach(() => {
+  clock.step = 0n;
+  rmSync(home, { recursive: true, force: true });
+});
 
 /** Makes the file that long, all of it sound. */
 const grow = (size: number) => {
@@ -351,5 +378,15 @@ describe("the sounds of an export", () => {
     const sounds = await exportSounds(project());
     writeFileSync(file, OTHER);
     expect(await sounds.piece("tone", 0, 4)).toEqual({ reason: "changed" });
+  });
+
+  it("aren't taken for others of the same size written within one step of the clock", async () => {
+    clock.step = 15_625_000n;
+    for (let round = 0; round < 5; round++) {
+      writeFileSync(file, SOUND);
+      const sounds = await exportSounds(project());
+      writeFileSync(file, OTHER);
+      expect(await sounds.piece("tone", 0, 4)).toEqual({ reason: "changed" });
+    }
   });
 });
