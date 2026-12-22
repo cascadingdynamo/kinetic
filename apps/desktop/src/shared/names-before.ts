@@ -43,10 +43,10 @@ const pick = (o: Obj, keys: readonly string[]): Obj =>
  * What an entry keeps to name itself (re-review S1): from `doc`, the document before the change,
  * only the clips, tracks and assets `calls` and `touched` refer to, each with only what a name is
  * read from (a clip's name, component, asset and modifiers' id, type and name; a track's name; an
- * asset's path). Document-shaped, so the lookups here read it as they read a document; its size
- * follows the entry's, never the project's, and it shares nothing with the document. Every entry
- * keeps it the same way: a change made in Kinetic, a kept change, a save from another process.
- * Undefined when there is no document.
+ * asset's path, also of a kept clip's sound). Document-shaped, so the lookups here read it as they
+ * read a document; its size follows the entry's, never the project's, and it shares nothing with
+ * the document. Every entry keeps it the same way: a change made in Kinetic, a kept change, a save
+ * from another process. Undefined when there is no document.
  */
 export function namesBefore(
   doc: unknown,
@@ -85,6 +85,9 @@ export function namesBefore(
         ? [{ ...pick(track, ["id", "name"]), clips: kept }]
         : [];
     });
+  // a sound's file names its clip
+  for (const c of keptTracks.flatMap((track) => track.clips))
+    if ("asset" in c) assets.add(String(c.asset));
   const keptAssets = (Array.isArray(doc.assets) ? doc.assets : [])
     .filter((a): a is Obj => isObj(a) && assets.has(str(a.id) ?? ""))
     .map((a) => pick(a, ["id", "path"]));

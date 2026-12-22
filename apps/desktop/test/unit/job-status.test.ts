@@ -19,7 +19,7 @@ const { IconButton } = await import("../../src/ui/look/kit/IconButton.js");
 const { JobStatus } = await import("../../src/ui/shell/JobStatus.js");
 
 const job = (id: number, done: number, total: number) => ({ id, done, total });
-const html = () => renderToStaticMarkup(JobStatus());
+const html = () => renderToStaticMarkup(JobStatus({ children: "Kinetic 1.0" }));
 function find(node: ReactNode, type: unknown): ReactElement<{ onClick(): void }> | undefined {
   if (Array.isArray(node)) return node.map((n) => find(n, type)).find(Boolean);
   if (!isValidElement<{ children?: ReactNode; onClick(): void }>(node)) return undefined;
@@ -34,6 +34,14 @@ it("keeps its slot with no import, and offers nothing to cancel", () => {
   expect(html()).not.toContain("<button");
 });
 
+it("shares its slot with what is shown when none runs, which keeps its room but isn't seen", () => {
+  // room of its own would be too much for the bar of the smallest window
+  jobs = [];
+  expect(html()).toMatch(/class="k-job"><span class="k-job-idle">Kinetic 1\.0</);
+  jobs = [job(1, 50, 100)];
+  expect(html()).toMatch(/data-job=""><span class="k-job-idle">Kinetic 1\.0</);
+});
+
 it("says how far all of them are together, also before a size is known", () => {
   jobs = [job(1, 0, 0)];
   expect(html()).toContain("Importing 0%");
@@ -46,6 +54,6 @@ it("cancels every one of them", () => {
   const cancel = vi.fn();
   vi.stubGlobal("window", { kinetic: { imports: { cancel } } });
   jobs = [job(3, 1, 2), job(5, 1, 2)];
-  find(JobStatus(), IconButton)?.props.onClick();
+  find(JobStatus({ children: null }), IconButton)?.props.onClick();
   expect(cancel.mock.calls).toEqual([[3], [5]]);
 });

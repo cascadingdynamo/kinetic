@@ -160,6 +160,9 @@ describe("importing files", () => {
     expect(tracks.filter((x) => x.kind === "audio").map((x) => x.clips)).toMatchObject([
       [{ asset: ids[2], from, duration: 30 }],
     ]);
+    // a sound's clip reads as its file, not its asset's id
+    const shown = `[...document.querySelectorAll('${TL} .k-tlclip-name')].map((x) => x.textContent)`;
+    expect(await a.ui(shown)).toContain("voice.wav");
     expect(await a.ui(`${STORE}.selection.clips.length`)).toBe(3);
     // clips show themselves: no toast
     expect(await a.ui("window.__kineticTest.toasts().filter((x) => /import/i.test(x))")).toEqual(
@@ -271,9 +274,13 @@ describe("importing files", () => {
       await a.waitFor(`!${DROP}`);
     };
 
+    const slot = "document.querySelector('.k-job').getBoundingClientRect().width";
+    const idle = await a.ui(slot);
     await a.holdWrites(true, "imports");
     await drop();
     await a.waitFor(JOB);
+    // the room it holds is enough, so nothing beside it moves
+    expect(await a.ui(slot)).toBe(idle);
     expect(await a.ui("document.querySelector('[data-job]').textContent")).toContain(
       "Importing 0%",
     );

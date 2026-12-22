@@ -197,10 +197,13 @@ const changesOf = (r: ReturnType<typeof replayDraft>) => ("problem" in r ? [] : 
 /** What `call` names in lists and values, besides its own clip and track. */
 function named({ payload }: OperationCall): Touched[] {
   if (!isObj(payload)) return [];
-  const { clips, asset, value } = payload;
+  const { clip, clips, asset, value } = payload;
+  const sound = isObj(clip) ? clip.asset : undefined;
   return [
     ...(Array.isArray(clips) ? clips.map((clip) => ({ clip: String(clip), path: [] })) : []),
-    ...[asset, value].flatMap((id) => (typeof id === "string" ? [{ path: ["assets", id] }] : [])),
+    ...[asset, value, sound].flatMap((id) =>
+      typeof id === "string" ? [{ path: ["assets", id] }] : [],
+    ),
   ];
 }
 
