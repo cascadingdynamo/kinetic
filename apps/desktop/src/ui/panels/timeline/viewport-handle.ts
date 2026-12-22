@@ -13,6 +13,10 @@ export interface TimelineViewport {
   fit(): void;
   /** Show the selected key’s frame and outgoing easing. */
   keyMenu?(): void;
+  /** Opens the Add menu under the +. */
+  addMenu?(): void;
+  /** Scrolls a track into view once it is drawn, and puts the keyboard on `clip` when given. */
+  reveal?(track: string, clip?: string): void;
   /** Puts the keyboard on a clip; false when it isn't drawn (scrolled out of view). */
   focusClip?(id: string): boolean;
 }

@@ -216,7 +216,8 @@ export interface Entry {
 export interface BatchOptions {
   by: ChangeBy;
   label?: StringKey;
-  /** The label's English text, kept on the entry (`Entry.labelText`). */
+  /** The label's English text, kept on the entry (`Entry.labelText`); without a label, the
+      entry's words. */
   labelText?: string;
   /** The gesture this batch ends (`beginGesture`). */
   gesture?: GestureId;

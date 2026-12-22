@@ -1,6 +1,6 @@
 /**
  * Add Text in the real window (design 2026-12-21, "The first element"), in a project with no font
- * and no clips: the empty Timeline's button, T and the corner's + each put a text clip at the
+ * and no clips: the empty Timeline's button, T and the corner's + menu each put a text clip at the
  * playhead. The font comes with it and really draws, the Inspector's Text field takes the keyboard
  * with its words selected, Esc goes back to the clip, and one Undo takes all of it back but the
  * copied files. From the click to the drawn text, and again on Redo, no error is ever told and no
@@ -232,10 +232,10 @@ describe("Add Text", () => {
     );
   });
 
-  it("T and the + add one each, on tracks of their own at the same frame, with one font", async () => {
+  it("T and the + menu add one each, on tracks of their own at the same frame, with one font", async () => {
     const dir = emptyProject();
     const a = await openTimeline(dir, false);
-    const add = `${TL} .k-tl-corner [data-command="clip.addText"]`;
+    const add = `${TL} .k-tl-corner [data-command="timeline.addMenu"]`;
     const box = (await a.ui(`(() => { const r = document.querySelector('${add}')
         .getBoundingClientRect(); return { w: r.width, h: r.height }; })()`)) as {
       w: number;
@@ -246,6 +246,7 @@ describe("Add Text", () => {
     press(a, "T");
     await a.waitFor(`document.querySelectorAll('${TL} [data-clip]').length === 1`, twoWrites);
     await clickOn(a, add);
+    await clickOn(a, ".k-menu--filter .k-menu-item");
     await a.waitFor(`document.querySelectorAll('${TL} [data-clip]').length === 2`);
     await a.waitFor("window.__kineticTest.history.entries().length === 2", twoWrites);
     await a.whenSettled();

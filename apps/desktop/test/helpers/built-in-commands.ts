@@ -9,6 +9,7 @@ import { FACT_PROFILES, type FactProfile } from "../../src/shared/machine-facts.
 import { registerDefaultCommands } from "../../src/ui/commands/defaults.js";
 import { type Command, getCommands } from "../../src/ui/commands/registry.js";
 import { registerLayoutCommands } from "../../src/ui/layout/commands.js";
+import { setPageComponents } from "../../src/ui/page-components.js";
 import { registerPanel } from "../../src/ui/panels/registry.js";
 import { refreshRecent } from "../../src/ui/project.js";
 import { loadZoneLibrary, resetZoneLibrary } from "../../src/ui/safe-zones/library.js";
@@ -51,6 +52,9 @@ export async function registerBuiltIns(
     { file: "kit-b.json", json: kit("Ads") },
   ]);
   offs.push(resetZoneLibrary);
+  // and a component of the project's own
+  setPageComponents(new Map([["BarChart", { props: {} }]]));
+  offs.push(() => setPageComponents(null));
   offs.push(registerDefaultCommands());
   for (const area of COMMAND_AREAS) offs.push(area());
   offs.push(registerLayoutCommands({ savePreset() {}, notify() {} }));

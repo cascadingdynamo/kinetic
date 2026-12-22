@@ -90,7 +90,7 @@ describe("the model", () => {
     // its own name first, then what it shows: the component, or the audio clip's asset
     expect(["a", "b", "s"].map((id) => n.clips.get(id)?.name)).toEqual([
       "Title card",
-      "Rect",
+      "Rectangle",
       "snd",
     ]);
     // a label outside the list is no label (Live Checks names it), absent enabled is on

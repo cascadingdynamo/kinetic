@@ -20,6 +20,7 @@
  */
 import { CLIP_LABELS, type ClipLabel, type ClipSpan, eachKeyframeId } from "@kinetic/project";
 import { clipName, textOf } from "../../../../shared/clip-name.js";
+import type { ComponentTable } from "../../../../shared/component-table.js";
 import type { FrameRange } from "./frames.js";
 
 type Obj = Record<string, unknown>;
@@ -50,7 +51,7 @@ export interface ClipBox {
   /** Immutable source for schema lookups when the component table changes. */
   readonly source: Readonly<Obj>;
   readonly id: string;
-  /** What its label shows: its own name, else its component (an audio clip: its asset's id). */
+  /** What its label shows: its own name, else its component's (an audio clip: its asset's id). */
   readonly name: string;
   /** Its colour label, when it has one from the list (any other value is Live Checks'). */
   readonly label?: ClipLabel;
@@ -217,6 +218,7 @@ function buildTrack(
   place: number,
   index: number,
   clips: Map<string, ClipBox>,
+  components: ComponentTable | null,
 ): TrackBox {
   const hidden: ClipSpan[] = [];
   const edges: Mark[] = [];
@@ -227,7 +229,12 @@ function buildTrack(
   for (const c of t.clips) {
     // an unchanged clip object gives the same box (documents are never changed in place)
     const had = isObj(c) ? boxOf.get(c) : undefined;
-    if (had && had.track === index && !clips.has(had.id)) {
+    if (
+      had &&
+      had.track === index &&
+      !clips.has(had.id) &&
+      had.name === clipName(had.source, components)
+    ) {
       clips.set(had.id, had);
       read.push(had);
       edges.push({ frame: had.from, clip: had.id }, { frame: had.end, clip: had.id });
@@ -260,7 +267,7 @@ function buildTrack(
     const box: ClipBox = {
       source: c,
       id: c.id,
-      name: clipName(c),
+      name: clipName(c, components),
       ...(labelOf(c.label) ? { label: c.label as ClipLabel } : {}),
       enabled: c.enabled !== false,
       ...(textOf(c.group) ? { group: c.group as string } : {}),
@@ -318,12 +325,14 @@ function buildTrack(
  * changes): one edit rebuilds the tracks it touched, not the project. The result is what
  * `buildTimeline(doc)` gives (a property test). Documents are never changed in place; a track
  * is rebuilt when its index moved, when an earlier track used one of its ids, or when one of
- * its clips was left out for an id an earlier track used.
+ * its clips was left out for an id an earlier track used. `components` (the project's table)
+ * names its clips: when the names it gives change, start again without `prev`.
  */
 export function updateTimeline(
   prev: TimelineModel | null,
   prevDoc: unknown,
   doc: unknown,
+  components: ComponentTable | null = null,
 ): TimelineModel {
   const was = prev && isObj(prevDoc) && Array.isArray(prevDoc.tracks) ? prevDoc.tracks : [];
   const old = new Map<number, TrackBox>();
@@ -346,7 +355,10 @@ export function updateTimeline(
     ) {
       for (const c of built.read) clips.set(c.id, c);
       tracks.push(reuse);
-    } else tracks.push(buildTrack(t as Parameters<typeof buildTrack>[0], place, index, clips));
+    } else
+      tracks.push(
+        buildTrack(t as Parameters<typeof buildTrack>[0], place, index, clips, components),
+      );
   }
   // each track's marks are by frame: merged in track order, as a stable sort of all of them
   const all = tracks.map((t) => builtOf.get(t) as Built);

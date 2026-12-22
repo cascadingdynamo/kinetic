@@ -5,9 +5,10 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openSource, registerBuiltInCheckSources } from "../../src/ui/checks/builtin-sources.js";
 import { codeLocation } from "../../src/ui/checks/code-location.js";
-import { checkCounts, listChecks } from "../../src/ui/checks/registry.js";
+import { checkCounts, listChecks, subscribeChecks } from "../../src/ui/checks/registry.js";
 import { createKineticApi } from "../../src/ui/extension-api/host.js";
 import { clearOutput, listOutput } from "../../src/ui/output/log.js";
+import { setPageComponents } from "../../src/ui/page-components.js";
 import { useRefocus } from "../../src/ui/panels/Checks.js";
 import { useStore } from "../../src/ui/store.js";
 import { acrossIpc } from "../helpers/across-ipc.js";
@@ -102,6 +103,18 @@ describe("built-in check sources", () => {
     const where = listChecks().find((check) => check.code === "draw-threw")?.where;
     expect(where).toContain("Boom, frame 3");
     expect(where).toContain("components/lib/helper.ts:4:8");
+  });
+  it("names Kinetic's Rect as the Timeline does, and a project's own by its name", () => {
+    useStore.setState({ clipErrors: [{ ...clip, component: "Rect" }] });
+    const where = () => listChecks().find((check) => check.code === "draw-threw")?.where;
+    expect(where()).toBe("Rectangle, frame 3");
+    let told = 0;
+    const offChecks = subscribeChecks(() => told++);
+    setPageComponents(new Map([["Rect", { props: {} }]]));
+    expect(told).toBeGreaterThan(0);
+    expect(where()).toBe("Rect, frame 3");
+    offChecks();
+    setPageComponents(null);
   });
   it("clip errors become entries grouped under their clip id", () =>
     expect(listChecks().find((p) => p.sourceId === "checks.clips")).toMatchObject({

@@ -25,6 +25,7 @@ import {
   trimRoom,
 } from "@kinetic/project";
 import { wholeFrame } from "./frames.js";
+import { laneRefuses } from "./landing.js";
 import type { ClipBox, TimelineModel, TrackBox } from "./model.js";
 import { type SnapContext, type Snapped, type SnapTarget, snapFrame, snapSpan } from "./snap.js";
 
@@ -105,7 +106,7 @@ const atPlace = (m: TimelineModel, place: number): TrackBox | undefined =>
 function laneRefusal(m: TimelineModel, group: readonly At[], step: number, lane: TrackBox) {
   for (const g of group) {
     const to = atPlace(m, g.t.place + step);
-    const why = !to ? "none" : to.kind !== g.t.kind ? "kind" : to.locked ? "locked" : null;
+    const why = to ? laneRefuses(to, g.t.kind) : "none";
     if (why) return { track: lane.id, why } as LaneRefusal;
   }
   return null;

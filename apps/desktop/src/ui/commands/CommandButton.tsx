@@ -25,6 +25,7 @@ export function CommandButton({
   label,
   pressed,
   size,
+  onClick,
   ...data
 }: {
   id: string;
@@ -32,6 +33,10 @@ export function CommandButton({
   label?: Text<"button" | "menu">;
   pressed?: boolean;
   size?: "sm" | "md" | "lg" | "row";
+  /** For a button that also closes what the command opens (a menu's opener). */
+  onClick?: () => void;
+  "aria-haspopup"?: "menu";
+  "aria-expanded"?: boolean;
 } & { [k: `data-${string}`]: string | undefined }) {
   const c = getCommands().find((x) => x.id === id);
   // greyed with its reason when it can't run now (Play with no clips: "No clips to play")
@@ -47,7 +52,7 @@ export function CommandButton({
       {...data}
       data-command={id}
       onMouseDown={keepFocus}
-      onClick={() => void runCommand(id)}
+      onClick={onClick ?? (() => void runCommand(id))}
     />
   );
 }
