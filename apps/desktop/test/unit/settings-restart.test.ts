@@ -71,7 +71,7 @@ async function start(
   opts?: { atStart?: "fails"; mainStart?: Partial<Files> },
 ) {
   bridge = fakeBridge(initial, opts);
-  vi.stubGlobal("window", { kinetic: { settings: bridge.settings } });
+  vi.stubGlobal("window", { kinetic: { settings: bridge.settings }, addEventListener() {} });
   vi.resetModules();
   rt = await import("../../src/ui/settings/registry.js");
   await rt.loadSettings();

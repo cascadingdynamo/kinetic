@@ -41,6 +41,7 @@ beforeEach(async () => {
   closed = 0;
   resumed.clear();
   vi.stubGlobal("window", {
+    addEventListener() {},
     kinetic: {
       app: {
         onRunsOn(fn: () => void) {

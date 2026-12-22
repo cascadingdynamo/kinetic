@@ -16,6 +16,8 @@ import { clearOutput, listOutput } from "../../src/ui/output/log.js";
 import { useStore } from "../../src/ui/store.js";
 
 let tell: (s: ExportState) => void;
+/** The window gets the system's focus. */
+let focusWindow = () => {};
 let id = 0;
 /** What `performance.now()` says. */
 let now = 0;
@@ -46,6 +48,9 @@ beforeEach(async () => {
   // the page itself has the keyboard: nothing to follow
   vi.stubGlobal("document", { activeElement: null, body: null });
   vi.stubGlobal("window", {
+    addEventListener: (type: string, fn: () => void) => {
+      if (type === "focus") focusWindow = fn;
+    },
     kinetic: {
       exports: {
         state: async () => asked,
@@ -102,6 +107,23 @@ describe("what the status bar shows", () => {
     // a press of one of its buttons needs no time
     openExport(true);
     exportRead();
+    openExport(false);
+    expect(shownExport()).toBeNull();
+  });
+
+  it("keeps a result that came while the user was in another app", () => {
+    tell(running("drawing"));
+    openExport(true);
+    tell(done());
+    now += 60_000;
+    // the click that brings them back closes the popover
+    focusWindow();
+    openExport(false);
+    expect(shownExport()?.state).toBe("done");
+    // back from the file manager that one of its buttons opened: read
+    openExport(true);
+    exportRead();
+    focusWindow();
     openExport(false);
     expect(shownExport()).toBeNull();
   });

@@ -12,6 +12,7 @@ import { changesAnsweredInTime, unsavedCount } from "./history.js";
 import { notifyAll } from "./listeners.js";
 import { confirm } from "./look/kit/confirm.js";
 import { keepFocusAcross } from "./look/kit/focus-modality.js";
+import { mainWindow } from "./look/kit/host-window.js";
 import { appendOutput } from "./output/log.js";
 import { useStore } from "./store.js";
 
@@ -67,6 +68,11 @@ export function openExport(on: boolean): void {
 /** A button of the popover was pressed, so what it tells was read, however short a time. */
 export function exportRead(): void {
   toldSince = Number.NEGATIVE_INFINITY;
+}
+
+/** The user is back from another app, where nobody read what the popover told; a press still counts. */
+function tellAnew(): void {
+  if (toldSince !== Number.NEGATIVE_INFINITY) toldSince = performance.now();
 }
 
 /** An export is measured this long before its time left is told. */
@@ -168,7 +174,11 @@ export function connectExports(): () => void {
     },
     () => {},
   );
-  return off;
+  mainWindow().addEventListener("focus", tellAnew);
+  return () => {
+    mainWindow().removeEventListener("focus", tellAnew);
+    off();
+  };
 }
 
 /** Asks for an export, once the changes on screen are saved: the video is made from the file. */

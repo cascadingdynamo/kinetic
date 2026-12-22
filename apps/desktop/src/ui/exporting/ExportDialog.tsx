@@ -28,10 +28,10 @@ import { Notice } from "../look/kit/Notice.js";
 import { SegmentedControl } from "../look/kit/SegmentedControl.js";
 import { TextField } from "../look/kit/TextField.js";
 import { Tooltip } from "../look/kit/Tooltip.js";
-import { useIsCut } from "../look/kit/use-is-cut.js";
 import { Announce } from "../look/kit/VisuallyHidden.js";
 import { appendOutput } from "../output/log.js";
 import { usePlayRange } from "../panels/play-range.js";
+import { folderName } from "../project.js";
 import { useSoloed } from "../solo.js";
 import { useStore } from "../store.js";
 import { videoSizeOf } from "../video-size.js";
@@ -56,8 +56,6 @@ export function ExportDialog({ open }: { open: boolean }) {
   const [failures, setFailures] = useState(0);
   const [room, setRoom] = useState<ExportRoom | null>(null);
   const nameInput = useRef<HTMLInputElement>(null);
-  const folderInput = useRef<HTMLInputElement>(null);
-  const folderCut = useIsCut(folderInput, [form?.folder]);
   const exportButton = useRef<HTMLDivElement>(null);
   const soloId = useId();
   // which opening this is: a late answer leaves the next one alone
@@ -247,11 +245,10 @@ export function ExportDialog({ open }: { open: boolean }) {
             select={[0, form.name.length]}
           />
           <div className="k-export-row" data-export-folder>
-            <Tooltip title={userText(form.folder)} disabled={!folderCut} describe={false} shrink>
+            <Tooltip title={userText(form.folder)} shrink>
               <TextField
-                inputRef={folderInput}
                 label={t("export.folder")}
-                value={form.folder}
+                value={folderName(form.folder)}
                 onChange={() => {}}
                 readOnly
               />

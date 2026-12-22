@@ -9,7 +9,7 @@
  */
 import { chmodSync, existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { checkMp4 } from "../../src/main/mp4-check.js";
 import type { ExportStart, ExportState } from "../../src/shared/exports.js";
@@ -165,6 +165,11 @@ describe("the Export Video dialog", () => {
     expect(await a.ui(FACTS)).toContain("60 frames");
     const box = `(() => { const r = document.querySelector('[data-export-start]').getBoundingClientRect(); return [r.x, r.y]; })()`;
     const before = await a.ui(box);
+    await a.ui(
+      `window.__kineticTest.settings.setValue("kinetic.timeline.solo", ["t"]).then(() => 0)`,
+    );
+    await a.waitFor(`${DIALOG}.textContent.includes("Solo is ignored")`);
+    expect(await a.ui(box)).toEqual(before);
     await clickOn(a, "dialog[open] [data-value=marked]");
     await a.waitFor(`${FACTS}?.startsWith("Frames 10–19, 0.33 s")`);
     expect(await a.ui(box)).toEqual(before);
@@ -209,10 +214,19 @@ describe("the Export Video dialog", () => {
     await listen(a);
     press(a, "e", ["control"]);
     await a.waitFor(`${QUESTION} === "Export Video"`);
-    const folder = `${DIALOG}.querySelector("[data-export-folder] input").value`;
-    expect(await a.ui(folder)).not.toBe(to);
+    const field = `${DIALOG}.querySelector("[data-export-folder] input")`;
+    const folder = `${field}.value`;
+    // the whole path, for a screen reader
+    const path = `document.getElementById(${field}.getAttribute("aria-describedby"))?.textContent`;
+    expect(await a.ui(folder)).toBe(basename(dir));
+    expect(await a.ui(path)).toBe(dir);
     await clickOn(a, "[data-export-folder] button");
-    await a.waitFor(`${folder} === ${JSON.stringify(to)}`);
+    await a.waitFor(`${folder} === ${JSON.stringify(basename(to))}`);
+    expect(await a.ui(path)).toBe(to);
+    // and in sight once the keyboard is on the field
+    press(a, "Tab", ["shift"]);
+    await a.waitFor(`document.activeElement === ${field}`);
+    await a.waitFor(`document.querySelector(".k-tip")?.textContent === ${JSON.stringify(to)}`);
     // while it prepares, what can't be used looks it
     await a.ui(`(() => {
       const cancel = [...${DIALOG}.querySelectorAll("button")].find((b) => b.textContent === "Cancel");
@@ -228,7 +242,7 @@ describe("the Export Video dialog", () => {
     expect(readdirSync(dir).filter((f) => f.endsWith(".mp4"))).toEqual([]);
     press(a, "e", ["control"]);
     await a.waitFor(`${QUESTION} === "Export Video"`);
-    expect(await a.ui(folder)).toBe(to);
+    expect(await a.ui(path)).toBe(to);
   });
 });
 
