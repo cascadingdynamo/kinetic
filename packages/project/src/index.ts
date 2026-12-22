@@ -253,6 +253,7 @@ export {
   type Asset,
   type AudioClip,
   type AudioTrack,
+  audioTrackSchema,
   CLIP_LABELS,
   type ClipLabel,
   type Modifier,

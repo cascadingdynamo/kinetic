@@ -202,7 +202,7 @@ What Kinetic can't do yet (sound, transitions, masks, parents) and what to do in
 
 - An audio clip has one `volume` for all of its length (`setAudioClip`). It can't have keys, so there are no fades: use a sound file that has the fade in it.
 - Kinetic's tools give no waveform and no beats, and a component gets nothing of the sound. To time something to music, ask the user for the moments, or find them with tools of your own, and put keys or clips at those frames.
-- The Preview plays no sound and an exported video has none. Tell the user so when they ask for sound.
+- The Preview plays sound, but an exported video has none. Tell the user so when they ask for sound.
 
 ## Between clips
 

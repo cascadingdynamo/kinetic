@@ -313,7 +313,7 @@ const limitLines = (): string[] => [
   "## Sound\n",
   "- An audio clip has one `volume` for all of its length (`setAudioClip`). It can't have keys, so there are no fades: use a sound file that has the fade in it.",
   "- Kinetic's tools give no waveform and no beats, and a component gets nothing of the sound. To time something to music, ask the user for the moments, or find them with tools of your own, and put keys or clips at those frames.",
-  "- The Preview plays no sound and an exported video has none. Tell the user so when they ask for sound.\n",
+  "- The Preview plays sound, but an exported video has none. Tell the user so when they ask for sound.\n",
   "## Between clips\n",
   "- There are no transitions: let two clips on two tracks overlap, and put keys on the `opacity` or `x` of the upper one.",
   "- A clip has no mask and no blend mode to set. A component of your own can do both in `draw`: `ctx.clip()` cuts what it draws, and `ctx.globalCompositeOperation` blends it with the clips below. If that clip has a modifier, it blends only with what it drew itself.",

@@ -1,0 +1,75 @@
+/**
+ * The way to the loudspeaker, and the only file that knows Web Audio. What the sound harness found
+ * out (design "What was tested") counts here: blocks started at whole samples join without a seam,
+ * and `getOutputTimestamp` tells what is heard. Where either fails on a system, an audio worklet
+ * behind the same `SoundOutput` takes its place, and nothing else changes.
+ */
+import { SOUND_RATE } from "@kinetic/engine";
+import type { Heard } from "./play-clock.js";
+
+export interface SoundOutput {
+  /** The first sample of the output that isn't rendered yet. */
+  time(): number;
+  /** Null while the output doesn't run. */
+  heard(): Heard | null;
+  play(at: number, left: Float32Array<ArrayBuffer>, right: Float32Array<ArrayBuffer>): void;
+  /** Nothing given before sounds from sample `at` on. */
+  cut(at: number): void;
+  /** Gives the device back until `wake`. */
+  rest(): void;
+  wake(): void;
+  close(): void;
+}
+
+/** Plays blocks through `context`; an offline one in tests. */
+export function blocksTo(context: BaseAudioContext) {
+  // After the mix and its clock: the one place to silence what is heard (the speaker button).
+  const speaker = context.createGain();
+  speaker.connect(context.destination);
+  const playing = new Map<AudioBufferSourceNode, { at: number; end: number }>();
+  return {
+    play(at: number, left: Float32Array<ArrayBuffer>, right: Float32Array<ArrayBuffer>): void {
+      const buffer = context.createBuffer(2, left.length, SOUND_RATE);
+      buffer.copyToChannel(left, 0);
+      buffer.copyToChannel(right, 1);
+      const source = context.createBufferSource();
+      source.buffer = buffer;
+      source.connect(speaker);
+      source.onended = () => {
+        playing.delete(source);
+        source.disconnect();
+      };
+      source.start(at / SOUND_RATE);
+      playing.set(source, { at, end: at + left.length });
+    },
+    cut(at: number): void {
+      // a stop is rounded up to a sample: a quarter less, so no division makes it one too late
+      for (const [source, { at: start, end }] of playing)
+        if (end > at) source.stop((Math.max(start, at) - 0.25) / SOUND_RATE);
+    },
+  };
+}
+
+/** The computer's current output. `silent`: processed the same way, for nobody to hear (tests). */
+export function openSoundOutput(silent: boolean): SoundOutput {
+  const options: AudioContextOptions & { sinkId?: { type: "none" } } = {
+    sampleRate: SOUND_RATE,
+    latencyHint: "playback",
+    ...(silent ? { sinkId: { type: "none" } } : {}),
+  };
+  const context = new AudioContext(options);
+  return {
+    ...blocksTo(context),
+    // it renders a whole buffer at once, `baseLatency` long
+    time: () => Math.ceil((context.currentTime + context.baseLatency) * SOUND_RATE),
+    heard() {
+      if (context.state !== "running") return null;
+      const { contextTime = 0, performanceTime = 0 } = context.getOutputTimestamp();
+      return { at: contextTime * 1000, when: performanceTime };
+    },
+    // a refusal shows as an output that stands still
+    rest: () => void context.suspend().catch(() => {}),
+    wake: () => void context.resume().catch(() => {}),
+    close: () => void context.close().catch(() => {}),
+  };
+}

@@ -7,7 +7,7 @@
 export interface ClockInput {
   /** The frame playback was anchored at. */
   startFrame: number;
-  /** When it was anchored (performance.now() ms). */
+  /** When it was anchored, in ms of the same clock as `nowMs`. */
   startMs: number;
   nowMs: number;
   fps: number;
@@ -21,15 +21,23 @@ export interface ClockInput {
   range?: { from: number; to: number } | undefined;
 }
 
+/** The first and last frame that playback keeps to: the range's, else the project's. */
+export function playedFrames(
+  duration: number,
+  range?: { from: number; to: number } | undefined,
+): { lo: number; hi: number } {
+  const last = Math.max(0, duration - 1);
+  const lo = range ? Math.min(Math.max(0, range.from), last) : 0;
+  return { lo, hi: range ? Math.min(Math.max(lo, range.to), last) : last };
+}
+
 /**
  * The frame to show at `nowMs`. A frame is shown once its time has fully arrived (never early).
  * Without loop, playback ends on the last frame (forward) or frame 0 (backward); with loop it
  * wraps around in either direction. With a play range, its ends stand for the project's.
  */
 export function nextFrame(o: ClockInput): { frame: number; ended: boolean } {
-  const last = Math.max(0, o.duration - 1);
-  const lo = o.range ? Math.min(Math.max(0, o.range.from), last) : 0;
-  const hi = o.range ? Math.min(Math.max(lo, o.range.to), last) : last;
+  const { lo, hi } = playedFrames(o.duration, o.range);
   const raw = rawFrame(o);
   if (o.loop) {
     const d = Math.max(1, hi - lo + 1);
