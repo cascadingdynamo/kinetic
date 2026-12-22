@@ -24,9 +24,11 @@ import {
   useSyncExternalStore,
 } from "react";
 import { t, userText } from "../../../shared/strings/index.js";
+import { reportFailure } from "../../command-errors.js";
 import { formatShortcut } from "../../commands/keys.js";
-import { commandName, getCommands, runCommand } from "../../commands/registry.js";
+import { commandName, getCommands } from "../../commands/registry.js";
 import { applyOp, awaitedAssets } from "../../history.js";
+import { chooseAndImport } from "../../import-files.js";
 import {
   CloseIcon,
   ErrorIcon,
@@ -174,13 +176,18 @@ function RowBody({ row, seen }: { row: AssetRow; seen: boolean }) {
   );
 }
 
-/** `focused`: what in the list has the keyboard, kept by the panel, which outlives the list. */
+/** `focused`: what in the list has the keyboard, kept by the panel, which outlives the list.
+    `reveal`: the asset to scroll to, as soon as the list is on screen; `onRevealed` says it is. */
 export function AssetList({
   rows,
   focused,
+  reveal,
+  onRevealed,
 }: {
   rows: AssetRow[];
   focused: RefObject<HTMLElement | null>;
+  reveal?: string | undefined;
+  onRevealed?: () => void;
 }) {
   const hintId = useId();
   const scroller = useRef<HTMLDivElement>(null);
@@ -190,6 +197,9 @@ export function AssetList({
   // Only the rows in view and a few beside them are drawn; until the list is measured, the first
   // ones. `on`: the list is on screen, so the rows in view get their pictures.
   const [view, setView] = useState({ from: 0, to: 20, on: false });
+  const revealAt = reveal === undefined ? -1 : rows.findIndex((r) => r.id === reveal);
+  const revealed = useRef(onRevealed);
+  revealed.current = onRevealed;
   useLayoutEffect(() => {
     const [box, ul] = [scroller.current, list.current];
     if (!box || !ul) return;
@@ -199,12 +209,14 @@ export function AssetList({
         setView((was) => (was.on ? { ...was, on: false } : was));
         return;
       }
-      const now = rowsInView({
-        top: box.scrollTop,
-        height: box.clientHeight,
-        rowHeight: ul.clientHeight / count,
-        count,
-      });
+      const rowHeight = ul.clientHeight / count;
+      if (revealAt >= 0) {
+        const top = revealAt * rowHeight;
+        if (top < box.scrollTop || top + rowHeight > box.scrollTop + box.clientHeight)
+          box.scrollTop = top;
+        revealed.current?.();
+      }
+      const now = rowsInView({ top: box.scrollTop, height: box.clientHeight, rowHeight, count });
       setView((was) =>
         was.on && was.from === now.from && was.to === now.to ? was : { ...now, on: true },
       );
@@ -217,7 +229,7 @@ export function AssetList({
       ro.disconnect();
       box.removeEventListener("scroll", measure);
     };
-  }, [count]);
+  }, [count, revealAt]);
 
   // The row with the list's one tab stop: the one the keyboard or a click was on last, or, once
   // that is gone, the one now in its place.
@@ -395,6 +407,14 @@ function Assets() {
   );
   const [query, setQuery] = useState("");
   const shown = matching(rows, query);
+  // what the import started here added: a search that hides any of it goes, then the list scrolls
+  // to the first
+  const [added, setAdded] = useState<string[]>([]);
+  const fresh = rows.filter((r) => added.includes(r.id));
+  const hidden = fresh.length > matching(fresh, query).length;
+  useLayoutEffect(() => {
+    if (hidden) setQuery("");
+  }, [hidden]);
   const root = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   // the last row went with the keyboard on it: the field over the list takes it
@@ -407,7 +427,10 @@ function Assets() {
     if (!doc.activeElement || doc.activeElement === doc.body) search.current?.focus();
   });
   const importing = getCommands().find((c) => c.id === "file.import");
-  const runImport = () => void runCommand("file.import");
+  const runImport = () =>
+    void chooseAndImport().then(setAdded, (e: unknown) =>
+      reportFailure({ id: "file.import", title: t("command.file.import") }, e),
+    );
   return (
     <div ref={root} className="k-panel k-assets" data-panel-body="assets">
       <div className="k-assets-bar">
@@ -449,7 +472,12 @@ function Assets() {
       ) : shown.length === 0 ? (
         <EmptyState title={t("assets.noMatch")} />
       ) : (
-        <AssetList rows={shown} focused={focused} />
+        <AssetList
+          rows={shown}
+          focused={focused}
+          reveal={hidden ? undefined : fresh[0]?.id}
+          onRevealed={() => setAdded([])}
+        />
       )}
     </div>
   );

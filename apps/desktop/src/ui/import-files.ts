@@ -40,27 +40,29 @@ interface Run extends Whereabouts {
 let lastRun = 0;
 const runs = new Map<number, Run>();
 
-/** Import Files…: the system's file dialog, then the import. */
-export async function chooseAndImport(place?: PointerPlace): Promise<void> {
+/** Import Files…: the system's file dialog, then the import. Returns the ids of the assets it
+    added. */
+export async function chooseAndImport(place?: PointerPlace): Promise<string[]> {
   const asked = useStore.getState().project?.sessionId;
+  if (asked === undefined) return [];
   const count = await window.kinetic.imports.choose(t("import.choose"));
   // canceled, or another project opened behind the dialog
-  if (count === 0 || useStore.getState().project?.sessionId !== asked) return;
-  await importFiles(count, "dialog", place);
+  if (count === 0 || useStore.getState().project?.sessionId !== asked) return [];
+  return importFiles(count, "dialog", place);
 }
 
 /** Imports the `count` files just chosen or dropped into the open project. Of a drop, call it
-    while the event is handled: main forgets the files after it. */
+    while the event is handled: main forgets the files after it. Returns the new assets' ids. */
 export async function importFiles(
   count: number,
   from: ImportSource,
   place?: PointerPlace,
-): Promise<void> {
+): Promise<string[]> {
   const project = useStore.getState().project;
-  if (project?.sessionId === undefined) return;
+  if (project?.sessionId === undefined) return [];
   if (project.load.readOnly) {
     failed(count, undefined, t("import.readOnly.fix"));
-    return;
+    return [];
   }
   const id = ++lastRun;
   const run: Run = {
@@ -75,8 +77,10 @@ export async function importFiles(
     // all of them were in the project already: only their clips are new
     if (r.ok && !run.added && place) await addImported(run, project.sessionId, [], r.files);
     report(r, run, count);
+    return r.ok ? r.files.flatMap((f) => (f.already ? [] : [f.asset])) : [];
   } catch (e) {
     reportFailure({ id: "file.import", title: t("command.file.import") }, e);
+    return [];
   } finally {
     runs.delete(id);
   }
@@ -311,5 +315,5 @@ export const importCommand = (): Command => ({
   shortcut: "Ctrl+I",
   opens: true,
   needsProject: true,
-  run: () => chooseAndImport(),
+  run: async () => void (await chooseAndImport()),
 });

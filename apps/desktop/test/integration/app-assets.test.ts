@@ -5,7 +5,8 @@
  * pictures: what is drawn for each kind, and how much is decoded for them, and a placed picture
  * exchanged for one of another shape (#438).
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -52,12 +53,14 @@ const FILES = [
 ];
 
 /** The app on a project with these assets, their files written but for gone.png, and the panel
-    in front. `more`: other files of the `assets` folder; `before`: runs before the panel shows. */
+    in front. `more`: other files of the `assets` folder; `before`: runs before the panel shows;
+    `picked`: what Import Files… gets from the file dialog. */
 async function open(
   assets: object[] = FILES,
   clips: object[] = [],
   more: Record<string, Buffer> = {},
   before?: (a: AppHarness, dir: string) => Promise<unknown>,
+  picked?: string[],
 ): Promise<AppHarness> {
   const tracks = [
     { id: "main", name: "Main", kind: "visual", clips },
@@ -75,7 +78,7 @@ async function open(
     mkdirSync(dirname(at), { recursive: true });
     writeFileSync(at, bytes);
   }
-  const a = await openTimeline(dir, clips.length > 0);
+  const a = await openTimeline(dir, clips.length > 0, undefined, picked);
   await before?.(a, dir);
   await a.ui("window.__kineticTest.api.runCommand('window.show.assets').then(() => 0)");
   await a.waitFor(`!!document.querySelector('${PANEL}')`);
@@ -404,6 +407,47 @@ describe("the Assets panel", () => {
     expect(await a.ui(`!!${row("p39")}`)).toBe(true);
     press(a, "Down");
     await a.waitFor(`${FOCUSED} === "p39"`);
+  });
+
+  it("files imported with the panel's button show at once, whatever was searched for", {
+    timeout: room(1),
+  }, async () => {
+    const from = mkdtempSync(join(tmpdir(), "kinetic-import-"));
+    try {
+      const picked = ["new-1.png", "new-2.png"].map((name) => join(from, name));
+      for (const [n, path] of picked.entries())
+        writeFileSync(path, pngFile(20, 20, { fill: n + 1 }));
+      const many = Array.from({ length: 60 }, (_, n) => ({
+        id: `p${n}`,
+        type: "image",
+        path: `assets/images/photo-${n}.png`,
+      }));
+      const a = await open(many, [], {}, undefined, picked);
+      const field = `document.querySelector('${PANEL} input')`;
+      await a.ui(`(${field}.focus(), 0)`);
+      typeText(a, "photo-1");
+      await a.waitFor(`!${row("p0")} && !!${row("p1")}`);
+      const plus = `document.querySelector('${PANEL} .k-assets-bar .k-iconbtn[aria-label^="Import"]')`;
+      await clickOn(a, { js: plus });
+      /** The new files' names whose rows are wholly in view. */
+      const inView = `(() => {
+      const box = document.querySelector('${PANEL} .k-assets-scroll')?.getBoundingClientRect();
+      return [...document.querySelectorAll('${PANEL} [data-asset]')].filter((li) => {
+        const r = li.getBoundingClientRect(); return r.top >= box.top - 1 && r.bottom <= box.bottom + 1;
+      }).map((li) => li.querySelector(".k-assets-name").textContent)
+        .filter((name) => name.startsWith("new-")).join(); })()`;
+      await a.waitFor(`${inView} === "new-1.png,new-2.png"`, wait);
+      expect(await a.ui(`${field}.value`)).toBe("");
+      expect(await a.ui(`document.activeElement === ${plus}`)).toBe(true);
+      await a.whenSettled();
+      // only once: the list is the user's again
+      await a.ui(`(document.querySelector('${PANEL} .k-assets-scroll').scrollTop = 0, 0)`);
+      await a.waitFor(`!!${row("p0")}`);
+      await a.settle();
+      expect(await a.ui(inView)).toBe("");
+    } finally {
+      rmSync(from, { recursive: true, force: true });
+    }
   });
 });
 
