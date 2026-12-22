@@ -267,6 +267,8 @@ describe.skipIf(process.platform !== "linux")("verify", () => {
       `Kinetic-1.2.3-windows-x64-setup.exe: ${ENCODER} is not the one of @mediabunny/aac-encoder 1.66.5`,
       `Kinetic-1.2.3-linux-x64.AppImage: app.asar has no ${ENCODER}`,
       "kinetic_1.2.3_amd64.deb: THIRD_PARTY_NOTICES.md is not the repo's",
+      "kinetic_1.2.3_amd64.deb: THIRD_PARTY_NOTICES.md has no text of Emscripten's LICENSE",
+      "kinetic_1.2.3_amd64.deb: THIRD_PARTY_NOTICES.md has no text of Emscripten's system/lib/libc/musl/COPYRIGHT",
     ]);
   }, 60_000);
 

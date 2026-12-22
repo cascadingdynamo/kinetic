@@ -19,6 +19,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import * as defines from "../../apps/desktop/build-defines.mjs";
 // @ts-expect-error plain .mjs script
 import * as source from "../package/aac-source.mjs";
+import { asar } from "./fake-app.js";
 
 interface Source {
   folder: string;
@@ -34,13 +35,17 @@ interface Encoder {
   wasm: string;
   bridge: string;
   sources: Source[];
+  emscripten: { version: string; commit: string; texts: Record<string, string> };
 }
-const { AAC_ENCODER, makeSource, checkSource, sourceName } = source as {
-  AAC_ENCODER: Encoder;
-  makeSource: (dir: string, version: string, encoder?: Encoder) => string;
-  checkSource: (file: string, encoder?: Encoder) => void;
-  sourceName: (version: string) => string;
-};
+const { AAC_ENCODER, makeSource, checkSource, missingTexts, packagedProblems, sourceName } =
+  source as {
+    AAC_ENCODER: Encoder;
+    makeSource: (dir: string, version: string, encoder?: Encoder) => string;
+    checkSource: (file: string, encoder?: Encoder) => void;
+    missingTexts: (notices: string) => string[];
+    packagedProblems: (asar: string, notices: string) => Promise<string[]>;
+    sourceName: (version: string) => string;
+  };
 const { AAC_ADD_ON } = defines as { AAC_ADD_ON: { file: string; worker(): string } };
 
 const root = join(import.meta.dirname, "../..");
@@ -49,7 +54,7 @@ const sha = (data: Buffer | string) => createHash("sha256").update(data).digest(
 const ADD_ON = "node_modules/@mediabunny/aac-encoder";
 
 it("pins the installed version, byte for byte, with the FFmpeg its own words name", () => {
-  const { version, file, sha256, bridge, wasm, sources } = AAC_ENCODER;
+  const { version, file, sha256, bridge, wasm, sources, emscripten } = AAC_ENCODER;
   const lock = JSON.parse(read("package-lock.json").toString()).packages;
   expect(lock[ADD_ON].version).toBe(version);
   expect(lock["apps/desktop"].dependencies["@mediabunny/aac-encoder"]).toBe(version);
@@ -59,6 +64,7 @@ it("pins the installed version, byte for byte, with the FFmpeg its own words nam
   const words = read(`${ADD_ON}/README.md`).toString();
   expect(words).toContain(wasm);
   expect(words).toContain(sources.find((s) => s.folder === "ffmpeg")?.commit);
+  expect(words).toContain(`Emscripten ${emscripten.version} (\`${emscripten.commit}\`)`);
 });
 
 it("pins the WebAssembly that the packaged file really runs", async () => {
@@ -84,7 +90,7 @@ it("pins the WebAssembly that the packaged file really runs", async () => {
   }
 });
 
-it("has the notice and both licence texts in THIRD_PARTY_NOTICES.md", () => {
+it("has the notice and every licence text in THIRD_PARTY_NOTICES.md", () => {
   const notices = read("THIRD_PARTY_NOTICES.md").toString().replaceAll("\r\n", "\n");
   for (const file of ["LICENSE", "licenses/ffmpeg/COPYING.LGPLv2.1"])
     expect(notices, file).toContain(read(`${ADD_ON}/${file}`).toString().trimEnd());
@@ -92,6 +98,12 @@ it("has the notice and both licence texts in THIRD_PARTY_NOTICES.md", () => {
   expect(notices).toContain(sourceName("<version>"));
   for (const { commit, folder } of AAC_ENCODER.sources)
     if (folder === "ffmpeg") expect(notices).toContain(commit);
+  expect(notices).toContain(`Emscripten ${AAC_ENCODER.emscripten.version}`);
+  // the npm package has no copy of these
+  expect(missingTexts(notices)).toEqual([]);
+  expect(missingTexts(notices.replaceAll("\n", "\r\n"))).toEqual([]);
+  expect(missingTexts(notices.replace("Emscripten authors", "authors"))).toEqual(["LICENSE"]);
+  expect(missingTexts("")).toEqual(["LICENSE", "system/lib/libc/musl/COPYRIGHT"]);
 });
 
 const dir = mkdtempSync(join(tmpdir(), "kinetic-aac-test-"));
@@ -103,6 +115,19 @@ const put = (path: string, body: string) => {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, body);
 };
+
+it("refuses a packaged app without the text of Emscripten's licence", async () => {
+  const [app, notices] = [join(dir, "app.asar"), join(dir, "notices.md")];
+  writeFileSync(app, asar([]));
+  const own = read("THIRD_PARTY_NOTICES.md").toString();
+  put(notices, own);
+  expect(await packagedProblems(app, notices)).toEqual([]);
+  put(notices, own.replace("#### MIT (Emscripten)\n\n````text", "#### MIT (Emscripten)\n"));
+  expect(await packagedProblems(app, notices)).toEqual([
+    "THIRD_PARTY_NOTICES.md is not the repo's",
+    "THIRD_PARTY_NOTICES.md has no text of Emscripten's LICENSE",
+  ]);
+});
 
 /** A repository with the files that `fill` makes. */
 function repository(name: string, fill: (at: string) => void) {

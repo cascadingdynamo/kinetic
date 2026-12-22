@@ -67,6 +67,18 @@ export const AAC_ENCODER = {
       },
     },
   ],
+  /** What compiled it, by the add-on's README.md. Parts of its runtime and of its C library, musl,
+      are in the file. `texts`: their licences in https://github.com/emscripten-core/emscripten at
+      that commit, and the SHA-256 of each. The npm package has no copy of them. */
+  emscripten: {
+    version: "4.0.21",
+    commit: "d6f42310010ddec0753a69bab01a4b33aae255b7",
+    texts: {
+      LICENSE: "620a78084fc7ca97c0b5dea9abf891f3ffcadfdbf305276f099c9c4e12fc1d86",
+      "system/lib/libc/musl/COPYRIGHT":
+        "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af",
+    },
+  },
 };
 
 /** The archive's name in a release of `version`, and its one folder. */
@@ -206,6 +218,15 @@ export function makeSource(dir, version, encoder = AAC_ENCODER) {
   return out;
 }
 
+/** The licence texts of Emscripten that `notices` doesn't have, whole and unchanged, in a block. */
+export function missingTexts(notices) {
+  const blocks = notices.replaceAll("\r\n", "\n").matchAll(/^````text\n(.*?)^````$/gms);
+  const found = new Set(Array.from(blocks, ([, text]) => sha256(text)));
+  return Object.entries(AAC_ENCODER.emscripten.texts)
+    .filter(([, hash]) => !found.has(hash))
+    .map(([path]) => path);
+}
+
 /** What is wrong with the encoder and the notices in one packaged app. */
 export async function packagedProblems(asar, notices) {
   const { file, sha256: want, version } = AAC_ENCODER;
@@ -214,10 +235,12 @@ export async function packagedProblems(asar, notices) {
   if (!bytes) problems.push(`app.asar has no ${file}`);
   else if (sha256(bytes) !== want)
     problems.push(`${file} is not the one of @mediabunny/aac-encoder ${version}`);
-  // the unit tests keep the encoder's notice and both licence texts in the repo's
+  // the unit tests keep the encoder's notice and the licence texts of its npm package in the repo's
   const own = readFileSync(join(repo, "THIRD_PARTY_NOTICES.md"));
-  if (!existsSync(notices) || !own.equals(readFileSync(notices)))
-    problems.push("THIRD_PARTY_NOTICES.md is not the repo's");
+  const packaged = existsSync(notices) ? readFileSync(notices) : Buffer.alloc(0);
+  if (!own.equals(packaged)) problems.push("THIRD_PARTY_NOTICES.md is not the repo's");
+  for (const path of missingTexts(packaged.toString()))
+    problems.push(`THIRD_PARTY_NOTICES.md has no text of Emscripten's ${path}`);
   return problems;
 }
 
