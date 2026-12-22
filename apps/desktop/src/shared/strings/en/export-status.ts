@@ -194,14 +194,14 @@ export const exportStatus = {
     note: "In the small window about a failed export: opens the Export Video dialog.",
   },
   "export.failed.space": {
-    text: "The drive is full.",
+    text: "The drive has too little space.",
     slot: "errorWhat",
-    note: "Why a running export failed. The next sentence says what to do.",
+    note: "Why a running export failed: the drive is full, or has only the 500 MB left that Kinetic keeps free. The next sentence says what to do.",
   },
   "export.failed.space.fix": {
     text: "Free up space, then export again.",
     slot: "errorFix",
-    note: 'Follows "The drive is full."',
+    note: 'Follows "The drive has too little space."',
   },
   "export.failed.write": {
     text: "Kinetic couldn't write to the folder.",
@@ -224,14 +224,34 @@ export const exportStatus = {
     note: 'Follows "Another file is in the way."',
   },
   "export.failed.encoder": {
-    text: "This computer can't make a video of this size.",
+    text: "The video can't be made at this size.",
     slot: "errorWhat",
-    note: "Why a running export failed: no encoder takes the project's width and height. The next sentence says what to do.",
+    note: "Why a running export failed: no encoder takes the project's width and height, or one of them is odd, which no MP4 can have. The next sentence says what to do.",
   },
   "export.failed.encoder.fix": {
     text: "Try a smaller size in even numbers.",
     slot: "errorFix",
-    note: "Follows \"This computer can't make a video of this size.\" The size is the project's width and height.",
+    note: "Follows \"The video can't be made at this size.\" The size is the project's width and height.",
+  },
+  "export.failed.soundEncoder": {
+    text: "This computer can't make the video's sound.",
+    slot: "errorWhat",
+    note: "Why a running export failed: neither the computer's own sound encoder nor Kinetic's passed a short test. The next sentence says what to do.",
+  },
+  "export.failed.soundEncoder.fix": {
+    text: "Try again, or mute every audio track to export without sound.",
+    slot: "errorFix",
+    note: "Follows \"This computer can't make the video's sound.\", or alone \"Couldn't export teaser.mp4.\" The mute is each audio track's own button in the Timeline.",
+  },
+  "export.failed.sounds": {
+    text: "The export can't use all of the project's sounds.",
+    slot: "errorWhat",
+    note: "Why a running export failed: sound files are gone, changed meanwhile, can't be played, or their drive doesn't answer. The next sentence says what to do.",
+  },
+  "export.failed.sounds.fix": {
+    text: "See why in Output.",
+    slot: "errorFix",
+    note: "Follows \"The export can't use all of the project's sounds.\" Output names each sound and what helps.",
   },
   "export.failed.other": {
     text: "The export stopped.",

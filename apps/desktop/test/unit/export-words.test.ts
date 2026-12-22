@@ -48,13 +48,26 @@ it("says a file's size in the unit that fits, never as nothing", () => {
 });
 
 it("has its own words for an export that had started, and points at Output for the rest", () => {
-  const all = ["noSpace", "cannotWrite", "nameTaken", "noEncoder", "blocked", "new"];
-  expect(all.map((c) => failureWords(`export.${c}`).what)).toEqual([
-    "The drive is full.",
-    "Kinetic couldn't write to the folder.",
-    "Another file is in the way.",
-    "This computer can't make a video of this size.",
-    "The project has errors.",
-    "The export stopped.",
+  const said = (code: string) => {
+    const { what, fix } = failureWords(`export.${code}`);
+    return `${what} ${fix}`;
+  };
+  const all = ["noSpace", "cannotWrite", "nameTaken", "noEncoder", "noSoundEncoder"];
+  expect([...all, "badSounds", "blocked", "new"].map(said)).toEqual([
+    "The drive has too little space. Free up space, then export again.",
+    "Kinetic couldn't write to the folder. Check the drive, then export again.",
+    "Another file is in the way. Try another name.",
+    "The video can't be made at this size. Try a smaller size in even numbers.",
+    "This computer can't make the video's sound. Try again, or mute every audio track to export without sound.",
+    "The export can't use all of the project's sounds. See why in Output.",
+    "The project has errors. See why in Output.",
+    "The export stopped. See why in Output.",
   ]);
+});
+
+it("sends nobody to Live Checks, which can lack what a fresh read of the project found", () => {
+  expect(problemWords("export.blocked")).toEqual({
+    what: "The project has errors.",
+    fix: "See why in Output.",
+  });
 });

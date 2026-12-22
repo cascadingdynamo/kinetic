@@ -245,6 +245,7 @@ export const blocked = (why: readonly Sentence[]): Refused & { wrong: Sentence[]
     check could find. */
 const soundsBlocked = (why: readonly Sentence[]): Refused & { wrong: Sentence[] } => ({
   ...blocked(why),
+  code: "export.badSounds",
   message: SOUNDS_STOPPED,
   fix: say`Do what is said of each sound, then export again. For a file that is gone or can't be read, call check too: it says what is wrong with the project. If that doesn't help, tell the user.`,
 });

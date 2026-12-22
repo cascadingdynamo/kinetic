@@ -4,17 +4,9 @@
  */
 import { lstat } from "node:fs/promises";
 import { dirname } from "node:path";
-import {
-  named,
-  projectLength,
-  quoted,
-  resolveSound,
-  type Sentence,
-  sampleAtFrame,
-  say,
-} from "@kinetic/engine";
+import { named, projectLength, quoted, resolveSound, type Sentence, say } from "@kinetic/engine";
 import type { Refusal } from "@kinetic/project";
-import { SOUND_BITRATE } from "../shared/export-sound.js";
+import { SOUND_BITRATE, soundIn } from "../shared/export-sound.js";
 import { heardWarnings, soundNotRead, soundUnchecked } from "../shared/sound-words.js";
 import type { BrokenSound, ExportSound, VideoSpec } from "../worker/protocol.js";
 import { partialState } from "./export-partial.js";
@@ -41,16 +33,12 @@ export function estimatedBytes({ width, height, fps, total }: VideoSpec, sound =
   return Math.ceil(((bitrate + (sound ? SOUND_BITRATE : 0)) / 8) * (total / fps));
 }
 
-/** What is heard in the frames `first` to `last`, or undefined when nothing is: the video then gets
-    no sound track. Solo is the Preview's alone, so it doesn't count here. */
+/** `soundIn` of a project. Solo is the Preview's alone, so it doesn't count here. */
 export function soundOf(
   project: Parameters<typeof resolveSound>[0],
-  { first, last } = { first: 0, last: projectLength(project) - 1 },
+  range = { first: 0, last: projectLength(project) - 1 },
 ): ExportSound | undefined {
-  const { fps } = project.settings;
-  const [start, end] = [sampleAtFrame(first, fps), sampleAtFrame(last + 1, fps)];
-  const items = resolveSound(project).filter((i) => i.start < end && i.end > start);
-  return items.length > 0 ? { items, start, length: end - start } : undefined;
+  return soundIn(resolveSound(project), project.settings.fps, range);
 }
 
 /** What the lines that name the sounds (`exportSoundProblems`) stand under. */
@@ -220,10 +208,11 @@ export function noEncoder(video: VideoSpec): ExportRefusedError {
   });
 }
 
-/** Neither the computer's own encoder nor Kinetic's made AAC. The picture's words are `noEncoder`'s. */
+/** Neither the computer's own encoder nor Kinetic's made AAC. A code of its own, as
+    another video size doesn't help. */
 export const noSoundEncoder = () =>
   new ExportRefusedError({
-    code: "export.noEncoder",
+    code: "export.noSoundEncoder",
     message: say`This computer can't encode the project's sound as AAC: a short test must work first, and it failed, also with the encoder that comes with Kinetic. Nothing was written.`,
     fix: say`Export once more. If it fails again, tell the user. With every audio track muted, the video can be made without sound.`,
   });

@@ -65,6 +65,10 @@ export function failureWords(code: string): NoticeError & { fix: UiText<"errorFi
       return { what: t("export.failed.taken"), fix: t("export.failed.taken.fix") };
     case "export.noEncoder":
       return { what: t("export.failed.encoder"), fix: t("export.failed.encoder.fix") };
+    case "export.noSoundEncoder":
+      return { what: t("export.failed.soundEncoder"), fix: t("export.failed.soundEncoder.fix") };
+    case "export.badSounds":
+      return { what: t("export.failed.sounds"), fix: t("export.failed.sounds.fix") };
     case "export.blocked":
       return { what: t("export.problem.blocked"), fix: t("export.problem.blocked.fix") };
     default:

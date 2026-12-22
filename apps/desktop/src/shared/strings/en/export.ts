@@ -223,9 +223,9 @@ export const exporting = {
     note: "In the Export Video dialog's footer, why the export didn't start. The next sentence says what to do.",
   },
   "export.problem.blocked.fix": {
-    text: "See Live Checks.",
+    text: "See why in Output.",
     slot: "errorFix",
-    note: 'Follows "The project has errors."',
+    note: 'Follows "The project has errors." Not Live Checks: a slow drive, or another project open by now, leaves it without them.',
   },
   "export.problem.range": {
     text: "The marks don't fit.",

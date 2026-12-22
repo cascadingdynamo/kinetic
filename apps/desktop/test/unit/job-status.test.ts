@@ -223,7 +223,7 @@ describe("an export", () => {
       ...of,
       ...{ state: "failed", problem: { code: "export.noSpace", message: "`out_file` is full" } },
     });
-    expect(words).toContain("The drive is full. Free up space, then export again.");
+    expect(words).toContain("The drive has too little space. Free up space, then export again.");
     expect(words).toContain("Export Again…");
     expect(words).not.toContain("out_file");
   });

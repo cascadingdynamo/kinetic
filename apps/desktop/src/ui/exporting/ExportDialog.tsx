@@ -31,6 +31,7 @@ import { Tooltip } from "../look/kit/Tooltip.js";
 import { Announce } from "../look/kit/VisuallyHidden.js";
 import { appendOutput } from "../output/log.js";
 import { usePlayRange } from "../panels/play-range.js";
+import { hasSound } from "../preview/sound/preview-sound.js";
 import { folderName } from "../project.js";
 import { useSoloed } from "../solo.js";
 import { useStore } from "../store.js";
@@ -70,6 +71,8 @@ export function ExportDialog({ open }: { open: boolean }) {
   const fps = project?.fps ?? 30;
   const marked = form?.marked && range ? { first: range.in, last: range.out } : undefined;
   const total = marked ? marked.last - marked.first + 1 : (project?.length ?? 0);
+  const sound =
+    open && hasSound(project?.load.project, fps, marked ?? { first: 0, last: total - 1 });
 
   useEffect(() => {
     const mine = ++opening.current;
@@ -99,14 +102,14 @@ export function ExportDialog({ open }: { open: boolean }) {
   useEffect(() => {
     if (sessionId === undefined || folder === undefined || total === 0) return;
     let current = true;
-    void window.kinetic.exports.room(sessionId, { width, height, fps, total }).then(
+    void window.kinetic.exports.room(sessionId, { width, height, fps, total, sound }).then(
       (r) => current && setRoom(r),
       () => {},
     );
     return () => {
       current = false;
     };
-  }, [sessionId, folder, width, height, fps, total]);
+  }, [sessionId, folder, width, height, fps, total, sound]);
 
   const update = (change: Partial<Form>) => {
     if (running.current) return;

@@ -293,8 +293,8 @@ afterEach(async () => {
 });
 
 describe("room for the video", () => {
-  const room = (total = 1800) =>
-    call("exports:room", SESSION, { width: 1080, height: 1920, fps: 30, total });
+  const room = (total = 1800, sound = false) =>
+    call("exports:room", SESSION, { width: 1080, height: 1920, fps: 30, total, sound });
   it("is said for the folder shown: enough, maybe short, or too little to start", async () => {
     expect(await room()).toBeNull(); // no folder shown yet
     await place();
@@ -306,6 +306,10 @@ describe("room for the video", () => {
     const short = (await room()) as { missing: number; refused: boolean };
     expect(short.refused).toBe(true);
     expect(short.missing).toBeGreaterThan(100e6);
+    const missing = async (sound: boolean) =>
+      ((await room(1800, sound)) as { missing: number }).missing;
+    // a minute at 192 kbit/s
+    expect((await missing(true)) - (await missing(false))).toBeCloseTo(1.44e6, -1);
     await expect(call("exports:room", SESSION, { width: 1080 })).rejects.toThrow("expects");
   });
 });
@@ -921,7 +925,7 @@ export default defineComponent({ name: "dot-${word}", props: {}, draw() {} });`;
     const failed = async () => {
       const end = await exported();
       expect.assert(end.state === "failed");
-      expect(end.problem.code).toBe("export.blocked");
+      expect(end.problem.code).toBe("export.badSounds");
       return end.problem.message;
     };
     const all = await failed();

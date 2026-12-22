@@ -1773,7 +1773,7 @@ it("tries the sound though the same video was tried without any", async () => {
   expect(page.tried).toHaveLength(1);
   page.encoder = { sound: "failed", errors: ["sound: no"] };
   await expect(host.checkExport(sounding(), undefined)).rejects.toMatchObject({
-    refusal: { code: "export.noEncoder" },
+    refusal: { code: "export.noSoundEncoder" },
   });
   expect(page.tried).toHaveLength(2);
 });
@@ -1782,7 +1782,7 @@ it("refuses an export whose sound this computer can't encode, before a file is m
   page.encoder = { sound: "failed", errors: ["sound: no"] };
   const out = join(page.profile, "none.mp4");
   await expect(host.exportMp4(sounding(), out)).rejects.toMatchObject({
-    refusal: { code: "export.noEncoder", message: expect.stringContaining("AAC") },
+    refusal: { code: "export.noSoundEncoder", message: expect.stringContaining("AAC") },
   });
   expect(existsSync(out)).toBe(false);
   page.encoder = undefined;
