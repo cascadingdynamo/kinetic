@@ -428,8 +428,8 @@ describe("mixSound: resampling", () => {
       total: db(Math.sqrt(2 * all) / 0.5),
     };
   }
-  // the design's figures at 44.1 kHz; at any rate -95 dB or lower up to about 82% of the highest
-  // pitch the file can hold (18 kHz of 22.05 kHz), and at 20 kHz of 44.1 kHz -89 dB and 1.3 dB quieter at 20 kHz
+  // the design's figures at 44.1 kHz; at any rate about -94 dB or lower, up to 82% of the highest
+  // pitch the file and the mix can both hold (18 kHz of 22.05 kHz), and at 20 kHz of 44.1 kHz -89 dB and 1.3 dB quieter at 20 kHz
   it.each([
     [44100, 1000, 0.01, -100],
     [44100, 10000, 0.01, -100],

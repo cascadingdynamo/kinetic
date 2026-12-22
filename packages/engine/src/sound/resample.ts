@@ -22,8 +22,8 @@ export interface Kernel {
 }
 
 // Zero crossings on each side, the window's shape, and where the filter closes, as a part of the
-// highest pitch both rates can hold. Noise and false tones are at -95 dB or lower up to about 82%
-// of the highest pitch the file can hold (18 kHz at 44.1 kHz) and grow quickly above it.
+// highest pitch both rates can hold. Noise and false tones are at about -94 dB or lower, up to
+// 82% of that pitch (18 kHz for a 44.1 kHz file), and grow quickly above it.
 const ZEROS = 24;
 const BETA = 9;
 const CUTOFF = 0.95;
