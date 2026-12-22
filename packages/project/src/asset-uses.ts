@@ -1,7 +1,7 @@
 /**
  * The one walk for "which asset ids does this value hold": an asset prop's value, each key of a
  * keyed one, and every asset inside list items and object members, at any depth. Validation
- * (unknown or wrong-kind assets) and `removeAsset` (is the asset still used?) both read it, so
+ * (unknown or wrong-kind assets) and `clipsByAsset` (is the asset still used?) both read it, so
  * they can't disagree about where an asset id may sit.
  */
 import { isKeyframed, type PropDef } from "@kinetic/engine";
@@ -52,17 +52,17 @@ export function assetUses(def: PropDef, value: unknown, path: Path): AssetUse[] 
 }
 
 /**
- * Whether `value` holds the string `id` anywhere inside it (a key's value, a list item, an object
- * member at any depth). For a prop whose definition Kinetic can't see: any of those may be an
- * asset.
+ * Every text `value` holds anywhere inside it (a key's value, a list item, an object member at any
+ * depth). For a prop whose definition Kinetic can't see: any of them may be an asset.
  */
-export function holdsText(value: unknown, id: string): boolean {
+export function textsIn(value: unknown): Set<string> {
+  const out = new Set<string>();
   const stack: unknown[] = [value];
   while (stack.length > 0) {
     const v = stack.pop();
-    if (v === id) return true;
-    if (Array.isArray(v)) stack.push(...v);
+    if (typeof v === "string") out.add(v);
+    else if (Array.isArray(v)) for (const x of v) stack.push(x);
     else if (typeof v === "object" && v !== null) stack.push(...Object.values(v));
   }
-  return false;
+  return out;
 }
