@@ -83,18 +83,24 @@ function firstAsset(doc: unknown, kind: string): string | undefined {
   return assets.find((a) => a?.type === kind && typeof a.id === "string")?.id;
 }
 
-/** "Track 3" for a third track, or the next number no track is named by. */
-function newTrackName(m: TimelineModel): string {
+/** "Track 3" for a third track, or the next number no track is named by. `made`: tracks the same
+    change adds before it. */
+function newTrackName(m: TimelineModel, made: number): string {
   const names = new Set(m.tracks.map((x) => x.name));
   for (let n = m.tracks.length + 1; ; n++) {
     const name = t("timeline.track.new", { n });
-    if (!names.has(name)) return name;
+    if (!names.has(name) && made-- === 0) return name;
   }
 }
 
-const newTrack = (m: TimelineModel, id: string, kind: "visual" | "audio"): OperationCall => ({
+export const newTrack = (
+  m: TimelineModel,
+  id: string,
+  kind: "visual" | "audio",
+  made = 0,
+): OperationCall => ({
   type: "addTrack",
-  payload: { track: { id, name: newTrackName(m), kind, clips: [] } },
+  payload: { track: { id, name: newTrackName(m, made), kind, clips: [] } },
 });
 
 function fontFix(problem: Extract<StarterFontAnswer, { problem: string }>["problem"]) {
@@ -325,8 +331,8 @@ const addMenuCommand = (): Command => ({
   run: () => timelineViewport()?.addMenu?.(),
 });
 
-/** Registers every Add command; the project's own components follow the table the page holds. */
-export function registerAddCommands(): () => void {
+/** Registers every Add command, with `importing` before the tracks; the project's own components follow the table the page holds. */
+export function registerAddCommands(importing: Command): () => void {
   const [text, caption, ...others] = ADDABLE.map(builtInCommand) as [
     Command,
     Command,
@@ -336,6 +342,7 @@ export function registerAddCommands(): () => void {
     text,
     caption,
     addMenuCommand(),
+    importing,
     ...others,
     trackCommand("visual"),
     trackCommand("audio"),

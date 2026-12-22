@@ -7,6 +7,7 @@ import type {
   ProjectPayload,
 } from "../shared/bridge.js";
 import { DIAGNOSTICS_CHANNEL, DIAGNOSTICS_WORKER_CHANNEL } from "../shared/diagnostics-channel.js";
+import type { ImportWrite, ShownJob } from "../shared/imports.js";
 import { factsFromArgv } from "../shared/machine-facts.js";
 import type { Notice } from "../shared/notices.js";
 import type { RenderState } from "../shared/render-recovery.js";
@@ -161,6 +162,22 @@ const bridge: KineticBridge = {
   },
   clipboard: {
     writeText: (text) => ipcRenderer.invoke("clipboard:writeText", text),
+  },
+  imports: {
+    choose: (title) => ipcRenderer.invoke("imports:choose", title),
+    run: (run, sessionId, files) => ipcRenderer.invoke("imports:run", run, sessionId, files),
+    cancel: (job) => ipcRenderer.invoke("imports:cancel", job),
+    onWrite(cb) {
+      const on = (_e: unknown, write: ImportWrite) => cb(write);
+      ipcRenderer.on("imports:write", on);
+      return () => ipcRenderer.off("imports:write", on);
+    },
+    written: (id, made) => ipcRenderer.send("imports:written", id, made),
+    onJobs(cb) {
+      const on = (_e: unknown, jobs: ShownJob[]) => cb(jobs);
+      ipcRenderer.on("imports:jobs", on);
+      return () => ipcRenderer.off("imports:jobs", on);
+    },
   },
   project: {
     openDialog: (title) => ipcRenderer.invoke("project:openDialog", title),

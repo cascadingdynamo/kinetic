@@ -4,6 +4,9 @@
  * (`panels/preview/viewport-handle.ts`). With no Timeline on screen the commands can't run and
  * nothing opens it (closed panels stay closed).
  */
+import type { Dragged } from "./model/import-clips.js";
+import type { PointerPlace } from "./model/landing.js";
+
 export interface TimelineViewport {
   /** Zoom by `factor` around the middle of the time area. */
   zoomBy(factor: number): void;
@@ -17,6 +20,10 @@ export interface TimelineViewport {
   addMenu?(): void;
   /** Scrolls a track into view once it is drawn, and puts the keyboard on `clip` when given. */
   reveal?(track: string, clip?: string): void;
+  /** Where files dragged over the panel would go, shown there while they are: a place on the lanes,
+      "refused" on a lane that can't take any of them, null when they aren't over the lanes. A null
+      `at` ends the drag. */
+  dragFiles?(at: { x: number; y: number } | null, what: Dragged): PointerPlace | "refused" | null;
   /** Puts the keyboard on a clip; false when it isn't drawn (scrolled out of view). */
   focusClip?(id: string): boolean;
 }

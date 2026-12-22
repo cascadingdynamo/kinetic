@@ -8,6 +8,7 @@ import { componentName } from "../../../shared/clip-name.js";
 import { t } from "../../../shared/strings/index.js";
 import { formatShortcut } from "../../commands/keys.js";
 import { getCommands, runCommand, shortcutIn } from "../../commands/registry.js";
+import { chooseAndImport } from "../../import-files.js";
 import { Menu, type MenuEntry, type MenuItemEntry } from "../../look/kit/Menu.js";
 import { pageComponents, subscribePageComponents } from "../../page-components.js";
 import { ADDABLE, addCommandId, addComponent, projectComponents } from "./add-clip.js";
@@ -35,9 +36,22 @@ export function addMenuItems(place?: PointerPlace, lane?: TrackBox): MenuEntry[]
     };
   };
   const own = projectComponents().map(item);
+  const importing = getCommands().find((c) => c.id === "file.import");
+  const importKey = !place && importing ? shortcutIn(importing).shortcut : undefined;
   return [
     ...ADDABLE.map(item),
     ...(own.length > 0 ? [{ separator: true } as const, ...own] : []),
+    { separator: true },
+    {
+      id: "file.import",
+      label: t("command.file.import"),
+      ...(importKey ? { shortcut: formatShortcut(importKey) } : {}),
+      // a sound may still go to a lane that can't take what is seen
+      ...(lane?.locked
+        ? { disabled: true, hint: t("timeline.add.locked", { track: lane.name }) }
+        : {}),
+      onSelect: () => void (place ? chooseAndImport(place) : runCommand("file.import")),
+    },
     { separator: true },
     {
       id: "track.addVisual",

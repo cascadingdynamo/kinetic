@@ -20,6 +20,7 @@ import { CrashDialog } from "./CrashDialog.js";
 import { Dock } from "./Dock.js";
 import { FileDropOverlay } from "./FileDropOverlay.js";
 import { focusMain } from "./focus-main.js";
+import { JobStatus } from "./JobStatus.js";
 import { Overlays } from "./Overlays.js";
 import { PlaybackStatus, VideoSizeStatus } from "./PlaybackStatus.js";
 import { StartScreen } from "./StartScreen.js";
@@ -118,9 +119,12 @@ export function App({ menuBar, children }: AppProps) {
             )
           }
           right={
-            <StatusItem>
-              {t("app.version", { version: userText(window.kinetic?.app.version ?? "") })}
-            </StatusItem>
+            <>
+              {!kit && <JobStatus />}
+              <StatusItem>
+                {t("app.version", { version: userText(window.kinetic?.app.version ?? "") })}
+              </StatusItem>
+            </>
           }
         />
         {/* the command overlays: every one registered (commands/overlay-registry.ts) */}

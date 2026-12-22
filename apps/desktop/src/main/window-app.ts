@@ -29,6 +29,7 @@ import {
   START_WITH_ID,
 } from "../shared/settings/core.js";
 import type { CheckResult, UpdateNotice } from "../shared/update-notice.js";
+import { jobsToPage } from "./app-import.js";
 import { appMenuTemplate, createSystemMenu } from "./app-menu.js";
 import { type FileIo, REAL_IO, slowIo, traceIo } from "./atomic-file.js";
 import {
@@ -398,6 +399,13 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       wait for one under way. */
   const snapshotMs = SNAPSHOT_STEPS * slowMs;
   const dialogs = jsonFileDialogs(o);
+  // imports, and later exports: whatever outlives a click runs through this list
+  const jobs = createJobs(
+    jobsToPage(() => {
+      const win = currentWindow;
+      return win && !win.isDestroyed() ? win.webContents : undefined;
+    }),
+  );
   handlers = registerBridgeHandlers({
     ...(process.platform === "darwin"
       ? {
@@ -445,6 +453,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     windows: () => windowHost,
     onCrashSeen: () => clearFatalCrash(userData),
     localesDir,
+    jobs,
     settingsFiles: dialogs,
     safeZoneFiles: dialogs,
     appVersion,
@@ -674,8 +683,6 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     duringEnding.runOn();
     later.runOn();
   };
-  // imports, and later exports: whatever outlives a click runs through this list
-  const jobs = createJobs();
   const ending = makeEndRun({
     boundMs: endingBoundMs,
     // a quit's writes wait on with the window hidden (#182); a system quit keeps the shown bound

@@ -16,6 +16,8 @@ function say(text: string): void {
 export const sayClipAdded = (clip: string, track: string): void =>
   say(t("timeline.clipAdded", { clip, track }));
 
+export const sayClipsAdded = (count: number): void => say(t("import.clipsAdded", { count }));
+
 export const sayTrackAdded = (track: string): void => say(t("timeline.trackAdded", { track }));
 
 export function subscribeClipAdded(l: () => void): () => void {

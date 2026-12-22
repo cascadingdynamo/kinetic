@@ -58,6 +58,8 @@
   pointer-events: none;
 }
 .k-tl-empty-add {
+  display: flex;
+  gap: var(--k-space-2);
   pointer-events: auto;
 }
 /* the header column's divider, a column of its own in both rows */

@@ -84,6 +84,15 @@
   display: flex;
   align-items: stretch;
 }
+/* The imports under way: the room is held while there are none. */
+.k-job {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  inline-size: calc(var(--k-space-6) * 4 + var(--k-control-h-sm));
+  font-variant-numeric: tabular-nums;
+}
 /* The playback items are wrapped only to be found by tests and tools. The second selector
    outranks `.k-status-slot > *` by specificity, so the order of rules in this file never decides. */
 .k-status-group,

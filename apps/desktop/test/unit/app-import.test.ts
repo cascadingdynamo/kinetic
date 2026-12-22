@@ -1,0 +1,213 @@
+/**
+ * Importing in the app, main's side (`main/app-import.ts`): the page is asked to make the change
+ * and its answer decides whether the copies stay; a cancel, a full disk, a closed project and a
+ * page that is gone add nothing and leave nothing; no answer holds a folder outside the project.
+ * The import itself is real, on real files; only Electron and the page are stand-ins.
+ */
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { OperationCall } from "@kinetic/project";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const showOpenDialog = vi.fn();
+vi.mock("electron", () => ({
+  BrowserWindow: { fromWebContents: () => undefined },
+  dialog: { showOpenDialog: (...a: unknown[]) => showOpenDialog(...a) },
+}));
+
+import { type AppImportHost, jobsToPage, registerAppImport } from "../../src/main/app-import.js";
+import { REAL_IO } from "../../src/main/atomic-file.js";
+import { createJobs } from "../../src/main/jobs.js";
+import { applyProjectBatch } from "../../src/main/project-write.js";
+import type { ImportAnswer, ImportWrite } from "../../src/shared/imports.js";
+import { pngFile, wavFile } from "../helpers/media-files.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
+
+const SESSION = 7;
+let root: string;
+let dir: string;
+let outside: string;
+let handlers: Map<string, (...args: never[]) => unknown>;
+let sent: { channel: string; data: unknown }[];
+/** What the page does when it is asked to make the change. */
+let onWrite: (w: ImportWrite) => void;
+const page = {
+  isDestroyed: () => false,
+  send(channel: string, data: unknown) {
+    sent.push({ channel, data });
+    if (channel === "imports:write") onWrite(data as ImportWrite);
+  },
+};
+const call = (channel: string, ...args: unknown[]) =>
+  (handlers.get(channel) as (...a: unknown[]) => unknown)({ sender: page }, ...args);
+const run = (files: string[], session: unknown = SESSION) =>
+  call("imports:run", 1, session, files) as Promise<ImportAnswer>;
+const write = async (calls: OperationCall[]) => {
+  const r = await applyProjectBatch(dir, calls);
+  if ("problem" in r) throw new Error(r.reason);
+};
+/** Makes the change as the page does, then answers. */
+const makes = (w: ImportWrite) =>
+  void write(w.calls).then(() => call("imports:written", w.id, true));
+
+function start(o: Partial<AppImportHost> = {}) {
+  handlers = new Map();
+  return registerAppImport({
+    handle: (channel, fn) => handlers.set(channel, fn as never),
+    listen: (channel, fn) => handlers.set(channel, fn as never),
+    requireUi: () => {},
+    fromUi: () => true,
+    jobs: createJobs(),
+    folderOf: (id) => (id === SESSION ? dir : undefined),
+    writesDone: async () => {},
+    ...o,
+  });
+}
+const file = (name: string, bytes: Buffer = pngFile(30, 20)) => {
+  const at = join(outside, name);
+  writeFileSync(at, bytes);
+  return at;
+};
+const copies = () =>
+  existsSync(join(dir, "assets/images")) ? readdirSync(join(dir, "assets/images")) : [];
+
+beforeEach(() => {
+  root = realTempDir("kinetic-app-import-");
+  dir = join(root, "project");
+  mkdirSync(dir);
+  outside = join(root, "private-folder");
+  mkdirSync(outside);
+  const settings = { width: 100, height: 100, fps: 30, durationFrames: "fit", background: "#000" };
+  writeFileSync(
+    join(dir, "project.json"),
+    JSON.stringify({ schemaVersion: 3, settings, assets: [], tracks: [] }),
+  );
+  sent = [];
+  onWrite = makes;
+  showOpenDialog.mockReset();
+});
+
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+describe("imports:run", () => {
+  it("has the page add the copies, and says what came in and what didn't, by name alone", async () => {
+    start();
+    const r = await run([
+      file("a.png"),
+      file("notes.txt", Buffer.from("hi")),
+      file("b.wav", wavFile(1)),
+    ]);
+    expect(r).toMatchObject({
+      ok: true,
+      files: [
+        { index: 0, name: "a.png", kind: "image", width: 30, height: 20, already: false },
+        { index: 2, name: "b.wav", kind: "audio", already: false },
+      ],
+      refused: [{ name: "notes.txt", code: "import.unsupported" }],
+    });
+    expect(copies()).toEqual(["a.png"]);
+    const asked = sent.filter((m) => m.channel === "imports:write");
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.data).toMatchObject({ run: 1, sessionId: SESSION });
+    expect(JSON.stringify([r, sent])).not.toContain("private-folder");
+  });
+
+  it("takes the copies back when the page didn't make the change", async () => {
+    start();
+    onWrite = (w) => call("imports:written", w.id, false);
+    expect(await run([file("a.png")])).toMatchObject({
+      ok: false,
+      problem: { code: "import.notSaved" },
+    });
+    expect(copies()).toEqual([]);
+  });
+
+  it("says how much room is missing", async () => {
+    start({ io: { ...REAL_IO, freeBytes: async () => 10 } });
+    const png = pngFile(30, 20);
+    expect(await run([file("a.png", png)])).toMatchObject({
+      ok: false,
+      problem: { code: "import.diskFull" },
+      short: png.length - 10,
+    });
+  });
+
+  it("refuses paths that aren't full, and a project that isn't the open one", async () => {
+    start();
+    for (const files of [[], ["a.png"], [3], ["/a\0b"], "x"])
+      await expect(run(files as string[])).rejects.toThrow("full paths");
+    expect(await run([file("a.png")], 8)).toMatchObject({ problem: { code: "import.closed" } });
+    expect(copies()).toEqual([]);
+  });
+
+  it("is a job that can be canceled", async () => {
+    const jobs = createJobs();
+    start({ jobs });
+    const running = run([file("a.png")]);
+    expect(jobs.list()).toHaveLength(1);
+    await call("imports:cancel", jobs.list()[0]?.id);
+    expect(await running).toMatchObject({ ok: false, problem: { code: "import.canceled" } });
+    expect(copies()).toEqual([]);
+    expect(jobs.list()).toEqual([]);
+  });
+});
+
+describe("the project closes, or the page is gone, during an import", () => {
+  it("takes the copies back, though the page never answers", async () => {
+    const { end } = start();
+    const asked = new Promise<void>((r) => {
+      onWrite = () => r();
+    });
+    const running = run([file("a.png")]);
+    await asked;
+    expect(copies()).toEqual(["a.png"]);
+    await end();
+    expect(await running).toMatchObject({ ok: false, problem: { code: "import.closed" } });
+    expect(copies()).toEqual([]);
+  });
+
+  it("keeps the copies when the change lands all the same", async () => {
+    let landed: Promise<void> = Promise.resolve();
+    const { end } = start({ writesDone: () => landed });
+    const asked = new Promise<void>((r) => {
+      onWrite = (w) => {
+        landed = write(w.calls);
+        r();
+      };
+    });
+    const running = run([file("a.png")]);
+    await asked;
+    await end();
+    await running;
+    expect(copies()).toEqual(["a.png"]);
+  });
+
+  it("leaves a later import alone", async () => {
+    const { end } = start();
+    await end();
+    expect(await run([file("a.png")])).toMatchObject({ ok: true });
+  });
+});
+
+it("opens the system's file dialog for several files, and gives none when it is canceled", async () => {
+  start();
+  showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ["/x/a.png"] });
+  expect(await call("imports:choose", "Import Files")).toEqual(["/x/a.png"]);
+  expect(showOpenDialog).toHaveBeenCalledWith({
+    title: "Import Files",
+    properties: ["openFile", "multiSelections"],
+  });
+  showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
+  expect(await call("imports:choose", "Import Files")).toEqual([]);
+});
+
+it("tells the page of a job's start and end at once, and of its progress now and then", () => {
+  const tell = jobsToPage(() => page as never);
+  const job = (done: number) => [{ id: 1, name: "import", done, total: 100 }];
+  tell(job(0));
+  for (let n = 1; n < 50; n++) tell(job(n));
+  tell([]);
+  expect(sent.at(0)?.data).toEqual([{ id: 1, done: 0, total: 100 }]);
+  expect(sent.at(-1)?.data).toEqual([]);
+  expect(sent.length).toBeLessThan(10);
+});

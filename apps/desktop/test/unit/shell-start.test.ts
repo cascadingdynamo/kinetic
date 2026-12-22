@@ -91,6 +91,7 @@ beforeEach(() => {
   failing = undefined;
   vi.stubGlobal("window", {
     kinetic: {
+      imports: { onWrite: () => () => {}, onJobs: () => () => {} },
       settings: {
         notice: () => {
           calls.push("settings.notice");

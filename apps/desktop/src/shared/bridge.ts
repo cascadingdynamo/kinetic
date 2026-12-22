@@ -17,6 +17,7 @@ import type { CrashReport, CrashSummary } from "../diagnostics/index.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
 import type { DiagMessage, DrawNotice, LoadPayload } from "../worker/protocol.js";
 import type { CodeAnswer, CodeChange, CodeFile } from "./code-files.js";
+import type { ImportAnswer, ImportWrite, ShownJob } from "./imports.js";
 import type { MachineFacts } from "./machine-facts.js";
 import type { Notice } from "./notices.js";
 import type { OutputEntry } from "./output-entry.js";
@@ -517,6 +518,21 @@ export interface KineticBridge {
     /** Puts plain text on the clipboard (the page itself has no clipboard permission). Rejects
         for a non-string or text over 1 MB. */
     writeText(text: string): Promise<void>;
+  };
+  /** Importing files into the open project (main/app-import.ts). */
+  imports: {
+    /** The system's file dialog: the files' full paths, none when it is canceled. */
+    choose(title: string): Promise<string[]>;
+    /** Copies `files` (full paths) into the project open as `sessionId` and has the page add them
+        (`onWrite`). `run`: the caller's own number, which `onWrite` gets. */
+    run(run: number, sessionId: number, files: string[]): Promise<ImportAnswer>;
+    /** Cancels a job until its files are copied. */
+    cancel(job: number): Promise<void>;
+    /** Main copied the files: add them, then answer with `written`. */
+    onWrite(cb: (write: ImportWrite) => void): () => void;
+    written(id: number, made: boolean): void;
+    /** The imports under way, each time that changes. */
+    onJobs(cb: (jobs: ShownJob[]) => void): () => void;
   };
   project: {
     /** Shows the folder picker; the chosen folder, or null when cancelled. */
