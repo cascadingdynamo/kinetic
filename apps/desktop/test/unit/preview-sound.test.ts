@@ -130,6 +130,8 @@ describe("the player", () => {
   let now = 0;
   interface Out {
     moves: boolean;
+    /** Its time against the computer's: under 1 it renders too slowly. */
+    speed: number;
     /** The clock's time that its sample 0 belongs to. */
     began: number;
     resting: boolean;
@@ -162,6 +164,7 @@ describe("the player", () => {
     const blocks = blocksTo(context as unknown as BaseAudioContext);
     const o: Out = {
       moves: true,
+      speed: 1,
       began: now,
       resting: true,
       time: () => Math.ceil(time() * 48),
@@ -173,7 +176,7 @@ describe("the player", () => {
     mostOpen = Math.max(mostOpen, unclosed.size);
     let [last, played] = [now, 0];
     const time = () => {
-      if (o.moves && !o.resting) played += now - last;
+      if (o.moves && !o.resting) played += (now - last) * o.speed;
       o.began = now - played;
       last = now;
       context.advance(Math.ceil(played * 48));
@@ -434,6 +437,21 @@ describe("the player", () => {
     const last = sent.at(-1);
     const position = (now - (outputs[1]?.began ?? 0) - LATENCY) * 48 - (last?.at ?? 0);
     expect(((last?.pos ?? 0) + position) / 48).toBeCloseTo(player.elapsed(), 0);
+  });
+
+  it("an output at half its speed: the picture goes with it, and no sample is lost", async () => {
+    const { items, sources } = soundingOf(TWO);
+    player.setSound({ items, sources }, null);
+    player.anchor(from(0));
+    const start = (await run(1000)).at(-1) ?? 0;
+    const [output] = outputs;
+    if (output) output.speed = 0.5;
+    const seen = await run(4000);
+    expect((seen.at(-1) ?? 0) - start).toBeCloseTo(2000, 0);
+    expect(outputs).toHaveLength(1);
+    const first = sent[0]?.at ?? 0;
+    const heard = output?.line()[0].slice(first, first + 2 * RATE);
+    expect(heard).toEqual(mixOf(items, 0, 2 * RATE).left);
   });
 
   it("no output at all, or none that opens: the picture plays", async () => {
