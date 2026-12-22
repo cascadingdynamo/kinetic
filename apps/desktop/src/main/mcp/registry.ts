@@ -11,6 +11,7 @@ import { check } from "./tools/check.js";
 import { edit } from "./tools/edit.js";
 import { exportTool } from "./tools/export.js";
 import { find } from "./tools/find.js";
+import { importTool } from "./tools/import.js";
 import { learn } from "./tools/learn.js";
 import { look } from "./tools/look.js";
 import { listSettings, setSetting } from "./tools/settings.js";
@@ -65,6 +66,7 @@ const BUILT_IN: readonly Tool[] = [
   check,
   look,
   exportTool,
+  importTool,
   listSettings,
   setSetting,
 ];

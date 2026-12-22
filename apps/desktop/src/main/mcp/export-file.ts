@@ -10,12 +10,14 @@ import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path
 import { named, quoted, type Sentence, say, shortened } from "@kinetic/engine";
 import { isRefusal, type Problem, type Refusal } from "@kinetic/project";
 import { isDeviceName } from "../../shared/file-name.js";
+import { ExportRefusedError } from "../export-checks.js";
 import { dropSecondName } from "../export-partial.js";
 import { CHECK_OUTPUT_FOLDERS, isAbsent, outputProblem } from "../output-guard.js";
 import { refuseAsarFile } from "../way-out.js";
 import { exportFileFits, MAX_EXPORT_FILE } from "./budgets.js";
 import { confine } from "./projects.js";
 import { quote } from "./quote.js";
+import { rangeOf } from "./tools/check.js";
 
 type Refused = Refusal & { fix: Sentence };
 
@@ -208,6 +210,21 @@ export const notAsAsked = (given: string, file: string): Refused => ({
   fix: say`Give \`${field}\` as the path listed: Kinetic then asks about that one.`,
 });
 
+/** The frames of `project` to export, null for all of them, or why they aren't a range: the rule and
+    the words of `check`. A project without a frame is refused before (`NOTHING_TO_EXPORT`). */
+export function exportRange(
+  given: Parameters<typeof rangeOf>[0],
+  project: unknown,
+): { first: number; last: number } | null | Refused {
+  const range = rangeOf(given, project);
+  if (!isRefusal(range)) return range;
+  return {
+    ...range,
+    code: "export.badRange",
+    fix: say`Give \`from_frame\` and \`to_frame\` inside the project, or leave both out to export the whole project.`,
+  };
+}
+
 export const NOTHING_TO_EXPORT: Refused = {
   code: "export.nothing",
   message: say`There is nothing to export: the project is 0 frames long, so add a clip first.`,
@@ -224,6 +241,7 @@ export const blocked = (why: Sentence): Refused & { wrong: Sentence[] } => ({
 
 /** Why an export that threw `error` made no video, when that is nothing wrong in Kinetic. */
 export function failureOf(error: unknown): Refused | null {
+  if (error instanceof ExportRefusedError) return error.refusal;
   if (!(error instanceof Error)) return null;
   const { name, message } = error;
   if (name === "NothingToExportError") return NOTHING_TO_EXPORT;

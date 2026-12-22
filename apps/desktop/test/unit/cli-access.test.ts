@@ -65,12 +65,17 @@ afterEach(() => {
   rmSync(at.dir, { recursive: true, force: true });
 });
 
-const store = (value: string) =>
+const store = (choice: string) =>
   writeFileSync(
     join(at.dir, "settings.json"),
     JSON.stringify({
       version: 2,
-      values: Object.fromEntries(Object.values(AGENT_ACCESS_SETTINGS).map((s) => [s.id, value])),
+      values: Object.fromEntries(
+        Object.values(AGENT_ACCESS_SETTINGS).map((s) => [
+          s.id,
+          choice === "allowed" ? s.kind.options[0]?.value : choice,
+        ]),
+      ),
     }),
   );
 const diag = {
@@ -94,12 +99,12 @@ const run = (c: CliCommand, ...extra: string[]) =>
     diag,
   );
 
+/** What makes it an agent's run. */
+const asAgent = (c: CliCommand) =>
+  c.access?.some((a) => a.onlyWith === "as") ? ["--as", "Claude"] : [];
+
 describe("a command's access, enforced where it starts", () => {
   const gated = CLI_COMMANDS.filter((c) => c.access);
-  /** What makes it an agent's run. */
-  const asAgent = (c: CliCommand) =>
-    c.access?.some((a) => a.onlyWith === "as") ? ["--as", "Claude"] : [];
-
   it.each(gated)(
     "$name is refused while the user blocks it, before it does anything",
     async (c) => {
@@ -202,10 +207,10 @@ describe("a command with two rows: kinetic export", () => {
       ["ask", "blocked", "agentAccess.blocked"],
       ["ask", "allowed", "agentAccess.ask"],
     ] as const) {
-      levels({ [EXPORTS]: exporting, [OUTSIDE]: outside });
+      levels({ [EXPORTS]: exporting, [OUTSIDE]: outside === "allowed" ? "readAndSave" : outside });
       expect(await to(out, ...as), `${exporting}, ${outside}`).toBe(code);
     }
-    levels({ [EXPORTS]: "blocked", [OUTSIDE]: "allowed" });
+    levels({ [EXPORTS]: "blocked", [OUTSIDE]: "readAndSave" });
     expect(await to(inside(), ...as)).toBe("agentAccess.blocked");
   });
 });
@@ -339,7 +344,7 @@ describe("the creator's Prepare Draft default (#401)", () => {
       JSON.stringify({ version: 2, values: { "kinetic.agents.workMode": "draft" } }),
     );
     const before = readdirSync(at.dir);
-    expect(await run(c, "--json")).toBe(1);
+    expect(await run(c, ...asAgent(c), "--json")).toBe(1);
     expect(JSON.parse(printed).refused).toMatchObject({
       code: "workMode.noRequest",
       fix: expect.any(String),

@@ -36,6 +36,7 @@ import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
 import { piece } from "../../src/main/mcp/pages.js";
 import { listTools } from "../../src/main/mcp/registry.js";
 import type { ToolContext } from "../../src/main/mcp/tool.js";
+import { importTool } from "../../src/main/mcp/tools/import.js";
 import { learn, lessonOf } from "../../src/main/mcp/tools/learn.js";
 import { KINETIC_TOPICS } from "../../src/main/mcp/topics.js";
 import { MAX_FILES, MAX_TECHNIQUES } from "../../src/main/techniques.js";
@@ -298,7 +299,7 @@ describe("the guides for a first project", () => {
   };
   const src = fileURLToPath(new URL("../../src/", import.meta.url));
 
-  it.each(["components", "transform", "fonts", "limits"])(
+  it.each(["components", "transform", "import", "fonts", "limits"])(
     "%s is in the list and named in learn's description",
     async (name) => {
       const topics = (await all({})).flatMap((p) => p.topics ?? []);
@@ -328,7 +329,7 @@ describe("the guides for a first project", () => {
 
   it("the calls the guides show run as they are, the keys of a motion in one batch", async () => {
     const guides = await Promise.all(
-      ["components", "fonts", "transform"].map((name) => body(`guide:${name}`)),
+      ["components", "fonts", "transform", "import"].map((name) => body(`guide:${name}`)),
     );
     const source = /```ts\n([\s\S]*?)```/.exec(guides[0] ?? "")?.[1] ?? "";
     const js = source.replace(/^import.*$/m, "").replace("export default", "return");
@@ -336,7 +337,12 @@ describe("the guides for a first project", () => {
     const ctx = createOperationContext(new Map([...BUILTIN_COMPONENTS, ["Face", face]]));
     const callsOf = (text = "", clip = "") =>
       [...text.matchAll(/```json\n([\s\S]*?)```/g)].map((m) =>
-        JSON.parse((m[1] as string).replace("<track id>", "main").replace("<clip id>", clip)),
+        JSON.parse(
+          (m[1] as string)
+            .replace("<track id>", "main")
+            .replace("<clip id>", clip)
+            .replace("<asset id>", "asset"),
+        ),
       );
     const run = (doc: ProjectDoc, calls: OperationCall[]) => {
       const r = applyBatch(doc, calls, ctx);
@@ -344,7 +350,16 @@ describe("the guides for a first project", () => {
       return r.doc as unknown as Project;
     };
     const blank = JSON.parse(blankProjectText(1920, 1080));
-    expect(run(blank, callsOf(guides[1])).assets).toHaveLength(1);
+    const asset = (type: string, path: string) => ({
+      type: "addAsset",
+      payload: { asset: { id: "asset", type, path } },
+    });
+    const text = run(blank, [asset("font", "assets/fonts/a.ttf"), ...callsOf(guides[1])]);
+    expect(text.tracks[0]?.clips[0]).toMatchObject({ props: { font: "asset" } });
+    const [bring, ...place] = callsOf(guides[3]);
+    expect(importTool.input.safeParse(bring).success).toBe(true);
+    const picture = run(blank, [asset("image", "assets/images/a.png"), ...place]);
+    expect(picture.tracks.at(-1)).toMatchObject({ id: "photo", clips: [{ component: "Image" }] });
     const first = run(blank, callsOf(guides[0]));
     const shown = first.tracks[0]?.clips[0];
     const { id, from, duration, props } = shown as VisualClip;
@@ -403,8 +418,8 @@ describe("the guides for a first project", () => {
 
   it("says who writes a file, and nothing of Kinetic controlling it", async () => {
     expect(await body("guide:components")).toMatch(/Kinetic neither gives nor limits that access/);
-    for (const topic of ["guide:components", "guide:fonts"])
-      expect(await body(topic)).toMatch(/Kinetic's tools don't (write|copy)/);
+    expect(await body("guide:components")).toMatch(/Kinetic's tools don't write/);
+    expect(await body("guide:fonts")).toContain("guide:import");
   });
 
   it("the loop's code meets its start, in steps that are all alike", async () => {
@@ -479,6 +494,8 @@ describe("the guides for a first project", () => {
         "edit",
         "export",
         "find",
+        // copies files that are there, and makes none
+        "import",
         "learn",
         "list_settings",
         "look",

@@ -7,10 +7,11 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { readlink } from "node:fs/promises";
-import path, { basename, relative } from "node:path";
+import path, { basename, dirname, relative } from "node:path";
 import {
   BUILTIN_COMPONENTS,
   BUILTIN_MODIFIERS,
+  dotted,
   exportWarnings,
   projectLength,
   quoted,
@@ -20,6 +21,7 @@ import {
 import {
   createOperationContext,
   isRefusal,
+  type OperationContext,
   type ProjectDoc,
   type Refusal,
   touchedValues,
@@ -31,6 +33,7 @@ import { clipName } from "../../shared/clip-name.js";
 import { exportFrames, MAX_CELLS } from "../../worker/protocol.js";
 import { storedUserSettings } from "../agent-access.js";
 import { DraftError, draftRefusal, readDraft } from "../agent-drafts.js";
+import { bringIn, namedFiles } from "../agent-import.js";
 import {
   type AgentSettingsOptions,
   checkSetting,
@@ -43,6 +46,8 @@ import {
 import { SETTING_NOT_IN_DRAFT, type WorkMode, workModeOf } from "../agent-work-mode.js";
 import { type ApplyResult, applyCalls, type Planned, readCalls } from "../cli-apply.js";
 import { readDraftView, readViewOf } from "../draft-view.js";
+import { checkWarnings } from "../export-checks.js";
+import type { RefusedFile } from "../import-files.js";
 import { type LoadedProject, loadProjectFolder } from "../project-folder.js";
 import type { ChangeDocs } from "../project-write.js";
 import type { RenderHost } from "../render-host.js";
@@ -56,6 +61,7 @@ import {
   blocked,
   dropOwnSecondName,
   exportFile,
+  exportRange,
   failureOf,
   type Made,
   NOTHING_TO_EXPORT,
@@ -65,11 +71,12 @@ import {
 import { inputsOf } from "./input-evidence.js";
 import { isObj, type Obj } from "./items.js";
 import { asarRefused, outsideRefusal, resolveProject } from "./projects.js";
-import { quote, quotePath } from "./quote.js";
+import { exactly, quote, quotePath, shownWhole } from "./quote.js";
 import type { SeenProjects } from "./seen.js";
 import type { Action, Asked, Drafted, Powers, ReadView, SettingsReader } from "./tool.js";
+import { span } from "./tools/check.js";
 
-export type PowerHost = Pick<RenderHost, "exportMp4">;
+export type PowerHost = Pick<RenderHost, "exportMp4" | "checkExport">;
 
 /** The settings these tools reach, and where their values are. */
 export type Profile = Pick<AgentSettingsOptions, "userDataDir" | "settings">;
@@ -115,17 +122,33 @@ const NO_REQUEST_ID: Refusal & { fix: Sentence } = {
   fix: say`Give request_id.`,
 };
 
+const CANT_SHOW: Refusal & { fix: Sentence } = {
+  code: "import.cantShow",
+  message: say`Kinetic must ask the user first, and its question can't show the paths of \`files\` exactly: they are too long, or a name has characters it can't show, as some emoji have.`,
+  field: "files",
+  fix: say`Give fewer files in one call. For a name with such characters, ask the user to rename the file, or to add it in Kinetic.`,
+};
+const CANT_SHOW_OUT: Refusal & { fix: Sentence } = {
+  code: "export.cantShow",
+  message: say`Kinetic must ask the user first, and its question can't show \`out_file\` exactly: it is too long, or has characters it can't show, as some emoji have.`,
+  field: "out_file",
+  fix: say`Give a shorter path, without such characters.`,
+};
+
 const listOf = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter(isObj) : []);
 
 /** How many names the question gives for each thing done to clips. */
 const MAX_NAMED = 3;
 
+/** What the project's components are, null while that isn't known. */
+type Components = OperationContext["components"];
+
 /** The names the Timeline shows for some of `clips`, in brackets after their number: one that
     several have is there once, with how many. Nothing when none can be read. */
-function namesOf(clips: readonly Obj[]): string {
+function namesOf(clips: readonly Obj[], components: Components): string {
   const counts = new Map<string, number>();
   for (const clip of clips) {
-    const name = quote(clipName(clip));
+    const name = quote(clipName(clip, components));
     // one that draws nothing is only counted
     if (name.slice(1, -1).trim() !== "") counts.set(name, (counts.get(name) ?? 0) + 1);
   }
@@ -140,7 +163,7 @@ function namesOf(clips: readonly Obj[]): string {
 
 /** What a change does, as the end of "wants to". Every kind of thing it touches is in it, however
     many values that are, and a few of the clips by the names they have now. */
-function changesOf({ before, after }: ChangeDocs): string {
+function changesOf({ before, after }: ChangeDocs, components: Components): string {
   let settings = false;
   let others = false;
   let twice = false;
@@ -173,7 +196,12 @@ function changesOf({ before, after }: ChangeDocs): string {
       const from = verb === "add" ? now : was;
       // with an id that is there twice, a name could be the other one's
       const names =
-        kind === "clip" && !twice ? namesOf(found.map((id) => from.clip.get(id) as Obj)) : "";
+        kind === "clip" && !twice
+          ? namesOf(
+              found.map((id) => from.clip.get(id) as Obj),
+              components,
+            )
+          : "";
       parts.push(`${verb} ${n} ${kind}${n === 1 ? "" : "s"}${names}`);
     };
     say("change", touched[kind], (id) => was[kind].has(id) && now[kind].has(id));
@@ -185,6 +213,73 @@ function changesOf({ before, after }: ChangeDocs): string {
   const last = parts.pop() as string;
   return parts.length > 0 ? `${parts.join(", ")} and ${last}` : last;
 }
+
+const LOOKS_SAME: Refusal & { fix: Sentence } = {
+  code: "path.unusable",
+  message: say`Kinetic must ask the user first, and its question can't tell this project from another one this server reaches: the names of their folders look the same in it.`,
+  field: "project",
+  fix: say`Nothing was changed. Ask the user to rename one of the two folders, then to start the server again with the new name.`,
+};
+
+/** The project as a question names it, of those the server reaches: with its folder when another of
+    them has the same name, and a refusal when that one would still read the same. */
+function projectNamed(project: string, projects: readonly string[]): string | typeof LOOKS_SAME {
+  const name = exactly(basename(project));
+  const same = projects.filter((p) => p !== project && exactly(basename(p)) === name);
+  if (same.length === 0) return name;
+  const folder = exactly(dirname(project));
+  return same.some((p) => exactly(dirname(p)) === folder) ? LOOKS_SAME : `${name} in ${folder}`;
+}
+
+/** The most of the files' full paths, in characters, that one question shows: never cut, as a yes
+    covers exactly what was shown. The same for an export. */
+const MAX_ASKED = 4000;
+
+/** What an import does, as the end of "wants to", with every path in full. `place`: where a file
+    outside the project is; null for one inside, named from the project's folder. `name`: the
+    project's. Null when a path can't be shown as it is (`shownWhole`). */
+function importOf(
+  project: string,
+  name: string,
+  files: readonly { full: string; place: string | null }[],
+  draft: boolean,
+): string | null {
+  const pathsOf = (all: readonly string[]) => {
+    const shown = [...new Set(all)].map(shownWhole);
+    const last = shown.pop() as string;
+    return shown.length > 0 ? `${shown.join(", ")} and ${last}` : last;
+  };
+  const count = (all: readonly string[]) => {
+    const n = new Set(all).size;
+    return n === 1 ? "1 file" : `${n} files`;
+  };
+  const outside = files.flatMap((f) => (f.place === null ? [] : [f.place]));
+  const inside = files.flatMap((f) => (f.place === null ? [relative(project, f.full)] : []));
+  const into = `${name}${draft ? ", for a draft to review" : ""}`;
+  const own = inside.length > 0 && `${count(inside)} in the project's folder`;
+  if (![...outside, ...inside].every(shownWhole)) return null;
+  const wants =
+    outside.length === 0
+      ? `use ${own} as assets of ${into}: ${pathsOf(inside)}`
+      : `copy ${count(outside)} from outside the project into ${into}: ${pathsOf(outside)}${own ? `; and to use ${own}: ${pathsOf(inside)}` : ""}`;
+  return wants.length > MAX_ASKED ? null : wants;
+}
+
+/** The refusal of an import that brought nothing in: the only reason there is, or all of them. */
+function noneCameIn(refused: readonly RefusedFile[]) {
+  const [first] = refused as [RefusedFile, ...RefusedFile[]];
+  if (refused.every((r) => r.refusal === first.refusal))
+    return { field: "files", ...first.refusal };
+  return {
+    code: "import.none",
+    message: say`None of the ${refused.length} \`files\` could be imported: the list says what to change.`,
+    field: "files",
+    fix: say`Nothing was added. Correct what the list says of each file, then call again.`,
+    reasons: refused.map(whyNot),
+  };
+}
+const whyNot = ({ file, refusal }: RefusedFile) =>
+  say`${quotePath(file, 200)}, ${dotted(refusal.code)}: ${refusal.message}`;
 
 /** `turn`: the call's place among the edits, when it is one. */
 export function powersOf(
@@ -269,7 +364,7 @@ export function powersOf(
   };
   const forAgent = (
     agent: `agent:${string}`,
-    { categories, allowed, signal, setting: own }: Asked,
+    { categories, allowed, signal, setting: own, without }: Asked,
     turn?: Turn,
   ): Powers => ({
     async editing(dir, given, operations, { readId, label, dryRun, request, mode }) {
@@ -328,8 +423,10 @@ export function powersOf(
                     };
                     return NOTHING;
                   }
+                  const name = projectNamed(project, projects);
+                  if (typeof name !== "string") return name;
                   return {
-                    wants: `prepare a draft to ${changesOf(changes)} in ${quote(basename(project))}`,
+                    wants: `prepare a draft to ${changesOf(changes, operations.components)} in ${name}`,
                     exact: {
                       project,
                       mode: "draft",
@@ -386,9 +483,11 @@ export function powersOf(
                   nothing = answer;
                   return NOTHING;
                 }
+                const name = projectNamed(project, projects);
+                if (typeof name !== "string") return name;
                 about = hashOf(plan.bytes);
                 return {
-                  wants: `${changesOf(plan.docs)} in ${quote(basename(project))}`,
+                  wants: `${changesOf(plan.docs, operations.components)} in ${name}`,
                   exact: { project, revision: about, calls: plan.calls, ...own },
                 };
               },
@@ -411,10 +510,70 @@ export function powersOf(
       if (r.ok && r.written && drafted) direct.add(directKey(project, own.agent, drafted));
       return r;
     },
-    async exporting(dir, outFile, { overwrite = false, onProgress, compareFrames }) {
+    async importing(dir, files, { request, mode, onProgress }) {
+      await turn?.wait(signal);
+      const project = await resolveProject(projects, dir);
+      if (typeof project !== "string") return project;
+      const own = { agent: agentOf(agent) as string, request: requestOf(request) };
+      const key = { agent: own.agent, id: draftIdOf(request) };
+      const decided = await modeOf(project, own.agent, key.id, mode);
+      if (isRefusal(decided)) return decided;
+      const inDraft = decided.mode === "draft";
+      const seenAs = await view(agent, project, request);
+      if (isRefusal(seenAs)) return seenAs;
+
+      const { given, refused } = await namedFiles(project, files, (file) =>
+        categories.includes("outsideFiles") ? null : (without ?? outsideRefusal(file, "files")),
+      );
+      if (given.length === 0) return noneCameIn(refused);
+
+      // one for the reading and the write, so that one yes covers both
+      const action: Action = {
+        ask: async () => {
+          const name = projectNamed(project, projects);
+          if (typeof name !== "string") return name;
+          const wants = importOf(project, name, given, inDraft);
+          if (wants === null) return CANT_SHOW;
+          return { wants, exact: { project, mode: decided.mode, given, ...own } };
+        },
+      };
+      const first = await allowed(action);
+      if (first) return first;
+      const still = async () => {
+        const now = await resolveProject(projects, project);
+        return typeof now === "string" ? allowed(action) : now;
+      };
+
+      const r = await bringIn({
+        project,
+        given,
+        signal,
+        still,
+        ...(onProgress ? { progress: onProgress } : {}),
+        ...(inDraft ? { draft: { key, revision: seenAs.draft?.revision ?? null } } : {}),
+        write: (calls) =>
+          seen.of(project).adding((check) =>
+            applyCalls(project, calls, createOperationContext(), {}, signal, {
+              ...own,
+              seen: check,
+              allowed: still,
+            }),
+          ),
+      });
+      refused.push(...r.refused);
+      if (r.ok) {
+        const { files, saved, draft } = r;
+        if (saved) direct.add(directKey(project, own.agent, key.id));
+        return { files, refused, saved, ...(draft ? { draft } : {}) };
+      }
+      if (!r.whole) return noneCameIn(refused);
+      return { ...r.refusal, ...(refused.length > 0 ? { reasons: refused.map(whyNot) } : {}) };
+    },
+    async exporting(dir, outFile, { overwrite = false, onProgress, compareFrames, range }) {
       type Target = { loaded: LoadedProject; file: string; as: "new" | "replace" };
       const paths = platform === "win32" ? path.win32 : path.posix;
       let frames: number[] | undefined;
+      let part: { first: number; last: number } | undefined;
       const lengthOf = ({ json, componentCode: code, problems }: LoadedProject) => {
         // it would only fail after the answer; the render window draws nothing without these either
         const valid = validateProject(json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
@@ -428,22 +587,55 @@ export function powersOf(
       };
       const wanted = (project: string, { loaded, file, as }: Target, outside: boolean) => {
         const { bytes, componentCode: code } = loaded;
-        if (!frames) {
+        // the folder by itself, so that no long name hides it
+        const shown = (
+          outside ? [paths.basename(file), paths.dirname(file)] : [relative(project, file)]
+        ).map(shownWhole);
+        if (shown.includes(null)) return CANT_SHOW_OUT;
+        if (!frames && !part) {
           const length = lengthOf(loaded);
           if (typeof length !== "number") return length;
         }
         const over = as === "replace" ? " and replace the video this server made there" : "";
-        // the folder by itself, so that no long name hides it
         const where = outside
-          ? `${quotePath(paths.basename(file))} in ${quotePath(paths.dirname(file), 300)}, a folder outside the project${over && ","}`
-          : quotePath(relative(project, file));
+          ? `${shown.join(" in ")}, a folder outside the project${over && ","}`
+          : shown.join("");
         const compare = frames
           ? ` and compare frame${frames.length === 1 ? "" : "s"} ${frames.join(", ")}`
           : "";
+        const some = part ? `${span(part.first, part.last)} of ` : "";
+        const name = projectNamed(project, projects);
+        if (typeof name !== "string") return name;
+        const wants = `export ${some}${name} to ${where}${over}${compare}`;
+        if (wants.length > MAX_ASKED) return CANT_SHOW_OUT;
         return {
-          wants: `export ${quote(basename(project))} to ${where}${over}${compare}`,
-          exact: { project, revision: bytes && hashOf(bytes), code, file, as, overwrite, frames },
+          wants,
+          exact: {
+            project,
+            revision: bytes && hashOf(bytes),
+            code,
+            file,
+            as,
+            overwrite,
+            frames,
+            part,
+          },
         };
+      };
+      /** The question, or why the export can't start: nobody is asked about one that can't. */
+      const question = async (project: string, target: Target, outside: boolean) => {
+        const what = wanted(project, target, outside);
+        if (isRefusal(what)) return what;
+        try {
+          // the drive outside the project isn't looked at before the yes: the export does it then
+          const file = outside ? undefined : target.file;
+          await (await renderHost()).checkExport(target.loaded, file, part, signal);
+          return what;
+        } catch (error) {
+          const no = failureOf(error);
+          if (no) return no;
+          throw error;
+        }
       };
       // the same one at each look, so that one yes covers the last look too
       const action: Action = {};
@@ -463,16 +655,20 @@ export function powersOf(
             message: say`project.json can't be read, so nothing can be exported.`,
             fix: say`Call check: it says what is wrong. Correct project.json, or tell the user. Then export again.`,
           };
-        // The final file check can see a different timeline. Sample only the one being exported.
-        if (compareFrames !== undefined && !frames) {
+        // The final file check can see a different timeline. Choose only from the one being exported.
+        if ((compareFrames && !frames) || (range && !part)) {
           const length = lengthOf(loaded);
           if (typeof length !== "number") return length;
+          const chosen = range ? exportRange(range, json) : null;
+          if (isRefusal(chosen)) return chosen;
+          part = chosen ?? undefined;
+          const { first, last } = part ?? { first: 0, last: length - 1 };
           try {
-            frames = exportFrames(compareFrames, length);
+            if (compareFrames) frames = exportFrames(compareFrames, { first, last });
           } catch {
             return {
               code: "export.badFrames",
-              message: say`Give 1 to ${MAX_CELLS / 2} different frames from 0 to ${length - 1}, in increasing order.`,
+              message: say`Give 1 to ${MAX_CELLS / 2} different frames from ${first} to ${last}${part ? ", the range exported" : ""}, in increasing order.`,
               field: "compare_frames",
               fix: say`Correct \`compare_frames\` or leave it out to export without a comparison.`,
             };
@@ -491,7 +687,7 @@ export function powersOf(
           const as = overwrite && made.has(out) ? "replace" : "new";
           action.ask ??= async () => {
             asked = { loaded, file: out, as };
-            return wanted(project, asked, true);
+            return question(project, asked, true);
           };
           const no = await allowed(action);
           if (no) return no;
@@ -509,7 +705,7 @@ export function powersOf(
         )
           return notAsAsked(outFile, target.file);
         const now = { loaded, ...target };
-        action.ask ??= async () => wanted(project, now, false);
+        action.ask ??= async () => question(project, now, false);
         return (await allowed(action)) ?? now;
       };
       const first = await look();
@@ -532,6 +728,7 @@ export function powersOf(
             return first.as === "new" ? "new" : last.as;
           },
           frames,
+          part,
         );
         const { json, bytes } = loaded;
         const { fps = 30 } = (json as { settings?: { fps?: number } }).settings ?? {};
@@ -545,6 +742,7 @@ export function powersOf(
             comparisonId = seen.keepComparison(loaded.dir, {
               png: r.comparison,
               frames,
+              ...(part ? { range: part } : {}),
               fps,
               projectRevision: revisionOf(bytes),
               componentCode: inputsOf(loaded).code,
@@ -562,8 +760,12 @@ export function powersOf(
         }
         await noteMade(made, file);
         return {
-          seconds: projectLength(json) / fps,
-          warnings: exportWarnings(json as Parameters<typeof exportWarnings>[0]),
+          seconds: (part ? part.last - part.first + 1 : projectLength(json)) / fps,
+          ...(part ? { range: part } : {}),
+          warnings: [
+            ...exportWarnings(json as Parameters<typeof exportWarnings>[0], part),
+            ...checkWarnings(r),
+          ],
           problems: r.problems,
           clipErrors: r.clipErrors,
           ...(r.video ? { video: r.video } : {}),
@@ -633,12 +835,17 @@ export function powersOf(
               ? setSetting(id, change.value, { ...o, ...more })
               : resetSetting(id, { ...o, ...more });
           if (!asks) return write({});
+          const projectName =
+            typeof project === "string" ? projectNamed(project, projects) : undefined;
+          if (typeof projectName === "object") return { ok: false, refusal: projectName };
           const says = await questionAbout({
             def,
             was: was.value,
             change,
             lost,
-            ...(typeof project === "string" ? { project } : {}),
+            ...(typeof project === "string" && projectName !== undefined
+              ? { project, projectName }
+              : {}),
           });
           if (says === null) return { ok: false, refusal: asks.refusal };
           if (o.approval) {

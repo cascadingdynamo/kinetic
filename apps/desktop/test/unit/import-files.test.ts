@@ -738,3 +738,283 @@ describe("two imports at once", () => {
     expect(names()).toEqual([basename(only?.path ?? "")]);
   });
 });
+
+describe("an asset that was there already", () => {
+  it("is never answered with when another program took it away meanwhile", async () => {
+    const [had, big] = [source("had.png", pngFile(5, 5)), source("big.png", BIG)];
+    const first = await bring([had]);
+    if (!first.ok) throw new Error("not imported");
+    const r = await bring([had, big], { progress: () => writeProject() });
+    expect(r).toMatchObject({ ok: false, refusal: { code: "import.changed" } });
+    expect(assets()).toEqual([]);
+    expect(names()).toEqual(["had.png"]);
+    // the file is still there, and comes in anew
+    expect(await bring([had, big])).toMatchObject({ ok: true, files: [{ already: false }, {}] });
+  });
+});
+
+describe("a file that was asked about", () => {
+  /** Imports `file` as the user allowed `place`; null: only inside the project. */
+  const allowed = (file: string, place: string | null, o: Partial<ImportOptions> = {}) =>
+    bring([file], { places: [place], ...o });
+  /** Every path the import opens to read outside the project. */
+  const watched = () => {
+    const seen: string[] = [];
+    const outside = (path: string) => !path.startsWith(dir);
+    const io: Partial<FileIo> = {
+      open: (path, how) => {
+        if (outside(path)) seen.push(path);
+        return REAL_IO.open(path, how);
+      },
+      realpath: (path) => {
+        if (outside(path)) seen.push(path);
+        return REAL_IO.realpath(path);
+      },
+    };
+    return { seen, io };
+  };
+
+  it("comes in from the very place that was allowed", async () => {
+    const file = source("photo.png");
+    expect(await allowed(file, file)).toMatchObject({ ok: true, files: [{ file }] });
+    const own = put("own.png", PNG);
+    expect(await allowed(own, null)).toMatchObject({ ok: true });
+  });
+
+  it("is refused unopened where a link leads elsewhere, and the refusal names the real path", async () => {
+    const real = source("private.png");
+    const link = join(from, "link.png");
+    symlinkSync(real, link);
+    const linked = join(root, "linked");
+    symlinkSync(from, linked, "dir");
+    for (const file of [link, join(linked, "private.png")]) {
+      const opened: string[] = [];
+      const r = await allowed(file, file, {
+        io: {
+          open: (path, how) => {
+            opened.push(path);
+            return REAL_IO.open(path, how);
+          },
+        },
+      });
+      expect(r).toMatchObject({ ok: false, refusal: { code: "import.otherPlace" } });
+      expect(r.ok ? "" : r.refusal.message).toContain(`"${real}"`);
+      expect(opened).toEqual([]);
+    }
+    expect(names()).toEqual([]);
+  });
+
+  it("is never read from a folder that stands in for its own only while it opens", async () => {
+    const [file, secret] = [source("a.png"), join(root, "secret")];
+    const aside = `${from}-aside`;
+    mkdirSync(secret);
+    const at = new Date(1_700_000_000_000);
+    // the same size and time as well: then only the file's id tells
+    for (const other of [pngFile(99, 99), Buffer.concat([PNG]).fill(7, PNG.length - 4)])
+      for (const place of [file, null]) {
+        const mine = place === null ? put("a.png", PNG) : file;
+        const home = dirname(mine);
+        const away = place === null ? `${dir}-aside` : aside;
+        writeFileSync(join(secret, "a.png"), other);
+        for (const f of [mine, join(secret, "a.png")]) utimesSync(f, at, at);
+        const r = await allowed(mine, place, {
+          io: {
+            open: async (path, how) => {
+              if (path !== mine) return REAL_IO.open(path, how);
+              renameSync(home, away);
+              symlinkSync(secret, home, "dir");
+              const opened = await REAL_IO.open(path, how);
+              rmSync(home);
+              renameSync(away, home);
+              return opened;
+            },
+          },
+        });
+        expect(r).toMatchObject({ ok: false, refusal: { code: "import.changed" } });
+        expect(names()).toEqual([]);
+        expect(assets()).toEqual([]);
+      }
+  });
+
+  it("isn't even opened once its folder leads elsewhere", async () => {
+    const [file, secret, paths] = [source("a.png"), join(root, "secret"), [] as string[]];
+    mkdirSync(secret);
+    writeFileSync(join(secret, "a.png"), PNG);
+    const r = await allowed(file, file, {
+      io: {
+        lstat: async (path) => {
+          const entry = await REAL_IO.lstat(path);
+          rmSync(from, { recursive: true });
+          symlinkSync(secret, from, "dir");
+          return entry;
+        },
+        open: (path, how) => {
+          paths.push(path);
+          return REAL_IO.open(path, how);
+        },
+      },
+    });
+    expect(r).toMatchObject({ refusal: { code: "import.otherPlace" } });
+    expect(paths).toEqual([]);
+  });
+
+  it("comes in from a disk that gives a file no id, or another at each look", async () => {
+    const file = source("a.png");
+    let n = 0n;
+    for (const ino of [() => 0n, () => ++n]) {
+      const odd = (s: FileStamp) => ({ ...s, ino: ino() });
+      const r = await allowed(file, file, {
+        io: {
+          ...opened(
+            (p) => p === file,
+            (f) => ({ stamp: async () => odd(await f.stamp()) }),
+          ),
+          stamp: async (p) => (p === file ? odd(await REAL_IO.stamp(p)) : REAL_IO.stamp(p)),
+        },
+      });
+      expect(r).toMatchObject({ ok: true });
+    }
+  });
+
+  it("is the same file however its accents are stored, but never another one", async () => {
+    const [composed, apart] = ["Caf\u00e9.png", "Cafe\u0301.png"].map((n) => join(from, n)) as [
+      string,
+      string,
+    ];
+    writeFileSync(apart, PNG);
+    const alike = (await REAL_IO.stamp(composed).catch(() => null)) !== null;
+    expect(await allowed(apart, apart)).toMatchObject({ ok: true });
+    // a disk that finds it by either name, whatever this one does
+    const io: Partial<FileIo> = {
+      realpath: async (p) => (p === composed ? apart : REAL_IO.realpath(p)),
+      stamp: (p) => REAL_IO.stamp(p === composed ? apart : p),
+    };
+    expect(await allowed(composed, composed, { io })).toMatchObject({ ok: true });
+    if (alike) return;
+    // two names, two places: the one allowed is a link to the other
+    symlinkSync(apart, composed);
+    expect(await allowed(composed, composed)).toMatchObject({
+      refusal: { code: "import.otherPlace" },
+    });
+  });
+
+  it("is refused when its folder is swapped for a link before it opens, or before it is copied", async () => {
+    const secret = join(root, "secret");
+    mkdirSync(secret);
+    // the same size and time, so only the place tells
+    for (const turn of [1, 2]) {
+      const file = source("a.png", PNG);
+      writeFileSync(join(secret, "a.png"), Buffer.from(PNG).reverse());
+      const at = new Date(1_700_000_000_000);
+      utimesSync(file, at, at);
+      utimesSync(join(secret, "a.png"), at, at);
+      let opens = 0;
+      const r = await allowed(file, file, {
+        io: {
+          open: (path, how) => {
+            if (path === file && ++opens === turn) {
+              renameSync(from, `${from}-moved`);
+              symlinkSync(secret, from, "dir");
+            }
+            return REAL_IO.open(path, how);
+          },
+        },
+      });
+      expect(r, `swap ${turn}`).toMatchObject({
+        ok: false,
+        refusal: { code: "import.otherPlace" },
+      });
+      expect(names()).toEqual([]);
+      expect(assets()).toEqual([]);
+      rmSync(from);
+      renameSync(`${from}-moved`, from);
+    }
+  });
+
+  it("inside the project never leads out of it, and nothing outside is looked at", async () => {
+    symlinkSync(source("photo.png"), join(dir, "in.png"));
+    symlinkSync(join(from, "none.png"), join(dir, "gone.png"));
+    const { seen, io } = watched();
+    const said = [];
+    for (const name of ["in.png", "gone.png"]) {
+      const r = await allowed(join(dir, name), null, { io });
+      expect(r).toMatchObject({ ok: false, refusal: { code: "path.outside" } });
+      said.push(r.ok ? "" : r.refusal.message.replaceAll(name, ""));
+    }
+    expect(said[0]).toBe(said[1]);
+    expect(said[0]).not.toContain(from);
+    expect(seen).toEqual([]);
+    // swapped after that look: nobody said yes to the other place, so it isn't named either
+    const file = put("own/b.png", PNG);
+    const r = await allowed(file, null, {
+      io: {
+        open: (path, how) => {
+          if (path === file) {
+            rmSync(join(dir, "own"), { recursive: true });
+            source("b.png");
+            symlinkSync(from, join(dir, "own"), "dir");
+          }
+          return REAL_IO.open(path, how);
+        },
+      },
+    });
+    expect(r).toMatchObject({ ok: false, refusal: { code: "path.outside" } });
+    expect(JSON.stringify(r)).not.toContain(from);
+  });
+});
+
+describe("importing into a draft", () => {
+  const asset = { id: "a_1", type: "image", path: "assets/images/photo.png" };
+
+  it("gives back the draft's own asset, and nothing is written", async () => {
+    put(asset.path, PNG);
+    const r = await bring([source("photo.png")], {
+      drafted: async () => [asset],
+      write: () => Promise.reject(new Error("nothing to write")),
+    });
+    expect(r).toMatchObject({ ok: true, files: [{ asset: "a_1", already: true }] });
+    expect(names()).toEqual(["photo.png"]);
+  });
+
+  it("adds one only the project has: the draft doesn't know it", async () => {
+    put(asset.path, PNG);
+    writeProject([asset]);
+    let calls: OperationCall[] = [];
+    const r = await bring([source("photo.png")], {
+      drafted: async () => [],
+      write: async (given) => {
+        calls = given;
+        return null;
+      },
+    });
+    expect(r).toMatchObject({ ok: true, files: [{ already: false, path: asset.path }] });
+    expect(calls).toHaveLength(1);
+    expect(names()).toEqual(["photo.png"]);
+  });
+
+  it("keeps a copy that the draft lists after a write that failed, and any while it can't tell", async () => {
+    const no = { code: "test.no", message: say`No.` };
+    for (const [after, left] of [
+      [async (path: string) => [{ ...asset, path }], 1],
+      [async () => null, 2],
+      [async () => [], 2],
+    ] as const) {
+      let path: string | undefined;
+      const r = await bring([source(`n${left}.png`, pngFile(30, 20 + names().length))], {
+        drafted: async () => (path === undefined ? [] : after(path)),
+        write: async (_, [file]) => {
+          path = file?.path;
+          return no;
+        },
+      });
+      expect(r).toMatchObject({ ok: false, refusal: no });
+      expect(names()).toHaveLength(left);
+    }
+  });
+
+  it("copies nothing when the draft can't be read", async () => {
+    const r = await bring([source("photo.png")], { drafted: async () => null });
+    expect(r).toMatchObject({ ok: false, refusal: { code: "import.project" } });
+    expect(names()).toEqual([]);
+  });
+});

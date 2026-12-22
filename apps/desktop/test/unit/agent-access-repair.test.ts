@@ -240,6 +240,28 @@ describe("a file held by another program at the start", () => {
     service.stop();
   });
 
+  it.each([
+    ["blocked", "blocked"],
+    ["allowed", "ask"],
+  ])(
+    "Files Outside the Project's old Allowed in the backup, %s in the file: %s",
+    async (was, now) => {
+      put("settings.json", v2({ [OUTSIDE]: was }));
+      put("settings.json.backup", v2({ [OUTSIDE]: "allowed" }));
+      locked = true;
+      const service = new SettingsService(await start());
+      let reloaded = false;
+      service.onChanged(() => {
+        reloaded = true;
+      });
+      locked = false;
+      await advanceUntil(() => reloaded || stored()[OUTSIDE] === now, 20_000);
+      await run(service.whenWritten());
+      expect(stored()).toEqual({ [OUTSIDE]: now });
+      service.stop();
+    },
+  );
+
   it("with damaged .pending changes: refused once free", async () => {
     put("settings.json", v2({ [EDITING]: "allowed", [EXPORTING]: "blocked" }));
     put("settings.json.pending", "{");

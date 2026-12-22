@@ -1,3 +1,4 @@
+import { agentSettings } from "./agent-settings.js";
 import { appSettings } from "./app-settings.js";
 import { checkTitles } from "./check-titles.js";
 import { checksView } from "./checks-view.js";
@@ -41,6 +42,7 @@ import { zoneEditor } from "./zone-editor.js";
  */
 export const areas = {
   "app-settings": appSettings,
+  "agent-settings": agentSettings,
   "settings-dialog": settingsDialog,
   "video-settings": videoSettings,
   "errors-and-writes": errorsAndWrites,
@@ -84,6 +86,7 @@ export const areas = {
  */
 export const en = {
   ...appSettings,
+  ...agentSettings,
   ...settingsDialog,
   ...videoSettings,
   ...errorsAndWrites,

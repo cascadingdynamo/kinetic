@@ -291,18 +291,37 @@ const transformLines = (): string[] => [
   'A new clip can have its keys from the start, in `addClip`, without ids: `"transform":{"x":{"keyframes":[{"frame":100,"value":-600,"easing":"easeOutCubic"},{"frame":130,"value":0}]}}`.',
 ];
 
+/** From a file on the computer to a clip that shows it. */
+const importLines = (): string[] => [
+  "The `import` tool brings pictures, sounds and fonts into the project as assets (`kinetic import` on the command line). An asset shows or plays nothing until a clip uses it.\n",
+  "1. Call import with the file's path:\n",
+  "```json",
+  '{"files":["/Users/sam/Pictures/beach.jpg"],"request_id":"beach-photo"}',
+  "```\n",
+  "Its answer has the asset's `id`, and a picture's `width` and `height` or a sound's `seconds`.\n",
+  "2. Call edit with the same `request_id`. For a picture, a track and a clip on it, with the asset's `id` as the prop `asset`. The new track is above the others:\n",
+  "```json",
+  '{"type":"addTrack","payload":{"track":{"id":"photo","name":"Photo","kind":"visual"}}}',
+  "```",
+  "```json",
+  '{"type":"addClip","payload":{"track":"photo","clip":{"component":"Image","from":0,"duration":90,"props":{"asset":"<asset id>","w":1920,"h":1080}}}}',
+  "```\n",
+  "`w` and `h` are the box that the picture fills. With `fit` left out it covers the box and is cropped; `contain` shows all of it.\n",
+  "For a sound, a track of kind `audio` and a clip with the asset beside its times, not in `props`. Its `duration` is at most `seconds` times the frame rate, rounded down.\n",
+  "For a font, `guide:fonts` has the clip, and the license that must go along.\n",
+  "3. Call check, then look.\n",
+  'To take an asset out again: `find` with `kind` "asset" says how many clips use each (`used_by`), and `removeAsset` takes one that none uses. The copied file stays in the folder.',
+];
+
 /** How a project without a font gets one (until Kinetic ships some, #439). */
 const fontLines = (): string[] => [
   "The built-in Text and Caption need a font that is an asset of the project: without one the clip fails to draw. A Blank project has none, and Kinetic doesn't offer the computer's fonts, since another computer may not have them.\n",
-  "1. Put the font's file into the project's folder, say in `assets/fonts`. Kinetic's tools don't copy files: use the file access you have, or ask the user to do it. Where to get one:",
+  "1. Bring the font's file in with the import tool, which gives the asset's id (`guide:import`). Where to get one:",
   "   - The user has a font they want, and the right to use it. Ask them.",
-  "   - Inter Bold comes with Kinetic's Example template, free to use, as `assets/fonts/Inter-Bold.ttf` with its license, `LICENSE.txt`, beside it. Every project made from Example has both, so copy both from one, or ask the user to create one. They are also in the installed app: in its resources folder (on a Mac `Contents/Resources` in the app), under `templates/example`.",
-  "2. Make it an asset and use its id, with edit. Both can be `calls` of one edit:\n",
+  "   - Inter Bold comes with Kinetic's Example template, free to use, as `assets/fonts/Inter-Bold.ttf` with its license, `LICENSE.txt`, beside it. Every project made from Example has both, so import it from one, or ask the user to create one. They are also in the installed app: in its resources folder (on a Mac `Contents/Resources` in the app), under `templates/example`. The license must go along, but import takes no text files: copy it to `assets/fonts/Inter-LICENSE.txt` in the project, where Kinetic's Add Text puts it too, or ask the user to.",
+  "2. Use its id, with edit:\n",
   "```json",
-  '{"type":"addAsset","payload":{"asset":{"id":"inter","type":"font","path":"assets/fonts/Inter-Bold.ttf"}}}',
-  "```",
-  "```json",
-  '{"type":"addClip","payload":{"track":"<track id>","clip":{"component":"Text","from":0,"duration":90,"props":{"text":"Hello","font":"inter","size":160}}}}',
+  '{"type":"addClip","payload":{"track":"<track id>","clip":{"component":"Text","from":0,"duration":90,"props":{"text":"Hello","font":"<asset id>","size":160}}}}',
   "```\n",
   "3. Call check with the clip's frames, then look.\n",
   'A file is one weight and style: for a regular and a bold text, add two files. For your own component, take the font as a prop: `p.asset({ kind: "font" })` (`guide:components`).',
@@ -364,6 +383,11 @@ export const KINETIC_TOPICS: readonly Topic[] = [
     "transform",
     "Where a clip is, how big, turned and see-through: every value with its unit and default.",
     transformLines,
+  ),
+  guide(
+    "import",
+    "How to bring in a picture, a sound or a font, and show or play it: from a file to a clip.",
+    importLines,
   ),
   guide("fonts", "How to get a font into a project, which all text needs.", fontLines),
   guide(

@@ -85,6 +85,7 @@ describe("kinetic mcp", () => {
       "end_late",
       "export",
       "find",
+      "import",
       "learn",
       "list_settings",
       "look",
@@ -391,7 +392,7 @@ describe("kinetic mcp", () => {
     expect(textOf(await server.call("export", again))).toContain("export.notYours");
     expect(readFileSync(join(place.project, "a.mp4"), "utf8")).toBe("the user's");
 
-    const values = { "kinetic.agents.outsideFiles": "allowed" };
+    const values = { "kinetic.agents.outsideFiles": "readAndSave" };
     writeFileSync(join(place.profile, "settings.json"), JSON.stringify({ version: 2, values }));
     const allowed = await server.call("export", { out_file: "../a.mp4" });
     expect(allowed.result, textOf(allowed)).toMatchObject({

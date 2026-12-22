@@ -26,6 +26,7 @@ type Cmd =
       abortAt?: number;
       measure?: boolean;
       compare?: number[];
+      range?: { first: number; last: number };
     }
   | { id: number; cmd: "during-export"; dir: string; out: string; script: string }
   | { id: number; cmd: "crash-during-render"; dir: string; frame: number }
@@ -53,6 +54,13 @@ function errInfo(e: unknown) {
 
 // The CLI's own start-up path (identity, diagnostics, crash capture), so tests cover what ships.
 const diagnostics = startApp({ appVersion: "0.0.0-test" });
+/** What the last export's encoder check noted: its answer alone doesn't show that it got one. */
+let encoderCheck: unknown;
+const { log } = diagnostics;
+diagnostics.log = (level, msg, data) => {
+  if (msg === "export encoder check") encoderCheck = data;
+  log.call(diagnostics, level, msg, data);
+};
 
 // RenderHost owns its hidden window; closing it must not quit the driver.
 app.on("window-all-closed", () => {});
@@ -140,6 +148,7 @@ app.whenReady().then(async () => {
         }
       }
       case "export": {
+        encoderCheck = undefined;
         const progress: [number, number][] = [];
         const memory = () =>
           app
@@ -172,11 +181,13 @@ app.whenReady().then(async () => {
             ac.signal,
             undefined,
             c.compare,
+            c.range,
           );
           if (c.measure) sample(memory());
           return {
             ok: true,
             progress,
+            encoderCheck,
             ...r,
             ...(r.comparison ? { comparison: Buffer.from(r.comparison).toString("base64") } : {}),
             ...(c.measure ? { peak, initial, samples, firstWrite } : {}),

@@ -1094,7 +1094,7 @@ describe("what the user lets agents do (Settings > Agents, #103)", () => {
     const dir = join(fixtures, "ok");
     const out = join(tmpRoot, "access.mp4");
     // the video lies outside the project, which has a row of its own
-    const outside = { "kinetic.agents.outsideFiles": "allowed" };
+    const outside = { "kinetic.agents.outsideFiles": "readAndSave" };
     const blocked = profile("no-export", { ...outside, "kinetic.agents.exporting": "blocked" });
     const ask = profile("ask-export", { ...outside, "kinetic.agents.exporting": "ask" });
     for (const [code, userData] of [

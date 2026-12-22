@@ -1,5 +1,5 @@
 /** `find`: what an agent sees of a project, page by page, and what each page showed in full. */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -9,7 +9,14 @@ import {
   type Sentence,
   say,
 } from "@kinetic/engine";
-import { isRefusal, type Problem, type Refusal, type Touched } from "@kinetic/project";
+import {
+  applyOperation,
+  createOperationContext,
+  isRefusal,
+  type Problem,
+  type Refusal,
+  type Touched,
+} from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { manyClips, writeManyClips } from "../../../../evals/mcp/many-clips.js";
 import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
@@ -35,13 +42,14 @@ const COMPONENTS = {
     props: { size: { kind: "number", default: 10, animatable: true, unit: "pixels" } },
   },
 };
-const renderer = vi.fn(async () => ({
+const plain = async () => ({
   inspect: async () => ({ problems: [] as Problem[], components: COMPONENTS }),
   renderFrame: () => Promise.reject(new Error("find draws nothing")),
   checkFrames: () => Promise.reject(new Error("find draws nothing")),
   strip: () => Promise.reject(new Error("find draws nothing")),
   componentTable: () => null,
-}));
+});
+const renderer = vi.fn(plain);
 beforeEach(() => renderer.mockClear());
 
 const write = (doc: unknown) => writeFileSync(join(dir, "project.json"), JSON.stringify(doc));
@@ -132,7 +140,7 @@ describe("the overview", () => {
         enabled: false,
         not_on_screen: ["disabled"],
       },
-      { kind: "asset", id: "inter", name: "assets/Inter.ttf", type: "font" },
+      { kind: "asset", id: "inter", name: "assets/Inter.ttf", type: "font", used_by: 0 },
     ]);
     expect(answer.items).toContainEqual({
       kind: "component",
@@ -169,6 +177,57 @@ describe("the overview", () => {
     const { answer } = await page();
     expect(answer.project).toMatchObject({ length_frames: 60, length_follows_clips: true });
     expect(answer.items[1]).toMatchObject({ id: "song", asset_id: "s", asset_name: "a/s.wav" });
+  });
+
+  it("reads a list longer than a call takes arguments", async () => {
+    const texts = Array.from({ length: 200_000 }, () => "a");
+    texts[0] = "bold";
+    write(
+      doc([visual("v", "Texts", [clip("a", 0, { component: "Gone", props: { texts } })])], {
+        assets: [{ id: "bold", type: "font", path: "a/bold.ttf" }],
+      }),
+    );
+    expect((await page({ kind: "asset" })).answer.items).toMatchObject([{ used_by: 1 }]);
+    expect((await page({ text: "bold", kind: "clip" })).answer.items).toMatchObject([{ id: "a" }]);
+  });
+
+  it("says which clips use an asset, and removeAsset agrees on each", async () => {
+    const shadow = { id: "m1", type: "Shadow", props: {} };
+    const project = doc(
+      [
+        visual("v", "Texts", [
+          clip("a", 0, { props: { font: "inter" }, modifiers: [shadow] }),
+          clip("b", 90, { props: { font: "inter", text: "bold" } }),
+        ]),
+        ...[1, 2, 3, 4, 5, 6, 7].map((n) => ({
+          id: `t${n}`,
+          name: `Sound ${n}`,
+          kind: "audio",
+          clips: [{ id: `song${n}`, asset: "s", from: 0, duration: 60 }],
+        })),
+      ],
+      {
+        assets: [
+          { id: "inter", type: "font", path: "a/inter.ttf" },
+          // its id is only a text of clip b
+          { id: "bold", type: "font", path: "a/bold.ttf" },
+          { id: "s", type: "audio", path: "a/s.wav" },
+        ],
+      },
+    );
+    write(project);
+    const { items } = (await page({ kind: "asset" })).answer;
+    expect(items).toMatchObject([
+      { id: "inter", used_by: 2, used_by_clips: ["a", "b"] },
+      { id: "bold", used_by: 0 },
+      { id: "s", used_by: 7, used_by_clips: ["song1", "song2", "song3", "song4", "song5"] },
+    ]);
+    expect(items[1]).not.toHaveProperty("used_by_clips");
+    for (const { id, used_by } of items as unknown as { id: string; used_by: number }[]) {
+      const call = { type: "removeAsset", payload: { asset: id } };
+      const r = applyOperation(project as never, call, createOperationContext());
+      expect("problem" in r, id).toBe(used_by > 0);
+    }
   });
 
   it("goes on without the components when they don't load, and says so", async () => {
@@ -443,6 +502,37 @@ describe("narrowing", () => {
     [{ query: "cafe\u0301 ol\u00e9" }, ["c2"]],
   ])("%j gives %j", async (input, ids) => {
     expect(names(await page(input))).toEqual(ids);
+  });
+
+  it("finds a component by the name people see, and gives the one to write", async () => {
+    write(doc([visual("t1", "Shapes", [clip("box", 0, { component: "Rect" }), clip("a", 90)])]));
+    const { answer } = await page({ query: "rectangle" });
+    expect(answer.items).toMatchObject([
+      { kind: "clip", id: "box", component: "Rect" },
+      { kind: "component", id: "Rect", name: "Rect" },
+    ]);
+    expect(names(await page({ query: "Rectangle", kind: "clip" }))).toEqual(["box"]);
+    expect(names(await page({ query: "rect", kind: "clip" }))).toEqual(["box"]);
+  });
+
+  it("knows a project's own Rect by its own name, also among clips alone", async () => {
+    write(doc([visual("t1", "Shapes", [clip("box", 0, { component: "Rect" })])]));
+    mkdirSync(join(dir, "components"));
+    writeFileSync(join(dir, "components", "Rect.ts"), "export default {};");
+    const own = { ...COMPONENTS, Rect: { ...COMPONENTS.Badge, file: "components/Rect.ts" } };
+    renderer.mockImplementation(async () => ({
+      ...(await plain()),
+      inspect: async () => ({ problems: [], components: own }),
+    }));
+    try {
+      expect(names(await page({ query: "rectangle" }))).toEqual([]);
+      const { answer } = await page({ query: "rectangle", kind: "clip" });
+      expect(answer.items).toEqual([]);
+      expect(answer.counts).not.toHaveProperty("components");
+      expect(names(await page({ query: "rect", track: "t1" }))).toEqual(["box"]);
+    } finally {
+      renderer.mockImplementation(plain);
+    }
   });
 
   it("says whose the names and texts are, and what a missing prop and a key's frame mean", () => {

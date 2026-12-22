@@ -7,13 +7,14 @@ import { cpSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { BUILTIN_COMPONENTS } from "@kinetic/engine";
 import { isRefusal, type Refusal } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { ALLOW_ONCE, Approvals, DONT_ALLOW, type Reply } from "../../src/main/mcp/approval.js";
 import { EditQueue } from "../../src/main/mcp/edit-queue.js";
 import { type PowerHost, powersOf, settingsReader } from "../../src/main/mcp/powers.js";
-import { quote, quotePath } from "../../src/main/mcp/quote.js";
+import { exactly, pathToGive, quote, quotePath, shownWhole } from "../../src/main/mcp/quote.js";
 import { type CallContext, runTool, type ToolAnswer } from "../../src/main/mcp/run-tool.js";
 import { SeenProjects } from "../../src/main/mcp/seen.js";
 import { type Asked, defineTool, type Tool } from "../../src/main/mcp/tool.js";
@@ -21,6 +22,8 @@ import { edit } from "../../src/main/mcp/tools/edit.js";
 import { findPage } from "../../src/main/mcp/tools/find.js";
 import { withWriteLock } from "../../src/main/write-lock.js";
 import { AGENT_ACCESS_SETTINGS, agentAccess, chooseAgain } from "../../src/shared/agent-access.js";
+import { componentTable } from "../../src/shared/component-table.js";
+import { describeComponents } from "../../src/worker/describe-components.js";
 import { sharedTempDir } from "../helpers/shared-temp-dir.js";
 
 const freshDir = sharedTempDir("kinetic-mcp-approval-");
@@ -34,6 +37,7 @@ let seen: SeenProjects;
 let readId: string | undefined;
 let server: ReturnType<typeof serving>;
 const exportMp4 = vi.fn<PowerHost["exportMp4"]>();
+const checkExport = vi.fn<PowerHost["checkExport"]>(async () => ({ software: false }));
 
 beforeEach(() => {
   project = join(freshDir(), "Moon Mail");
@@ -88,7 +92,7 @@ const look = async () => {
 const PROFILE = { userDataDir: "/none", settings: [] };
 /** The powers of one server. */
 const serving = (projects: string[]) =>
-  powersOf(projects, async () => ({ exportMp4 }), seen, PROFILE);
+  powersOf(projects, async () => ({ exportMp4, checkExport }), seen, PROFILE);
 const powersFor = (asked: Asked, powers = server) => powers("agent:Test Client", asked);
 
 const gate: CallContext["gate"] = async (category) => agentAccess(category, { values });
@@ -242,6 +246,7 @@ describe("under the write lock", () => {
     const powers: CallContext["powers"] = ({ allowed }) => ({
       exporting: vi.fn(),
       setting: vi.fn(),
+      importing: vi.fn(),
       editing: async () => {
         const action = { ask };
         said.push(await allowed(action));
@@ -286,6 +291,7 @@ describe("under the write lock", () => {
     const powers: CallContext["powers"] = (asking) => ({
       exporting: vi.fn(),
       setting: vi.fn(),
+      importing: vi.fn(),
       editing: async (...given) => {
         // as applyCalls does for each try
         const often = {
@@ -322,6 +328,20 @@ describe("what is asked", () => {
     expect(form(await call(edit, wide())).question.text).toContain(
       "wants to change video settings in",
     );
+  });
+
+  it("is nothing where another project would read the same in it", async () => {
+    const [first, twin] = ["x'\u2019y", "x\u2019\u2019y"].map((n) => join(project, "..", n));
+    for (const p of [first, twin] as string[]) cpSync(OK, p, { recursive: true });
+    project = first as string;
+    server = serving([project, twin as string]);
+    await look();
+    for (const mode of ["direct", "draft"]) {
+      const answer = await call(edit, { ...wide(), mode });
+      expect(answer.asks).toBeUndefined();
+      expect(text(answer)).toContain("path.unusable");
+    }
+    expect(width()).not.toBe(110);
   });
 
   it("names every kind of thing an edit touches", async () => {
@@ -443,6 +463,28 @@ describe("what is asked", () => {
       const clip = { component: "Text", from: 70, duration: 5, props: { text: "a" } };
       const add = { type: "addClip", payload: { track: "t1", clip } };
       expect(await wants(add)).toBe('add 1 clip ("Text")');
+    });
+
+    it("and a component by the Timeline's name for it, unless it is the project's own", async () => {
+      await named([undefined]);
+      await save((doc) => {
+        doc.tracks[0].clips[0].component = "Rect";
+      });
+      const asked = async (own: object, input: object) => {
+        const info = { ...describeComponents(BUILTIN_COMPONENTS), ...own };
+        const window = {
+          inspect: async () => ({ problems: [], components: info }),
+          componentTable: () => componentTable(info),
+        };
+        const renderer = async () => window as never;
+        return form(await call(edit, { calls: [label("c1")], ...input }, undefined, { renderer }))
+          .question.text;
+      };
+      const own = { Rect: { source: "project", file: "components/Rect.ts", props: {} } };
+      for (const input of [{}, { mode: "draft" }]) {
+        expect(await asked({}, input)).toContain('change 1 clip ("Rectangle") in');
+        expect(await asked(own, input)).toContain('change 1 clip ("Rect") in');
+      }
     });
 
     it("never by an id that is another clip's name", async () => {
@@ -617,6 +659,24 @@ describe("what is asked", () => {
     expect(quotePath(given)).toBe(`"${shown}"`);
   });
 
+  it.each([
+    "C:\\Users\\sam\\My Pictures\\photo.png",
+    "\\\\server\\share\\photo.png",
+    "C:\\Users\\RUNNER~1\\photo.png",
+    "C:\\Pictures\\photo.png.",
+    "C:\\Pictures\\photo.png ",
+  ])("shows the Windows path %j as it is", (path) => {
+    expect(shownWhole(path)).toBe(`"${path}"`);
+    expect(pathToGive(path)).toBe(`"${path}"`);
+  });
+
+  // Windows has no such names, so without a disk
+  it("can't tell every two names with a double quote apart, nor show one or a line break", () => {
+    expect(exactly("x\"'y")).toBe(exactly('x"\u2019y'));
+    for (const c of '"\n\t') expect(shownWhole(`/a/pho${c}to.png`)).toBeNull();
+    expect(pathToGive('/a"b.png')).toBe('"/a\\"b.png" (as JSON)');
+  });
+
   it("shortens text that isn't Kinetic's", () => {
     expect(quote("x".repeat(500)).length).toBeLessThanOrEqual(82);
   });
@@ -695,6 +755,7 @@ describe("one use", () => {
     const powers: CallContext["powers"] = ({ allowed }) => ({
       editing: vi.fn(),
       setting: vi.fn(),
+      importing: vi.fn(),
       exporting: async () => {
         const first = allowed({ ask: asks("a") });
         if (!both) return (await first) as Refusal;

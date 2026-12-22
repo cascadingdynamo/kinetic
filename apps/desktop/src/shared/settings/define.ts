@@ -209,6 +209,12 @@ export function defineAskSetting(args: {
   } as BooleanSetting) as AskSetting;
 }
 
+/** The option that a stored value of an older meaning counts as now (`EnumSetting.replaced`). */
+export function replacedValue(def: AnySettingDef, raw: unknown): string | undefined {
+  if (!isKind(def, "enum") || typeof raw !== "string" || !def.replaced) return undefined;
+  return Object.hasOwn(def.replaced, raw) ? def.replaced[raw] : undefined;
+}
+
 /**
  * The value to use. Absent: the default, not bad. Present but invalid: the default, and bad (the
  * stored value stays in its file until the user changes the setting). The only way a stored value
@@ -222,7 +228,7 @@ export function resolveValue<D extends AnySettingDef>(
 ): { value: ValueOf<D>; bad: boolean } {
   const fallback = def.default as ValueOf<D>;
   if (!present) return { value: fallback, bad: false };
-  const result = schemaOf(def).safeParse(raw);
+  const result = schemaOf(def).safeParse(replacedValue(def, raw) ?? raw);
   if (!result.success) return { value: fallback, bad: true };
   // a number within the step tolerance is stored as it came, and used exactly on its step
   const value = isKind(def, "number") ? snap(result.data as number, def.kind) : result.data;
