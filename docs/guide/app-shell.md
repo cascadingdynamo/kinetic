@@ -282,6 +282,8 @@ Windows logoff and shutdown are the one exception: Electron ends the process as 
 
 `apps/desktop/test/integration/app-harness.ts` launches the real app. Offscreen windows accept automated input; hidden windows render text like the export, so pixel checks use hidden mode. Neither is shown, so what acts only on a visible window (the ending's hide) never runs in them; `mode: "shown"` marks the off-screen window shown (nothing appears on a screen), and `app.windowShown()` says whether it is visible and how often it was hidden, as `app.quit()` does at the end (`apps/desktop/test/integration/app-ending-window.test.ts`). The `window.__kinetic*` handles exist only when test hooks are on: the test driver turns them on, or set `KINETIC_TEST_HOOKS=1`.
 
+**The clipboard in tests.** On a developer's Mac the test app has a clipboard of its own (`apps/desktop/test/integration/own-clipboard.ts`), also for `editKey` and `textMenuRun`. What would reach the system's instead is refused with an error: `document.execCommand`, `navigator.clipboard`, and keys such as Cmd+C or Shift+Insert. GitHub's runs and other systems use the real one.
+
 **Test apps collect off-screen frames (#260).** An off-screen page paints its frames into the main process as images that V8 doesn't count as memory, so the test driver runs a garbage collection after every 128 MB of frames (`apps/desktop/test/integration/app-driver.ts`). Memory figures taken from test apps, `MEMORY_MB` among them, therefore differ from the real app's, which never renders off-screen.
 
 **Wait for the effect, never for time.** A test that sends input and then sleeps, or waits on a condition that was already true, passes or fails with the machine's load (issue #26). The harness gives four waits:
