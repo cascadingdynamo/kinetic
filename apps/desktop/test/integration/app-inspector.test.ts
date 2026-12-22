@@ -10,39 +10,32 @@
  * section sits among them by order and folds the same way. A typed value over a change someone
  * else made while it was typed is held and marked, until Enter keeps it or Esc drops it (#663).
  */
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { migrateText } from "@kinetic/project";
-import { afterEach, describe, expect, it } from "vitest";
-import { copyExample } from "../helpers/example.js";
+import { describe, expect, it } from "vitest";
 import {
   ANIMATIONS_DONE,
   type AppHarness,
   clickOn,
   INPUT_WAIT_MS,
-  launchApp,
   press,
   slowWritesMs,
   typeText,
 } from "./app-harness.js";
-import { dismissCompact } from "./compact-suggestion.js";
 import { editingSizes, verifyEditingSize } from "./editing-sizes.js";
-import { removeTestDir } from "./electron-harness.js";
+import {
+  clipIn,
+  inspectorCopies,
+  numberInput,
+  PANEL,
+  STORE,
+  section,
+  select,
+  T,
+} from "./inspector-window.js";
 import { previewCanvas, previewPixel } from "./preview-pixel.js";
 
-let app: AppHarness | undefined;
-const temps: string[] = [];
-afterEach(async () => {
-  await app?.quit("cleanup");
-  app = undefined;
-  for (const d of temps.splice(0)) removeTestDir(d);
-});
-
-const STORE = "window.__kineticPreview.store.getState()";
-const T = "window.__kineticTest";
-const PANEL = '[data-panel-body="inspector"]';
-const section = (id: string) => `${PANEL} [data-inspector-section="${id}"]`;
+const openCopy = inspectorCopies();
 
 // The Windows runner clamps the normal window to its desktop. Exercise that
 // layout on the larger Linux display too, including physical click targets.
@@ -50,36 +43,6 @@ const inspectorWindows = [
   { width: 1024, height: 768 },
   { width: 1400, height: 1000 },
 ];
-
-/** A copy of hello-short in the current format (`change` edits its document first, `components`
-    adds component files by name), opened in a window of `size`. */
-async function openCopy(
-  change?: (doc: Record<string, unknown>) => void,
-  size: [number, number] = [1400, 1000],
-  components: Record<string, string> = {},
-) {
-  const dir = mkdtempSync(join(tmpdir(), "kinetic-inspector-"));
-  temps.push(dir);
-  const proj = join(dir, "hello-short");
-  copyExample(proj);
-  const file = join(proj, "project.json");
-  const v = migrateText(readFileSync(file, "utf8"));
-  if ("problem" in v) throw new Error(v.problem.message);
-  const doc = JSON.parse(v.text);
-  change?.(doc);
-  writeFileSync(file, `${JSON.stringify(doc, null, 2)}\n`);
-  for (const [name, code] of Object.entries(components))
-    writeFileSync(join(proj, "components", `${name}.ts`), code);
-  app = await launchApp({ size });
-  const a = app;
-  await a.ui(`window.kinetic.project.open(${JSON.stringify(proj)}).then(() => 0)`);
-  await a.waitFor(`!!${STORE}.project`, { label: "the project opened" });
-  await a.waitFor(`!!document.querySelector(${JSON.stringify(PANEL)})`, {
-    label: "the Inspector is on screen",
-  });
-  await dismissCompact(a);
-  return { a, file };
-}
 
 /** Scrolls the element `js` finds into the middle of its panel (a small window shows only part
     of the Inspector), once the compositor has drawn it there: for a test that reads or presses
@@ -89,18 +52,11 @@ async function reveal(a: AppHarness, js: string) {
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); return true; })()`);
 }
 
-const select = (a: AppHarness, clips: string[]) =>
-  a.ui(`${T}.selection.set({ clips: ${JSON.stringify(clips)}, keyframes: [] })`);
-
 /** The shown sections' ids, in order. */
 const sections = (a: AppHarness) =>
   a.ui(
     `[...document.querySelectorAll('${PANEL} [data-inspector-section]')].map((s) => s.getAttribute("data-inspector-section"))`,
   ) as Promise<string[]>;
-
-/** The number field named `name` in section `id`: its input. */
-const numberInput = (id: string, name: string) =>
-  `[...document.querySelectorAll('${section(id)} .k-inline-num')].find((f) => f.querySelector(".k-inline-num-name")?.textContent === ${JSON.stringify(name)})?.querySelector("input")`;
 
 /** Clicks a number field's box, types `text` and presses Enter. */
 async function typeInto(a: AppHarness, id: string, name: string, text: string) {
@@ -120,11 +76,7 @@ const DESCRIBED = (js: string) =>
 /** The props of the clips `ids`, as project.json holds them. */
 const propsOf = (file: string, ids: string[]) => ids.map((id) => clipOf(file, id).props);
 
-const clipOf = (file: string, id: string) => {
-  const doc = JSON.parse(readFileSync(file, "utf8"));
-  for (const t of doc.tracks) for (const c of t.clips) if (c.id === id) return c;
-  return undefined;
-};
+const clipOf = (file: string, id: string) => clipIn(readFileSync(file, "utf8"), id);
 
 describe("the Inspector", () => {
   it("shows a picture with nothing selected, and a clip's sections made from its props", async () => {

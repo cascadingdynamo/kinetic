@@ -20,6 +20,7 @@
  * group; the clip alone when its group was the whole selection, `selectionAfterClick`). The viewport
  * takes focus so Space plays and a nudge acts on the Timeline after leaving Preview.
  */
+import { sameDocument } from "@kinetic/project";
 import {
   type PointerEvent as ReactPointerEvent,
   useCallback,
@@ -31,6 +32,7 @@ import {
   beginGesture,
   cancelGesture,
   commitGesture,
+  documentUnderGesture,
   type GestureId,
   previewGesture,
 } from "../../history.js";
@@ -211,10 +213,12 @@ export function wireLanePress(o: {
     },
   });
   // Even before the threshold there is a snapshot containing the original
-  // key values. A late payload can replace them without an outside write event.
+  // key values. A late payload can replace them without an outside write event; one
+  // that changes nothing (the reload after a save just before the press) doesn't.
   if (drag.keys)
     unsubscribe = useStore.subscribe((state, before) => {
-      if (!previewing && state.project?.load.project !== before.project?.load.project) abort();
+      if (previewing || state.project?.load.project === before.project?.load.project) return;
+      if (state.opens !== before.opens || !sameDocument(documentUnderGesture(), doc)) abort();
     });
   return abort;
 }
