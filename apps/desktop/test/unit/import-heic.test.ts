@@ -1,5 +1,7 @@
 /** HEIC photos (#436). The fixtures are four colors drawn and saved by macOS: 64 x 48, or
     1024 x 768 in tiles with a preview; `turned` has a made-up place and camera in it. */
+import type { ChildProcess } from "node:child_process";
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { OperationCall, Refusal } from "@kinetic/project";
@@ -10,7 +12,7 @@ import { type ImportOptions, importFiles } from "../../src/main/import-files.js"
 import { heicFacts } from "../../src/main/media-header.js";
 import { applyProjectBatch } from "../../src/main/project-write.js";
 import { agentWordProblems } from "../agent-words.js";
-import { jpegFile, pngFile } from "../helpers/media-files.js";
+import { box, ftyp, jpegFile, pngFile, u16, u32 } from "../helpers/media-files.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
 const fixture = (name: string) =>
@@ -203,6 +205,45 @@ describe("what a HEIC header says", () => {
     expect(await factsOf(fixture("see-through"))).toEqual(see);
   });
 
+  it("counts as transparent only by an alpha picture of the main one", async () => {
+    // item 1 is the main picture, 2 and 3 are others, 4 holds a transparency
+    const header = (...links: [type: string, from: number, ...to: number[]][]) => {
+      const items = [1, 2, 3, 4].map((id) =>
+        box("infe", Buffer.from([2, 0, 0, 0]), u16(id), u16(0), Buffer.from("hvc1\0")),
+      );
+      const link = ([type, from, ...to]: (typeof links)[number]) =>
+        box(type, ...[from, to.length, ...to].map(u16));
+      const alpha = Buffer.from("urn:mpeg:hevc:2015:auxid:1\0");
+      const has = [1, 2, 3].flatMap((id) => [u16(id), Buffer.from([1, 1])]);
+      return Buffer.concat([
+        ftyp("heic", "mif1"),
+        box(
+          "meta",
+          u32(0),
+          box("pitm", u32(0), u16(1)),
+          box("iinf", u32(0), u16(4), ...items),
+          box("iref", u32(0), ...links.map(link)),
+          box(
+            "iprp",
+            box("ipco", box("ispe", u32(0), u32(64), u32(48)), box("auxC", u32(0), alpha)),
+            box("ipma", u32(0), u32(4), ...has, u16(4), Buffer.from([2, 1, 2])),
+          ),
+        ),
+      ]);
+    };
+    const opaque = { transparency: false, moving: true };
+    expect(await factsOf(header(["auxl", 4, 2]))).toMatchObject(opaque);
+    expect(await factsOf(header(["auxl", 4, 1]))).toMatchObject({ transparency: true });
+    expect(await factsOf(header(["auxl", 4, 2, 1]))).toMatchObject({ transparency: true });
+    // the main picture is a grid: its transparency names it, or the tiles it is made of
+    const grid = { transparency: true, moving: false };
+    expect(await factsOf(header(["dimg", 1, 2, 3], ["auxl", 4, 1]))).toMatchObject(grid);
+    expect(await factsOf(header(["dimg", 1, 2, 3], ["auxl", 4, 2, 3]))).toMatchObject(grid);
+    expect(await factsOf(header(["dimg", 1, 2], ["auxl", 4, 3]))).toMatchObject(opaque);
+    // a depth map of the main picture, beside another's transparency
+    expect(await factsOf(header(["auxl", 3, 1], ["auxl", 4, 2]))).toMatchObject(opaque);
+  });
+
   it("refuses what the converter would get wrong", async () => {
     const second = changed(fixture("two"), "pitm", (b, at) => b.writeUInt16BE(2, at + 8));
     expect(await factsOf(second)).toMatchObject({ code: "import.heic" });
@@ -243,6 +284,33 @@ describe.runIf(process.platform === "darwin")("macOS's converter", () => {
     expect(made.includes(Buffer.from("8825000400000001", "hex"))).toBe(true);
     expect(await bring([file])).toMatchObject({ files: [{ already: true }] });
     expect(readFileSync(file)).toEqual(TURNED);
+    expect(readdirSync(temp)).toEqual([]);
+  });
+
+  it("is stopped by a cancel, and leaves nothing", async () => {
+    const started: ChildProcess[] = [];
+    const see = (message: unknown) => {
+      started.push((message as { process: ChildProcess }).process);
+    };
+    const cancel = new AbortController();
+    const heic: ConvertHeic = async (from, to, format, signal) => {
+      subscribe("child_process", see);
+      const done = systemHeic()?.(from, to, format, signal);
+      unsubscribe("child_process", see);
+      // in the same turn: however fast sips is, Node hasn't seen it end yet
+      cancel.abort();
+      await done;
+    };
+    const r = await bring([source("photo.heic")], { heic, signal: cancel.signal });
+    expect(r).toMatchObject({ ok: false, refusal: { code: "import.canceled" } });
+    const [sips] = started;
+    if (!sips || started.length > 1) throw new Error("sips didn't start once");
+    expect(sips.spawnfile).toBe("/usr/bin/sips");
+    expect(sips.killed).toBe(true);
+    if (sips.exitCode === null && sips.signalCode === null)
+      await new Promise((ended) => sips.once("exit", ended));
+    expect(assets()).toEqual([]);
+    expect(copies()).toEqual([]);
     expect(readdirSync(temp)).toEqual([]);
   });
 

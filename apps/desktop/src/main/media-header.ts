@@ -262,11 +262,11 @@ async function heif(h: Header) {
   }
   const b = meta;
   let main = 0;
-  let transparency = false;
   const properties: { type: string; at: number; end: number }[] = [];
   const uses = new Map<number, number[]>();
   const listed: number[] = [];
   const parts = new Set<number>();
+  const links: { type: string; from: number; to: number[] }[] = [];
   for (const box of boxes(b, 12, b.length)) {
     if (box.type === "pitm")
       main = b[box.at] === 0 ? b.readUInt16BE(box.at + 4) : b.readUInt32BE(box.at + 4);
@@ -282,11 +282,14 @@ async function heif(h: Header) {
       const wide = b[box.at] === 0 ? 2 : 4;
       for (const { type, at: from, end } of boxes(b, box.at + 4, box.end)) {
         // a preview or a map names its picture; a picture made of others names those
-        if (type === "thmb" || type === "auxl") parts.add(b.readUIntBE(from, wide));
+        const id = b.readUIntBE(from, wide);
+        if (type === "thmb" || type === "auxl") parts.add(id);
         const last = from + wide + 2 + b.readUInt16BE(from + wide) * wide;
         if (last > end) throw new Damaged();
-        if (type === "dimg")
-          for (let p = from + wide + 2; p < last; p += wide) parts.add(b.readUIntBE(p, wide));
+        const to: number[] = [];
+        for (let p = from + wide + 2; p < last; p += wide) to.push(b.readUIntBE(p, wide));
+        if (type === "dimg") for (const part of to) parts.add(part);
+        links.push({ type, from: id, to });
       }
     }
     if (box.type !== "iprp") continue;
@@ -312,11 +315,19 @@ async function heif(h: Header) {
   let size: { width: number; height: number } | undefined;
   let turned = false;
   let upright = true;
-  for (const { type, at: from, end } of properties)
-    if (type === "auxC") {
-      const text = b.toString("latin1", from + 4, end);
-      transparency ||= ALPHA.some((name) => text.includes(name));
-    }
+  // each read once, however many pictures claim it
+  const alphas = properties.map(({ type, at: from, end }) => {
+    const text = type === "auxC" ? b.toString("latin1", from + 4, end) : "";
+    return ALPHA.some((name) => text.includes(name));
+  });
+  const isAlpha = (id: number) => (uses.get(id) ?? []).some((n) => alphas[n - 1]);
+  // the main picture, and the tiles it is made of: transparency can belong to either
+  const shown = new Set([main]);
+  for (const { type, from, to } of links)
+    if (type === "dimg" && from === main) for (const id of to) shown.add(id);
+  const transparency = links.some(
+    ({ type, from, to }) => type === "auxl" && to.some((id) => shown.has(id)) && isAlpha(from),
+  );
   for (const n of uses.get(main) ?? []) {
     const property = properties[n - 1];
     if (property?.type === "ispe")
