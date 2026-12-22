@@ -306,7 +306,7 @@ function bursts(seconds: number, seed: number) {
     x = (x * 48271) % 2147483647;
     if (i % 9000 < 6000) samples[i] = Math.round(((x / 2147483647) * 0.8 - 0.4) * 32768) / 32768;
   }
-  const file = wavFile(samples.length);
+  const file = wavFile(samples.length, { rate: SOUND_RATE });
   for (const [i, v] of samples.entries()) file.writeInt16LE(v * 32768, 44 + 2 * i);
   return { file, samples, rate: SOUND_RATE };
 }

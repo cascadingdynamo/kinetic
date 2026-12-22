@@ -176,14 +176,15 @@ app.whenReady().then(async () => {
           await inPage("window.ownEncoder = AudioEncoder; window.AudioEncoder = undefined");
         // `soundSource` puts both sides of a second into one array: nothing else does that
         if (c.alterSound)
-          await inPage(`window.ownSet = Float32Array.prototype.set;
+          // in a block: a page's script can't declare the same names a second time
+          await inPage(`{ window.ownSet = Float32Array.prototype.set;
             let second = 0;
             const alter = (left, right, second) => { ${c.alterSound} };
             Float32Array.prototype.set = function (from, at = 0) {
               window.ownSet.call(this, from, at);
               if (at > 20000 && at === from.length && this.length === 2 * at)
                 alter(this.subarray(0, at), this.subarray(at), second++);
-            }`);
+            } }`);
         try {
           const r = await host.exportMp4(
             await loadProjectFolder(c.dir),
