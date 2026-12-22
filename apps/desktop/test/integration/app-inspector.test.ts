@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { migrateText } from "@kinetic/project";
 import { afterEach, describe, expect, it } from "vitest";
+import { oneLine } from "../../src/shared/one-line.js";
 import { copyExample } from "../helpers/example.js";
 import {
   ANIMATIONS_DONE,
@@ -581,28 +582,34 @@ describe("the Inspector", () => {
 
   const LONG = "Ranked by the hours played on the Deck this year";
   const rotation = { field: ROTATION, typed: "45", path: ["transform", "rotation"], newer: 30 };
-  const saidRotation = "Rotation wasn't set to “45”: it became “30” as you typed";
+  const saidRotation = "Rotation changed as you typed, so “45” wasn't used";
   it.each([
-    { how: "found on the press", ...rotation, other: "cap2", says: saidRotation },
-    { how: "already marked", ...rotation, marked: 20, other: "cap2", says: saidRotation },
+    { how: "found on the press", ...rotation, says: saidRotation },
+    { how: "already marked", ...rotation, marked: 20, says: saidRotation },
     { how: "a clip of another kind", ...rotation, other: "chart", says: saidRotation },
+    {
+      how: "several clips, the second one changed",
+      ...rotation,
+      clips: ["cap1", "cap2"],
+      changed: "cap2",
+      other: "chart",
+      says: saidRotation,
+    },
     {
       how: "a long text, cut short",
       field: TEXT_FIELD,
-      typed: "Typed",
+      typed: LONG,
       path: ["props", "text"],
-      newer: LONG,
-      other: "cap2",
-      says: `Text wasn't set to “Typed”: it became “${LONG.slice(0, 40)}…” as you typed`,
+      newer: "Intro v2",
+      says: `Text changed as you typed, so “${oneLine(LONG, 40)}” wasn't used`,
     },
     {
-      how: "a color's alpha, the newer color whole",
+      how: "a color's alpha",
       field: `document.querySelector('${section("inspector.content")} .k-colorfield .k-inline-num input')`,
       typed: "50",
       path: ["props", "color"],
       newer: "#00ff00",
-      other: "cap2",
-      says: "Text Color wasn't set to “50%”: it became “#00ff00” as you typed",
+      says: "Text Color changed as you typed, so “50%” wasn't used",
     },
   ] as {
     how: string;
@@ -612,12 +619,16 @@ describe("the Inspector", () => {
     newer: unknown;
     /** An agent's value the draft is marked over (Enter) before the newer one comes. */
     marked?: unknown;
-    other: string;
+    /** The clips typed for (cap1), the one the agent changes (cap1), the one then pressed (cap2). */
+    clips?: string[];
+    changed?: string;
+    other?: string;
     says: string;
   }[])("a typed value dropped for an agent's newer one says so once: $how", async (c) => {
-    const { a, file } = await typedNotCommitted(c.field, c.typed);
+    const { changed = "cap1", other = "cap2" } = c;
+    const { a, file } = await typedNotCommitted(c.field, c.typed, c.clips);
     const agentSets = async (value: unknown) => {
-      const call = { type: "setProp", payload: { clip: "cap1", path: c.path, value } };
+      const call = { type: "setProp", payload: { clip: changed, path: c.path, value } };
       await a.ui(
         `${T}.history.applyBatch([${JSON.stringify(call)}], { by: "agent:Helper" }).then(() => 0)`,
       );
@@ -633,13 +644,13 @@ describe("the Inspector", () => {
     }
     await agentSets(c.newer);
     expect(await toasts()).toEqual([]);
-    await clickOn(a, `${TIMELINE} [data-clip="${c.other}"]`);
+    await clickOn(a, `${TIMELINE} [data-clip="${other}"]`);
     await a.settle();
     await a.whenSettled();
-    expect.soft(await a.ui(`${STORE}.selection.clips`)).toEqual([c.other]);
+    expect.soft(await a.ui(`${STORE}.selection.clips`)).toEqual([other]);
     expect.soft(await toasts()).toEqual([c.says]);
     const [group, value] = c.path as [string, string];
-    expect.soft(clipOf(file, "cap1")[group][value]).toBe(c.newer);
+    expect.soft(clipOf(file, changed)[group][value]).toBe(c.newer);
   });
 
   it("a press on the field's own name keeps typing; text that is no number is dropped; Space then plays", async () => {

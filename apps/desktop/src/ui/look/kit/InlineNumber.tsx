@@ -525,7 +525,7 @@ function InlineNumberField(props: InlineNumberFieldProps) {
       setInvalid(false);
     },
     root,
-    () => [draftNow.current ?? "", formatted],
+    () => draftNow.current ?? "",
   );
   const setDraft = (next: string | null) => {
     if (next === draftNow.current) return;

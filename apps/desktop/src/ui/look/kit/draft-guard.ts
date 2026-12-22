@@ -39,8 +39,8 @@ export interface DraftWatch {
   written(): boolean;
   /** Someone wrote it: the newer value's text, for the row's mark; null: the mark goes. */
   stale(newer: string | null): void;
-  /** Other clips are being selected, so the held draft goes unwritten: its text, and the value's. */
-  dropped?(typed: string, newer: string): void;
+  /** Other clips are being selected, so the held draft goes unwritten: its text. */
+  dropped?(typed: string): void;
 }
 
 export interface DraftGuard {
@@ -110,7 +110,7 @@ export function leaveDrafts(): void {
 function fieldGuard(
   watch: () => DraftWatch | undefined,
   el: RefObject<HTMLElement | null>,
-  texts: () => readonly [typed: string, newer: string],
+  typed: () => string,
 ): DraftGuard {
   const guard = draftGuard(watch);
   let stop: (() => void) | undefined;
@@ -120,7 +120,7 @@ function fieldGuard(
   };
   const leaveForGood = () => {
     leave();
-    if (guard.held()) watch()?.dropped?.(...texts());
+    if (guard.held()) watch()?.dropped?.(typed());
   };
   return {
     ...guard,
@@ -152,24 +152,24 @@ function fieldGuard(
 /**
  * `draftGuard` made once per field, calling the field's latest `watch`. `el` is the field with its
  * own controls: a press inside it never ends typing. When the watch's target changes, a draft that
- * wasn't typed for it goes: `drop` clears the field's own draft state. `texts` gives the draft and
- * the value it would replace, as the field shows them now.
+ * wasn't typed for it goes: `drop` clears the field's own draft state. `typed` gives the draft's
+ * text now.
  */
 export function useDraftGuard(
   watch: DraftWatch | undefined,
   drop: () => void,
   el: RefObject<HTMLElement | null>,
-  texts: () => readonly [typed: string, newer: string],
+  typed: () => string,
 ): DraftGuard {
   const latest = useRef(watch);
   latest.current = watch;
-  const latestTexts = useRef(texts);
-  latestTexts.current = texts;
+  const latestTyped = useRef(typed);
+  latestTyped.current = typed;
   const guard = useRef<DraftGuard | null>(null);
   guard.current ??= fieldGuard(
     () => latest.current,
     el,
-    () => latestTexts.current(),
+    () => latestTyped.current(),
   );
   const target = watch?.target;
   // before the next input event: no key or blur may reach the new target with the old draft

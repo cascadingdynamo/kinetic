@@ -12,6 +12,7 @@
  */
 import { CLIP_LABELS, type ClipLabel, type OperationCall, type Problem } from "@kinetic/project";
 import { type CSSProperties, type ReactNode, useId, useMemo, useRef, useState } from "react";
+import { oneLine } from "../../../shared/one-line.js";
 import { t, userText } from "../../../shared/strings/index.js";
 import { type ClipMeta, labelCalls, labelState } from "../../editing/clip-meta.js";
 import { editValue } from "../../editing/edit-value.js";
@@ -105,14 +106,8 @@ function staleWords({ newer, by, undone }: StaleMark) {
   return t("inspector.field.stale.unknown", { value });
 }
 
-/** The most characters of a value a toast shows (a caption's text can be any length). */
-const MAX_VALUE_SAID = 40;
-const said = (value: string) => {
-  const chars = [...value];
-  return userText(
-    chars.length > MAX_VALUE_SAID ? `${chars.slice(0, MAX_VALUE_SAID).join("")}…` : value,
-  );
-};
+/** The most characters of what was typed that a toast shows (a caption can be any length). */
+const MAX_TYPED_SAID = 40;
 
 /** A row's watch for its typed field (the kit's `DraftWatch`) and the mark it shows: whether
     someone wrote the value since typing began, and who, is the history's newest write to it. */
@@ -143,12 +138,11 @@ export function useStaleMark(
         const w = newer === null ? undefined : last();
         setMark(newer === null ? null : { newer, by: w?.by, undone: w?.undone ?? false });
       },
-      dropped: (typed, newer) =>
+      dropped: (typed) =>
         useStore.getState().toast(
           t("inspector.field.stale.dropped", {
             name,
-            typed: said(typed),
-            newer: said(newer),
+            typed: userText(oneLine(typed, MAX_TYPED_SAID)),
           }),
           "warn",
         ),
@@ -410,7 +404,7 @@ export function TextRow({
     watch,
     () => setDraft(null),
     row,
-    () => [draft ?? "", value],
+    () => draft ?? "",
   );
   const drop = () => {
     guard.end();

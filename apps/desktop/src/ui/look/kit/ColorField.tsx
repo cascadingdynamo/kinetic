@@ -105,7 +105,7 @@ export function ColorField({
     watch,
     () => setHex(HEX_IDLE),
     hexEl,
-    () => [hex.draft ?? "", rgbHex(color)],
+    () => hex.draft ?? "",
   );
   const toHex = (next: HexState) => {
     if (next.draft === null) guard.end();
@@ -123,7 +123,7 @@ export function ColorField({
   const alphaWatch: DraftWatch | undefined = watch && {
     ...watch,
     stale: (newer) => watch.stale(newer === null ? null : value),
-    dropped: (typed) => watch.dropped?.(`${typed}${t("kit.colorField.alphaUnit")}`, value),
+    dropped: (typed) => watch.dropped?.(`${typed}${t("kit.colorField.alphaUnit")}`),
   };
 
   // The picker's session; the callbacks it calls are always the latest.
