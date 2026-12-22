@@ -5,6 +5,7 @@
  */
 
 import type {
+  HeldBack,
   OperationCall,
   Problem,
   ProjectDoc,
@@ -101,8 +102,10 @@ export type DraftChange =
   | { status: "selected"; field?: DraftField }
   | { status: "unchanged" | "skipped" }
   /** `needs`: the change left out before it that alone keeps it out. Absent when there is none
-      such, or when the time to look for it ran out. */
-  | { status: "blocked"; reason: string; needs?: number }
+      such, or when the time to look for it ran out. `held`: the clip and value it depends on, and
+      the changes left out, by index, or the creator's edits that hold it back by themselves; none
+      when that can't be told. `HeldBack` has an example of each. */
+  | { status: "blocked"; reason: string; needs?: number; held?: HeldBack }
   | { status: "conflict"; field: DraftField };
 /** `item`, with the code "project.asar": the file or folder to rename. */
 export type DraftRefusal = ShownRefusal & { item?: string };

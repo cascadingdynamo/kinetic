@@ -27,6 +27,7 @@ export {
   unseenWarning,
   withFrameRate,
 } from "./conflicts.js";
+export type { HeldBack } from "./draft-independence.js";
 export { draftObservations, replayDraft, stageDraft } from "./draft-replay.js";
 export {
   aspectLabel,
