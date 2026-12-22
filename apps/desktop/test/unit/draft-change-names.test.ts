@@ -74,10 +74,10 @@ describe("a change's name", () => {
     expect(say("setProp", { clip, path, value })).toBe(words);
   });
 
-  it("says a keyframe's value and its time from the clip's start", () => {
+  it("says a keyframe's value and its time in the project, as its frame is", () => {
     const path = ["transform", "scale"];
     expect(say("setKeyframe", { clip, path, frame: 15, value: 1.5 })).toBe(
-      "Change Scale of Text to 150%, 0.50s from Its Start",
+      "Change Scale of Text to 150% at 0.50s",
     );
     expect(say("setAnimated", { clip, path, animated: true, frame: 0 })).toBe(
       "Animate Scale of Text",

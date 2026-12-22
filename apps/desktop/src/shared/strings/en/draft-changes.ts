@@ -173,9 +173,9 @@ export const draftChanges = {
     note: "A change in the draft review: the effect is drawn earlier or later. {clip}: a clip's name.",
   },
   "drafts.change.key": {
-    text: "{change}, {time} from Its Start",
+    text: "{change} at {time}",
     slot: "label",
-    note: "A change in the draft review: a keyframe. {change}: such as 'Change Scale of Title to 150%'. {time}: how long after the clip's start.",
+    note: "A change in the draft review: a keyframe. {change}: such as 'Change Scale of Title to 150%'. {time}: where it is on the Timeline.",
   },
   "drafts.change.keyRemove": {
     text: "Remove {prop} Keyframe of {clip}",

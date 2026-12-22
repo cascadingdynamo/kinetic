@@ -488,7 +488,7 @@ function DraftReviewDialog({ open }: { open: boolean }) {
                         <span className="k-drafts-slot">
                           {why && first === undefined && (
                             <Tooltip title={why} describe={false}>
-                              <span>
+                              <span className="k-drafts-slot">
                                 <Badge tone="warn" icon={<AlertIcon />} name="draft-blocked" />
                               </span>
                             </Tooltip>
