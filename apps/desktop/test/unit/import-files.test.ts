@@ -14,7 +14,13 @@ import { basename, dirname, join } from "node:path";
 import { say } from "@kinetic/engine";
 import type { OperationCall, Refusal } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { type FileIo, ioOf, type OpenFile, REAL_IO } from "../../src/main/atomic-file.js";
+import {
+  type FileIo,
+  type FileStamp,
+  ioOf,
+  type OpenFile,
+  REAL_IO,
+} from "../../src/main/atomic-file.js";
 import { type ImportOptions, importFiles } from "../../src/main/import-files.js";
 import { applyProjectBatch } from "../../src/main/project-write.js";
 import { agentWordProblems } from "../agent-words.js";
@@ -179,6 +185,58 @@ describe("importing files", () => {
     expect(readFileSync(join(dir, "assets/images/Photo.PNG"), "utf8")).toBe("someone's");
   });
 
+  it("never puts a new copy where the project lists a missing file, however it is written", async () => {
+    symlinkSync(join(dir, "assets/images"), join(dir, "pics"), "junction");
+    mkdirSync(join(dir, "assets/images"), { recursive: true });
+    const missing = ["assets/images/Photo.png", "assets/images/e\u0301.png", "pics/linked.png"];
+    const listed = missing.map((path, i) => ({ id: `old${i}`, type: "image", path }));
+    writeProject(listed);
+    const files = ["photo.png", "\u00e9.png", "linked.png"];
+    const refusal = { code: "test.no", message: say`No.` };
+    const from = files.map((f, i) => source(f, pngFile(4, 4 + i)));
+    expect(await bring(from, { write: async () => refusal })).toMatchObject({ refusal });
+    expect(names()).toEqual([]);
+    const r = await bring(from);
+    if (!r.ok) throw new Error("refused");
+    expect(r.files.map((f) => f.path)).toEqual([
+      "assets/images/photo-2.png",
+      "assets/images/\u00e9-2.png",
+      "assets/images/linked-2.png",
+    ]);
+    // the copy left by an Undo is found past the taken name
+    writeProject(listed);
+    expect(await bring(from)).toMatchObject({ files: r.files.map(({ path }) => ({ path })) });
+    expect(names()).toHaveLength(3);
+  });
+
+  it("counts an edit that lands while it copies", async () => {
+    let landed = false;
+    const progress = () => {
+      if (landed) return;
+      landed = true;
+      writeProject([{ id: "theirs", type: "image", path: "assets/images/a.png" }]);
+    };
+    expect(await bring([source("a.png")], { progress })).toMatchObject({
+      files: [{ path: "assets/images/a-2.png" }],
+    });
+    expect(assets().map((a) => a.path)).toEqual(["assets/images/a.png", "assets/images/a-2.png"]);
+  });
+
+  it("stops when another edit lists the new copy itself, and leaves it to that edit", async () => {
+    const io: Partial<FileIo> = {
+      link: async (a, b) => {
+        await REAL_IO.link(a, b);
+        writeProject([{ id: "theirs", type: "image", path: "assets/images/a.png" }]);
+      },
+    };
+    expect(await bring([source("a.png")], { io })).toMatchObject({
+      ok: false,
+      refusal: { code: "import.changed" },
+    });
+    expect(names()).toEqual(["a.png"]);
+    expect(await bring([join(from, "a.png")])).toMatchObject({ files: [{ asset: "theirs" }] });
+  });
+
   it("follows a link to its file and copies the file", async () => {
     symlinkSync(source("real.png"), join(from, "link.png"));
     await bring([join(from, "link.png")]);
@@ -272,6 +330,41 @@ describe("when something goes wrong", () => {
     const r = await bring([source("big.png", BIG)], { io });
     expect(r).toMatchObject({ ok: false, refusal: { code: "import.diskFull" } });
     if (!r.ok) expect(r.refusal.message).toMatch(/^The disk is full\. Free 3 MB, then/);
+  });
+
+  it("needs room once for a file given twice", async () => {
+    const io = { freeBytes: async () => BIG.length };
+    const big = source("big.png", BIG);
+    linkSync(big, join(from, "other.png"));
+    const steps: number[] = [];
+    const r = await bring([big, big, join(from, "other.png")], {
+      io,
+      progress: (done, total) => steps.push(done / total),
+    });
+    expect(r).toMatchObject({ ok: true, files: [{}, {}, {}] });
+    expect(steps.at(-1)).toBe(1);
+    expect(Math.max(...steps)).toBe(1);
+  });
+
+  it("removes its temporary copy where a file's id changes at its first write (FAT)", async () => {
+    let written = 0;
+    const cancel = new AbortController();
+    const id = (s: FileStamp) => (written > 0 ? s : { ...s, ino: s.ino + 1n });
+    const io = opened(
+      (_, how) => how === "new",
+      (file) => ({
+        stamp: async () => id(await file.stamp()),
+        append: async (piece) => {
+          await file.append(piece);
+          written += piece.length;
+          cancel.abort();
+        },
+      }),
+    );
+    expect(await bring([source("big.png", BIG)], { io, signal: cancel.signal })).toMatchObject({
+      refusal: { code: "import.canceled" },
+    });
+    expect(names()).toEqual([]);
   });
 
   it.each(["ENOSPC", "EDQUOT", "EIO"])("the disk fails with %s halfway", async (code) => {
@@ -534,6 +627,23 @@ describe("after a kill", () => {
     mkdirSync(join(dir, "assets/images", temp(998)));
     await bring([source("a.png")], { alive });
     expect(names()).toEqual([...keep, temp(998), "a.png"].sort());
+  });
+
+  it("without hard links: takes back a name it had only claimed", async () => {
+    const kill = {
+      link: () => Promise.reject(fault("ENOTSUP")),
+      rename: () => Promise.reject(fault("KILL")),
+    };
+    put("assets/images/other.png", "");
+    await killedAt(() => kill);
+    expect(names()).toHaveLength(3);
+    expect(readFileSync(join(dir, "assets/images/a.png"), "utf8")).toMatch(/^Kinetic import/);
+    expect(await bring([join(from, "a.png")])).toMatchObject({
+      files: [{ path: "assets/images/a.png" }],
+    });
+    // an empty file of someone else's stays
+    expect(names()).toEqual(["a.png", "other.png"]);
+    expect(readFileSync(join(dir, "assets/images/a.png"))).toEqual(BIG);
   });
 
   /** The disk stops answering at one step, as after a kill: nothing later happens. */

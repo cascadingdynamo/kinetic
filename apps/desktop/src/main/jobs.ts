@@ -21,6 +21,14 @@ export function createJobs(changed: (jobs: Job[]) => void = () => {}) {
   let last = 0;
   let stopped = false;
   const list = () => [...running.values()].map(({ job }) => ({ ...job }));
+  /** A display that fails must not fail the job, nor keep it in the list. */
+  const tell = () => {
+    try {
+      changed(list());
+    } catch (e) {
+      console.error("jobs: showing them failed", e);
+    }
+  };
 
   return {
     list,
@@ -35,16 +43,16 @@ export function createJobs(changed: (jobs: Job[]) => void = () => {}) {
         work(cancel.signal, (done, total) => {
           if (!running.has(job.id)) return;
           Object.assign(job, { done, total });
-          changed(list());
+          tell();
         }),
       );
       running.set(job.id, { job, cancel, ended: result.catch(() => {}) });
-      changed(list());
+      tell();
       try {
         return await result;
       } finally {
         running.delete(job.id);
-        changed(list());
+        tell();
       }
     },
     cancel(id: number): void {

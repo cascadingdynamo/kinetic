@@ -1,9 +1,12 @@
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  ALL_FORMATS,
+  BufferSource,
   BufferTarget,
   EncodedAudioPacketSource,
   EncodedPacket,
+  Input,
   Mp4OutputFormat,
   Output,
 } from "mediabunny";
@@ -16,6 +19,7 @@ import {
   ftyp,
   gifFile,
   jpegFile,
+  m4aBoxes,
   mp3File,
   pngFile,
   wavFile,
@@ -126,6 +130,68 @@ describe("what a file is, by its header", () => {
   });
 });
 
+describe("the length of a sound", () => {
+  /** What the library that will play it says. */
+  async function byLibrary(bytes: Buffer) {
+    const input = new Input({ formats: ALL_FORMATS, source: new BufferSource(bytes) });
+    try {
+      return await (await input.getPrimaryAudioTrack())?.computeDuration();
+    } finally {
+      input.dispose();
+    }
+  }
+  const info = (frames: number) => {
+    const file = mp3File(frames + 1);
+    // a first frame that only counts the others, with an encoder's lead-in of 576 samples
+    file.write("Info", 36, "latin1");
+    file.writeUInt32BE(1, 40);
+    file.writeUInt32BE(frames, 44);
+    file.write("LAME", 48, "latin1");
+    file.set([0x24, 0], 48 + 21);
+    return file;
+  };
+  const id3 = Buffer.concat([Buffer.from("ID3\x03\0\0\0\0\x01\0", "latin1"), Buffer.alloc(128)]);
+  const float = wavFile(1);
+  float.writeUInt16LE(3, 20);
+  float.writeUInt16LE(32, 34);
+  const unfinished = wavFile(1);
+  unfinished.writeUInt32LE(0xffffffff, 4);
+  unfinished.writeUInt32LE(0xffffffff, 40);
+
+  it.each([
+    ["WAV", wavFile(1.25)],
+    ["WAV of decimal numbers", float],
+    ["WAV whose recorder never wrote its size", unfinished],
+    ["MP3", mp3File(77)],
+    ["MP3 with a count and a lead-in", info(20)],
+    ["MP3 behind a tag", Buffer.concat([id3, id3, mp3File(9)])],
+    [
+      "MP3 with a tag at its end",
+      Buffer.concat([mp3File(9), Buffer.from("TAG"), Buffer.alloc(125)]),
+    ],
+    ["M4A in pieces", m4aBoxes({ fragments: [{ count: 50 }, { count: 30, table: true }] })],
+  ])("%s: as the library says", async (_name, bytes) => {
+    const found = await factsOf(bytes);
+    if (!("seconds" in found)) throw new Error("no length");
+    expect(found.seconds).toBeGreaterThan(0);
+    expect(found.seconds).toBeCloseTo((await byLibrary(bytes)) ?? Number.NaN, 5);
+  });
+
+  it("M4A without its lead-in, and an MP4 with a picture track is a video", async () => {
+    expect(await factsOf(m4aBoxes({ seconds: 3, leadIn: 1024 }))).toEqual({
+      kind: "audio",
+      seconds: 3,
+    });
+    expect(await factsOf(m4aBoxes({ seconds: 3, leadIn: 2112, apple: true }))).toEqual({
+      kind: "audio",
+      seconds: 3,
+    });
+    expect(await factsOf(m4aBoxes({ seconds: 3, video: true }))).toMatchObject({
+      code: "import.video",
+    });
+  });
+});
+
 describe("a damaged or hostile file", () => {
   const samples = (): [string, Buffer][] => [
     ["png", pngFile(30, 20, { extra: ["tRNS"] })],
@@ -136,6 +202,10 @@ describe("a damaged or hostile file", () => {
     ["wav", wavFile(0.05)],
     ["mp3", mp3File(4)],
     ["m4a", m4a],
+    [
+      "m4a in pieces",
+      m4aBoxes({ leadIn: 9, fragments: [{ count: 5 }, { count: 3, table: true }] }),
+    ],
   ];
   /** Holds its bytes in memory and counts the reads. */
   const inMemory = (bytes: Buffer) => {
@@ -177,6 +247,56 @@ describe("a damaged or hostile file", () => {
         }
   });
 
+  it("does no work for samples that a small file only claims to have", async () => {
+    // 150 KB that claim 2^20 samples each took the library a minute and 2 GB, all in one go
+    const claims = m4aBoxes({ fragments: Array(1600).fill({ count: 2 ** 20 }) });
+    const { file, reads } = inMemory(claims);
+    expect(await mediaFacts(file, claims.length)).toMatchObject({ kind: "audio" });
+    expect(reads()).toBeLessThan(20);
+  });
+
+  it("gives up on a header made of millions of tiny parts, and lets others work meanwhile", async () => {
+    const wave = Buffer.from("RIFF\xff\xff\xff\xffWAVE", "latin1");
+    const parts: [string, Buffer][] = [
+      ["wav", wave],
+      ["m4a", ftyp("M4A ")],
+      ["mp3", Buffer.alloc(0)],
+      ["png", pngFile(3, 2).subarray(0, 33)],
+      ["gif", gifFile(1).subarray(0, 13)],
+    ];
+    const tiny: Record<string, Buffer> = {
+      wav: Buffer.from("junk\0\0\0\0", "latin1"),
+      m4a: Buffer.from("\0\0\0\x08free", "latin1"),
+      mp3: Buffer.from("ID3\x03\0\0\0\0\0\0", "latin1"),
+      png: Buffer.from("\0\0\0\0teXt\0\0\0\0", "latin1"),
+      gif: Buffer.from("!\xfe\0", "latin1"),
+    };
+    for (const [name, head] of parts) {
+      const part = tiny[name] ?? Buffer.alloc(0);
+      const page = Buffer.alloc(part.length * 65536, part);
+      const cancel = new AbortController();
+      let read = 0;
+      const file = (stop: number): OpenFile => ({
+        ...inMemory(head).file,
+        read: async (into, at) => {
+          await new Promise((r) => setImmediate(r));
+          read += into.length;
+          if (read > stop) cancel.abort();
+          const from = (((at - head.length) % part.length) + part.length) % part.length;
+          page.copy(into, 0, from);
+          if (at < head.length) head.copy(into, 0, at);
+          return into.length;
+        },
+      });
+      const size = 30 * 1024 ** 3;
+      expect(await mediaFacts(file(Number.POSITIVE_INFINITY), size), name).toHaveProperty("why");
+      expect(read, name).toBeLessThan(64 * 1024 * 1024);
+      read = 0;
+      await expect(mediaFacts(file(200_000), size, cancel.signal), name).rejects.toThrow();
+      expect(read, name).toBeLessThan(400_000);
+    }
+  });
+
   it("a size field that promises gigabytes reads nothing of the sort", async () => {
     let most = 0;
     const size = 40 * 1024 ** 3;
@@ -199,15 +319,9 @@ describe("a damaged or hostile file", () => {
 
   it("passes on a disk error instead of calling the file damaged", async () => {
     for (const bytes of [pngFile(3, 2), wavFile(1)]) {
-      let reads = 0;
-      const { file } = inMemory(bytes);
       const fails: OpenFile = {
-        ...file,
-        read: async (into, at) => {
-          if (reads++ > 0 || bytes.length < 200)
-            throw Object.assign(new Error("gone"), { code: "EIO" });
-          return file.read(into, at);
-        },
+        ...inMemory(bytes).file,
+        read: () => Promise.reject(Object.assign(new Error("gone"), { code: "EIO" })),
       };
       await expect(mediaFacts(fails, bytes.length)).rejects.toMatchObject({ code: "EIO" });
     }

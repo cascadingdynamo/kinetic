@@ -5,12 +5,15 @@
  *
  * What it promises about the disk:
  * - It never replaces a file. A copy is made under a marked temporary name and gets its own name
- *   only where nothing has it.
+ *   only where nothing has it, and where no asset waits for a file that is missing.
  * - It removes only what it made: a temporary copy, or a published one when the import fails, and
  *   only while the name still holds that very file and project.json doesn't list it.
- * - A kill leaves at most a marked temporary file, which a later import into that folder removes
- *   once its process is gone, or a whole copy that nothing lists, which the next import of the
- *   same file uses again.
+ * - A kill leaves a marked temporary file, or a whole copy that nothing lists, which the next
+ *   import of the same file uses again. On a drive without hard links it can also leave a line of
+ *   text under the copy's name, which names that temporary file (`claimText`). A later import into
+ *   the folder removes both once their process is gone. Only a kill in the instant between making
+ *   that small file and writing its line leaves an empty one, which nobody can tell from a
+ *   person's own, so it stays.
  */
 import { basename, join, relative, resolve, sep } from "node:path";
 import { BUILTIN_MODIFIERS, fileNamed, type Sentence, say } from "@kinetic/engine";
@@ -145,6 +148,8 @@ const sameFile = (a: FileStamp, b: FileStamp) => a.ino !== 0n && a.dev === b.dev
 /** Temporary copies end in the mark every temporary file of Kinetic has, which names its process. */
 const TEMP = "kinetic-import";
 const TEMP_NAME = /^\.kinetic-import\.(\d{1,10})\.[0-9a-z]+[0-9a-f]{8}\.tmp$/;
+/** What stands under a copy's name until the copy takes it, on a drive without hard links. */
+const claimText = (temp: string) => `Kinetic import in progress: ${temp}\n`;
 /** This process's temporary copies in use, and its published copies not yet in a project: another
     import must neither remove the first nor count on the second. */
 const inUse = new Set<string>();
@@ -199,8 +204,8 @@ export async function importFiles(o: ImportOptions): Promise<ImportResult> {
       refusal: { code, message: say`Couldn't import ${fileNamed(basename(file))}. ${why}` },
     });
   let saving = false;
+  const run = new Import(o, io, copies, refuse);
   try {
-    const run = new Import(o, io, copies, refuse);
     const files = await run.bringIn();
     if (files.length === 0) return { ok: false, refusal: noneOf(refused), refused };
     // by asset: the same file given twice is one
@@ -220,7 +225,7 @@ export async function importFiles(o: ImportOptions): Promise<ImportResult> {
     }
     return { ok: true, files, refused };
   } catch (e) {
-    await removeCopies(resolve(o.dir), copies, io);
+    await run.removeCopies();
     if (e instanceof Stopped) return { ok: false, refusal: e.refusal, refused };
     if (!saving && o.signal?.aborted) return { ok: false, refusal: CANCELED, refused };
     if (codeOf(e) === undefined) throw e;
@@ -243,20 +248,6 @@ function noneOf(refused: readonly RefusedFile[]): Refusal {
   };
 }
 
-/** Removes the copies of an import that failed, each only while it is that very file and
-    project.json, read now, doesn't list it: the write may have landed all the same, and another
-    program may have added the file itself. One that stays is whole, and used again. */
-async function removeCopies(dir: string, copies: readonly Copy[], io: FileIo): Promise<void> {
-  if (copies.length === 0) return;
-  const bytes = await io.readFile(join(dir, "project.json")).catch(() => null);
-  const doc = bytes && writeDocumentOf(bytes);
-  if (!Array.isArray(doc?.assets)) return;
-  const listed = new Set(
-    doc.assets.map((a: { path?: unknown } | null) => nameKey(String(a?.path ?? ""))),
-  );
-  for (const c of copies) if (!listed.has(nameKey(c.path))) await removeOurs(c, io);
-}
-
 /** Removes a file while it is the one `stamp` tells. Its folder may be gone: then so is the file.
     shortcut: a file put at the name between the look and the removal is lost; Node can't remove a
     file by its id, and moving it aside first could hide a file of the user's after a kill. */
@@ -275,6 +266,10 @@ class Import {
   /** Each folder's names by `nameKey`, as listed once and kept up to date. */
   readonly #names = new Map<string, Map<string, string[]>>();
   readonly #added: { at: string; stamp: FileStamp }[] = [];
+  /** The places project.json listed at the start, by `nameKey`. */
+  #listed = new Set<string>();
+  /** Where each asset path leads, by path. */
+  readonly #places = new Map<string, string>();
 
   constructor(
     readonly o: ImportOptions,
@@ -328,7 +323,15 @@ class Import {
       },
     );
     if (toCopy.length > 0) {
-      const total = toCopy.reduce((sum, s) => sum + Number(s.stamp.size), 0);
+      // the same file given twice is copied once
+      const once = new Set(
+        toCopy.filter(
+          (s, i) =>
+            !toCopy.slice(0, i).some((t) => t.real === s.real || sameFile(t.stamp, s.stamp)),
+        ),
+      );
+      const cost = (s: Source) => (once.has(s) ? Number(s.stamp.size) : 0);
+      const total = toCopy.reduce((sum, s) => sum + cost(s), 0);
       const free = await io.freeBytes(this.#root).catch(() => undefined);
       if (free !== undefined && free < total) throw new Stopped(diskFull(total - free));
       let done = 0;
@@ -340,7 +343,7 @@ class Import {
         async (s) => {
           const before = done;
           try {
-            // the same file given twice
+            // the same file, or the same bytes, given twice
             const twin = await this.#assetOf(
               s,
               this.#known.filter((k) => k.mine),
@@ -352,13 +355,13 @@ class Import {
               folders.add(folder);
             }
             const copy = await this.#copy(s, folder, (n) => {
-              done += n;
+              done = Math.min(done + n, before + cost(s));
               o.progress?.(done, total);
             });
             return answer(s, this.#add(s, copy), false);
           } finally {
             // one refused halfway counts as gone through, so the total stays right
-            done = before + Number(s.stamp.size);
+            done = before + cost(s);
             o.progress?.(done, total);
           }
         },
@@ -368,16 +371,53 @@ class Import {
     return [...found].sort(([a], [b]) => a - b).map(([, f]) => f);
   }
 
-  /** The files to add are still what was looked at, right before they are listed. */
+  /** The files to add are still what was looked at, right before they are listed, and no other
+      edit listed one meanwhile. */
   async stillThere(): Promise<void> {
+    const listed = await this.#listedNow();
     for (const { at, stamp } of this.#added) {
       const now = await this.io.stamp(at).catch(() => null);
-      if (!now || !sameVersion(stamp, now))
+      const place = nameKey(at);
+      const theirs = !listed || (listed.has(place) && !this.#listed.has(place));
+      if (theirs || !now || !sameVersion(stamp, now))
         throw new Stopped({
           code: "import.changed",
           message: say`Another program changed ${fileNamed(basename(at))} in the project during the import. Import again.`,
         });
     }
+  }
+
+  /** The places of every asset path project.json lists now, by `nameKey`: a missing file's too,
+      as a new file there would become that asset's. Null when it can't be read. */
+  async #listedNow(): Promise<Set<string> | null> {
+    const bytes = await this.io.readFile(join(this.#root, "project.json")).catch(() => null);
+    const assets = bytes && writeDocumentOf(bytes)?.assets;
+    if (!Array.isArray(assets)) return null;
+    const listed = new Set<string>();
+    for (const a of assets) {
+      const path: unknown = a?.path;
+      if (typeof path !== "string") continue;
+      let place = this.#places.get(path);
+      if (place === undefined) {
+        // a path that can't be followed counts as written
+        const traced = await this.#trace(path).catch(() => null);
+        place = nameKey(traced?.path ?? resolve(this.#root, path));
+        this.#places.set(path, place);
+      }
+      listed.add(place);
+      listed.add(nameKey(resolve(this.#root, path)));
+    }
+    return listed;
+  }
+
+  /** Removes the copies of an import that failed, each only while it is that very file and
+      project.json, read now, doesn't list it: the write may have landed all the same, and another
+      program may have added the file itself. One that stays is whole, and used again. */
+  async removeCopies(): Promise<void> {
+    if (this.copies.length === 0) return;
+    const listed = await this.#listedNow();
+    if (!listed) return;
+    for (const c of this.copies) if (!listed.has(nameKey(c.at))) await removeOurs(c, this.io);
   }
 
   /** Reads the project, and refuses before any copying what the write would refuse after it. */
@@ -396,6 +436,7 @@ class Import {
     const trial = { asset: { type: "image", path: "assets/images/a.png" } };
     const plan = planWrite(bytes, [{ type: "addAsset", payload: trial }], this.#context);
     if ("problem" in plan) throw plan.refusal ? new Stopped(plan.refusal) : cannot(plan.reason);
+    this.#listed = (await this.#listedNow()) ?? new Set();
     const { assets } = plan.docs.before;
     for (const a of Array.isArray(assets) ? assets : []) {
       if (typeof a?.id !== "string") continue;
@@ -482,9 +523,10 @@ class Import {
     const folder = await this.#folder(s.facts.kind);
     const names = await this.#namesIn(folder);
     for (let n = 1; ; n++) {
-      const taken = names.get(nameKey(this.#nameFor(s, n)));
-      if (!taken) return null;
-      for (const name of taken) {
+      const wanted = this.#nameFor(s, n);
+      const taken = names.get(nameKey(wanted));
+      if (!taken && !this.#listed.has(nameKey(join(folder, wanted)))) return null;
+      for (const name of taken ?? []) {
         const at = join(folder, name);
         // shortcut: a copy another process's running import may yet take back isn't known here;
         // `stillThere` looks once more. A lock across processes would close the rest.
@@ -570,24 +612,56 @@ class Import {
         if (codeOf(e) === "ENOENT") return [];
         throw e;
       });
-      for (const name of listed) take(names, name);
+      const gone = await this.#dropStale(folder, listed);
+      for (const name of listed) if (!gone.has(name)) take(names, name);
       this.#names.set(folder, names);
-      await this.#dropStale(folder, listed);
     }
     return names;
   }
 
-  /** Removes temporary copies whose process is gone.
+  /** Removes temporary copies whose process is gone, with the names those had claimed, and gives
+      what it removed.
       shortcut: a process on another computer, on a shared drive, counts as gone; its import then
       fails and nothing of the user's is lost. */
-  async #dropStale(folder: string, names: readonly string[]): Promise<void> {
+  async #dropStale(folder: string, names: readonly string[]): Promise<Set<string>> {
+    const gone = new Set<string>();
     const alive = this.o.alive ?? pidAlive;
+    const drop = async (name: string) => {
+      await this.io.unlink(join(folder, name));
+      gone.add(name);
+    };
     for (const name of names) {
       const pid = Number(TEMP_NAME.exec(name)?.[1] ?? Number.NaN);
       const at = join(folder, name);
       if (Number.isNaN(pid) || inUse.has(at) || (pid !== process.pid && alive(pid))) continue;
       const stamp = await this.io.stamp(at).catch(() => null);
-      if (stamp?.plain) await this.io.unlink(at).catch(() => {});
+      if (!stamp?.plain) continue;
+      try {
+        // first the claim: without the temporary file nothing would tell it
+        for (const n of names) if (await this.#isClaim(join(folder, n), name)) await drop(n);
+        await drop(name);
+      } catch {
+        // in use, or not allowed: a later import tries again
+      }
+    }
+    return gone;
+  }
+
+  /** Whether a file is only the claim that the temporary copy `temp` made on that name. */
+  async #isClaim(at: string, temp: string): Promise<boolean> {
+    const text = Buffer.from(claimText(temp));
+    const size = (await this.io.stamp(at).catch(() => null))?.size;
+    if (size !== BigInt(text.length)) return false;
+    const file = await this.io.open(at, "read").catch(() => null);
+    if (!file) return false;
+    try {
+      const bytes = Buffer.alloc(text.length);
+      await file.read(bytes, 0);
+      return bytes.equals(text);
+    } catch {
+      return false;
+    } finally {
+      await file.close().catch(() => {});
     }
   }
 
@@ -607,6 +681,8 @@ class Import {
           await out.sync();
           made = await out.stamp();
         } catch (e) {
+          // still open, so it is our file: on FAT its id changes at its first write
+          made = await out.stamp().catch(() => made);
           await out.close().catch(() => {});
           // a FAT drive takes no file over 4 GB
           if (codeOf(e) === "EFBIG")
@@ -653,9 +729,16 @@ class Import {
 
   async #publish(s: Source, folder: string, temp: string, stamp: FileStamp): Promise<Copy> {
     const names = await this.#namesIn(folder);
+    // read once more: an edit may have landed while this file was copied
+    const listed = await this.#listedNow();
+    if (!listed)
+      throw new Stopped({
+        code: "import.project",
+        message: say`Can't add to this project: Kinetic can't read project.json any more.`,
+      });
     for (let n = 1; ; n++) {
       const name = this.#nameFor(s, n);
-      if (names.has(nameKey(name))) continue;
+      if (names.has(nameKey(name)) || listed.has(nameKey(join(folder, name)))) continue;
       const copy = { at: join(folder, name), path: `${FOLDERS[s.facts.kind]}/${name}`, stamp };
       inUse.add(copy.at);
       const placed = await placeNew(this.io, temp, copy).catch((e) => {
@@ -689,7 +772,7 @@ const lostCopy = () =>
 
 /**
  * Gives `temp` the name `copy.at` if nothing has it, never replacing a file: a hard link, or on a
- * drive without them an empty file made only where there is none, which the copy then replaces.
+ * drive without them a small file made only where there is none, which the copy then replaces.
  * False when the name is taken. `copy.stamp` is the published file's from here on.
  */
 async function placeNew(io: FileIo, temp: string, copy: Copy): Promise<boolean> {
@@ -705,7 +788,7 @@ async function placeNew(io: FileIo, temp: string, copy: Copy): Promise<boolean> 
   if (now || codeOf(linked.error) === "EEXIST") return false;
 
   try {
-    await io.writeNew(at, new Uint8Array());
+    await io.writeNew(at, claimText(basename(temp)));
   } catch (e) {
     if (codeOf(e) === "EEXIST") return false;
     throw e;

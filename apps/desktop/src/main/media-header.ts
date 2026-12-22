@@ -1,13 +1,15 @@
 /**
  * What a file is, read from its header and never from its name: a picture, a sound or a font, with
- * the facts a caller needs to place it, or why Kinetic can't use it. The file is untrusted: every
- * read is bounded, a length or offset in it is never believed past the end of what was read, and
- * whatever makes no sense is "damaged". An error here that isn't a `Damaged` is the disk's.
+ * the facts a caller needs to place it, or why Kinetic can't use it. The file is untrusted: the
+ * reading and the work are bounded (`Header`), a length or offset in it is never believed past the
+ * end of what was read, and whatever makes no sense is "damaged". An error here that isn't a
+ * `Damaged` is the disk's.
  */
 import { joined, type Sentence, say } from "@kinetic/engine";
-import { CustomSource, Input } from "mediabunny";
 import { READABLE_SOUNDS } from "../shared/readable-sounds.js";
 import type { OpenFile } from "./atomic-file.js";
+import { Damaged, Header, PIECE } from "./header-reader.js";
+import { soundLength } from "./sound-length.js";
 
 /** Width and height as shown, a phone's rotation counted. `transparency`: the file has a channel
     for it, which doesn't prove that any pixel is see-through. */
@@ -27,15 +29,12 @@ export interface MediaProblem {
   why: Sentence;
 }
 
-/** The header is cut short or contradicts itself. */
-class Damaged extends Error {}
-
 const damaged: MediaProblem = {
   code: "import.damaged",
   why: say`The file is damaged or incomplete. Get it again, then import that.`,
 };
 const soundNames = joined(
-  READABLE_SOUNDS.map((s) => say`${s.name}`),
+  READABLE_SOUNDS.map((name) => say`${name}`),
   ", ",
 );
 const unreadableSound: MediaProblem = {
@@ -69,37 +68,8 @@ const PROBLEMS = {
   },
 } satisfies Record<string, MediaProblem>;
 
-const PIECE = 64 * 1024;
-/** Pieces read for one header: 16 MB. A picture's size comes long before. */
-const MOST_PIECES = 256;
-/** The largest single part of a header held in memory: a very long sound's index, or a picture's
-    list of items. */
-const MOST_SOUND_INDEX = 32 * 1024 * 1024;
+/** The longest list of items of an AVIF picture held in memory. */
 const MOST_ITEMS = 1024 * 1024;
-
-/** Reads small parts of a file through one piece kept in memory. */
-class Header {
-  #piece = Buffer.alloc(0);
-  #from = 0;
-  #reads = 0;
-  constructor(
-    readonly file: OpenFile,
-    readonly size: number,
-  ) {}
-
-  /** Exactly `length` bytes at `at`. */
-  async bytes(at: number, length: number): Promise<Buffer> {
-    if (at + length > this.size) throw new Damaged();
-    if (at < this.#from || at + length > this.#from + this.#piece.length) {
-      if (++this.#reads > MOST_PIECES) throw new Damaged();
-      const piece = Buffer.alloc(Math.min(Math.max(PIECE, length), this.size - at));
-      this.#piece = piece.subarray(0, await this.file.read(piece, at));
-      this.#from = at;
-      if (this.#piece.length < length) throw new Damaged();
-    }
-    return this.#piece.subarray(at - this.#from, at - this.#from + length);
-  }
-}
 
 type Size = Omit<PictureFacts, "kind">;
 
@@ -319,53 +289,13 @@ async function avif(h: Header, moving: boolean): Promise<Size> {
   };
 }
 
-/** The length of a sound one of `READABLE_SOUNDS` can read. `audioOnly`: its header says so. */
-async function sound(
-  file: OpenFile,
-  size: number,
-  audioOnly: boolean,
-  signal: AbortSignal | undefined,
-): Promise<MediaFacts | MediaProblem> {
-  let disk: { error: unknown } | undefined;
-  // An MP3 without an index is gone through once. Nothing needs more than that and its own index.
-  let left = 2 * size + 2 * MOST_SOUND_INDEX;
-  const input = new Input({
-    formats: READABLE_SOUNDS.map((s) => s.format),
-    source: new CustomSource({
-      getSize: () => size,
-      read: async (start, end) => {
-        signal?.throwIfAborted();
-        left -= end - start;
-        if (end - start > MOST_SOUND_INDEX || left < 0) throw new Damaged();
-        const bytes = new Uint8Array(end - start);
-        const n = await file.read(bytes, start).catch((error) => {
-          disk = { error };
-          throw error;
-        });
-        if (n < bytes.length) throw new Damaged();
-        return bytes;
-      },
-      prefetchProfile: "fileSystem",
-      // a read that fails after its answer was given up on
-      handleUnhandledError: () => {},
-    }),
-  });
-  try {
-    if (!(await input.canRead())) return PROBLEMS.unknown;
-    if (!audioOnly && (await input.getVideoTracks()).length > 0) return PROBLEMS.video;
-    const track = await input.getPrimaryAudioTrack();
-    if (!track) return damaged;
-    if ((await track.getCodec()) === null) return unreadableSound;
-    const seconds = await track.computeDuration();
-    return seconds > 0 && Number.isFinite(seconds) ? { kind: "audio", seconds } : damaged;
-  } catch {
-    // the library's own errors are about what the file holds
-    signal?.throwIfAborted();
-    if (disk) throw disk.error;
-    return damaged;
-  } finally {
-    input.dispose();
-  }
+/** A sound one of the readers knows, with its length. `audioOnly`: its header says so. */
+async function sound(h: Header, audioOnly: boolean): Promise<MediaFacts | MediaProblem> {
+  const seconds = await soundLength(h, audioOnly);
+  if (seconds === null) return PROBLEMS.unknown;
+  if (seconds === "video") return PROBLEMS.video;
+  if (seconds === "codec") return unreadableSound;
+  return seconds > 0 && Number.isFinite(seconds) ? { kind: "audio", seconds } : damaged;
 }
 
 const HEIC = ["heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1"];
@@ -375,7 +305,7 @@ async function look(
   size: number,
   signal: AbortSignal | undefined,
 ): Promise<MediaFacts | MediaProblem> {
-  const h = new Header(file, size);
+  const h = new Header(file, size, signal);
   const head = await h.bytes(0, Math.min(size, 4096));
   const text = (from: number, to: number) => head.toString("latin1", from, to);
   const picture = (facts: Size): MediaFacts => {
@@ -403,7 +333,7 @@ async function look(
     if (kinds.some((k) => HEIC.includes(k))) return PROBLEMS.heic;
     if (form === "crx ") return PROBLEMS.raw;
     if (form === "qt  ") return PROBLEMS.video;
-    return sound(file, size, form === "M4A " || form === "M4B ", signal);
+    return sound(h, form === "M4A " || form === "M4B ");
   }
   if (["49492a00", "4d4d002a", "49495500", "4949524f", "49495253"].includes(start))
     return PROBLEMS.raw;
@@ -416,7 +346,7 @@ async function look(
     return unreadableSound;
   if (/^(?:\xef\xbb\xbf)?\s*<(?:svg|[?!])/.test(text(0, 512)))
     return /<svg[\s>]/.test(text(0, head.length)) ? PROBLEMS.svg : PROBLEMS.unknown;
-  return sound(file, size, false, signal);
+  return sound(h, false);
 }
 
 /** What the open file is, or why it can't be used. Throws only the disk's own errors, and the

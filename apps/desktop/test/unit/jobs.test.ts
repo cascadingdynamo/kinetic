@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { makeEndRun } from "../../src/main/end-run.js";
 import { createJobs, type Job } from "../../src/main/jobs.js";
 
@@ -27,6 +27,22 @@ it("lists a job with its progress until it ends, also when it fails", async () =
   expect(jobs.list()).toEqual([]);
   await expect(jobs.run("x", () => Promise.reject(new Error("no")))).rejects.toThrow("no");
   expect(jobs.list()).toEqual([]);
+});
+
+it("a display that throws neither fails a job nor keeps it listed", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const jobs = createJobs(() => {
+    throw new Error("display");
+  });
+  expect(
+    await jobs.run("a", async (_, progress) => {
+      progress(1, 2);
+      return 7;
+    }),
+  ).toBe(7);
+  expect(jobs.list()).toEqual([]);
+  expect(log).toHaveBeenCalled();
+  log.mockRestore();
 });
 
 it("cancels one job and leaves the others", async () => {

@@ -163,5 +163,90 @@ export function mp3File(frames: number): Buffer {
   return Buffer.concat(Array<Buffer>(frames).fill(frame));
 }
 
+/** An M4A of one sound track. `fragments`: runs of samples after it, each with its count and, when
+    given, a table of that many lengths. Without them the length is in the header. */
+export function m4aBoxes(o: {
+  seconds?: number;
+  video?: boolean;
+  /** Samples of the encoder's lead-in, which the edit list skips. */
+  leadIn?: number;
+  /** The lead-in is noted Apple's way, beside the title. */
+  apple?: boolean;
+  fragments?: { count: number; table?: boolean }[];
+}): Buffer {
+  const rate = 48000;
+  const track = (id: number, kind: string, entry: Buffer) =>
+    box(
+      "trak",
+      box("tkhd", u32(1), u32(0), u32(0), u32(id), Buffer.alloc(68)),
+      ...(o.leadIn && !o.apple
+        ? [box("edts", box("elst", u32(0), u32(1), u32(0), u32(o.leadIn), u32(0x10000)))]
+        : []),
+      box(
+        "mdia",
+        box(
+          "mdhd",
+          u32(0),
+          u32(0),
+          u32(0),
+          u32(rate),
+          u32((o.seconds ?? 0) * rate + (o.leadIn ?? 0)),
+          u32(0),
+        ),
+        box("hdlr", u32(0), u32(0), Buffer.from(kind), Buffer.alloc(13)),
+        box("minf", box("stbl", box("stsd", u32(0), u32(1), entry))),
+      ),
+    );
+  // one description inside another: AAC, and how it is coded
+  const esds = Buffer.concat([
+    Buffer.from([0, 0, 0, 0, 3, 25, 0, 1, 0, 4, 17, 0x40, 0x15]),
+    Buffer.alloc(11),
+    Buffer.from([5, 2, 0x11, 0x88, 6, 1, 2]),
+  ]);
+  const mp4a = box(
+    "mp4a",
+    Buffer.from([0, 0, 0, 0, 0, 0, 0, 1]),
+    Buffer.alloc(8),
+    u16(1),
+    u16(16),
+    u32(0),
+    u32(rate * 0x10000),
+    box("esds", esds),
+  );
+  const hex = (o.leadIn ?? 0).toString(16).toUpperCase().padStart(8, "0");
+  const note = box(
+    "----",
+    box("mean", u32(0), Buffer.from("com.apple.iTunes")),
+    box("name", u32(0), Buffer.from("iTunSMPB")),
+    box("data", u32(1), u32(0), Buffer.from(` 00000000 ${hex} 00000000 0000000000000000`)),
+  );
+  const run = (f: { count: number; table?: boolean }) =>
+    box(
+      "moof",
+      box("mfhd", u32(0), u32(1)),
+      box(
+        "traf",
+        box("tfhd", u32(0x020000), u32(1)),
+        f.table
+          ? box("trun", u32(0x100), u32(f.count), ...Array<Buffer>(f.count).fill(u32(960)))
+          : box("trun", u32(0), u32(f.count)),
+      ),
+    );
+  return Buffer.concat([
+    ftyp(o.video ? "isom" : "M4A ", "isom"),
+    box(
+      "moov",
+      box("mvhd", u32(0), u32(0), u32(0), u32(1000), u32(0), Buffer.alloc(80)),
+      ...(o.video ? [track(2, "vide", box("avc1", Buffer.alloc(78)))] : []),
+      track(1, "soun", mp4a),
+      ...(o.apple ? [box("udta", box("meta", u32(0), box("ilst", note)))] : []),
+      ...(o.fragments
+        ? [box("mvex", box("trex", u32(0), u32(1), u32(1), u32(960), u32(1), u32(0)))]
+        : []),
+    ),
+    ...(o.fragments ?? []).map(run),
+  ]);
+}
+
 export const fontFile = (start = "00010000") =>
   Buffer.concat([Buffer.from(start, "hex"), Buffer.alloc(200)]);
