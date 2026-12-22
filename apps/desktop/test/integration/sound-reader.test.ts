@@ -479,10 +479,24 @@ const p = ${STORE}.project;
 // what the busy one has of its titles: it is at work once it has them all
 let titles = 0;
 const atWork = Promise.withResolvers();
+// It gets its file only once the project has closed: on a slow disk that takes longer than a worker
+// may compute, and the one that takes over would be told that the project is over.
+const closed = Promise.withResolvers();
+const fromMain = (n, at, length) =>
+  window.kinetic.project.soundPiece(p.waveSources[n], at, length, p.sessionId);
+let kept;
+const keep = async () => {
+  const facts = await fromMain("busy.m4a", 0, 0);
+  const bytes = new Uint8Array(facts.size);
+  for (let at = 0; at < facts.size; at += 1048576)
+    bytes.set((await fromMain("busy.m4a", at, Math.min(1048576, facts.size - at))).bytes, at);
+  kept = { ...facts, bytes };
+};
 const ask = async (n, at, length) => {
-  const piece = await window.kinetic.project.soundPiece(p.waveSources[n], at, length, p.sessionId);
-  if (n === "busy.m4a" && (titles += length) >= 700000 * 12) atWork.resolve();
-  return piece;
+  if (n !== "busy.m4a") return fromMain(n, at, length);
+  await closed.promise;
+  if ((titles += length) >= 700000 * 12) atWork.resolve();
+  return { ...kept, bytes: kept.bytes.slice(at, at + length) };
 };
 const live = new Set();
 class Counted extends Worker {
@@ -495,11 +509,11 @@ const how = (work) => work.then(() => "it was read", (e) => e.name);
 window.sounds = {
   live: () => live.size,
   start: async () => {
-    await Promise.all(names.map((name) => all.facts(name)));
+    await Promise.all([keep(), ...names.map((name) => all.facts(name))]);
     window.sounds.busy = how(all.facts("busy.m4a"));
-    await atWork.promise;
     return live.size;
   },
+  work: async () => { closed.resolve(); await atWork.promise; return live.size; },
   // far from what was read, so main is asked
   after: () => Promise.all(names.map((name) => how(all.samples(name, 900000, 900100)))),
   end: async () => { all.close(); return [await window.sounds.busy, live.size]; },
@@ -509,8 +523,9 @@ window.sounds = {
     await a.ui("window.__kineticTest.api.runCommand('file.close').then(() => 0)");
     await a.waitFor(`!${STORE}.project`, { label: "the project closed" });
     expect(await a.ui("window.sounds.after()")).toEqual(Array(3).fill("AbortError"));
-    // the one that is busy asks for nothing, so whoever reads the sounds ends it
+    // the one that is busy asks main for nothing, so whoever reads the sounds ends it
     expect(await a.ui("window.sounds.live()")).toBe(1);
+    expect(await a.ui("window.sounds.work()")).toBe(1);
     expect(await a.ui("window.sounds.end()")).toEqual(["AbortError", 0]);
   });
 
