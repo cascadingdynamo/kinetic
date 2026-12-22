@@ -3039,6 +3039,41 @@ button.k-status-item:active {
 .k-fold-badges {
   margin-left: auto;
 }
+/* Too narrow for a title beside a switch and the badges (a small window at 200%): the title keeps
+   the first line with the switch, the badges and the menu button go under it. A fixed width, so
+   only a resize changes the header, never a badge that comes or goes. */
+@container (max-width: 180px) {
+  .k-fold {
+    flex-wrap: wrap;
+    gap: var(--k-space-1);
+    padding-block: var(--k-space-1);
+  }
+  .k-fold--sub {
+    padding-block: 0;
+  }
+  .k-fold > .k-tip-anchor {
+    flex-basis: 100%;
+  }
+  .k-fold--switch > .k-tip-anchor,
+  .k-fold--sub.k-fold--switch > .k-tip-anchor {
+    flex-basis: min(var(--k-fold-name-w), 100% - var(--k-toggle-w) - var(--k-space-1));
+  }
+  .k-fold-btn {
+    padding-left: var(--k-space-1);
+  }
+  .k-fold--sub .k-fold-btn {
+    padding-left: 0;
+  }
+  .k-fold-title {
+    min-width: 0;
+  }
+  /* a button's words take a second line rather than leave the panel */
+  .k-btn--sm {
+    height: auto;
+    min-height: var(--k-control-h-sm);
+    white-space: normal;
+  }
+}
 
 /* ---------- Narrow containers (InlineNumber, ColorField) ---------- */
 
