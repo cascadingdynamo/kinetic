@@ -85,6 +85,28 @@ describe("apply in a draft", () => {
     expect(await listDrafts(project)).toMatchObject([{ agent: "kinetic apply" }]);
   });
 
+  it("tells what the batch made and how to check it, and which call is refused", async () => {
+    const batch = (calls: object[]) =>
+      writeFileSync(join(at.dir, "batch.json"), JSON.stringify(calls));
+    const width = { type: "updateSettings", payload: { width: 640 } };
+    const track = {
+      type: "addTrack",
+      payload: { track: { name: "Top", kind: "visual", clips: [] } },
+    };
+    batch([width, track]);
+    const r = await apply("--draft", "--request", "r1");
+    expect(r.out).toMatchObject({
+      written: false,
+      staged: true,
+      created: [{ id: expect.any(String) }],
+      verify: { kind: "project" },
+      warnings: [],
+    });
+    batch([width, { type: "moveClip", payload: { clip: "gone", from: 3 } }]);
+    const refused = await apply("--draft", "--request", "r2");
+    expect(refused.out.refused).toMatchObject({ index: 1, type: "moveClip", field: "clip" });
+  });
+
   it("needs a request", async () => {
     expect((await apply("--draft")).code).toBe(2);
     prepareDraft();
@@ -162,5 +184,29 @@ describe("inspect --request", () => {
     expect((await run("inspect", project, "--request", "r2")).out).toMatchObject({
       settings: { width: WIDTH },
     });
+  });
+
+  it("says what the MCP reads of a draft say, and nothing without a draft", async () => {
+    await apply("--draft", "--request", "r1");
+    const code = /Component code isn't in a draft/;
+    const changed = /The project changed since this draft began/;
+    const note = async () => (await run("inspect", project, "--request", "r1")).out.note;
+    expect(await note()).toMatch(code);
+    expect(await note()).not.toMatch(changed);
+    await apply();
+    expect(await note()).toMatch(changed);
+    printed = "";
+    await runCli(["inspect", project, "--request", "r1"], diag);
+    expect(printed).toMatch(code);
+    expect(printed).toMatch(changed);
+    expect((await run("inspect", project)).out).not.toHaveProperty("note");
+  });
+
+  it("names a missing project.json as the cause", async () => {
+    await apply("--draft", "--request", "r1");
+    rmSync(join(project, "project.json"));
+    const r = await run("inspect", project, "--request", "r1");
+    expect(r.code).toBe(1);
+    expect(r.out.error).toMatch(/project\.json can't be read as a project/);
   });
 });

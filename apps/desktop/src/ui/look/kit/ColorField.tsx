@@ -101,7 +101,12 @@ export function ColorField({
   const nameEl = useRef<HTMLSpanElement>(null);
   const nameCut = useIsCut(nameEl, [name]);
 
-  const guard = useDraftGuard(watch, () => setHex(HEX_IDLE), hexEl);
+  const guard = useDraftGuard(
+    watch,
+    () => setHex(HEX_IDLE),
+    hexEl,
+    () => hex.draft ?? "",
+  );
   const toHex = (next: HexState) => {
     if (next.draft === null) guard.end();
     else if (hex.draft === null) guard.begin();
@@ -118,6 +123,7 @@ export function ColorField({
   const alphaWatch: DraftWatch | undefined = watch && {
     ...watch,
     stale: (newer) => watch.stale(newer === null ? null : value),
+    dropped: (typed) => watch.dropped?.(`${typed}${t("kit.colorField.alphaUnit")}`),
   };
 
   // The picker's session; the callbacks it calls are always the latest.

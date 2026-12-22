@@ -338,6 +338,8 @@ it("checks the words of every draft refusal", () => {
   // typed, so a new code must join
   const codes: Record<DraftError["code"], true> = {
     invalid: true,
+    notStorable: true,
+    badProject: true,
     unreadable: true,
     oversize: true,
     missing: true,
