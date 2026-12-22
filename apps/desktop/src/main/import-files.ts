@@ -28,6 +28,7 @@ import {
   type Refusal,
 } from "@kinetic/project";
 import { asarItem } from "../shared/asar-name.js";
+import { roomToFree } from "../shared/disk-room.js";
 import { copyName, nameKey } from "../shared/file-name.js";
 import {
   type FileIo,
@@ -77,8 +78,9 @@ export interface RefusedFile {
 
 export type ImportResult =
   | { ok: true; files: ImportedFile[]; refused: RefusedFile[] }
-  /** Nothing came in. `refused`: the files that had a reason of their own. */
-  | { ok: false; refusal: Refusal; refused: RefusedFile[] };
+  /** Nothing came in. `refused`: the files that had a reason of their own. `short`: the bytes the
+      disk lacks, when that is known. */
+  | { ok: false; refusal: Refusal; refused: RefusedFile[]; short?: number };
 
 export interface ImportOptions {
   /** The project folder. */
@@ -122,7 +124,10 @@ class Refused extends Error {
 }
 /** The import as a whole can't go on. */
 class Stopped extends Error {
-  constructor(readonly refusal: Refusal) {
+  constructor(
+    readonly refusal: Refusal,
+    readonly short?: number,
+  ) {
     super(refusal.message);
   }
 }
@@ -209,8 +214,10 @@ interface Copy {
   stamp: FileStamp;
 }
 
-const amount = (bytes: number): Sentence =>
-  bytes >= 1e9 ? say`${Math.ceil(bytes / 1e8) / 10} GB` : say`${Math.ceil(bytes / 1e6)} MB`;
+const amount = (bytes: number): Sentence => {
+  const room = roomToFree(bytes);
+  return "gb" in room ? say`${room.gb} GB` : say`${room.mb} MB`;
+};
 const diskFull = (short?: number): Refusal => ({
   code: "import.diskFull",
   message:
@@ -277,7 +284,10 @@ export async function importFiles(o: ImportOptions): Promise<ImportResult> {
     return { ok: true, files, refused };
   } catch (e) {
     await run.removeCopies();
-    if (e instanceof Stopped) return { ok: false, refusal: e.refusal, refused };
+    if (e instanceof Stopped) {
+      const { refusal, short } = e;
+      return { ok: false, refusal, refused, ...(short === undefined ? {} : { short }) };
+    }
     if (!saving && o.signal?.aborted) return { ok: false, refusal: CANCELED, refused };
     if (codeOf(e) === undefined) throw e;
     if (isFull(e)) return { ok: false, refusal: diskFull(), refused };
@@ -394,7 +404,8 @@ class Import {
       const cost = (s: Source) => (once.has(s) ? Number(s.stamp.size) : 0);
       const total = toCopy.reduce((sum, s) => sum + cost(s), 0);
       const free = await io.freeBytes(this.#root).catch(() => undefined);
-      if (free !== undefined && free < total) throw new Stopped(diskFull(total - free));
+      if (free !== undefined && free < total)
+        throw new Stopped(diskFull(total - free), total - free);
       let done = 0;
       o.progress?.(0, total);
       const folders = new Set<string>();

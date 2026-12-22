@@ -17,6 +17,7 @@ import type { CrashReport, CrashSummary } from "../diagnostics/index.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
 import type { DiagMessage, DrawNotice, LoadPayload } from "../worker/protocol.js";
 import type { CodeAnswer, CodeChange, CodeFile } from "./code-files.js";
+import type { ImportAnswer, ImportSource, ImportWrite, ShownJob } from "./imports.js";
 import type { MachineFacts } from "./machine-facts.js";
 import type { Notice } from "./notices.js";
 import type { OutputEntry } from "./output-entry.js";
@@ -30,6 +31,7 @@ import type {
   PreviousValue,
   SettingsFileProblem,
 } from "./settings-transfer.js";
+import type { SoundPiece } from "./sound-piece.js";
 import type { AppState } from "./state-schema.js";
 import type { SystemMenu } from "./system-menu.js";
 import type { CreateResult, NewProjectRequest, TemplateDef } from "./templates/index.js";
@@ -46,6 +48,13 @@ export interface ProjectWriteExact {
 /** Who asked for a change to the project (spec §4.3): the history's `ChangeBy` (change-by.ts):
     you, an agent by its name, another program, or an extension by its owner id. */
 export type ProjectChangeBy = "you" | "outside" | `agent:${string}` | `extension:${string}`;
+
+/** The starter font's path in the project (`project.copyStarterFont`), or why it isn't there:
+    `notFolder` for a link or a file where assets/fonts should be, `closed` for a project closed
+    meanwhile. `code` is the system's, for the log. */
+export type StarterFontAnswer =
+  | { path: string }
+  | { problem: "diskFull" | "readOnly" | "notFolder" | "closed" | "failed"; code?: string };
 
 /** What a batch carries besides its calls (`project.applyBatch`). */
 export interface ProjectBatchMeta {
@@ -96,7 +105,8 @@ export interface DraftAcceptance {
 }
 /** A pending draft of the open project, or one Kinetic can't read. */
 export type DraftSummary =
-  | { agent: string; id: string; revision: string }
+  /** `saved`: when its file was last written, in ms: tells two drafts of one agent apart. */
+  | { agent: string; id: string; revision: string; saved: number }
   | { problem: string /** its file name in the drafts folder, to discard it by */; file: string };
 export type DraftChange =
   | { status: "selected"; field?: DraftField }
@@ -120,8 +130,10 @@ export interface DraftReview {
   applied: boolean;
   /** Interrupted, and project.json changed since: its changes may be in it, or not. */
   maybeApplied: boolean;
-  /** Each call the agent proposed, in order, and what review makes of it. */
-  steps: { call: OperationCall; change: DraftChange }[];
+  /** Each call the agent proposed, in order, and what review makes of it. `names`: what it refers
+      to as the draft had it before that call (`namesBefore`), for what the project hasn't got, with its `settings`, the `key` the call
+      changes and how many `clips` its track has. */
+  steps: { call: OperationCall; change: DraftChange; names?: unknown }[];
   /** What accepting writes, as one batch, and the ids it makes. */
   calls: OperationCall[];
   ids: string[];
@@ -511,6 +523,22 @@ export interface KineticBridge {
         for a non-string or text over 1 MB. */
     writeText(text: string): Promise<void>;
   };
+  /** Importing files into the open project (main/app-import.ts). */
+  imports: {
+    /** The system's file dialog: how many files were chosen, 0 when it is canceled. */
+    choose(title: string): Promise<number>;
+    /** Copies the files last chosen, or those of the drop whose event is being handled, into the
+        project open as `sessionId` and has the page add them (`onWrite`). Each choice and each drop
+        is good for one call. `run`: the caller's own number, which `onWrite` gets. */
+    run(run: number, sessionId: number, from: ImportSource): Promise<ImportAnswer>;
+    /** Cancels a job until its files are copied. */
+    cancel(job: number): Promise<void>;
+    /** Main copied the files: add them, then answer with `written`. */
+    onWrite(cb: (write: ImportWrite) => void): () => void;
+    written(id: number, made: boolean): void;
+    /** The imports under way, each time that changes. */
+    onJobs(cb: (jobs: ShownJob[]) => void): () => void;
+  };
   project: {
     /** Shows the folder picker; the chosen folder, or null when cancelled. */
     openDialog(title: string): Promise<string | null>;
@@ -582,6 +610,9 @@ export interface KineticBridge {
      * of this open project (#205). Docs: docs/guide/settings.md.
      */
     applyBatch(calls: OperationCall[], meta: ProjectBatchMeta): Promise<ProjectBatchAnswer>;
+    /** Copies the starter font and its licence into the project open as `sessionId`, never over a
+        file. It is no asset yet: `addAsset` makes it one, and Undo leaves the file. */
+    copyStarterFont(sessionId: number): Promise<StarterFontAnswer>;
     /**
      * Tells main the props the components of the project at `dir` declare, as the Preview's worker
      * loaded them. Only a complete build can authorize prop edits. A partial build still identifies files.
@@ -610,6 +641,11 @@ export interface KineticBridge {
     listSnapshots(): Promise<SnapshotInfo[]>;
     /** The open project's pending agent drafts (#401); none with no project open. */
     drafts(): Promise<DraftSummary[]>;
+    /** The file names of all drafts that wait, unread: enough to count them. */
+    waitingDrafts(): Promise<string[]>;
+    /** Calls `cb` when `waitingDrafts` may answer something else: a draft came, changed or went,
+        or another project (or none) is open. */
+    onDrafts(cb: () => void): () => void;
     /** A draft replayed on the project as it is now, with the creator's choices. */
     reviewDraft(
       agent: string,
@@ -648,6 +684,14 @@ export interface KineticBridge {
     /** An audio asset's file bytes (for its waveform; the render worker never gets them), or
         null when the session changed, the asset is missing or its file cannot be read. */
     audioBytes(source: string, sessionId: number): Promise<Uint8Array | null>;
+    /** At most `MAX_SOUND_PIECE` bytes of an audio asset's file from `position`, to play it
+        (`SoundFiles` in sound-reader.ts asks for them). `source` as for `audioBytes`. */
+    soundPiece(
+      source: string,
+      position: number,
+      length: number,
+      sessionId: number,
+    ): Promise<SoundPiece>;
     /** A file of the open project's cache folder (`.kinetic/cache/<name>`, view data such as a
         sound's waveform peaks): its bytes, or null when there is none (or the session changed). */
     cacheRead(name: string, sessionId: number): Promise<Uint8Array | null>;

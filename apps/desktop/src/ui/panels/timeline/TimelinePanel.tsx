@@ -21,6 +21,10 @@
  *   focused clip with Enter or Space. A clip of a group selects its group; a second click (or
  *   Enter) on it, its group then being the whole selection, selects it alone. With more than one clip selected, the corner shows a count.
  *
+ * - Add (`AddMenu.tsx`): the corner's +, A, and Shift+F10 or the Menu key with no key chosen open it
+ *   under the +, for the playhead; a right-click or a double-click where no clip is opens it at the
+ *   pointer, for the frame and lane under it, with an outline where a clip would go.
+ *
  * Nothing moves when the selection, the playhead or a badge changes: the corner's badge slot, the
  * header's slots and the ruler's row keep their room. Only the lanes' part scrolls, with a stable
  * scrollbar gutter; the ruler's row never does, and pads that much so both stay the same width.
@@ -42,6 +46,7 @@ import { silencedBy, trackShown } from "../../../shared/solo.js";
 import { listText, t, userText } from "../../../shared/strings/index.js";
 import type { TimeFormat } from "../../../shared/time-format.js";
 import { CommandButton } from "../../commands/CommandButton.js";
+import { runCommand } from "../../commands/registry.js";
 import { keySchema } from "../../editing/key-schema.js";
 import {
   applyBatch,
@@ -55,15 +60,18 @@ import {
   KeyframeIcon,
   LockIcon,
   MagnetIcon,
+  PlusIcon,
   SelectionIcon,
   SoloIcon,
   SpeakerIcon,
   SpeakerOffIcon,
 } from "../../look/icons.js";
 import { Badge, BadgeSlot } from "../../look/kit/Badge.js";
+import { Button } from "../../look/kit/Button.js";
 import { EmptyState } from "../../look/kit/EmptyState.js";
 import { hostWindow } from "../../look/kit/host-window.js";
 import { IconButton } from "../../look/kit/IconButton.js";
+import { endHeldKeystrokes } from "../../look/kit/keystroke.js";
 import { Scrubber } from "../../look/kit/Scrubber.js";
 import { TimelineClip } from "../../look/kit/TimelineClip.js";
 import { TimelineLane } from "../../look/kit/TimelineLane.js";
@@ -79,16 +87,21 @@ import { useTimeFormat } from "../../settings/time-format.js";
 import { setTrackSolo, useSoloTracks } from "../../solo.js";
 import { useStore } from "../../store.js";
 import { type ClipValue, clipValues } from "../inspector/clip-values.js";
+import { isOnScreen } from "../on-screen.js";
 import { useRangeBrackets } from "../play-range.js";
 import { usePlayheadScrub } from "../playhead-scrub.js";
+import { AddMenu } from "./AddMenu.js";
+import { newClipLength } from "./add-clip.js";
 import { clipLabel } from "./clip-label.js";
 import { extentOf, type HeldExtent, holdExtent, lastEndOf } from "./extent.js";
 import { KeyMenu, keyByArrow } from "./key-menu.js";
 import { cueLock, useLockCue } from "./lock-cue.js";
 import { useMagnet } from "./magnet.js";
-import { frameX, lineX } from "./model/frames.js";
+import { framesPx, frameUnderX, frameX, lineX } from "./model/frames.js";
 import { hitTest } from "./model/hit-test.js";
+import { askedOutline, type Dragged, dropPlace, refusesAll } from "./model/import-clips.js";
 import { type KeyEdit, keyEditIsCurrent, resolveKeyEdit } from "./model/key-edits.js";
+import type { PointerPlace } from "./model/landing.js";
 import { keyX, keyY, layoutLanes } from "./model/lanes.js";
 import { groupOf } from "./model/model.js";
 import { selectionAfterClick } from "./model/select.js";
@@ -104,7 +117,7 @@ import {
 import { setTrackFlag } from "./track-toggles.js";
 import { EDGE_PX, KEY_PX, useLanesPointer } from "./use-lanes-pointer.js";
 import { useTimelineModel } from "./use-model.js";
-import { setTimelineViewport } from "./viewport-handle.js";
+import { setTimelineViewport, timelineViewport } from "./viewport-handle.js";
 import { useWave } from "./waveform/use-wave.js";
 
 /** The zoom's limits, in pixels a frame: out to the whole length (fit; before the box is measured,
@@ -250,16 +263,16 @@ function TimelineBody() {
   // Fit every lane would shrink, so the view keeps its scale and place instead (zoomed in by as
   // much; Zoom to Fit gives the whole again). Before paint: the rescaled view is never drawn.
   // Frame 0 sits at the box's left edge at Fit and zoomed in alike (the kit's Fit on axis x), so
-  // nothing moves.
-  const shownView = useRef({ view, size: vp.size, scale });
+  // nothing moves. With no clips there was nothing to hold still: the first one is fitted whole.
+  const shownView = useRef({ view, size: vp.size, scale, clips: model.clips.size });
   useLayoutEffect(() => {
     const was = shownView.current;
-    if (grew === 0 || was.scale !== "fit" || !(was.view.scale > 0)) return;
+    if (grew === 0 || was.clips === 0 || was.scale !== "fit" || !(was.view.scale > 0)) return;
     setScale(was.view.scale);
     setCenter({ x: (was.size.w / 2 - was.view.offset.x) / was.view.scale, y: 0 });
   }, [grew]);
   useLayoutEffect(() => {
-    shownView.current = { view, size: vp.size, scale };
+    shownView.current = { view, size: vp.size, scale, clips: model.clips.size };
   });
   // not the playhead: playing redraws only the ruler, the line and the clips it meets
   const scene = useMemo(
@@ -347,6 +360,81 @@ function TimelineBody() {
     },
     [doc, model, layout, view, expanded, schema],
   );
+  // the Add menu: at the + for the playhead, or where the pointer asked
+  const plus = useRef<HTMLSpanElement>(null);
+  const [add, setAdd] = useState<{ at: Point; above?: boolean; place?: PointerPlace } | null>(null);
+  const closeAdd = useCallback(() => setAdd(null), []);
+  const openAdd = useCallback(() => {
+    const el = plus.current;
+    if (!el || gestureInProgress()) return;
+    // a held A's repeats type nothing into the filter, a held Enter's on the + add nothing
+    endHeldKeystrokes();
+    // on the side with more room, so it never covers the + (the Timeline is often at the bottom)
+    const r = el.getBoundingClientRect();
+    const above = r.top > hostWindow(el).innerHeight - r.bottom;
+    setAdd({ at: { x: r.left, y: above ? r.top : r.bottom }, above });
+  }, []);
+  // the last drawn lanes, for a reveal a frame after the change
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
+  const focusClip = useCallback((id: string) => {
+    // the clip's button: its box can't take the focus
+    const el = body.current?.querySelector<HTMLElement>(`[data-clip="${CSS.escape(id)}"] button`);
+    el?.focus({ preventScroll: true });
+    return !!el;
+  }, []);
+  const reveal = useCallback(
+    (track: string, clip?: string) => {
+      let tries = 6;
+      // from the next frame on: the menu it was run from has given the focus back by then, and a
+      // lane scrolled into view draws its clips a frame or two later
+      const step = () => {
+        const scroller = body.current;
+        if (!scroller) return;
+        const lane = layoutRef.current.lanes.find((l) => l.track === track);
+        if (lane) {
+          const below = lane.y + lane.height - scroller.clientHeight;
+          if (lane.y < scroller.scrollTop) scroller.scrollTop = lane.y;
+          else if (below > scroller.scrollTop) scroller.scrollTop = below;
+        }
+        const done = lane && (clip === undefined || focusClip(clip));
+        if (!done && --tries > 0) hostWindow(scroller).requestAnimationFrame(step);
+      };
+      hostWindow(body.current).requestAnimationFrame(step);
+    },
+    [focusClip],
+  );
+  /** Files dragged over the lanes from outside: where they would go. */
+  const [drag, setDrag] = useState<{ place: PointerPlace; what: Dragged } | null>(null);
+  const dragFiles = useCallback(
+    (at: Point | null, what: Dragged) => {
+      const scroller = body.current;
+      const lanes = scroller?.querySelector(".k-tl-lanes")?.getBoundingClientRect();
+      // a Preview in full screen covers it, and it keeps its boxes
+      const place =
+        at &&
+        scroller &&
+        lanes &&
+        isOnScreen("timeline") &&
+        what.pictures + what.sounds + what.unknown > 0
+          ? dropPlace(at, lanes, scroller.getBoundingClientRect(), layout, view)
+          : null;
+      if (!place) {
+        setDrag(null);
+        return null;
+      }
+      const lane = model.tracks.find((x) => x.id === place.track);
+      setDrag((d) =>
+        d?.place.track === place.track &&
+        d.place.frame === place.frame &&
+        JSON.stringify(d.what) === JSON.stringify(what)
+          ? d
+          : { place, what },
+      );
+      return lane && refusesAll(lane, what) ? "refused" : place;
+    },
+    [layout, model, view],
+  );
   useLayoutEffect(
     () =>
       setTimelineViewport({
@@ -357,8 +445,12 @@ function TimelineBody() {
           const id = getProjectSelection().keyframes.at(-1);
           if (id) openMenu(id);
         },
+        addMenu: openAdd,
+        reveal,
+        focusClip,
+        dragFiles,
       }),
-    [vp.zoomBy, vp.stepBy, fitAll, openMenu],
+    [vp.zoomBy, vp.stepBy, fitAll, openMenu, openAdd, reveal, focusClip, dragFiles],
   );
   // Both the saved document and its worker component table may arrive
   // again after a nudge. Keep the user's draft and menu focus if the values
@@ -377,17 +469,28 @@ function TimelineBody() {
       setMenu(null);
   }, [menu, doc, selection, model, schema, gesturing]);
   const [announcement, announce] = useState<ReturnType<typeof keyAnnouncement> | null>(null);
+  /** The menu a key asks for: a chosen key's (the focused clip's first), else Add. */
+  const menuByKey = (at: Element) => {
+    const id = at.closest<HTMLElement>("[data-clip]")?.dataset.clip;
+    const own = id ? model.clips.get(id)?.keys : undefined;
+    const chosen = getProjectSelection().keyframes;
+    const key = chosen.findLast((k) => own?.some((mark) => mark.id === k)) ?? chosen.at(-1);
+    if (key) openMenu(key);
+    else openAdd();
+  };
   const clipKey = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.ctrlKey || event.altKey || event.metaKey || gesturing) return;
+    if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) menuByKey(event.target as Element);
+      return;
+    }
     const id = (event.target as Element).closest<HTMLElement>("[data-clip]")?.dataset.clip;
     const box = id ? model.clips.get(id) : undefined;
     if (!box?.keys.length) return;
     const before = getProjectSelection();
-    if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
-      const key =
-        before.keyframes.findLast((k) => box.keys.some((mark) => mark.id === k)) ?? box.keys[0]?.id;
-      if (key) openMenu(key);
-    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       const mark = keyByArrow(box.keys, before.keyframes, event.key === "ArrowDown" ? 1 : -1);
       const path = mark && box.rows[mark.row];
       const track = model.tracks[box.track];
@@ -407,27 +510,56 @@ function TimelineBody() {
     event.preventDefault();
     event.stopPropagation();
   };
-  const contextKey = (event: React.MouseEvent<HTMLDivElement>) => {
+  /** A right-click opens the menu of what is under it, a double-click only Add: a key's own menu
+      on a key, Add where nothing is, none on a clip. */
+  const pointerMenu = (event: React.MouseEvent<HTMLDivElement>) => {
     const lanes = (event.target as Element).closest(".k-tl-lanes");
     if (!lanes) return;
+    const right = event.type === "contextmenu";
+    // Chromium's own answer to Shift+F10 or the Menu key: no pointer asked
+    if (right && (event.nativeEvent as PointerEvent).pointerType === "") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!menu && !add) menuByKey(event.target as Element);
+      return;
+    }
     const rect = lanes.getBoundingClientRect();
-    const hit = hitTest(
-      model,
-      layout,
-      TIMELINE_DIMS,
-      view,
-      { x: event.clientX - rect.left, y: event.clientY - rect.top },
-      { edgePx: EDGE_PX, keyPx: KEY_PX, selectedKeys },
-    );
-    if (hit.kind !== "keyframe") return;
+    const p = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    const hit = hitTest(model, layout, TIMELINE_DIMS, view, p, {
+      edgePx: EDGE_PX,
+      keyPx: KEY_PX,
+      selectedKeys,
+    });
+    const at = { x: event.clientX, y: event.clientY };
+    if (hit.kind === "keyframe" && right) openMenu(hit.key, at);
+    else if ((hit.kind === "lane" || hit.kind === "none") && !gestureInProgress())
+      setAdd({
+        at,
+        place: {
+          track: hit.kind === "lane" ? hit.track : null,
+          frame: frameUnderX(view, p.x),
+        },
+      });
+    else return;
     event.preventDefault();
     event.stopPropagation();
-    openMenu(hit.key, { x: event.clientX, y: event.clientY });
   };
 
   // a press selects; a press that moves drags (a move or a trim), written once at release
   const lanesPointer = useLanesPointer({ doc, model, layout, view, frames, fps });
-  const show = lanesPointer.show;
+  // the Add menu at the pointer, or files dragged over the lanes, show where a clip would go, or
+  // the lane that can't take one
+  const asked = drag?.place ?? add?.place;
+  const askedLane = model.tracks.find((x) => x.id === asked?.track);
+  const askedShow = useMemo(() => {
+    if (!asked) return null;
+    const length = newClipLength(fps);
+    const o = askedOutline({ model, layout, place: asked, what: drag?.what, length });
+    if ("refused" in o) return { ghost: null, snapX: null, refused: o.refused };
+    const ghost = { x: frameX(view, o.from), w: framesPx(view, o.length), y: o.y };
+    return { ghost, snapX: null, refused: null };
+  }, [asked, drag, model, layout, view, fps]);
+  const show = askedShow ?? lanesPointer.show;
 
   // a change a lock refuses, from anywhere (a key, the Inspector, an extension): its lock flashes
   useLayoutEffect(() => onTrackLockRefused(cueLock), []);
@@ -447,6 +579,17 @@ function TimelineBody() {
     <div className="k-panel k-tl" data-panel-body="timeline">
       <div className="k-tl-top">
         <div className="k-tl-corner">
+          <span ref={plus} className="k-tl-plus">
+            <CommandButton
+              id="timeline.addMenu"
+              label={t("timeline.add")}
+              icon={<PlusIcon />}
+              size="row"
+              aria-haspopup="menu"
+              aria-expanded={add !== null && !add.place}
+              onClick={() => (add ? closeAdd() : openAdd())}
+            />
+          </span>
           {/* the magnet's state stays in view (a lasting state); N is its key */}
           <CommandButton id="timeline.magnet" icon={<MagnetIcon />} pressed={magnet} size="sm" />
           <IconButton
@@ -474,6 +617,15 @@ function TimelineBody() {
         </div>
       </div>
       <Announce>{announcement ?? ""}</Announce>
+      {add && (
+        <AddMenu
+          at={add.at}
+          above={add.above ?? false}
+          lane={askedLane}
+          {...(add.place ? { place: add.place } : { opener: plus.current })}
+          onClose={closeAdd}
+        />
+      )}
       {menu && (
         <KeyMenu
           at={menu.at}
@@ -493,7 +645,13 @@ function TimelineBody() {
         />
       )}
       {/* biome-ignore lint/a11y/noStaticElementInteractions: delegates only the focused clip buttons and the lanes' shared hit targets */}
-      <div className="k-tl-body" ref={body} onContextMenu={contextKey} onKeyDown={clipKey}>
+      <div
+        className="k-tl-body"
+        ref={body}
+        onContextMenu={pointerMenu}
+        onDoubleClick={pointerMenu}
+        onKeyDown={clipKey}
+      >
         <div className="k-tl-rows" style={{ "--k-tl-height": scene.height } as CSSProperties}>
           <div className="k-tl-heads">
             {scene.lanes.map((l) => (
@@ -569,13 +727,45 @@ function TimelineBody() {
             )}
           </Viewport>
         </div>
-        {empty && (
-          // over the lanes, not after them: it shows where the tracks would be, with no scroll
-          <div className="k-tl-empty">
-            <EmptyState title={t("timeline.noTracks")} />
-          </div>
-        )}
+        {model.clips.size === 0 && model.unread === 0 && <NoClips />}
       </div>
+    </div>
+  );
+}
+
+/** The empty state, over the lanes and not after them, so it adds no scroll and nothing moves when
+    it goes. Only its button takes the pointer: empty tracks' lanes stay clickable under it. */
+function NoClips() {
+  const root = useRef<HTMLDivElement>(null);
+  // pressed from the keyboard, the button leaves with the first clip: the clip takes the focus,
+  // unless something has it by then (the Inspector's Text field, when it is there to take it)
+  useLayoutEffect(() => {
+    const el = root.current;
+    return () => {
+      if (!el?.contains(el.ownerDocument.activeElement)) return;
+      const { ownerDocument: doc } = el;
+      hostWindow(el).requestAnimationFrame(() => {
+        if (doc.activeElement !== doc.body) return;
+        const clip = getProjectSelection().clips.at(-1);
+        if (clip) timelineViewport()?.focusClip?.(clip);
+      });
+    };
+  }, []);
+  return (
+    <div className="k-tl-empty" ref={root}>
+      <EmptyState
+        title={t("timeline.noClips")}
+        actions={
+          <span className="k-tl-empty-add">
+            <Button onMouseDown={keepFocus} onClick={() => void runCommand("clip.addText")}>
+              {t("command.clip.addText")}
+            </Button>
+            <Button onMouseDown={keepFocus} onClick={() => void runCommand("file.import")}>
+              {t("command.file.import")}
+            </Button>
+          </span>
+        }
+      />
     </div>
   );
 }

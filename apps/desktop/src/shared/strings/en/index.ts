@@ -5,6 +5,7 @@ import { checksView } from "./checks-view.js";
 import { code } from "./code.js";
 import { codeEditor } from "./code-editor.js";
 import { dock } from "./dock.js";
+import { draftChanges } from "./draft-changes.js";
 import { drafts } from "./drafts.js";
 import { engineComponents } from "./engine-components.js";
 import { engineModifiers } from "./engine-modifiers.js";
@@ -12,6 +13,7 @@ import { errorsAndWrites } from "./errors-and-writes.js";
 import { history } from "./history.js";
 import { historyConflict } from "./history-conflict.js";
 import { historyRewind } from "./history-rewind.js";
+import { importing } from "./import.js";
 import { inspector } from "./inspector.js";
 import { kit } from "./kit.js";
 import { layout } from "./layout.js";
@@ -26,6 +28,7 @@ import { settingsDialog } from "./settings-dialog.js";
 import { snapshots } from "./snapshots.js";
 import { startCrash } from "./start-crash.js";
 import { timeline } from "./timeline.js";
+import { timelineAdd } from "./timeline-add.js";
 import { timelineClips } from "./timeline-clips.js";
 import { timelineKeys } from "./timeline-keys.js";
 import { transferExtensions } from "./transfer-extensions.js";
@@ -50,6 +53,7 @@ export const areas = {
   "recent-projects": recentProjects,
   snapshots,
   drafts,
+  "draft-changes": draftChanges,
   dock: dock,
   preview: preview,
   "safe-zones": safeZones,
@@ -68,6 +72,8 @@ export const areas = {
   "engine-modifiers": engineModifiers,
   history: history,
   timeline: timeline,
+  "timeline-add": timelineAdd,
+  import: importing,
   "timeline-clips": timelineClips,
   "timeline-keys": timelineKeys,
   "history-conflict": historyConflict,
@@ -92,6 +98,7 @@ export const en = {
   ...recentProjects,
   ...snapshots,
   ...drafts,
+  ...draftChanges,
   ...dock,
   ...preview,
   ...safeZones,
@@ -110,6 +117,8 @@ export const en = {
   ...engineModifiers,
   ...history,
   ...timeline,
+  ...timelineAdd,
+  ...importing,
   ...timelineClips,
   ...timelineKeys,
   ...historyConflict,

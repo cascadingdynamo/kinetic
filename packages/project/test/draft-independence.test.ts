@@ -1108,3 +1108,53 @@ it("random drafts, with any changes left out and any edits of the creator's: not
   }
   expect(clean).toBeGreaterThan(seeds / 4);
 });
+
+describe("a member an upgrade moved aside", () => {
+  // biome-ignore lint/suspicious/noExplicitAny: a document changed by hand
+  const kinds = (change: (main: any, title: any) => void, path?: string[]) => {
+    // biome-ignore lint/suspicious/noExplicitAny: as above
+    const doc = structuredClone(exampleProject()) as any;
+    const main = doc.tracks.find((t: { id: string }) => t.id === "main");
+    change(main, main.clips[0]);
+    return kindsOf(doc, path ? { path } : { clip: "title", path: [] }, testContext());
+  };
+  it.each(["v1_name", "v1_modifiers", "v1_name_2", "v2_offset", "v2_seed_12"])(
+    "%s of a clip is known, and says no more than a name",
+    (name) => {
+      const was = kinds(() => {});
+      const now = kinds((_, title) => (title[name] = [1]));
+      expect(was).not.toContain(undefined);
+      expect(now).not.toContain(undefined);
+      expect(now.length).toBe(was.length + 1);
+    },
+  );
+  it.each([
+    "note",
+    "v1_note",
+    "v1_seed",
+    "v2_name",
+    "v3_name",
+    "v1_name_1",
+    "v1_name_x",
+    "v1_locked",
+  ])("%s of a clip, which no upgrade makes, still holds everything back", (name) => {
+    expect(kinds((_, title) => (title[name] = 1))).toContain(undefined);
+  });
+  it("counts only where the upgrade renames", () => {
+    const track = ["tracks", "main"];
+    expect(kinds((main) => (main.v1_locked = 1), track)).not.toContain(undefined);
+    expect(kinds((main) => (main.v1_name = 1), track)).toContain(undefined);
+    expect(kinds((_, title) => (title.modifiers[0].v1_name = 1))).toContain(undefined);
+    expect(kinds(() => {}, ["settings", "v1_name"])).toContain(undefined);
+  });
+  it("doesn't let in what depends on the clip that goes with it", () => {
+    const doc = structuredClone(exampleProject());
+    // biome-ignore lint/suspicious/noExplicitAny: as above
+    (doc as any).tracks[1].clips[0].v1_name = "Mine";
+    const mine = [call("removeClip", { clip: "title" })];
+    const status = (c: OperationCall) => review([c], { base: doc, mine }).statuses[0];
+    expect(status(fill)).toBe("selected");
+    expect(status(text("A"))).toBe("blocked");
+    expect(status(settings({ durationFrames: 200 }))).toBe("blocked");
+  });
+});

@@ -5,8 +5,9 @@
  * list (arrivals and removals wait until it leaves).
  */
 import { describe, expect, it } from "vitest";
+import { namesBefore } from "../../src/shared/names-before.js";
 import type { Entry } from "../../src/ui/history.js";
-import { namesBefore, touchedName, valuesText } from "../../src/ui/history-names.js";
+import { touchedName, valuesText } from "../../src/ui/history-names.js";
 import {
   entryName,
   type HistoryRow,
@@ -182,19 +183,30 @@ describe("History names clips as the Timeline does (#552)", () => {
   it.each([
     [{ name: "Title", component: "Badge" }, "Title"],
     [{ name: "   ", component: "Badge" }, "Badge"],
-    [{ component: "Rect" }, "Rect"],
+    [{ component: "Rect" }, "Rectangle"],
+    [{ asset: "a1" }, "voice.wav"],
+    [{ name: "Narrator", asset: "a1" }, "Narrator"],
     [{ asset: "music" }, "music"],
     [{}, "c1"],
   ] as const)("keeps the shown name after removing %o", (clip, name) => {
     const calls = [{ type: "removeClip", payload: { clip: "c1" } }];
     const kind = "asset" in clip ? "audio" : "visual";
     const clips = [{ id: "c1", from: 0, duration: 5, ...clip }];
-    const doc = { tracks: [{ id: "t1", kind, clips }] };
+    const assets = [{ id: "a1", type: "audio", path: "assets/audio/voice.wav" }];
+    const doc = { tracks: [{ id: "t1", kind, clips }], assets };
     expect(buildTimeline(doc).clips.get("c1")?.name).toBe(name);
     const before = namesBefore(doc, calls, []);
     const removed = entry({ by: "you", seq: 1, calls, before });
     expect(entryName(removed, { doc: NAMED_DOC })).toBe(`Remove Clip ${name}`);
     expect(touchedName({ clip: "c1", path: [] }, { earlier: [before] })).toBe(`Clip “${name}”`);
+  });
+
+  it("a clip of the project's own Rect keeps that name", () => {
+    const doc = {
+      tracks: [{ id: "t1", kind: "visual", clips: [{ id: "c1", component: "Rect" }] }],
+    };
+    const components = new Map([["Rect", { props: {} }]]);
+    expect(touchedName({ clip: "c1", path: [] }, { doc, components })).toBe("Clip “Rect”");
   });
 
   it("keeps a visual clip's name without retaining unrelated asset data", () => {
@@ -203,7 +215,7 @@ describe("History names clips as the Timeline does (#552)", () => {
     const touched = { clip: clip.id, path: [] };
     const before = namesBefore(doc, [], [touched]);
     expect(before).not.toHaveProperty("tracks.0.clips.0.asset");
-    expect(touchedName(touched, { earlier: [before] })).toBe("Clip “Rect”");
+    expect(touchedName(touched, { earlier: [before] })).toBe("Clip “Rectangle”");
   });
 
   it("uses the id only when the clip is missing or two values would sound alike", () => {
@@ -218,7 +230,7 @@ describe("History names clips as the Timeline does (#552)", () => {
     expect(valuesText([...touched, { clip: "one", path: ["duration"] }], src)).toBe(
       "Timing of “one” and Timing of “two”",
     );
-    expect(valuesText([{ clip: "one", path: ["from"] }], src)).toBe("Timing of “Rect”");
+    expect(valuesText([{ clip: "one", path: ["from"] }], src)).toBe("Timing of “Rectangle”");
     expect(touchedName({ clip: "missing", path: [] }, src)).toBe("Clip “missing”");
   });
 
@@ -397,6 +409,10 @@ describe("entryName", () => {
     expect(entryName(entry({ by: "you", seq: 1, label: gone, labelText: "Tidy Captions" }))).toBe(
       "Tidy Captions",
     );
+  });
+
+  it("is the words kept for it when no key holds them", () => {
+    expect(entryName(entry({ by: "you", seq: 1, labelText: "Add BarChart" }))).toBe("Add BarChart");
   });
 
   it("is a running extension's label in the language shown, through the source's keyText", () => {

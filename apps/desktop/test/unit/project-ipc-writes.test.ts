@@ -7,6 +7,7 @@
  */
 
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -58,6 +59,9 @@ const MISSING = "/no/such/folder";
 /** The open session's reload under way (`whenRead`). */
 let reload: Promise<void> | undefined;
 
+/** Holds back the pieces of sounds that are asked for. */
+let pieceHeld: Promise<void> | undefined;
+
 /** A session that opens at once (no bundling) and counts its writes as the real one does. */
 vi.mock("../../src/main/project-session.js", () => {
   class FakeSession {
@@ -100,6 +104,10 @@ vi.mock("../../src/main/project-session.js", () => {
     }
     async audioBytes(id: string) {
       return id === "tone" ? Uint8Array.of(7) : null;
+    }
+    async soundPiece(_id: string, position: number, length: number) {
+      await pieceHeld;
+      return { size: 9, bytes: Uint8Array.of(position, length) };
     }
     close() {}
     async whenRead() {
@@ -250,6 +258,7 @@ beforeEach(async () => {
       },
     }),
     settingsNotices: [],
+    resourceRoot: join(import.meta.dirname, "../../../.."),
     getWindow: () => ({ isDestroyed: () => false, webContents: wc }) as never,
     restart: async (open) => {
       await restartSave(open);
@@ -815,6 +824,69 @@ describe("waveform work belongs to one project open (#340)", () => {
     await call("project:cacheWrite", name, Uint8Array.of(8), b);
     expect(await call("project:cacheRead", name, reopened)).toEqual(bytes);
     expect(await call("project:audioBytes", "tone", b)).toBeNull();
+  });
+});
+
+it("gives pieces of a sound only to the app's page, and only of the project it has open", async () => {
+  async function open(dir: string) {
+    expect(await call("project:open", dir)).toEqual({ ok: true });
+    const p = sent.filter((m) => m.channel === "project:payload").at(-1)?.data;
+    return (p as { sessionId: number }).sessionId;
+  }
+  const a = await open(project);
+  const piece = { size: 9, bytes: Uint8Array.of(2, 3) };
+  expect(await call("project:soundPiece", "tone", 2, 3, a)).toEqual(piece);
+  for (const wrong of [a + 1, String(a), undefined, null])
+    expect(await call("project:soundPiece", "tone", 2, 3, wrong)).toBeNull();
+  // a read still under way when the next project opens
+  const held = Promise.withResolvers<void>();
+  pieceHeld = held.promise;
+  const late = call("project:soundPiece", "tone", 2, 3, a);
+  const other = join(home, "other");
+  mkdirSync(other);
+  const b = await open(other);
+  held.resolve();
+  pieceHeld = undefined;
+  expect(await late).toBeNull();
+  expect(await call("project:soundPiece", "tone", 2, 3, a)).toBeNull();
+  expect(await call("project:soundPiece", "tone", 2, 3, b)).toEqual(piece);
+});
+
+describe("project:copyStarterFont and the open project", () => {
+  async function open() {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    const p = sent.filter((m) => m.channel === "project:payload").at(-1)?.data;
+    return (p as { sessionId: number }).sessionId;
+  }
+  const copied = () => existsSync(join(project, "assets"));
+
+  it("copies the font into the project the page asked for", async () => {
+    const owner = await open();
+    expect(await call("project:copyStarterFont", owner)).toEqual({
+      path: "assets/fonts/Inter-Bold.ttf",
+    });
+    expect(copied()).toBe(true);
+  });
+
+  it("copies nothing for an earlier open of the same folder", async () => {
+    const before = await open();
+    await open();
+    expect(await call("project:copyStarterFont", before)).toEqual({ problem: "closed" });
+    expect(copied()).toBe(false);
+  });
+
+  it("copies nothing into a project closing as it waits behind a write", async () => {
+    const owner = await open();
+    const write = call("project:applyBatch", [set(1)], { by: "you" });
+    await writeStarted(1);
+    const copy = call("project:copyStarterFont", owner);
+    await turn();
+    const closing = call("project:close");
+    await turn();
+    writes[0]?.finish();
+    await Promise.all([write, closing]);
+    expect(await copy).toEqual({ problem: "closed" });
+    expect(copied()).toBe(false);
   });
 });
 

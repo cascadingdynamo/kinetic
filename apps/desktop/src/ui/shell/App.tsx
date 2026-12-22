@@ -12,6 +12,7 @@ import { focusTopDialog } from "../look/kit/Dialog.js";
 import { keepFocusAcross, setFocusFallback } from "../look/kit/focus-modality.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
 import { subscribeOnScreen } from "../panels/on-screen.js";
+import { ClipAdded } from "../panels/timeline/ClipAdded.js";
 import { useStore } from "../store.js";
 import { MAIN_WINDOW } from "../window-scope.js";
 import { BlockedScrim, useBlockedContent } from "./BlockedScrim.js";
@@ -19,6 +20,7 @@ import { CrashDialog } from "./CrashDialog.js";
 import { Dock } from "./Dock.js";
 import { FileDropOverlay } from "./FileDropOverlay.js";
 import { focusMain } from "./focus-main.js";
+import { JobStatus } from "./JobStatus.js";
 import { Overlays } from "./Overlays.js";
 import { PlaybackStatus, VideoSizeStatus } from "./PlaybackStatus.js";
 import { StartScreen } from "./StartScreen.js";
@@ -117,15 +119,18 @@ export function App({ menuBar, children }: AppProps) {
             )
           }
           right={
-            <StatusItem>
-              {t("app.version", { version: userText(window.kinetic?.app.version ?? "") })}
-            </StatusItem>
+            <JobStatus>
+              <StatusItem>
+                {t("app.version", { version: userText(window.kinetic?.app.version ?? "") })}
+              </StatusItem>
+            </JobStatus>
           }
         />
         {/* the command overlays: every one registered (commands/overlay-registry.ts) */}
         <Overlays windowKey={MAIN_WINDOW} />
         <CrashDialog />
         <FileDropOverlay />
+        <ClipAdded />
         <Toasts toasts={toasts} onDismiss={dismiss} windowKey={MAIN_WINDOW} />
       </div>
       <BlockedScrim windowKey={MAIN_WINDOW} />

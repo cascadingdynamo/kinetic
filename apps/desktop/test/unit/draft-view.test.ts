@@ -321,6 +321,32 @@ it.each([
   },
 );
 
+it.each([
+  { version: 1, member: "name" },
+  { version: 1, member: "modifiers" },
+  { version: 2, member: "offset" },
+])(
+  "keeps unrelated changes when a clip whose $member a format $version upgrade moved aside goes",
+  async ({ version, member }) => {
+    const source = JSON.parse(
+      JSON.stringify(version === 1 ? JSON.parse(old.toString()) : writeDocumentOf(old)),
+    );
+    source.schemaVersion = version;
+    const { clips } = source.tracks.find((t: { id: string }) => t.id === "overlay");
+    clips.find((c: { id: string }) => c.id === "cap4")[member] = "Mine";
+    writeFileSync(project, JSON.stringify(source));
+    const staged = await append(null, {
+      type: "updateSettings",
+      payload: { background: "#101828" },
+    });
+    const { applyProjectBatch } = await import("../../src/main/project-write.js");
+    const remove = { type: "removeClip", payload: { clip: "cap4" } };
+    expect(await applyProjectBatch(dir, [remove])).toHaveProperty("inverse");
+    const review = await reviewDraft(dir, key, staged.revision, ctx);
+    expect(review.changes.map((c) => c.status)).toEqual(["selected"]);
+  },
+);
+
 it("preserves the sign of zero through append and review", async () => {
   const original = Buffer.from(bytes.toString().replace('"frame":0', '"frame":-0'));
   writeFileSync(project, original);

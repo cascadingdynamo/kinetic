@@ -179,7 +179,7 @@ The built-in Text and Caption need a font that is an asset of the project: witho
 1. Bring the font's file in with the import tool, which gives the asset's id (`guide:import`). Where to get one:
    - The user has a font they want, and the right to use it. Ask them.
    <!-- docs-check: ignore-next-line -->
-   - Inter Bold comes with Kinetic's Example template, free to use, as `assets/fonts/Inter-Bold.ttf` with its license, `LICENSE.txt`, beside it. Every project made from Example has both, so import it from one, or ask the user to create one. They are also in the installed app: in its resources folder (on a Mac `Contents/Resources` in the app), under `templates/example`.
+   - Inter Bold comes with Kinetic's Example template, free to use, as `assets/fonts/Inter-Bold.ttf` with its license, `LICENSE.txt`, beside it. Every project made from Example has both, so import it from one, or ask the user to create one. They are also in the installed app: in its resources folder (on a Mac `Contents/Resources` in the app), under `templates/example`. The license must go along, but import takes no text files: copy it to `assets/fonts/Inter-LICENSE.txt` in the project, where Kinetic's Add Text puts it too, or ask the user to.
 2. Use its id, with edit:
 
 ```json

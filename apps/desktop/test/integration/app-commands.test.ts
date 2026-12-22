@@ -345,6 +345,7 @@ describe("commands", () => {
       "Kinetic",
       "File",
       ...edit,
+      "Add",
       "View",
       "Playback",
       "Layout",

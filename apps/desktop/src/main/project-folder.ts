@@ -9,6 +9,7 @@ import { ProjectError } from "../shared/project-error.js";
 import { en } from "../shared/strings/index.js";
 import { type FileIo, ioOf } from "./atomic-file.js";
 import { bundleComponents } from "./bundle-components.js";
+import { diskOf, lookInTurn, noteDisk } from "./disk-turns.js";
 import { kindOf } from "./local-folder.js";
 import { newerProjectHeader, upgradeForReading } from "./project-upgrade.js";
 import {
@@ -37,10 +38,16 @@ export interface LoadedProject {
   problems: Problem[];
 }
 
-export function assetEntries(json: unknown): { index: number; id: string; path: string }[] {
+interface Asset {
+  index: number;
+  id: string;
+  path: string;
+}
+
+export function assetEntries(json: unknown): Asset[] {
   const assets = (json as { assets?: unknown } | null)?.assets;
   if (!Array.isArray(assets)) return [];
-  const out: { index: number; id: string; path: string }[] = [];
+  const out: Asset[] = [];
   assets.forEach((a: unknown, index) => {
     const o = a as { id?: unknown; path?: unknown } | null;
     if (typeof o?.id === "string" && typeof o.path === "string") {
@@ -173,21 +180,33 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
   const root = resolve(dir);
   const assets = assetEntries(parsed.json);
   const realRoot = assets.length > 0 ? await realpath(root).catch(() => root) : root;
+  // shortcut: a folder that no look has told of is taken to be on the project's disk. If it is a mount
+  // that doesn't answer, this load keeps that disk's turn, so sounds and loads of other projects there
+  // wait too, until it answers. A guess of its own for each such folder would make loads slow.
+  const usual =
+    assets.length > 0
+      ? await stat(root, { bigint: true }).then(
+          (s) => String(s.dev),
+          () => root,
+        )
+      : root;
   const links = { readlink: readlinkOnce(), also: root };
   const stamp = o.trackAssets ? createHash("sha256") : undefined;
-  for (const a of assets) {
-    const abs = resolve(root, a.path);
+  const place = (a: Asset) => resolve(root, a.path);
+  /** A problem, or the file and what tells whether it is another one than before. */
+  const look = async (a: Asset): Promise<Problem | { abs: string; version: unknown[] }> => {
+    const abs = place(a);
     const rel = relative(root, abs);
     const refused = isAbsolute(a.path) || rel === "" || rel.startsWith("..") || rel.startsWith(sep);
-    const unreadable = (code: string | undefined) => {
+    const unreadable = (code: string | undefined): Problem => {
       const reason =
         code === "EACCES" || code === "EPERM" ? "permission denied" : "file unavailable";
-      loaded.problems.push({
+      return {
         severity: "error",
         code: "unreadable-asset-file",
         message: say`Kinetic can't read ${quoted(a.path)}: ${reason} (asset ${quoted(a.id)})`,
         path: ["assets", a.index, "path"],
-      });
+      };
     };
     // before anything looks at the file itself; links that never end are a missing file
     let out: string | null = null;
@@ -195,72 +214,76 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
       if (!refused) out = await wayOut(realRoot, rel, links);
     } catch (e) {
       if (e instanceof LinkReadError) {
-        unreadable((e.cause as NodeJS.ErrnoException).code);
-        continue;
+        return unreadable((e.cause as NodeJS.ErrnoException).code);
       }
       if (!(e instanceof AsarPathError)) throw e;
-      loaded.problems.push({
+      return {
         severity: "error",
         code: "schema",
         message: say`${e.why} (asset ${quoted(a.id)})`,
         path: ["assets", a.index, "path"],
-      });
-      continue;
+      };
     }
     const endless = out === resolve(realRoot, rel);
     if (refused || (out !== null && !endless)) {
-      loaded.problems.push({
+      return {
         severity: "error",
         code: "schema",
         message: say`asset path must stay inside the project folder: ${quoted(a.path)} (asset ${quoted(a.id)})`,
         path: ["assets", a.index, "path"],
-      });
-      continue;
+      };
     }
     let realRel: string | undefined;
     let file: BigIntStats | undefined;
     try {
       if (!endless) file = await stat(abs, { bigint: true });
+      if (file) noteDisk(abs, String(file.dev));
       if (file?.isFile()) realRel = relative(realRoot, await realpath(abs));
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== "ENOENT" && code !== "ENOTDIR" && code !== "ELOOP") {
-        unreadable(code);
-        continue;
+        return unreadable(code);
       }
     }
     if (realRel === undefined || !file) {
-      loaded.problems.push({
+      return {
         severity: "error",
         code: "missing-asset-file",
         message: say`Asset ${quoted(a.id)} file not found: ${quoted(a.path)}`,
         path: ["assets", a.index, "path"],
-      });
-      continue;
+      };
     }
     if (realRel.startsWith("..") || isAbsolute(realRel)) {
-      loaded.problems.push({
+      return {
         severity: "error",
         code: "schema",
         message: say`asset path must stay inside the project folder: ${quoted(a.path)} (asset ${quoted(a.id)})`,
         path: ["assets", a.index, "path"],
-      });
+      };
+    }
+    // Use the stat already needed for this file. No second path lookup or media read.
+    const { dev, ino, size, mtimeNs, ctimeNs } = file;
+    const version = [a.id, a.path, realRel, ...[dev, ino, size, mtimeNs, ctimeNs].map(String)];
+    return { abs, version };
+  };
+  const seen = new Map<Asset, Awaited<ReturnType<typeof look>>>();
+  // sounds are read from the same disk, and one that is gone may keep only one thread (and the turn of
+  // the project's own disk, if it was never seen: see `usual`)
+  await lookInTurn(
+    assets,
+    (a) => diskOf(place(a), usual),
+    false,
+    async (a) => void seen.set(a, await look(a)),
+  );
+  for (const a of assets) {
+    const found = seen.get(a);
+    if (!found) continue;
+    if ("severity" in found) {
+      loaded.problems.push(found);
       continue;
     }
-    loaded.assetFiles.set(a.id, abs);
-    // Use the stat already needed for this file. No second path lookup or media read.
-    stamp?.update(
-      JSON.stringify([
-        a.id,
-        a.path,
-        realRel,
-        String(file.dev),
-        String(file.ino),
-        String(file.size),
-        String(file.mtimeNs),
-        String(file.ctimeNs),
-      ]),
-    );
+    loaded.assetFiles.set(a.id, found.abs);
+    stamp?.update(JSON.stringify(found.version));
   }
   if (stamp)
     loaded.assetStamp = {

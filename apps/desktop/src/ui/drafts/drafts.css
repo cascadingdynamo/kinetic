@@ -61,6 +61,14 @@
   gap: var(--k-space-2);
   min-height: var(--k-control-h);
 }
+/* one icon wide, also while empty: a badge or a button that comes and goes cuts no name anew */
+.k-drafts-slot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--k-space-5);
+}
 .k-drafts-name {
   min-width: 0;
   overflow: hidden;

@@ -467,7 +467,8 @@ export interface ApiField extends ApiPropDef {
 
 /**
  * A group of a clip's values (since 0.7.0): the clip's content (`id` "component" for a component
- * clip, titled by the component) or one modifier (`id` the modifier's, titled by its type and
+ * clip, titled by the component's display name, such as "Rectangle" for `Rect`: read the type from
+ * the clip's `component`) or one modifier (`id` the modifier's, titled by its type and
  * described by what it does). `known` is false when Kinetic doesn't know the component or the
  * modifier (or hasn't loaded the project's components yet): it has no fields then.
  */

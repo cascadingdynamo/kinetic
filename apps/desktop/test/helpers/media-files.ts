@@ -221,6 +221,12 @@ interface Fragment {
   time?: Buffer;
 }
 
+/** The rates that AAC writes as a number, at that number. */
+const AAC_RATES = [
+  96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8_000,
+  7350,
+];
+
 /** An M4A of one sound track, whose samples last 960 each. `fragments`: runs of samples after it,
     each with its count and, when given, a table of that many lengths. */
 export function m4aBoxes(o: {
@@ -239,26 +245,31 @@ export function m4aBoxes(o: {
   /** The content of the table of sizes and of the edit list, in place of the usual. */
   sizes?: { type: "stsz" | "stz2"; data: Buffer };
   edits?: Buffer;
+  /** Its rate, its time scale if that is another, and how long each sample lasts in it. */
+  timed?: { rate: number; scale: number; lasts: number[] };
   /** Its `moov` has a size of 64 bits. */
   wide?: boolean;
   fragments?: Fragment[];
 }): Buffer {
-  const rate = 48000;
-  const total = (o.seconds ?? 0) * rate + (o.leadIn ?? 0);
-  const samples = o.fragments ? 0 : Math.ceil(total / 960);
+  const rate = o.timed?.scale ?? 48000;
+  const lasts = o.timed?.lasts;
+  const total = lasts?.reduce((sum, n) => sum + n, 0) ?? (o.seconds ?? 0) * rate + (o.leadIn ?? 0);
+  const samples = o.fragments ? 0 : (lasts?.length ?? Math.ceil(total / 960));
   const last = total - (samples - 1) * 960;
   const tables = [
     samples === 0
       ? box("stts", u32(0), u32(0))
-      : box(
-          "stts",
-          u32(0),
-          u32(2),
-          u32((o.claimsSamples ?? samples) - 1),
-          u32(960),
-          u32(1),
-          u32(last),
-        ),
+      : lasts
+        ? box("stts", u32(0), u32(samples), ...lasts.flatMap((n) => [u32(1), u32(n)]))
+        : box(
+            "stts",
+            u32(0),
+            u32(2),
+            u32((o.claimsSamples ?? samples) - 1),
+            u32(960),
+            u32(1),
+            u32(last),
+          ),
     box("stsc", u32(0), u32(1), u32(1), u32(samples), u32(1)),
     box("stco", u32(0), u32(1), u32(0)),
     o.sizes
@@ -292,7 +303,10 @@ export function m4aBoxes(o: {
   const esds = Buffer.concat([
     Buffer.from([0, 0, 0, 0, 3, 25, 0, 1, 0, 4, 17, 0x40, 0x15]),
     Buffer.alloc(11),
-    Buffer.from([5, 2, 0x11, 0x88, 6, 1, 2]),
+    Buffer.from([5, 2]),
+    // the plain kind, its rate, one channel
+    u16((2 << 11) | (AAC_RATES.indexOf(o.timed?.rate ?? 48000) << 7) | (1 << 3)),
+    Buffer.from([6, 1, 2]),
   ]);
   const mp4a = box(
     "mp4a",
@@ -301,7 +315,7 @@ export function m4aBoxes(o: {
     u16(1),
     u16(16),
     u32(0),
-    u32(rate * 0x10000),
+    u32(((o.timed?.rate ?? 48000) % 0x10000) * 0x10000),
     box("esds", esds),
   );
   const hex = (o.leadIn ?? 0).toString(16).toUpperCase().padStart(8, "0");
@@ -347,6 +361,24 @@ export function m4aBoxes(o: {
     ...(o.fragments ?? []).map(run),
     box("mdat", Buffer.alloc(samples * 4)),
   ]);
+}
+
+/** `file` with `more` put last in the box that `path` leads to, from the outside in. */
+export function putInto(file: Buffer, path: string[], more: Buffer): Buffer {
+  const heads: number[] = [];
+  let [at, end] = [0, file.length];
+  for (const type of path) {
+    while (at < end && file.toString("latin1", at + 4, at + 8) !== type)
+      at += file.readUInt32BE(at);
+    if (at >= end) throw new Error(`no ${type}`);
+    heads.push(at);
+    end = at + file.readUInt32BE(at);
+    // a list of descriptions counts them first, and a sound's has 28 bytes of facts
+    at += type === "stsd" ? 16 : type === "mp4a" ? 36 : 8;
+  }
+  const out = Buffer.concat([file.subarray(0, end), more, file.subarray(end)]);
+  for (const head of heads) out.writeUInt32BE(file.readUInt32BE(head) + more.length, head);
+  return out;
 }
 
 export const fontFile = (start = "00010000") =>

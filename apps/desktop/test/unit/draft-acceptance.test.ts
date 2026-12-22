@@ -69,6 +69,7 @@ async function interrupted() {
   expect(await listDrafts(dir)).toContainEqual({
     ...key,
     revision: saved.revision,
+    saved: expect.any(Number),
     interrupted: saved.interrupted,
   });
   return { revision: saved.revision, interrupted: saved.interrupted };

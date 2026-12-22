@@ -1,7 +1,7 @@
 // Bundles the desktop app into dist/: main.cjs (Electron main), preload.cjs, host.js + host.html
 // (hidden render host page), ui-preload.cjs, ui.js + ui.css + ui.html (the UI window), window.html
-// (every extra window's empty page), render-worker.js (module worker), code-view.js (the code
-// view, a module the page loads on first use), mcp-bridge.cjs (MCP's go-between on Windows),
+// (every extra window's empty page), render-worker.js and sound-worker.js (module workers),
+// code-view.js (the code view, a module the page loads on first use), mcp-bridge.cjs (MCP's go-between on Windows),
 // bundler-worker.cjs (the component bundler's process, which main starts with this executable as Node).
 // Usage: node build.mjs [--driver <file.ts>]...  (each --driver adds a test-only main entry,
 // dist/test-<file name>.cjs, e.g. driver.ts -> test-driver.cjs)
@@ -146,6 +146,12 @@ await Promise.all([
     format: "esm",
     entryPoints: [join(root, "src/worker/render-worker.ts")],
     outfile: join(dist, "render-worker.js"),
+  }),
+  build({
+    ...browser,
+    format: "esm",
+    entryPoints: [join(root, "src/worker/sound-worker.ts")],
+    outfile: join(dist, "sound-worker.js"),
   }),
   build({
     ...nodeCjs,

@@ -84,6 +84,24 @@
   display: flex;
   align-items: stretch;
 }
+/* The imports under way, over the app's version: room for both is held while there are none
+   ("Importing 100%" and Cancel). */
+.k-job {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(calc(13ch + var(--k-space-4) + var(--k-control-h-sm)), auto);
+  justify-items: end;
+  font-size: var(--k-text-xs);
+}
+.k-job-idle,
+.k-job-now {
+  display: flex;
+  grid-area: 1 / 1;
+  align-items: center;
+}
+.k-job[data-job] > .k-job-idle {
+  visibility: hidden;
+}
 /* The playback items are wrapped only to be found by tests and tools. The second selector
    outranks `.k-status-slot > *` by specificity, so the order of rules in this file never decides. */
 .k-status-group,

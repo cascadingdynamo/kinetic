@@ -12,6 +12,7 @@ import { noticeText } from "../../shared/notices.js";
 import type { UiText } from "../../shared/strings/index.js";
 import { installCommandErrorReporter } from "../command-errors.js";
 import { installKeyHandler } from "../commands/registry.js";
+import { connectImports } from "../import-files.js";
 import { mainWindow } from "../look/kit/host-window.js";
 import { machineFacts } from "../machine-facts.js";
 import { watchChecksForOutput, watchMainForOutput } from "../output/events.js";
@@ -56,9 +57,11 @@ export function startShell(toast: (text: UiText<"toast">, tone: "warn") => void)
       toast(noticeText(n), "warn");
     }) ?? (() => {});
   // Last: this sends the smoke check's "shell mounted" signal (see the comment at the top).
+  const offImports = connectImports();
   const offConnect = connectProject();
   return () => {
     offConnect();
+    offImports();
     offNotice();
     offKeys();
     offMenu();

@@ -126,8 +126,10 @@ export async function createStagedFile(
       await io.link(tmp, path);
     } catch (e) {
       // A check followed by rename could replace a file someone just saved.
+      // EPERM, EISDIR: what Linux and Windows say on a FAT or exFAT drive.
       const code = (e as NodeJS.ErrnoException)?.code;
-      if (!["ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV"].includes(code ?? "")) throw e;
+      if (!["ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV", "EPERM", "EISDIR"].includes(code ?? ""))
+        throw e;
       fallback = true;
     }
   } finally {

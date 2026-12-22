@@ -36,6 +36,7 @@ vi.mock("electron", () => ({
 
 const { registerBridgeHandlers } = await import("../../src/main/ipc.js");
 const { SettingsService, SettingsStores } = await import("../../src/main/settings.js");
+vi.stubGlobal("window", { addEventListener: () => {} }); // the preload hears drops
 await import("../../src/ui/preload.js");
 const set = BUILTIN_SETS[0] as ZoneSet;
 const chooseExport = vi.fn<() => Promise<string | null>>();

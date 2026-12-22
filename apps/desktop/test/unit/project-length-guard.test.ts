@@ -33,6 +33,7 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/mcp/shown.ts": "compares the stored value with the one an agent was told",
   "apps/desktop/src/shared/editor-timing.ts":
     "checks the stored value is a length at all (the mode)",
+  "apps/desktop/src/ui/drafts/change-names.ts": "says the length or mode a draft proposes",
   "apps/desktop/src/ui/settings/video.tsx": "the Length row shows and edits the stored mode",
   "apps/desktop/src/ui/extension-api/index.ts":
     "the extension API's name for the length (the resolver's value)",

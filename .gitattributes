@@ -23,6 +23,7 @@ packages/project/test/fixtures/v1-migrated/** -text
 *.webm binary
 *.mov binary
 *.mp3 binary
+*.m4a binary
 *.wav binary
 *.zip binary
 *.wasm binary

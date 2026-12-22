@@ -21,6 +21,8 @@ import {
   type Touched,
   type VisualClip,
 } from "@kinetic/project";
+import { componentName } from "../../shared/clip-name.js";
+import { componentTable } from "../../shared/component-table.js";
 import type { ComponentInfo } from "../../worker/describe-components.js";
 import { sizeOf } from "./budgets.js";
 
@@ -146,6 +148,7 @@ export function itemsOf(
   users: ReadonlyMap<string, readonly string[]> = new Map(),
 ): Item[] {
   const { fps } = project.settings;
+  const table = componentTable(components);
   const assets = new Map(project.assets.map((a) => [a.id, a.path]));
   const length = projectLength(project);
   const tracks: Item[] = [];
@@ -237,7 +240,7 @@ export function itemsOf(
           clip.id,
           name,
           source,
-          ...(asset === undefined ? [] : [asset]),
+          asset ?? componentName(source, table),
           ...textsIn(drawn?.props),
           ...modifiers.flatMap((m) => [m.type, ...textsIn(m.props)]),
         ],
@@ -282,7 +285,7 @@ export function itemsOf(
           path: ["props", prop],
           value,
         })),
-        text: [name, info.file ?? ""],
+        text: [name, componentName(name, table), info.file ?? ""],
       }),
     ),
   ];

@@ -643,26 +643,26 @@ it("a Blank project gets a component and text from what learn says alone", async
   writeFileSync(at("project.json"), blankProjectText(640, 360));
   const server = await place.serve();
   await server.hello();
-  const blocks = async (topic: string, language: string) => {
+  const read = async (topic: string) => {
     let text = "";
     for (let cursor: string | undefined; ; ) {
       const { result } = await server.call("learn", { topic, ...(cursor ? { cursor } : {}) });
       const page = result?.structuredContent as { body: string; more?: { cursor: string } };
       text += page.body;
       cursor = page.more?.cursor;
-      if (!cursor) break;
+      if (!cursor) return text;
     }
-    return [...text.matchAll(new RegExp(`\`\`\`${language}\\n([\\s\\S]*?)\`\`\``, "g"))].map(
-      (m) => m[1] as string,
-    );
   };
-  const calls = async (topic: string, track: string, clip = "") =>
+  const blocks = async (topic: string, language: string) =>
+    [
+      ...(await read(topic)).matchAll(new RegExp(`\`\`\`${language}\\n([\\s\\S]*?)\`\`\``, "g")),
+    ].map((m) => m[1] as string);
+  const calls = async (topic: string, ids: { [kind: string]: string | undefined }) =>
     (await blocks(topic, "json")).map(
       (b) =>
-        JSON.parse(b.replace("<track id>", track).replace("<clip id>", clip)) as {
-          type: string;
-          payload: { asset?: { path: string } };
-        },
+        JSON.parse(
+          b.replace(/<(track|clip|asset) id>/g, (all, kind: string) => ids[kind] ?? all),
+        ) as object,
     );
   const change = async (list: object[]) => {
     const { result } = await server.call("edit", {
@@ -676,24 +676,40 @@ it("a Blank project gets a component and text from what learn says alone", async
 
   mkdirSync(at("components"));
   writeFileSync(at("components", "Face.ts"), (await blocks("guide:components", "ts"))[0] ?? "");
-  const face = await change(await calls("guide:components", "main"));
+  const face = await change(await calls("guide:components", { track: "main" }));
   expect(face.warnings).toEqual([]);
 
-  const fonts = await calls("guide:fonts", "words");
-  const path = fonts[0]?.payload.asset?.path ?? "";
-  // the template in the installed app: an entry of DEV_RESOURCE_PATHS is what the installers ship
+  // the font is where the guide says, in the installed app: outside the project
+  const guide = await read("guide:fonts");
+  const named = (what: RegExp) => what.exec(guide)?.[1] ?? "";
   const template = fileURLToPath(
-    new URL(`../../../../${DEV_RESOURCE_PATHS["templates/example"]}/`, import.meta.url),
+    // an entry of DEV_RESOURCE_PATHS is what the installers ship
+    new URL(`../../../../${DEV_RESOURCE_PATHS[named(/under `([^`]+)`/)]}/`, import.meta.url),
   );
-  expect(readFileSync(join(template, dirname(path), "LICENSE.txt"), "utf8")).toContain(
-    "SIL Open Font License",
-  );
-  mkdirSync(at(dirname(path)), { recursive: true });
-  copyFileSync(join(template, path), at(path));
+  const font = join(template, named(/`([^`]+\.ttf)`/));
+  const license = join(dirname(font), named(/license, `([^`]+)`, beside it/));
+  expect(readFileSync(license, "utf8")).toContain("SIL Open Font License");
+  // the user's yes to a file from there
+  place.settings({ "kinetic.agents.outsideFiles": "readAndSave" });
+  const [bring = ""] = await blocks("guide:import", "json");
+  const { result } = await server.call("import", {
+    ...JSON.parse(bring),
+    files: [font],
+    request_id: "first",
+  });
+  expect(result?.isError, result?.content?.[0]?.text).toBeUndefined();
+  const brought = result?.structuredContent as { assets: { id: string; path: string }[] };
+  const copied = named(/copy it to `([^`]+)`/);
+  expect(dirname(copied)).toBe(dirname(brought.assets[0]?.path ?? ""));
+  copyFileSync(license, at(copied));
   await change([
     { type: "addTrack", payload: { track: { id: "words", name: "Words", kind: "visual" } } },
-    ...fonts,
+    ...(await calls("guide:fonts", { track: "words", asset: brought.assets[0]?.id })),
   ]);
+
+  expect(readFileSync(at("assets", "fonts", "Inter-LICENSE.txt"), "utf8")).toBe(
+    readFileSync(license, "utf8"),
+  );
 
   // the text ends at 89, the component starts at 100
   const checked = await server.call("check", { from_frame: 85, to_frame: 145 });
@@ -705,15 +721,17 @@ it("a Blank project gets a component and text from what learn says alone", async
     return {
       skin: count(shown, ([r, g, b]) => r > 200 && g > 160 && b < 90),
       ink: count(shown, (rgb) => rgb.every((v) => v > 25 && v < 45)),
+      white: count(shown, (rgb) => rgb.every((v) => v > 240)),
     };
   };
+  expect((await colours(45)).white).toBeGreaterThan(1000);
   // the one number moves every part: scared, then calm
   const [scared, calm] = [await colours(130), await colours(180)];
   expect(scared.ink).toBeGreaterThan(calm.ink * 2);
   expect(calm.ink).toBeGreaterThan(100);
 
   // half the size in both directions is a quarter of the pixels; the frame cuts the big face
-  await change(await calls("guide:transform", "", face.created[0]?.id));
+  await change(await calls("guide:transform", { clip: face.created[0]?.id }));
   const small = await colours(180);
   expect(small.skin).toBeGreaterThan(1000);
   expect(small.skin).toBeLessThan(calm.skin / 2);

@@ -26,6 +26,7 @@ import { applyProjectBatch } from "../../src/main/project-write.js";
 import { agentWordProblems } from "../agent-words.js";
 import { ftyp, jpegFile, pngFile, wavFile } from "../helpers/media-files.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
+import { IMPORT_FILE_STEPS } from "../helpers/test-timeouts.js";
 
 let root: string;
 let dir: string;
@@ -99,6 +100,25 @@ const opened = (
 const isTemp = (path: string) => basename(path).startsWith(".kinetic-import.");
 
 describe("importing files", () => {
+  it("takes no more file steps than the window tests' waits allow for", async () => {
+    let steps = 0;
+    const counted = <T extends object>(on: T): T =>
+      Object.fromEntries(
+        Object.entries(on).map(([name, step]) => [
+          name,
+          async (...args: unknown[]) => {
+            steps++;
+            const r = await step(...args);
+            return name === "open" ? counted(r) : r;
+          },
+        ]),
+      ) as T;
+    const files = [source("a.png"), source("b.png", pngFile(9, 9)), source("c.wav", wavFile(1))];
+    expect(await bring(files, { io: counted(REAL_IO) })).toMatchObject({ ok: true });
+    expect(steps).toBeGreaterThan(files.length);
+    expect(steps).toBeLessThanOrEqual(files.length * IMPORT_FILE_STEPS);
+  });
+
   it("copies them and adds all as one batch that one Undo takes back; the copies stay", async () => {
     const sound = source("voice.wav", wavFile(2));
     const before = readFileSync(projectFile(), "utf8");

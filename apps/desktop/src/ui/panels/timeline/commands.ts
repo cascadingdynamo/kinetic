@@ -11,6 +11,9 @@
  *   (Task 38): Delete and Close Gap (Shift+Delete) and ripple trim the start or the end to
  *   the playhead (Q and W, as in Premiere), each moving the later clips of the track with it.
  *
+ * - Add (`add-clip.ts`): Add Text (T), each other component and both kinds of track, with or
+ *   without the panel; the Add menu (A) opens under the panel's +.
+ *
  * The keys come from what ADR 0005's commands leave free: the plain arrows step frames, Ctrl
  * pans the Preview and = and - zoom it, so the Timeline's moves take Alt. Each edit is the
  * geometry's call (`model/edits.ts`, the same answer a drag gets) written as one batch: one
@@ -18,12 +21,14 @@
  */
 import { t } from "../../../shared/strings/index.js";
 import { type Command, registerCommand } from "../../commands/registry.js";
+import { importCommand } from "../../import-files.js";
 import type { Text } from "../../look/kit/text.js";
 import { NOTCH_ZOOM } from "../../look/kit/viewport-math.js";
 import { getProjectSelection, setProjectSelection } from "../../selection.js";
 import { soloedNow, turnOffSolo } from "../../solo.js";
 import { selectionAfterSplit } from "../../split-selection.js";
 import { useStore } from "../../store.js";
+import { registerAddCommands } from "./add-clip.js";
 import { magnetOn, setMagnet } from "./magnet.js";
 import { clipMetaCommands } from "./meta-commands.js";
 import { editPoint } from "./model/edit-points.js";
@@ -123,6 +128,7 @@ export function registerTimelineCommands(): () => void {
       { repeat: true },
     ),
   ];
+  const offAdd = registerAddCommands(importCommand());
   const offs = [
     ...defs,
     magnet(),
@@ -133,6 +139,7 @@ export function registerTimelineCommands(): () => void {
     ...clipMetaCommands(),
   ].map((d) => registerCommand(d));
   return () => {
+    offAdd();
     for (const off of offs) off();
   };
 }

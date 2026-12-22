@@ -94,7 +94,7 @@ describe("api.project.clipSections", () => {
     expect(more).toEqual([]);
     expect(content?.id).toBe("component");
     expect(content?.known).toBe(true);
-    expect(content?.words.title).toBe("Rect");
+    expect(content?.words.title).toBe("Rectangle");
     const w = fieldOf(content, "w");
     expect(w?.path).toEqual(["props", "w"]);
     expect(w).toMatchObject({
@@ -172,6 +172,7 @@ describe("api.project.clipSections", () => {
     const [content] = api.project.clipSections("box")?.content ?? [];
     expect(fieldOf(content, "w")).toBeUndefined();
     expect(fieldOf(content, "radius2")).toBeDefined();
+    expect(content?.words.title).toBe("Rect");
   });
 
   it("a section per modifier, in order, fields at their value paths", () => {

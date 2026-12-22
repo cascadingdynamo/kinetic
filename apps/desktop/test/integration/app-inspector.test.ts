@@ -99,7 +99,7 @@ describe("the Inspector", () => {
       await a.ui(
         `document.querySelector('${section("inspector.content")} .k-fold-title').textContent`,
       ),
-    ).toBe("Rect");
+    ).toBe("Rectangle");
     expect(await a.ui(`!!${numberInput("inspector.content", "Height")}`)).toBe(true);
     expect(
       await a.ui(`!!document.querySelector('${section("inspector.content")} .k-colorfield')`),
@@ -927,7 +927,7 @@ export default defineComponent<{ on: boolean; mode: string; font: string }>({
     const clip = await band(`${section("inspector.clip")} .k-fold`);
     const content = await band(`${section("inspector.content")} .k-fold`);
     for (const b of [clip, content]) expect(b.badges - b.btn).toBeLessThanOrEqual(16);
-    // the badges keep one column, whatever the title's length ("Clip", "Rect")
+    // the badges keep one column, whatever the title's length ("Clip", "Rectangle")
     expect(content.end).toBe(clip.end);
     // the content section's title changes with the clip; its badges stay put
     await select(a, ["chart"]);

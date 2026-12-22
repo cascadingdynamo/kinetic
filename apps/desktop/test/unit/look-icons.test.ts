@@ -24,6 +24,8 @@ import {
 
 /** Opt-outs: `"<path>: <source line>"`: reason. A stale entry fails like a violation. */
 const OPT_OUTS: Record<string, OptOut> = {
+  'import-files.ts: case "import.svg":': "the code of a refused SVG file, not an icon",
+  'import-files.ts: return t("import.svg.fix");': "the words for a refused SVG file, not an icon",
   'panels/preview/PreviewHandles.tsx: <svg className="k-preview-handles" data-preview-handles="" aria-hidden="true">':
     "Interactive transform geometry projected into the viewport in CSS pixels",
   "safe-zones/ZonePicture.tsx: <svg": "a drawing of the safe area in video pixels, not an icon",
@@ -254,6 +256,8 @@ describe("icon guard", () => {
 
   it("lists the opt-outs (with their reasons)", () => {
     expect(Object.keys(OPT_OUTS)).toEqual([
+      'import-files.ts: case "import.svg":',
+      'import-files.ts: return t("import.svg.fix");',
       'panels/preview/PreviewHandles.tsx: <svg className="k-preview-handles" data-preview-handles="" aria-hidden="true">',
       "safe-zones/ZonePicture.tsx: <svg",
       'safe-zones/ZonePicture.tsx: <svg className="k-safe-key" focusable="false" aria-hidden="true">',

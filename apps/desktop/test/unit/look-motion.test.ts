@@ -30,6 +30,7 @@ const TOKENS = join(UI_DIR, "look", "tokens.css");
 
 /** Every `*_MS` constant in src/ui is a timer: what it waits for. None of them is motion. */
 const TIMERS: Record<string, string> = {
+  SHOW_JOB_AFTER_MS: "how long an import runs before the status bar shows it",
   GATHER_MS: "how long changes to the menus gather before the Mac's menu bar is told",
   APPLIES_TO_BUDGET_MS:
     "how long one Inspector section's appliesTo may run before it counts as slow (three in a row turn it off)",
@@ -67,6 +68,8 @@ const TIMERS: Record<string, string> = {
   CUE_GRACE_MS: "fallback if animationend never fires after a cue's ring fades in",
   LOCK_CUE_MS:
     "how long the outline over a refused track's Lock Track stays (still under reduced motion)",
+  ROW_FOCUS_WAIT_MS:
+    "how long a clip just added may take to show its Text field, which takes the keyboard",
   FRESH_WAIT_MS: "how long the Safe Zones menu waits for the library's fresh list before it opens",
   FIRST_WAIT_MS:
     "how long the Safe Zones menu waits, on its first open, for the first read of the library",

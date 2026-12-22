@@ -6,9 +6,9 @@
  * `Damaged` is the disk's.
  */
 import { joined, type Sentence, say } from "@kinetic/engine";
-import { READABLE_SOUNDS } from "../shared/readable-sounds.js";
+import { READABLE_SOUNDS, SOUND_LIMITS } from "../shared/readable-sounds.js";
 import type { OpenFile } from "./atomic-file.js";
-import { Damaged, Header, PIECE } from "./header-reader.js";
+import { Damaged, Header, isDamaged, PIECE } from "./header-reader.js";
 import { soundLength } from "./sound-length.js";
 
 /** Width and height as shown, a phone's rotation counted. `transparency`: the file has a channel
@@ -43,6 +43,18 @@ const unreadableSound: MediaProblem = {
 };
 /** The largest HEIC photo given to the system's converter, which holds it decoded. */
 const MOST_PIXELS = 2 ** 28;
+const { minRate, maxRate, channels } = SOUND_LIMITS;
+/** Sounds of a kind it can read, but not made so. */
+const ODD_SOUNDS = {
+  limits: {
+    code: "import.unreadableSound",
+    why: say`Kinetic can read sounds with ${minRate} to ${maxRate} samples a second and up to ${channels} channels. Save it that way, then import that.`,
+  },
+  changes: {
+    code: "import.unreadableSound",
+    why: say`The sound's sample rate or number of channels changes partway. Save it with the same ones throughout, then import that.`,
+  },
+} satisfies Record<string, MediaProblem>;
 const PROBLEMS = {
   heic: {
     code: "import.heic",
@@ -355,13 +367,14 @@ async function avif(h: Header, moving: boolean): Promise<Size> {
   return { width, height, transparency, moving };
 }
 
-/** A sound one of the readers knows, with its length. `audioOnly`: its header says so. */
-async function sound(h: Header, audioOnly: boolean): Promise<MediaFacts | MediaProblem> {
-  const seconds = await soundLength(h, audioOnly);
-  if (seconds === null) return PROBLEMS.unknown;
-  if (seconds === "video") return PROBLEMS.video;
-  if (seconds === "codec") return unreadableSound;
-  return seconds > 0 && Number.isFinite(seconds) ? { kind: "audio", seconds } : damaged;
+/** A sound one of the readers knows, with its length. */
+async function sound(h: Header): Promise<MediaFacts | MediaProblem> {
+  const found = await soundLength(h);
+  if (found === null) return PROBLEMS.unknown;
+  if (found === "video") return PROBLEMS.video;
+  if (found === "codec") return unreadableSound;
+  if (typeof found === "string") return ODD_SOUNDS[found];
+  return { kind: "audio", seconds: found.seconds };
 }
 
 const HEIC = ["heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1"];
@@ -399,7 +412,7 @@ async function look(
     if (kinds.some((k) => HEIC.includes(k))) return PROBLEMS.heic;
     if (form === "crx ") return PROBLEMS.raw;
     if (form === "qt  ") return PROBLEMS.video;
-    return sound(h, form === "M4A " || form === "M4B ");
+    return sound(h);
   }
   if (["49492a00", "4d4d002a", "49495500", "4949524f", "49495253"].includes(start))
     return PROBLEMS.raw;
@@ -407,7 +420,7 @@ async function look(
   if (start === "1a45dfa3" || (four === "RIFF" && form === "AVI ")) return PROBLEMS.video;
   if (/^(?:\xef\xbb\xbf)?\s*<(?:svg|[?!])/.test(text(0, 512)))
     return /<svg[\s>]/.test(text(0, head.length)) ? PROBLEMS.svg : PROBLEMS.unknown;
-  const found = await sound(h, false);
+  const found = await sound(h);
   // sounds no reader takes
   const other =
     ["OggS", "fLaC", "caff", "MThd"].includes(four) ||
@@ -453,8 +466,7 @@ async function orDamaged<T>(work: Promise<T>): Promise<T | MediaProblem> {
   try {
     return await work;
   } catch (e) {
-    // a number past the end of a small part: Node's own range error
-    if (e instanceof Damaged || e instanceof RangeError) return damaged;
+    if (isDamaged(e)) return damaged;
     throw e;
   }
 }

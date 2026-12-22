@@ -55,6 +55,9 @@ vi.mock("../../src/ui/settings/restart-status.js", () => ({
 vi.mock("../../src/ui/updates/update-status.js", () => ({
   registerUpdateStatus: step("registerUpdateStatus"),
 }));
+vi.mock("../../src/ui/drafts/draft-status.js", () => ({
+  registerDraftStatus: step("registerDraftStatus"),
+}));
 vi.mock("../../src/ui/solo-status.js", () => ({
   registerSoloStatus: step("registerSoloStatus"),
 }));
@@ -91,6 +94,7 @@ beforeEach(() => {
   failing = undefined;
   vi.stubGlobal("window", {
     kinetic: {
+      imports: { onWrite: () => () => {}, onJobs: () => () => {} },
       settings: {
         notice: () => {
           calls.push("settings.notice");
@@ -176,6 +180,7 @@ describe("core start (before any extension)", () => {
       "registerOutputStatus",
       "registerRestartStatus",
       "registerUpdateStatus",
+      "registerDraftStatus",
       "registerSoloStatus",
       "registerBuiltInCheckSources",
     ]);
@@ -184,6 +189,7 @@ describe("core start (before any extension)", () => {
     expect(calls).toEqual([
       "off registerBuiltInCheckSources",
       "off registerSoloStatus",
+      "off registerDraftStatus",
       "off registerUpdateStatus",
       "off registerRestartStatus",
       "off registerOutputStatus",

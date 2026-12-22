@@ -157,7 +157,7 @@ export const outputChecks = {
   "checks.clip.where": {
     text: "{component}, frame {frame}",
     slot: "status",
-    note: "Where a clip failed, under its message in Live Checks; {component} is the component's name from the user's code, {frame} the frame number.",
+    note: "Where a clip failed, under its message in Live Checks; {component} is the component's name (Rectangle, or a project component's own), {frame} the frame number.",
   },
   "checks.clip.notFound": {
     text: "Couldn't find the code for clip “{clip}”",
