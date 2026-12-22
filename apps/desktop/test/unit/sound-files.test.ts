@@ -290,7 +290,7 @@ describe("when it is over", () => {
     expect(await ask(token, 0, 1)).toBeNull();
   });
 
-  it("reads at most eight pieces at a time, and the others wait their turn", async () => {
+  it("reads at most three pieces of a disk at a time, and the others wait their turn", async () => {
     const token = await tokenOf();
     const handle = await open(file);
     const proto = Object.getPrototypeOf(handle) as FileHandle;
@@ -309,7 +309,7 @@ describe("when it is over", () => {
     const many = await Promise.all(Array.from({ length: 50 }, (_, i) => ask(token, i, 1)));
     spy.mockRestore();
     expect(many.map((p) => p && "bytes" in p && p.bytes[0])).toEqual([...SOUND.subarray(0, 50)]);
-    expect(most).toBe(8);
+    expect(most).toBe(3);
     const late = Array.from({ length: 50 }, () => ask(token, 0, 1));
     files.close();
     expect(await Promise.all(late)).toEqual(Array(50).fill(null));

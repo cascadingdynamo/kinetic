@@ -7,6 +7,7 @@
 import {
   AudioSampleSink,
   CustomSource,
+  type EncodedPacket,
   EncodedPacketSink,
   Input,
   type InputFormat,
@@ -22,6 +23,7 @@ import {
   type Stretch,
   type ToSoundWorker,
 } from "../shared/sound-piece.js";
+import { packetPlaces } from "./packet-places.js";
 
 /** What reads each sound on the one list. */
 export const SOUND_FORMATS = { WAV: WAVE, MP3, M4A: MP4 } satisfies Record<
@@ -35,10 +37,14 @@ const MAX_KEPT = 1_048_576;
 const MAX_HEADER = 64 * 1_048_576;
 /** Packets decoded for one second of sound. AAC has at most 188, but a file can say they last almost nothing. */
 const MAX_PACKETS = 1_000;
+/** Packets that wait in the browser's decoder. */
+const MAX_WAITING = 8;
 /** How much earlier than it should a sound may end: decoders drop a last packet or two. */
 const LOST_END_SECONDS = 0.15;
 
 type Piece = Extract<SoundPiece, { bytes: Uint8Array }>;
+/** What both a browser's decoder and Mediabunny give. */
+type Decoded = Pick<AudioData, "sampleRate" | "numberOfChannels" | "numberOfFrames" | "copyTo">;
 type Ask = (position: number, length: number) => Promise<Piece>;
 
 /** The worker's own end: `self`, or a stand-in where there is no worker. */
@@ -76,7 +82,7 @@ export function serveSound(port: SoundPort): void {
   };
 }
 
-/** Decodes its first packet: only that shows that it can be, and at what rate. */
+/** Decodes its first packets: only that shows that it can be, and at what rate. */
 async function openSound(ask: Ask) {
   const { size, seconds, format, track: which } = await ask(0, 0);
   let header = 0;
@@ -103,45 +109,102 @@ async function openSound(ask: Ask) {
   });
   const track = (await input.getAudioTracks())[which];
   if (!track) throw new Error("It has no sound");
-  checkFacts(await track.getSampleRate(), await track.getNumberOfChannels());
-  const sink = new AudioSampleSink(track);
+  const channelsSaid = await track.getNumberOfChannels();
+  checkFacts(await track.getSampleRate(), channelsSaid);
   const packets = new EncodedPacketSink(track);
-  const samples = sink.samples();
-  const { value: first } = await samples.next();
-  await samples.return();
-  if (!first) throw new Error("It is empty");
-  const { sampleRate: rate, numberOfChannels: count } = first;
-  first.close();
+  const pcm = format === "WAV" ? new AudioSampleSink(track) : null;
+  const config = await track.getDecoderConfig();
+  if (!config) throw new Error("Nothing says how it is coded");
+  const codec = await track.getCodec();
+  const preRoll = (await track.getPreRollDuration()) ?? 0;
+  let rate = 0;
+  let count = 0;
+  /** The samples in a packet. The first ones can be cut: an Opus decoder drops its lead-in. */
+  let each = 0;
+  const look = (sample: Decoded) => {
+    rate ||= sample.sampleRate;
+    // some AAC starts in mono and turns stereo a few packets in
+    count ||= Math.max(sample.numberOfChannels, channelsSaid);
+    each = Math.max(each, sample.numberOfFrames);
+  };
+  if (pcm) {
+    const samples = pcm.samples();
+    const { value: first } = await samples.next();
+    await samples.return();
+    if (first) look(first);
+    first?.close();
+  } else {
+    const one = await packets.getFirstPacket();
+    const two = one && (await packets.getNextPacket(one));
+    const both = [one, two].filter((packet) => packet !== null);
+    await decodeRow(config, both, 1, look).catch((e) => {
+      // a broken second one breaks its second, not the file
+      if (each === 0) throw e;
+    });
+  }
+  if (each === 0) throw new Error("It is empty");
   checkFacts(rate, count);
   ready = true;
+  const places = packetPlaces(packets, rate, each, 1 / (await track.getTimeResolution()));
+
+  /** Gives `use` what is decoded for a second and a little around it, each with its place. */
+  const decodeAround = async (second: number, use: (sample: Decoded, at: number) => void) => {
+    if (pcm) {
+      let decoded = 0;
+      for await (const sample of pcm.samples(second, second + 1))
+        try {
+          if (++decoded > MAX_PACKETS) throw new Error("It has too many packets a second");
+          use(sample, Math.round(sample.timestamp * rate));
+        } finally {
+          sample.close();
+        }
+      return;
+    }
+    await places.upTo(second + 1 + each / rate);
+    const start =
+      (await packets.getPacket(second - places.slack, { metadataOnly: true })) ??
+      (await packets.getFirstPacket({ metadataOnly: true }));
+    if (!start) return;
+    // a decoder needs some packets before the first one that counts
+    const from =
+      (await packets.getKeyPacket(start.timestamp - preRoll, { verifyKeyPackets: true })) ??
+      (await packets.getFirstPacket());
+    const at: number[] = [];
+    async function* row() {
+      if (!from) return;
+      for await (const packet of packets.packets(from)) {
+        const place = places.of(packet.timestamp);
+        if (place >= (second + 1) * rate) return;
+        if (at.push(place) > MAX_PACKETS) throw new Error("It has too many packets a second");
+        yield packet;
+      }
+    }
+    await decodeRow(config, row(), each / rate, (sample, n) => {
+      const cut = codec === "opus" && n === 0 ? each - sample.numberOfFrames : 0;
+      use(sample, (at[n] ?? 0) + cut);
+    });
+  };
 
   async function decode(second: number): Promise<Stretch> {
     const channels = Array.from({ length: count }, () => new Float32Array(rate));
     let length = 0;
-    let decoded = 0;
     try {
-      for await (const sample of sink.samples(second, second + 1)) {
-        try {
-          if (++decoded > MAX_PACKETS) throw new Error("It has too many packets a second");
-          if (sample.sampleRate !== rate) throw new Error("Its sample rate changes");
-          const start = Math.round((sample.timestamp - second) * rate);
-          const skip = Math.max(0, -start);
-          const to = start + skip;
-          const n = Math.min(sample.numberOfFrames - skip, rate - to);
-          if (n <= 0) continue;
-          for (const [c, channel] of channels.entries())
-            sample.copyTo(channel.subarray(to, to + n), {
-              format: "f32-planar",
-              // some AAC starts in mono and turns stereo a few packets in
-              planeIndex: Math.min(c, sample.numberOfChannels - 1),
-              frameOffset: skip,
-              frameCount: n,
-            });
-          length = Math.max(length, to + n);
-        } finally {
-          sample.close();
-        }
-      }
+      await decodeAround(second, (sample, at) => {
+        if (sample.sampleRate !== rate) throw new Error("Its sample rate changes");
+        const start = at - second * rate;
+        const skip = Math.max(0, -start);
+        const to = start + skip;
+        const n = Math.min(sample.numberOfFrames - skip, rate - to);
+        if (n <= 0) return;
+        for (const [c, channel] of channels.entries())
+          sample.copyTo(channel.subarray(to, to + n), {
+            format: "f32-planar",
+            planeIndex: Math.min(c, sample.numberOfChannels - 1),
+            frameOffset: skip,
+            frameCount: n,
+          });
+        length = Math.max(length, to + n);
+      });
       if (length === rate) return { channels, length };
       return (await goesOn(second + length / rate, second + 1 - 0.5 / rate))
         ? { channels, length, broken: "It ends too early" }
@@ -157,13 +220,59 @@ async function openSound(ask: Ask) {
     if (format !== "M4A") return Math.min(seconds, to) - from > LOST_END_SECONDS;
     // an M4A may have pauses, so its index is asked
     const last = await packets.getPacket(to, { metadataOnly: true });
-    if (last) return Math.min(last.timestamp + last.duration, to) - from > LOST_END_SECONDS;
+    if (last) {
+      // one before a pause is said to last until the end of the pause
+      const lasts = Math.min(last.duration, each / rate);
+      return Math.min(last.timestamp + lasts, to) - from > LOST_END_SECONDS;
+    }
     // none: they all come later, or its bytes lie past the end of the file
     const next = await packets.getFirstPacket({ metadataOnly: true });
     return next !== null && next.timestamp < to;
   }
 
   return { rate, channels: count, decode };
+}
+
+/**
+ * Decodes packets that follow each other, and gives `use` the sound of each with its number in the
+ * row. Not with Mediabunny's `AudioSampleSink`: that goes by the file's times, and closes a pause
+ * shorter than a packet. `lasts`: each packet, in seconds.
+ */
+async function decodeRow(
+  config: AudioDecoderConfig,
+  row: Iterable<EncodedPacket> | AsyncIterable<EncodedPacket>,
+  lasts: number,
+  use: (sample: AudioData, n: number) => void,
+): Promise<void> {
+  const failed = Promise.withResolvers<never>();
+  failed.promise.catch(() => {});
+  const decoder = new AudioDecoder({
+    output: (sample) => {
+      try {
+        if (sample.numberOfFrames > 0) use(sample, Math.round(sample.timestamp / 1e6 / lasts));
+      } catch (e) {
+        failed.reject(e);
+      } finally {
+        sample.close();
+      }
+    },
+    error: (e) => failed.reject(e),
+  });
+  try {
+    decoder.configure(config);
+    let n = 0;
+    for await (const packet of row) {
+      while (decoder.decodeQueueSize >= MAX_WAITING) {
+        const next = new Promise((go) => decoder.addEventListener("dequeue", go, { once: true }));
+        await Promise.race([failed.promise, next]);
+      }
+      // times without a pause, from 0: decoders take others in different ways
+      decoder.decode(packet.clone({ timestamp: n++ * lasts }).toEncodedAudioChunk());
+    }
+    await Promise.race([failed.promise, decoder.flush()]);
+  } finally {
+    if (decoder.state !== "closed") decoder.close();
+  }
 }
 
 function checkFacts(rate: number, channels: number): void {

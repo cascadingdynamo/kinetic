@@ -7,8 +7,8 @@
  * of any size and from the middle as from the start.
  *
  * Each open file is decoded in a worker of its own (`worker/sound-decoder.ts`), because a file can
- * be made to keep the library that opens it busy. One that takes too long loses its worker and is
- * `unreadable` or `broken`; the page and the other files never wait for it.
+ * be made to keep the library that opens it busy. One that takes too long loses its worker, gets one
+ * more, and is `unreadable` or `broken` after that; the page and the other files never wait for it.
  */
 import type { FromSoundWorker, SoundPiece, Stretch, ToSoundWorker } from "./sound-piece.js";
 import { takeTurns } from "./take-turns.js";
@@ -17,12 +17,14 @@ import { takeTurns } from "./take-turns.js";
 const MAX_DECODED = 64 * 1_048_576;
 /** Files kept open, each with a worker (a few MB) and 1 MB undecoded. Asks for more wait their turn. */
 const MAX_OPEN = 16;
-/** Asks to main at a time. Main reads twice as many at once for all who ask. */
-const MAX_ASKS = 4;
+/** Asks to main at a time for one file. */
+const MAX_ASKS = 2;
 /** The worker's own computing for one answer, in ticks of 0.1 s: 5 s, and one more for each MB of
     the file, as an MP3 is gone through from its start. Far more than any honest file needs. */
 const TICK_MS = 100;
 const MOST_TICKS = 50;
+/** Ticks (10 s) that a file may wait for one piece while others need its place: its disk may be gone. */
+const STUCK_TICKS = 100;
 
 /**
  * `missing`: no file there. `changed`: not the file the project was read with. `unreadable`: it
@@ -74,11 +76,11 @@ class SoundFile {
       `AbortError` when its project or export is over. */
   lost: NoPiece | DOMException | undefined;
   /** Asks that still wait for an answer: a file in use isn't closed to make room. */
-  users = 0;
+  private users = 0;
   /** Pieces that wait for the next ask. */
   private readonly paused: (() => void)[] = [];
   private readonly opening = Promise.withResolvers<SoundFacts>();
-  private readonly pending = new Map<number, PromiseWithResolvers<Stretch>>();
+  private readonly pending = new Map<number, PromiseWithResolvers<Stretch> & { second: number }>();
   private asked = 0;
   /** The worker is gone. The text: it was the file's fault, and what is asked from then on is broken. */
   private ended: true | string | undefined;
@@ -89,20 +91,47 @@ class SoundFile {
   private size = 0;
   private clock: ReturnType<typeof setInterval> | undefined;
   private ticks = 0;
+  /** Ticks in which someone waited, since main last gave a piece. */
+  private unanswered = 0;
+  private worker: SoundWorker;
+  private again = false;
+  private readonly inTurn = takeTurns(MAX_ASKS);
 
   constructor(
     readonly name: string,
     private readonly ask: AskSound,
-    private readonly worker: SoundWorker,
+    private readonly start: () => SoundWorker,
+    /** Its place may be free now. */
+    private readonly freed: () => void,
   ) {
     this.opened = this.opening.promise;
     this.opened.catch(() => {});
-    worker.onmessage = ({ data }) => this.hear(data);
+    this.worker = this.work();
+  }
+
+  private work(): SoundWorker {
+    const worker = this.start();
+    worker.onmessage = ({ data }) => {
+      if (worker === this.worker) this.hear(data);
+    };
     worker.onerror = (e) => {
       e.preventDefault();
-      this.giveUp(e.message || "Its worker stopped");
+      if (worker === this.worker) this.giveUp(e.message || "Its worker stopped");
     };
     this.watch();
+    return worker;
+  }
+
+  /** Whether it holds a place: its worker lives. */
+  get open(): boolean {
+    return !this.ended;
+  }
+  /** Whether it may lose its place to another file. */
+  get idle(): boolean {
+    return this.users === 0;
+  }
+  get stuck(): boolean {
+    return this.unanswered > STUCK_TICKS;
   }
 
   private hear(m: FromSoundWorker): void {
@@ -118,7 +147,7 @@ class SoundFile {
     } else {
       this.isOpen = true;
       if (m.type === "opened") this.opening.resolve({ rate: m.rate, channels: m.channels });
-      else this.opening.reject(new Error(m.why));
+      else this.giveUp(m.why);
     }
     this.watch();
   }
@@ -128,14 +157,14 @@ class SoundFile {
     // Whoever asked has gone (a jump far into an MP3 reads all before it). Failing here would make
     // Mediabunny lose its place, so it waits, and goes on from there with the next ask.
     while (this.users === 0) await new Promise<void>((go) => this.paused.push(go));
-    if (this.ended) return;
-    const piece = await this.ask(this.name, position, length).catch(
-      (): SoundPiece => ({ reason: "read" }),
-    );
+    const piece = await this.inTurn(async () =>
+      this.ended ? null : this.ask(this.name, position, length),
+    ).catch((): SoundPiece => ({ reason: "read" }));
     if (this.ended) return;
     if (piece && "bytes" in piece && piece.bytes.length === length) {
       this.size = piece.size;
       this.wanted--;
+      this.unanswered = 0;
       this.worker.postMessage({ type: "piece", id, piece });
       return;
     }
@@ -161,8 +190,27 @@ class SoundFile {
   /** Counts only while the worker computes: not while it loads or waits for a piece, so a slow disk
       costs a file nothing. Nor does a page that is held up: that is one late tick, not many. */
   private tick(): void {
-    if (!this.started || this.wanted > 0) return;
-    if (++this.ticks > MOST_TICKS + this.size / 1_048_576) this.giveUp("It took too long");
+    if (this.wanted > 0) {
+      if (!this.idle) this.unanswered++;
+      if (this.stuck) this.freed();
+    } else if (this.started && ++this.ticks > MOST_TICKS + this.size / 1_048_576)
+      this.tookTooLong();
+  }
+
+  /** The system can be what is slow, once. So the file gets one more worker, which owes what the
+      first did, and no third. The first waited for no piece, or its time would have stood still. */
+  private tookTooLong(): void {
+    if (this.again) {
+      this.giveUp("It took too long");
+      return;
+    }
+    this.again = true;
+    this.worker.terminate();
+    this.isOpen = false;
+    this.started = false;
+    this.worker = this.work();
+    for (const [id, { second }] of this.pending)
+      this.worker.postMessage({ type: "decode", id, second });
   }
 
   async decode(second: number): Promise<Stretch> {
@@ -170,7 +218,7 @@ class SoundFile {
     if (this.lost) throw this.lost;
     if (this.ended) return { channels: [], length: 0, broken: String(this.ended) };
     const answer = Promise.withResolvers<Stretch>();
-    this.pending.set(++this.asked, answer);
+    this.pending.set(++this.asked, { ...answer, second });
     this.worker.postMessage({ type: "decode", id: this.asked, second });
     if (this.pending.size === 1) this.watch();
     return answer.promise;
@@ -199,12 +247,21 @@ class SoundFile {
     this.pending.clear();
     this.worker.terminate();
     this.watch();
+    this.freed();
   }
 
   /** Someone asks: reading goes on. */
   join(): void {
     this.users++;
     for (const go of this.paused.splice(0)) go();
+  }
+  leave(): void {
+    if (--this.users === 0) this.freed();
+  }
+
+  /** Its place goes to another file, though someone waits for it. */
+  giveWay(): void {
+    this.lose(new NoPiece("unreadable"));
   }
 
   close(): void {
@@ -217,8 +274,8 @@ export class SoundFiles {
   private readonly files = new Map<string, SoundFile>();
   private readonly stretches = new Map<string, { promise: Promise<Stretch>; bytes: number }>();
   private decoded = 0;
-  private readonly inTurn = takeTurns(MAX_ASKS);
-  private readonly inUse = takeTurns(MAX_OPEN);
+  /** Asks for files that found no place. */
+  private waiting: (() => void)[] = [];
   private closed = false;
 
   constructor(
@@ -277,6 +334,7 @@ export class SoundFiles {
     this.closed = true;
     for (const file of [...this.files.values()]) this.drop(file);
     this.stretches.clear();
+    this.freed();
   }
 
   private async use<T>(
@@ -289,10 +347,14 @@ export class SoundFiles {
     const { promise: aborted, reject } = Promise.withResolvers<never>();
     const stop = () => reject(signal?.reason);
     signal?.addEventListener("abort", stop, { once: true });
-    const done = this.inUse(async () => {
-      signal?.throwIfAborted();
-      this.throwIfClosed();
-      const file = this.fileOf(sound);
+    const run = async () => {
+      let file = this.fileOf(sound);
+      while (!file) {
+        await new Promise<void>((go) => this.waiting.push(go));
+        signal?.throwIfAborted();
+        this.throwIfClosed();
+        file = this.fileOf(sound);
+      }
       file.join();
       try {
         return await Promise.race([work(file), aborted]);
@@ -304,11 +366,11 @@ export class SoundFiles {
         if (file.lost instanceof DOMException) throw file.lost;
         throw new SoundError(file.lost?.problem ?? "unreadable", sound, undefined, cause);
       } finally {
-        file.users--;
+        file.leave();
       }
-    });
+    };
     try {
-      return await Promise.race([done, aborted]);
+      return await Promise.race([run(), aborted]);
     } finally {
       signal?.removeEventListener("abort", stop);
     }
@@ -318,17 +380,27 @@ export class SoundFiles {
     if (this.closed) throw new DOMException("The sounds were closed", "AbortError");
   }
 
-  private fileOf(sound: string): SoundFile {
-    const file =
-      this.files.get(sound) ??
-      new SoundFile(sound, (...asked) => this.limited(asked), this.start());
+  /** The file, opened if it isn't, or undefined while there is no place for it. */
+  private fileOf(sound: string): SoundFile | undefined {
+    let file = this.files.get(sound);
+    if (!file) {
+      const open = [...this.files.values()].filter((other) => other.open);
+      if (open.length >= MAX_OPEN) {
+        const [idle, stuck] = [open.find((other) => other.idle), open.find((other) => other.stuck)];
+        if (idle) this.drop(idle);
+        else if (stuck) stuck.giveWay();
+        else return undefined;
+      }
+      file = new SoundFile(sound, this.ask, this.start, () => this.freed());
+    }
     this.files.delete(sound);
     this.files.set(sound, file);
-    for (const old of this.files.values()) {
-      if (this.files.size <= MAX_OPEN) break;
-      if (old !== file && old.users === 0) this.drop(old);
-    }
     return file;
+  }
+
+  /** A place may be free: those who wait look again, first come, first served. */
+  private freed(): void {
+    for (const go of this.waiting.splice(0)) go();
   }
 
   private drop(file: SoundFile): void {
@@ -357,12 +429,5 @@ export class SoundFiles {
       this.decoded -= size;
     }
     return kept.promise;
-  }
-
-  private limited(asked: Parameters<AskSound>): Promise<SoundPiece> {
-    return this.inTurn(async () => {
-      this.throwIfClosed();
-      return this.ask(...asked);
-    });
   }
 }

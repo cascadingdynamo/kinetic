@@ -18,20 +18,30 @@ import {
 } from "./sound-files.js";
 
 const MAX_BYTES = MAX_WAVEFORM_MB * 1_000_000;
-/** Pieces read at a time; more asks wait. One reader asks for half as many (shared/sound-reader.ts). */
-const MAX_PIECES = 8;
+/** Pieces read at a time from one disk, for all projects and exports; more asks wait. Node has four
+    threads for all the app's files, and a disk that doesn't answer keeps those that ask it. */
+const MAX_PIECES = 3;
+const disks = new Map<string, ReturnType<typeof takeTurns>>();
+/** Runs `read` in the turn of that disk. */
+function inTurn<T>(disk: string, read: () => Promise<T>): Promise<T> {
+  const turns = disks.get(disk) ?? takeTurns(MAX_PIECES);
+  disks.set(disk, turns);
+  return turns(read);
+}
 
 export class WaveformFiles {
   private files = new Map<string, string | null>();
+  /** The disk each file is on, by its token. */
+  private disks = new Map<string, string>();
   private hashes = new Map<string, Promise<WaveformKey>>();
   private readonly checks: SoundChecks = new Map();
   private readonly ended = new AbortController();
   private closed = false;
-  private readonly inTurn = takeTurns(MAX_PIECES);
 
   async refresh(files: ReadonlyMap<string, WaveformSource>): Promise<Record<string, string>> {
     const paths = new Map<string, string | null>();
     const sources = new Map<string, string>();
+    const on = new Map<string, string>();
     for (const [id, file] of files) {
       if (this.closed) return {};
       if (typeof file !== "string") {
@@ -41,7 +51,11 @@ export class WaveformFiles {
         continue;
       }
       const token = await stat(file, { bigint: true }).then(
-        (s) => identity(file, s),
+        (s) => {
+          const token = identity(file, s);
+          on.set(token, String(s.dev));
+          return token;
+        },
         () => createHash("sha256").update(file).digest("hex"),
       );
       paths.set(token, file);
@@ -49,6 +63,7 @@ export class WaveformFiles {
     }
     if (this.closed) return {};
     this.files = paths;
+    this.disks = on;
     for (const kept of [this.hashes, this.checks])
       for (const key of kept.keys()) if (!paths.has(key)) kept.delete(key);
     return Object.fromEntries(sources);
@@ -136,7 +151,8 @@ export class WaveformFiles {
   /** Part of a sound for playing or exporting it, without the waveform's limits on the whole file.
       `root` is the project's folder. A token that isn't one of its current files' has changed. */
   piece(root: string, token: unknown, position: unknown, length: unknown): Promise<SoundPiece> {
-    return this.inTurn(async () => {
+    const disk = (typeof token === "string" && this.disks.get(token)) || "none";
+    return inTurn(disk, async () => {
       if (this.closed) return null;
       const file = typeof token === "string" ? this.files.get(token) : undefined;
       if (file === undefined) return { reason: "changed" };

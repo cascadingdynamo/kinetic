@@ -78,8 +78,9 @@ async function wav(h: Header): Promise<Length> {
       if (size < 16) throw new Damaged();
       const f = await h.bytes(at, Math.min(size, 26));
       const [channels, bits] = [f.readUInt16LE(2), f.readUInt16LE(14)];
-      // 0xfffe: the real format stands in the longer header
-      const format = f.readUInt16LE(0) === 0xfffe && f.length >= 26 ? f[24] : f.readUInt16LE(0);
+      // 0xfffe: the real format stands in the longer header, which says that it has 22 bytes more
+      const long = f.readUInt16LE(0) === 0xfffe && size >= 40 && f.readUInt16LE(16) >= 22;
+      const format = f.readUInt16LE(long ? 24 : 0);
       const playable =
         (format === 1 && [8, 16, 24, 32].includes(bits)) ||
         (format === 3 && [32, 64].includes(bits)) ||
@@ -405,16 +406,19 @@ async function tableLength(h: Header, stbl: Box): Promise<number> {
   return total;
 }
 
-/** Whether a track's first kind of sample is a sound that Chromium plays and the mix takes. */
-async function playable(h: Header, stsd: Box): Promise<"yes" | "codec" | "limits"> {
+/** Whether a track's first kind of sample is a sound that Chromium plays and the mix takes. Null: it
+    names none. */
+async function playable(h: Header, stsd: Box): Promise<Track["playable"]> {
   if (stsd.end - stsd.at > PIECE) throw new Damaged();
   let kinds = Buffer.from(await h.bytes(stsd.at, 8)).readUInt32BE(4);
+  const none = kinds === 0;
   for await (const _ of boxes(h, { ...stsd, at: stsd.at + 8 })) kinds--;
   const b = await h.bytes(stsd.at, stsd.end - stsd.at);
   // The library goes on past the last of too many, and into any box inside a description. These
   // would give it tables; none belongs there, whatever the kind of sound.
   if (kinds > 0 || ["stbl", "moof", "mfra", "mvex"].some((type) => b.includes(type)))
     throw new Damaged();
+  if (none) return null;
   // it is locked
   if (b.includes("sinf")) return "codec";
   const entry = b.toString("latin1", 12, 16);
@@ -449,13 +453,14 @@ async function playable(h: Header, stsd: Box): Promise<"yes" | "codec" | "limits
 }
 
 interface Track {
-  id: number;
+  /** Null: it has none. */
+  id: number | null;
   scale: number;
   /** In units of `scale`. */
   length: number;
   /** What an edit list leaves out at the start (an encoder's lead-in), or adds, in seconds. */
   shift: number;
-  /** Null: nothing says what its samples are. */
+  /** Null: nothing says what its samples are, so the library passes over the track. */
   playable: "yes" | "codec" | "limits" | null;
   /** Players leave a track that isn't alone. */
   enabled: boolean;
@@ -466,7 +471,7 @@ interface Track {
 /** A sound track's facts; "video" for a picture track, null for any other. */
 async function trackOf(h: Header, trak: Box, movieScale: number): Promise<Track | "video" | null> {
   const track: Track = {
-    id: 0,
+    id: null,
     scale: 0,
     length: 0,
     shift: 0,
@@ -496,7 +501,11 @@ async function trackOf(h: Header, trak: Box, movieScale: number): Promise<Track 
             // only to look at what is in it
             if (b.type === "dinf") for await (const _ of boxes(h, b));
             if (b.type !== "stbl") continue;
-            for await (const s of inside(h, b, "stsd")) track.playable = await playable(h, s);
+            for await (const s of inside(h, b, "stsd")) {
+              const found = await playable(h, s);
+              // the library needs to know by then that it is a sound
+              if (kind === "soun") track.playable = found;
+            }
             track.length = await tableLength(h, b);
           }
       }
@@ -675,7 +684,8 @@ async function m4a(h: Header): Promise<Length> {
         } else if (b.type === "trak") {
           const found = await trackOf(h, b, movieScale);
           if (found === "video" && !audioOnly) return "video";
-          if (found && found !== "video" && found.playable) tracks.push(found);
+          // counted as the library does: the page takes the track by its number
+          if (found && found !== "video" && found.playable && found.id !== null) tracks.push(found);
         } else if (b.type === "udta") {
           await readTitles(h, b, notes);
         } else if (b.type === "meta") {
@@ -693,7 +703,7 @@ async function m4a(h: Header): Promise<Length> {
       end = track?.length ?? 0;
     } else if (top.type === "moof" && track) {
       for await (const t of inside(h, top, "traf"))
-        end = Math.max(end, await fragmentEnd(h, t, track, usual.get(track.id) ?? 0, end));
+        end = Math.max(end, await fragmentEnd(h, t, track, usual.get(track.id ?? 0) ?? 0, end));
     }
   }
   if (inPieces) await checkPlaces(h);
