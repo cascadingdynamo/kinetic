@@ -18,7 +18,7 @@ const { AAC_ADD_ON } = defines as {
 };
 
 type Made = { is: string; first?: number; packets?: number; delay?: number; config?: number[] };
-let encode: (addOn: boolean) => Promise<Made>;
+let encode: (addOn: boolean, side?: Float32Array) => Promise<Made>;
 let code: string;
 const dir = mkdtempSync(join(tmpdir(), "kinetic-aac-"));
 const workers: string[] = [];
@@ -37,13 +37,13 @@ beforeAll(async () => {
       contents: `
 import { BufferTarget, Mp4OutputFormat, Output } from "mediabunny";
 import { soundSource } from "./encoder.js";
-export async function encode(addOn) {
+const tone = Float32Array.from({ length: 10_000 }, (_, i) => 0.5 * Math.sin(i / 20));
+export async function encode(addOn, side = tone) {
   const output = new Output({ format: new Mp4OutputFormat(), target: new BufferTarget() });
   const { source, seen, add } = soundSource(addOn);
   output.addAudioTrack(source);
   try {
     await output.start();
-    const side = Float32Array.from({ length: 10_000 }, (_, i) => 0.5 * Math.sin(i / 20));
     await add(side, side);
     await output.finalize();
     return { is: "made", ...seen, bytes: output.target.buffer.byteLength };
@@ -83,6 +83,21 @@ it("encodes with the file beside the app, and only where it is asked for", async
   expect(await encode(false)).toEqual(own);
   expect(await encode(true)).toEqual(made);
   expect(workers).toHaveLength(2);
+});
+
+it("comes to an end with a hit that fades to nothing", async () => {
+  // FFmpeg's encoder never answers for this one when it gets the values below 24 bits
+  let seed = 7;
+  const noise = () => {
+    seed = (seed * 48271) % 2147483647;
+    return (2 * seed) / 2147483647 - 1;
+  };
+  const side = Float32Array.from(
+    { length: 24_000 },
+    (_, i) => noise() * Math.exp(-(i % 12_000) / 400),
+  );
+  const late = new Promise<Made>((done) => setTimeout(done, 1500, { is: "no answer" }));
+  expect(await Promise.race([encode(true, side), late])).toMatchObject({ is: "made" });
 });
 
 it("has the encoder in that file alone, so that replacing the file replaces it", () => {

@@ -78,6 +78,8 @@ export function soundSource(addOn = false) {
     const data = new Float32Array(2 * left.length);
     data.set(left);
     data.set(right, left.length);
+    // to 24 bits: on much smaller values, as a fade's end has, FFmpeg's encoder can go on for ever
+    for (const [i, x] of data.entries()) data[i] = Math.round(x * 2 ** 23) / 2 ** 23;
     const sample = new AudioSample({
       data,
       format: "f32-planar",
