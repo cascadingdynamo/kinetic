@@ -303,17 +303,25 @@ async function removeIfIt(
  * our file. Throws a `cannot write` error, the CLI's wording for an export that can't start,
  * when the file is someone else's or another export to the same file is running.
  */
-/** An export that can't write its file, in Kinetic's words: they start with `cannot write`. */
+/** An export that can't write its file, in Kinetic's words: they start with `cannot write`.
+    `taken`: only this name is in use, so another one works. */
 export class CannotWriteError extends Error {
-  constructor(readonly said: Sentence) {
+  constructor(
+    readonly said: Sentence,
+    readonly taken = false,
+  ) {
     super(said);
   }
 }
 
+/** Whether an export can make `out`: the longest name it makes beside it, a moved-aside copy of the
+    `.partial` (#257), must fit too. */
+export const exportNameFits = (out: string): boolean =>
+  fileNameFits(basename(asideName(`${out}.partial`, LARGEST_PID)));
+
 export async function claimPartial(out: string, opts: ClaimOptions = {}): Promise<ClaimedPartial> {
   const partial = `${out}.partial`;
-  // the longest name the export makes beside <out> (#257): a moved-aside copy of the .partial
-  if (!fileNameFits(basename(asideName(partial, LARGEST_PID)))) {
+  if (!exportNameFits(out)) {
     throw new CannotWriteError(
       say`cannot write ${fileNamed(out)}: the name is too long. The export needs room for longer temporary names beside it, so the name may take at most ${OUT_NAME_MAX} bytes. Choose a shorter name.`,
     );
@@ -328,6 +336,7 @@ export async function claimPartial(out: string, opts: ClaimOptions = {}): Promis
   const running = () =>
     new CannotWriteError(
       say`cannot write ${fileNamed(out)}: another export to this file is running. Wait for it to finish, or export to another file. If none is running, delete ${fileNamed(partial)}.`,
+      true,
     );
   // its mark names this process, so the file alone can't tell it from a leftover. Reserved from
   // here on, so a second claim in this process that starts while this one runs is refused.
@@ -413,6 +422,7 @@ async function createPartial(
   if (found.state === "foreign") {
     throw new CannotWriteError(
       say`cannot write ${fileNamed(out)}: ${fileNamed(partial)} already exists and isn't from an export. Move or rename it, then export again.`,
+      true,
     );
   }
   if (found.state === "running") throw running();

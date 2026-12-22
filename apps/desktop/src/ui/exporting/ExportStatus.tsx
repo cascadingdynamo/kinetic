@@ -4,12 +4,18 @@
  * the popover it opens: Cancel Export; Show in Folder and Play Video; or why it failed and Export
  * Again…. While files are imported too, the place shows them and the popover has both.
  */
-import { type ReactNode, useState, useSyncExternalStore } from "react";
+import { type MouseEvent, type ReactNode, useState, useSyncExternalStore } from "react";
 import type { ExportOpened, ExportState } from "../../shared/exports.js";
 import type { ShownJob } from "../../shared/imports.js";
 import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { getCommands, runCommand, unavailableReason } from "../commands/registry.js";
-import { exportMinutesLeft, exportOpen, openExport, subscribeExport } from "../export-job.js";
+import {
+  exportMinutesLeft,
+  exportOpen,
+  exportRead,
+  openExport,
+  subscribeExport,
+} from "../export-job.js";
 import { cancelImports, importPercent } from "../import-files.js";
 import { AlertIcon, CheckIcon, ErrorIcon, ExportIcon } from "../look/icons.js";
 import { Badge } from "../look/kit/Badge.js";
@@ -79,7 +85,11 @@ function Place({
   open: boolean;
   title: UiText<"status">;
 }) {
-  const same = { fill: true, expanded: open, onClick: () => openExport(!open) };
+  const onClick = (e: MouseEvent) => {
+    // the second press of a double click would shut what the first one opened
+    if (e.detail < 2) openExport(!open);
+  };
+  const same = { fill: true, expanded: open, onClick };
   if (jobs.length > 0)
     return (
       <StatusItem {...same} tooltip={t("import.progress")}>
@@ -163,6 +173,7 @@ const OPENED: Record<Exclude<ExportOpened, "ok">, () => NoticeError> = {
 function Done({ run }: { run: Of<"done"> }) {
   const [problem, setProblem] = useState<NoticeError | null>(null);
   const ask = async (how: "show" | "play") => {
+    exportRead();
     setProblem(null);
     const answer = await window.kinetic.exports[how](run.id).catch(() => "gone" as const);
     setProblem(answer === "ok" ? null : OPENED[answer]());
@@ -210,6 +221,7 @@ function Failed({ run }: { run: Of<"failed"> }) {
       aria-disabled={reason !== undefined || undefined}
       onClick={() => {
         if (reason !== undefined) return;
+        exportRead();
         openExport(false);
         void runCommand("file.export");
       }}

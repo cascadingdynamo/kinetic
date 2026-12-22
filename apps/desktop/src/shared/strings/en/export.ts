@@ -133,9 +133,19 @@ export const exporting = {
     note: "Under the Name field of the Export Video dialog. The next sentence says what to do.",
   },
   "export.name.bad.fix": {
-    text: "Leave out slashes and a dot at the start.",
+    text: "Try another name.",
     slot: "errorFix",
-    note: 'Follows "A file can\'t have this name."',
+    note: 'Follows "A file can\'t have this name." The name can be empty, start with a dot, hold a slash, or be one that Windows keeps for itself.',
+  },
+  "export.name.long": {
+    text: "This name is too long.",
+    slot: "errorWhat",
+    note: "Under the Name field of the Export Video dialog. The next sentence says what to do.",
+  },
+  "export.name.long.fix": {
+    text: "Try a shorter one.",
+    slot: "errorFix",
+    note: 'Follows "This name is too long."',
   },
   "export.problem.running": {
     text: "An export is running.",

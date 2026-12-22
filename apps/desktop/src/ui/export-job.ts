@@ -16,10 +16,15 @@ import { appendOutput } from "./output/log.js";
 import { useStore } from "./store.js";
 
 let current: ExportState | null = null;
-/** The ended export whose popover was closed: the status bar shows it no more. */
+/** The ended export whose result was read: the status bar shows it no more. */
 let seen: number | undefined;
 /** The status bar's popover is open. */
 let open = false;
+/** Since when the open popover tells how the export ended. */
+let toldSince = 0;
+/** A result shown for less than this was not read: a double click, or an export that ended just as
+    its popover was closed. */
+const READ_MS = 1000;
 /** What a screen reader hears of the export; a toast says its end while the popover is shut. */
 let said = "";
 /** Since when, and from which frame, the running export draws. */
@@ -42,19 +47,26 @@ export const exportSaid = (): string => said;
 /** The minutes a running export still takes, rounded up; null until its speed is known. */
 export const exportMinutesLeft = (): number | null => left;
 
-/** Opens or shuts the status bar's popover. One that told how an export ended was read then. */
+/** Opens or shuts the status bar's popover. One that told for a while how an export ended was read. */
 export function openExport(on: boolean): void {
   if (on === open) return;
-  const read = !on && !exportRunning();
+  if (on) toldSince = performance.now();
+  const ended = !on && !exportRunning();
+  const read = ended && performance.now() - toldSince >= READ_MS;
   const tell = () => {
     open = on;
-    if (read) said = "";
+    if (ended) said = "";
     if (read) seen = current?.id;
     notifyAll(listeners, "export listener");
   };
   // the button it was opened with goes too: the keyboard mustn't
   if (read) keepFocusAcross(tell);
   else tell();
+}
+
+/** A button of the popover was pressed, so what it tells was read, however short a time. */
+export function exportRead(): void {
+  toldSince = Number.NEGATIVE_INFINITY;
 }
 
 /** An export is measured this long before its time left is told. */
@@ -82,7 +94,15 @@ function measure(state: ExportState | null): void {
   left = minutesLeft(pace, now, done, total);
 }
 
-/** Says once how an export ended: a toast, or the open popover's own words; the rest in Output. */
+/** The details of how an export ended, in Output. */
+function logEnd(state: ExportState): void {
+  if (state.state === "failed")
+    appendOutput({ level: "error", source: "Export", text: state.problem.message });
+  else if (state.state === "done")
+    for (const text of state.warnings) appendOutput({ level: "warn", source: "Export", text });
+}
+
+/** Says once how an export ended: a toast, or the open popover's own words. */
 function sayEnd(state: ExportState): void {
   const { toast } = useStore.getState();
   const name = userText(state.name);
@@ -90,14 +110,11 @@ function sayEnd(state: ExportState): void {
     if (state.by === "user") toast(t("export.canceled"));
     else toast(t("export.stopped"), "warn");
   } else if (state.state === "failed") {
-    const { code, message } = state.problem;
-    appendOutput({ level: "error", source: "Export", text: message });
     const what = t("export.failed", { name });
-    const words = t("app.error.toast", { what, fix: failureWords(code).fix });
+    const words = t("app.error.toast", { what, fix: failureWords(state.problem.code).fix });
     if (open) said = words;
     else toast(words, "bad");
   } else if (state.state === "done") {
-    for (const text of state.warnings) appendOutput({ level: "warn", source: "Export", text });
     const { asked } = state;
     const words =
       asked === undefined
@@ -118,6 +135,8 @@ export function connectExports(): () => void {
   const take = (state: ExportState | null) => {
     const was = exportRunning();
     const shown = shownExport() !== null;
+    // one that ended before this page was loaded has its details in no Output yet
+    const news = was || current?.id !== state?.id;
     current = state;
     measure(state);
     if (state?.state === "running") {
@@ -125,6 +144,8 @@ export function connectExports(): () => void {
       said = state.step === "starting" ? "" : t("export.now", { name: userText(state.name) });
     } else {
       said = "";
+      if (was) toldSince = performance.now();
+      if (state && news) logEnd(state);
       if (was && state) sayEnd(state);
     }
     const tell = () => {

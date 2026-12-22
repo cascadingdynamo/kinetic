@@ -3,20 +3,34 @@
  * draws and encodes the project as it was when the export began, quitting asks before it stops
  * one, and the Export Video dialog makes a video with the keyboard alone, asks before it replaces
  * one, and exports a marked range. The status bar shows how far it is, offers to cancel it, and
- * says how it ended, also at 200% Interface Size. The system's folder dialog isn't opened here, nor
+ * says how it ended, also at 200% Interface Size and beside an import. The system's folder dialog
+ * isn't opened here (`pickedExportFolder` answers for it), nor
  * a file manager or a player (`videoFiles`, main/window-app.ts, does nothing under the test hooks).
  */
-import { chmodSync, existsSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { checkMp4 } from "../../src/main/mp4-check.js";
 import type { ExportStart, ExportState } from "../../src/shared/exports.js";
+import { pngFile } from "../helpers/media-files.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
 import { INTEGRATION_TIMEOUT_MS } from "../helpers/test-timeouts.js";
 import { type AppHarness, clickOn, FRAMES_WAIT_MS, press, typeText } from "./app-harness.js";
 import { timelineProject } from "./timeline-project.js";
 import { STORE, timelineWindows } from "./timeline-window.js";
 
+const outside: string[] = [];
+// before timelineWindows' own, so it runs after the apps are closed
+afterEach(() => {
+  for (const dir of outside.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+/** A new folder outside every project. */
+const outsideFolder = () => {
+  const dir = realTempDir("kinetic-export-window-");
+  outside.push(dir);
+  return dir;
+};
 const { project, openTimeline } = timelineWindows();
 const EXPORTS = "window.kinetic.exports";
 const QUESTION = `(document.querySelector('dialog[open] .k-dialog-title')?.textContent ?? null)`;
@@ -161,9 +175,53 @@ describe("the Export Video dialog", () => {
     press(a, "/");
     await a.waitFor(`document.activeElement.value === "/"`);
     press(a, "Enter");
-    await a.waitFor(`document.activeElement.getAttribute("aria-invalid") === "true"`);
+    const invalid = `document.activeElement.getAttribute("aria-invalid") === "true"`;
+    await a.waitFor(invalid);
+    expect(await a.ui(`${DIALOG}.textContent`)).toContain(
+      "A file can't have this name. Try another name.",
+    );
+    press(a, "a", ["control"]);
+    const long = "ж".repeat(120);
+    typeText(a, long);
+    await a.waitFor(`document.activeElement.value === "${long}" && !(${invalid})`);
+    press(a, "Enter");
+    await a.waitFor(invalid);
+    expect(await a.ui(`${DIALOG}.textContent`)).toContain(
+      "This name is too long. Try a shorter one.",
+    );
     press(a, "Escape");
     await a.waitFor(`${DIALOG} === null`);
+  });
+
+  it("puts the video in the folder chosen, and suggests that one next time", {
+    timeout: INTEGRATION_TIMEOUT_MS + FRAMES_WAIT_MS,
+  }, async () => {
+    const dir = film(30);
+    const to = outsideFolder();
+    const a = await openTimeline(dir, true, undefined, undefined, to);
+    await listen(a);
+    press(a, "e", ["control"]);
+    await a.waitFor(`${QUESTION} === "Export Video"`);
+    const folder = `${DIALOG}.querySelector("[data-export-folder] input").value`;
+    expect(await a.ui(folder)).not.toBe(to);
+    await clickOn(a, "[data-export-folder] button");
+    await a.waitFor(`${folder} === ${JSON.stringify(to)}`);
+    // while it prepares, what can't be used looks it
+    await a.ui(`(() => {
+      const cancel = [...${DIALOG}.querySelectorAll("button")].find((b) => b.textContent === "Cancel");
+      new MutationObserver(() => { window.__cancelOff ||= cancel.ariaDisabled === "true"; })
+        .observe(cancel, { attributes: true });
+    })()`);
+    await clickOn(a, "[data-export-start]");
+    await a.waitFor(`${DIALOG} === null`);
+    expect(await a.ui("window.__cancelOff")).toBe(true);
+    const end = await done(a, 1);
+    expect(end).toMatchObject({ state: "done" });
+    expect(readdirSync(to)).toEqual([end.name]);
+    expect(readdirSync(dir).filter((f) => f.endsWith(".mp4"))).toEqual([]);
+    press(a, "e", ["control"]);
+    await a.waitFor(`${QUESTION} === "Export Video"`);
+    expect(await a.ui(folder)).toBe(to);
   });
 });
 
@@ -241,6 +299,72 @@ describe("the export in the status bar", () => {
     expect(readdirSync(dir).filter((f) => f.startsWith("teaser"))).toEqual([]);
   });
 
+  it("shares its place with an import: each has its own Cancel, and leaves the other alone", {
+    timeout: INTEGRATION_TIMEOUT_MS + 3 * FRAMES_WAIT_MS,
+  }, async () => {
+    const photo = join(outsideFolder(), "photo.png");
+    writeFileSync(photo, pngFile(30, 20));
+    const dir = film(18_000);
+    const a = await openTimeline(dir, true, undefined, [photo]);
+    const width = `${SLOT}.getBoundingClientRect().width`;
+    const idle = await a.ui(width);
+    await listen(a);
+    await exportAs(a, "teaser");
+    await a.waitFor("window.__export?.done > 0", waits);
+    const bring = () => a.ui(`(window.__kineticTest.api.runCommand("file.import"), 0)`);
+    const importing = `document.querySelector('${PLACE}')?.textContent === "Importing 0%"`;
+    await a.holdWrites(true, "imports");
+    await bring();
+    await a.waitFor(importing);
+    expect(await a.ui(width)).toBe(idle);
+    await clickOn(a, PLACE);
+    await a.waitFor(`${words}.includes("Importing 0%") && ${words}.includes("teaser.mp4")`);
+    expect(await a.ui(OUTSIDE)).toEqual([]);
+    await clickOn(a, button("Cancel Import"));
+    // the same way to main as the button's own call, so that one has arrived
+    await a.ui("window.kinetic.imports.cancel(-1).then(() => 0)");
+    await a.holdWrites(false);
+    await a.waitFor(toasted("Import canceled"), waits);
+    await a.waitFor(`document.querySelector('${PLACE} [role=progressbar]') !== null`);
+    // the popover stays, with the export alone
+    expect(await a.ui(words)).not.toContain("Import");
+    const { done: before } = (await a.ui("window.__export")) as { done: number };
+    await a.waitFor(`window.__export.done > ${before}`, waits);
+
+    await a.holdWrites(true, "imports");
+    await bring();
+    await a.waitFor(importing);
+    await clickOn(a, button("Cancel Export"));
+    await a.waitFor(toasted("Export canceled"), waits);
+    await a.waitFor(`${SHEET} === null`);
+    expect(await a.ui(`${SLOT}.textContent`)).toContain("Importing 0%");
+    expect(await a.ui(width)).toBe(idle);
+    await a.holdWrites(false);
+    await a.waitFor(toasted("Imported 1 file"), waits);
+    expect(readdirSync(dir).filter((f) => f.startsWith("teaser"))).toEqual([]);
+  });
+
+  it("keeps showing an export that a quit was turned back for, and a yes ends both", {
+    timeout: INTEGRATION_TIMEOUT_MS + 2 * FRAMES_WAIT_MS,
+  }, async () => {
+    const dir = film(18_000);
+    const a = await openTimeline(dir);
+    await listen(a);
+    await exportAs(a, "teaser");
+    await a.waitFor("window.__export?.done > 0", waits);
+    await clickOn(a, PLACE);
+    await a.waitFor(`${words}.includes("Cancel Export")`);
+    await a.closeWindow();
+    await a.waitFor(`${QUESTION} === "Stop the export and quit?"`);
+    await a.ui(answer("Keep Exporting"));
+    await a.waitFor(`${QUESTION} === null`);
+    expect(await a.ui(state("running"))).toBe(true);
+    await a.closeWindow();
+    await a.waitFor(`${QUESTION} === "Stop the export and quit?"`);
+    await a.endsBy(answer("Stop and Quit"));
+    expect(readdirSync(dir).filter((f) => f.startsWith("teaser"))).toEqual([]);
+  });
+
   it("offers the finished video until it was looked at, and says when the file is gone", {
     timeout: INTEGRATION_TIMEOUT_MS + FRAMES_WAIT_MS,
   }, async () => {
@@ -249,8 +373,14 @@ describe("the export in the status bar", () => {
     await exportAs(a, "teaser");
     await a.waitFor(state("done"), waits);
     expect(await a.ui(toasted("Exported teaser.mp4"))).toBe(true);
-    await clickOn(a, PLACE);
+    // a page loaded since shows it too
+    await a.reload();
+    await a.waitFor(`${STORE}.project !== null && ${SLOT} !== null && ${state("done")}`, waits);
+    // a double click opens it as one click does
+    await clickOn(a, PLACE, { clickCount: 2 });
     await a.waitFor(`${words}.includes("Exported, 1 s, ")`);
+    await a.settle();
+    expect(await a.ui(`${SHEET} !== null`)).toBe(true);
     await clickOn(a, button("Show in Folder"));
     await clickOn(a, button("Play Video"));
     await a.settle();

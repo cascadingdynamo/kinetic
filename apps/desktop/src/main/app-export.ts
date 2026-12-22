@@ -8,12 +8,14 @@
  */
 import type { BigIntStats } from "node:fs";
 import { lstat, stat } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import {
   BUILTIN_COMPONENTS,
   BUILTIN_MODIFIERS,
   exportWarnings,
   projectLength,
+  renamed,
+  type Sentence,
   say,
 } from "@kinetic/engine";
 import { isRefusal, type Project, type Refusal, validateProject } from "@kinetic/project";
@@ -29,8 +31,8 @@ import type {
 import { isDeviceName } from "../shared/file-name.js";
 import type { AppState } from "../shared/state-schema.js";
 import type { LoadPayload } from "../worker/protocol.js";
-import { checkSpace, checkWarnings, estimatedBytes } from "./export-checks.js";
-import { CannotWriteError, removeLeftover } from "./export-partial.js";
+import { checkSpace, checkWarnings, ExportRefusedError, estimatedBytes } from "./export-checks.js";
+import { CannotWriteError, exportNameFits, removeLeftover } from "./export-partial.js";
 import { freeBytes, RESERVE } from "./free-space.js";
 import type { createJobs } from "./jobs.js";
 import { buildLoadPayload } from "./load-payload.js";
@@ -76,6 +78,8 @@ export interface AppExportHost {
   /** Opens a file in the system's app for it; answers why it couldn't, or "". */
   play(file: string): Promise<string>;
   log(message: string, data: Record<string, unknown>): void;
+  /** Tests only: the folder dialog's answer comes from KINETIC_TEST_EXPORT_FOLDER. */
+  testHooks?: boolean | undefined;
 }
 
 const problem = (code: string, message: string): ExportStart => ({
@@ -95,8 +99,9 @@ const CHANGING = problem(
 );
 const BAD_NAME = problem(
   "export.badName",
-  say`The video can't have this name. Leave out slashes and other characters that file names can't hold.`,
+  say`The video can't have this name: it is empty, starts with a dot, or holds something that file names can't.`,
 );
+const LONG_NAME = problem("export.nameTooLong", say`The video's name is too long.`);
 const NO_FOLDER = problem("export.noFolder", say`The folder for the video isn't there.`);
 const FOLDER_THERE = problem("export.folderThere", say`A folder has the video's name.`);
 
@@ -113,12 +118,34 @@ export function videoName(typed: string, platform = process.platform): string | 
 }
 
 /** With what is wrong in the project, which a refusal gives apart. */
-const told = ({ code, message, wrong = [] }: Refusal & { wrong?: string[] }): ExportProblem => ({
+const told = ({
   code,
-  message: [message, ...wrong].join(" "),
+  message,
+  wrong = [],
+}: Refusal & { message: Sentence; wrong?: string[] }): ExportProblem => ({
+  code,
+  // the agents' word for it
+  message: [renamed(message, { out_file: "the video" }), ...wrong].join(" "),
 });
-const problemOf = (error: unknown): ExportProblem => {
+/** `out`: the video's path, whose folder is never said, since agents can read Output. */
+const problemOf = (error: unknown, out?: string): ExportProblem => {
+  if (error instanceof CannotWriteError) {
+    const folder = out === undefined ? "" : dirname(out);
+    const message = folder
+      ? error.message
+          .replaceAll(folder.endsWith(sep) ? folder : folder + sep, "")
+          .replaceAll(folder, basename(folder))
+      : error.message;
+    return { code: error.taken ? "export.nameTaken" : "export.cannotWrite", message };
+  }
   const known = failureOf(error);
+  if (known?.code === "export.cannotWrite" && !(error instanceof ExportRefusedError)) {
+    const { code } = error as NodeJS.ErrnoException;
+    return {
+      code: known.code,
+      message: `The video couldn't be written${code ? ` (${code})` : ""}.`,
+    };
+  }
   if (known) return told(known);
   return { code: "export.failed", message: error instanceof Error ? error.message : String(error) };
 };
@@ -241,6 +268,11 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
     h.requireUi(e, "exports:chooseFolder");
     const dir = h.folderOf(sessionId);
     if (dir === undefined) return null;
+    const picked = h.testHooks ? process.env.KINETIC_TEST_EXPORT_FOLDER : undefined;
+    if (picked !== undefined) {
+      if (picked) shown = { sessionId, folder: picked };
+      return picked || null;
+    }
     const options = {
       ...(typeof title === "string" ? { title } : {}),
       defaultPath: folderFor(sessionId) ?? dir,
@@ -317,6 +349,7 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
     if (folder === undefined) return NO_PLACE;
     const name = videoName(typed);
     if (name === null) return BAD_NAME;
+    if (!exportNameFits(name)) return LONG_NAME;
     if (!(await h.writesDone())) return NOT_SAVED;
     if (h.folderOf(sessionId) !== dir) return CLOSED;
 
@@ -401,7 +434,7 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
         }
         refused = why;
       }
-      throw new CannotWriteError(refused);
+      throw new CannotWriteError(refused, true);
     };
     const beforeRename = async () => {
       const there = o.replacing && (await at(out));
@@ -483,7 +516,7 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
         end = { ...about, name, state: "cancelled", by: o.by.signal.aborted ? "user" : "ending" };
       else {
         h.log("An export failed", { error: String(error) });
-        end = { ...about, name, state: "failed", problem: problemOf(error) };
+        end = { ...about, name, state: "failed", problem: problemOf(error, out) };
       }
     }
     busy = false;

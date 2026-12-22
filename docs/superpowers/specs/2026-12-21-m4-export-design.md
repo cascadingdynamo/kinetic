@@ -62,7 +62,7 @@ There are no quality, size or format choices: the output is the project's size a
 | Failed | Warning mark | Reason, fix, Export Again… |
 | Cancelled | Empty | Nothing; a toast says "Export cancelled" |
 
-Done and failed stay until opened or until the next export. A toast says the same once, and a failure also goes to Output. Progress is announced to screen readers at the start and the end, not at every percent. Time left appears after a few seconds of measured speed. The last step reads "Checking" because a long file takes a moment to verify.
+Done and failed stay until read (opened for a second, or one of its buttons pressed) or until the next export. A toast says the same once, and a failure also goes to Output. Progress is announced to screen readers at the start and the end, not at every percent. Time left appears after a few seconds of measured speed. The last step reads "Checking" because a long file takes a moment to verify.
 
 The place in the status bar keeps its fixed size, but the popup it opens has no fixed height. It grows upward from the status bar with its text, and its buttons always stay inside.
 

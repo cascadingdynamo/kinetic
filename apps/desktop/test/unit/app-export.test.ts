@@ -363,6 +363,16 @@ describe("what doesn't start", () => {
     expect(videoName(" Teaser 1.0.MP4 ", "win32")).toBe("Teaser 1.0.mp4");
   });
 
+  it("a name too long for the files an export makes, by the rule of the command line", async () => {
+    await place();
+    // 217 bytes with .mp4, as claimPartial allows
+    const longest = "x".repeat(213);
+    await refused("export.nameTooLong", { name: `${longest}x` });
+    await refused("export.nameTooLong", { name: "ж".repeat(120) });
+    expect(await exported({ name: longest })).toMatchObject({ state: "done" });
+    expect(files()).toEqual([`${longest}.mp4`]);
+  });
+
   it("one whose project can't be saved, drawn or has nothing in it", async () => {
     register({ writesDone: async () => false });
     await place();
@@ -571,6 +581,17 @@ const failAt = (at: string, code: string) => {
   };
 };
 
+it("fails with Kinetic's own reason when another file is in the way, and leaves that file", async () => {
+  await place();
+  writeFileSync(`${out()}.partial`, "a video of the user's");
+  const end = await exported();
+  expect(end).toMatchObject({ state: "failed", problem: { code: "export.nameTaken" } });
+  const { message } = (end as Extract<ExportState, { state: "failed" }>).problem;
+  expect(message).toContain("already exists and isn't from an export");
+  expect(message).not.toContain("out_file");
+  expect(files()).toEqual(["teaser.mp4.partial"]);
+});
+
 describe("a failure", () => {
   beforeEach(async () => {
     writeFileSync(out(), "old video");
@@ -591,7 +612,10 @@ describe("a failure", () => {
   )("at %s (%s) leaves the old video and nothing else", async (step, code, says) => {
     failAt(step as string, code as string);
     expect(await exported({ replace: true })).toMatchObject({
-      ...{ state: "failed", problem: { code: says } },
+      ...{
+        state: "failed",
+        problem: { code: says, message: expect.not.stringContaining("out_file") },
+      },
     });
     kept();
     // and the next one works

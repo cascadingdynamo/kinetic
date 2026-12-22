@@ -32,6 +32,7 @@ const TOKENS = join(UI_DIR, "look", "tokens.css");
 const TIMERS: Record<string, string> = {
   SHOW_JOB_AFTER_MS: "how long an import runs before the status bar shows it",
   MEASURE_MS: "how long an export draws before its time left is told",
+  READ_MS: "how long an export's result shows before closing its popover means it was read",
   GATHER_MS: "how long changes to the menus gather before the Mac's menu bar is told",
   APPLIES_TO_BUDGET_MS:
     "how long one Inspector section's appliesTo may run before it counts as slow (three in a row turn it off)",

@@ -6,6 +6,7 @@
  * Nothing moves while it is open: the solo warning's lines, the name's error line and the footer's
  * words have held room. The footer says why an export can't start, in words chosen by the reason's
  * code (main's `message` goes to Output), and before that whether space is short.
+ * While it is being prepared nothing can be changed or canceled, and the controls look it.
  * Once the export has started the dialog closes, and it goes on by itself (export-job.ts).
  */
 import { useEffect, useId, useRef, useState } from "react";
@@ -32,7 +33,7 @@ import { usePlayRange } from "../panels/play-range.js";
 import { useSoloed } from "../solo.js";
 import { useStore } from "../store.js";
 import { videoSizeOf } from "../video-size.js";
-import { problemWords, videoTime } from "./export-words.js";
+import { nameWords, problemWords, videoTime } from "./export-words.js";
 import "./export.css";
 
 interface Form {
@@ -106,6 +107,7 @@ export function ExportDialog({ open }: { open: boolean }) {
   }, [sessionId, folder, width, height, fps, total]);
 
   const update = (change: Partial<Form>) => {
+    if (running.current) return;
     setProblem(null);
     setForm((f) => (f ? { ...f, ...change } : f));
   };
@@ -155,10 +157,11 @@ export function ExportDialog({ open }: { open: boolean }) {
     toOutput(p.message);
     setProblem(p);
     setFailures((n) => n + 1);
-    if (p.code === "export.badName") nameInput.current?.focus();
+    if (nameWords(p.code)) nameInput.current?.focus();
   };
 
   const chooseFolder = async (from: Form) => {
+    if (running.current) return;
     const mine = opening.current;
     const chosen = await window.kinetic.exports
       .chooseFolder(from.sessionId, t("export.folder.title"))
@@ -168,10 +171,8 @@ export function ExportDialog({ open }: { open: boolean }) {
 
   const markIn = keyOf("playback.setIn");
   const markOut = keyOf("playback.setOut");
-  const badName =
-    problem?.code === "export.badName"
-      ? { what: t("export.name.bad"), fix: t("export.name.bad.fix") }
-      : undefined;
+  const badName = nameWords(problem?.code);
+  const off = busy || undefined;
   const refused = problem
     ? badName
       ? null
@@ -210,9 +211,16 @@ export function ExportDialog({ open }: { open: boolean }) {
           }
           saidProps={{ "data-export-said": problem?.code }}
         >
-          <Button onClick={close}>{t("export.cancel")}</Button>
+          <Button onClick={close} aria-disabled={off}>
+            {t("export.cancel")}
+          </Button>
           <div ref={exportButton}>
-            <Button variant="primary" onClick={() => void press()} data-export-start>
+            <Button
+              variant="primary"
+              onClick={() => void press()}
+              aria-disabled={off}
+              data-export-start
+            >
               {t("export.button")}
             </Button>
           </div>
@@ -229,7 +237,7 @@ export function ExportDialog({ open }: { open: boolean }) {
             onEnter={() => void press()}
             error={badName}
             reserveError
-            maxLength={200}
+            readOnly={busy}
             end={userText(".mp4")}
             autoFocus
             select={[0, form.name.length]}
@@ -241,7 +249,9 @@ export function ExportDialog({ open }: { open: boolean }) {
               onChange={() => {}}
               readOnly
             />
-            <Button onClick={() => void chooseFolder(form)}>{t("export.folder.choose")}</Button>
+            <Button onClick={() => void chooseFolder(form)} aria-disabled={off}>
+              {t("export.folder.choose")}
+            </Button>
           </div>
           <Fieldset legend={t("export.part")} stacked>
             <SegmentedControl
@@ -249,12 +259,14 @@ export function ExportDialog({ open }: { open: boolean }) {
               describedBy={soloed.length > 0 ? soloId : undefined}
               value={marked ? "marked" : "whole"}
               options={[
-                { value: "whole", title: t("export.part.whole") },
+                { value: "whole", title: t("export.part.whole"), disabled: busy },
                 {
                   value: "marked",
                   title: t("export.part.marked"),
-                  disabled: range === null,
-                  disabledReason: t("export.part.none", { in: markIn, out: markOut }),
+                  disabled: busy || range === null,
+                  ...(range === null && {
+                    disabledReason: t("export.part.none", { in: markIn, out: markOut }),
+                  }),
                 },
               ]}
               onChange={(v) => update({ marked: v === "marked" })}

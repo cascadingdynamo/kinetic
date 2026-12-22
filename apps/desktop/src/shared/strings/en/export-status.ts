@@ -158,6 +158,16 @@ export const exportStatus = {
     slot: "errorFix",
     note: 'Follows "Kinetic couldn\'t write to the folder."',
   },
+  "export.failed.taken": {
+    text: "Another file is in the way.",
+    slot: "errorWhat",
+    note: "Why a running export failed: a file it needs beside the video, or every name like the video's, is in use. The next sentence says what to do.",
+  },
+  "export.failed.taken.fix": {
+    text: "Try another name.",
+    slot: "errorFix",
+    note: 'Follows "Another file is in the way."',
+  },
   "export.failed.encoder": {
     text: "This computer can't make a video of this size.",
     slot: "errorWhat",

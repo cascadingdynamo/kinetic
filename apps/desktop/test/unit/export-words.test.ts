@@ -48,10 +48,11 @@ it("says a file's size in the unit that fits, never as nothing", () => {
 });
 
 it("has its own words for an export that had started, and points at Output for the rest", () => {
-  const all = ["noSpace", "cannotWrite", "noEncoder", "blocked", "new"];
+  const all = ["noSpace", "cannotWrite", "nameTaken", "noEncoder", "blocked", "new"];
   expect(all.map((c) => failureWords(`export.${c}`).what)).toEqual([
     "The drive is full.",
     "Kinetic couldn't write to the folder.",
+    "Another file is in the way.",
     "This computer can't make a video of this size.",
     "The project has errors.",
     "The export stopped.",

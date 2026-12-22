@@ -4,6 +4,15 @@ import { roomToFree } from "../../shared/disk-room.js";
 import { currentLocale, t, type UiText, userText } from "../../shared/strings/index.js";
 import type { NoticeError } from "../look/kit/Notice.js";
 
+/** What is wrong with the name, said at its field; undefined for any other problem. */
+export function nameWords(code: string | undefined) {
+  if (code === "export.badName")
+    return { what: t("export.name.bad"), fix: t("export.name.bad.fix") };
+  if (code === "export.nameTooLong")
+    return { what: t("export.name.long"), fix: t("export.name.long.fix") };
+  return undefined;
+}
+
 /** What went wrong and what to do. `missing`: the bytes to free, where they are known. */
 export function problemWords(code: string, missing?: number): NoticeError {
   switch (code) {
@@ -50,6 +59,8 @@ export function failureWords(code: string): NoticeError & { fix: UiText<"errorFi
       return { what: t("export.failed.space"), fix: t("export.failed.space.fix") };
     case "export.cannotWrite":
       return { what: t("export.failed.write"), fix: t("export.failed.write.fix") };
+    case "export.nameTaken":
+      return { what: t("export.failed.taken"), fix: t("export.failed.taken.fix") };
     case "export.noEncoder":
       return { what: t("export.failed.encoder"), fix: t("export.failed.encoder.fix") };
     case "export.blocked":

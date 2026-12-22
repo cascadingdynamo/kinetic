@@ -1,10 +1,12 @@
 /** The page's side of a running export (`ui/export-job.ts`): what the status bar shows and for how
     long, what is said once when it ends, and the time left. */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExportState } from "../../src/shared/exports.js";
 import {
   connectExports,
+  exportMinutesLeft,
   exportOpen,
+  exportRead,
   exportSaid,
   minutesLeft,
   openExport,
@@ -15,6 +17,10 @@ import { useStore } from "../../src/ui/store.js";
 
 let tell: (s: ExportState) => void;
 let id = 0;
+/** What `performance.now()` says. */
+let now = 0;
+/** What main answers to a page that asks for the state (after a reload). */
+let asked: ExportState | null = null;
 const of = () => ({ id, name: "teaser.mp4", project: "p" });
 const running = (step: "starting" | "drawing"): ExportState => ({
   ...of(),
@@ -32,14 +38,17 @@ const failed = (): ExportState => ({
 });
 const toasts = () => useStore.getState().toasts.map((x) => [x.text, x.tone]);
 
+afterEach(() => vi.restoreAllMocks());
 beforeEach(async () => {
   id++;
+  asked = null;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
   // the page itself has the keyboard: nothing to follow
   vi.stubGlobal("document", { activeElement: null, body: null });
   vi.stubGlobal("window", {
     kinetic: {
       exports: {
-        state: async () => null,
+        state: async () => asked,
         onState: (cb: typeof tell) => {
           tell = cb;
           return () => {};
@@ -61,11 +70,40 @@ describe("what the status bar shows", () => {
     expect(shownExport()?.state).toBe("done");
     openExport(true);
     expect(shownExport()?.state).toBe("done");
+    now += 1000;
     openExport(false);
     expect(shownExport()).toBeNull();
     id++;
     tell(running("starting"));
     expect(shownExport()?.state).toBe("running");
+  });
+
+  it("keeps a result whose popover closed before anyone could read it", () => {
+    // a double click, or Escape and a click beside it right after
+    tell(failed());
+    openExport(true);
+    now += 999;
+    openExport(false);
+    expect(shownExport()?.state).toBe("failed");
+    // closed just as the export ended: only the progress was seen
+    id++;
+    tell(running("drawing"));
+    openExport(true);
+    now += 60_000;
+    tell(done());
+    now += 100;
+    openExport(false);
+    expect(shownExport()?.state).toBe("done");
+    // the time counts anew at each opening
+    openExport(true);
+    now += 950;
+    openExport(false);
+    expect(shownExport()?.state).toBe("done");
+    // a press of one of its buttons needs no time
+    openExport(true);
+    exportRead();
+    openExport(false);
+    expect(shownExport()).toBeNull();
   });
 
   it("keeps a running one whose popover is closed", () => {
@@ -80,6 +118,35 @@ describe("what the status bar shows", () => {
     expect(shownExport()).toBeNull();
     expect(exportOpen()).toBe(false);
     expect(toasts()).toEqual([["Export canceled", undefined]]);
+  });
+});
+
+describe("after the page was reloaded", () => {
+  /** A new page on the export that main has by now. */
+  const reload = async (state: ExportState) => {
+    tell({ ...of(), state: "cancelled", by: "user" });
+    useStore.setState({ toasts: [] });
+    id++;
+    asked = { ...state, id };
+    connectExports();
+    await Promise.resolve();
+  };
+
+  it("shows how the export ended, with its details in Output and no toast", async () => {
+    await reload(failed());
+    expect(shownExport()?.state).toBe("failed");
+    expect(toasts()).toEqual([]);
+    expect(listOutput().map((e) => e.text)).toEqual(["EIO"]);
+    await reload(done({ warnings: ["No sound yet"] }));
+    expect(shownExport()?.state).toBe("done");
+    expect(listOutput().map((e) => e.text)).toEqual(["EIO", "No sound yet"]);
+  });
+
+  it("shows the running one, and says its end", async () => {
+    await reload(running("drawing"));
+    expect(shownExport()?.state).toBe("running");
+    tell(done());
+    expect(toasts()).toEqual([["Exported teaser.mp4", "ok"]]);
   });
 });
 
@@ -125,6 +192,16 @@ describe("what is said", () => {
     tell({ ...of(), state: "cancelled", by: "ending" });
     expect(toasts()).toEqual([["Export stopped", "warn"]]);
   });
+});
+
+it("has the time left of the export that draws, and none of one that is checked", () => {
+  tell({ ...of(), state: "running", step: "drawing", done: 10, total: 910 });
+  expect(exportMinutesLeft()).toBeNull();
+  now += 10_000;
+  tell({ ...of(), state: "running", step: "drawing", done: 110, total: 910 });
+  expect(exportMinutesLeft()).toBe(2);
+  tell({ ...of(), state: "running", step: "checking", done: 910, total: 910 });
+  expect(exportMinutesLeft()).toBeNull();
 });
 
 it("tells the time left only from a few seconds of measured speed, in whole minutes", () => {

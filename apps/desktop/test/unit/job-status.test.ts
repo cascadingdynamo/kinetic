@@ -13,6 +13,7 @@ let left: number | null = null;
 vi.mock("../../src/ui/export-job.js", () => ({
   exportMinutesLeft: () => left,
   exportOpen: () => open,
+  exportRead: () => {},
   exportRunning: () => run?.state === "running",
   exportSaid: () => "",
   openExport: () => {},
@@ -25,6 +26,17 @@ vi.mock("../../src/ui/import-files.js", async (original) => ({
   shownJobs: () => jobs,
   subscribeJobs: () => () => {},
 }));
+/** What each button drawn does, by its words. */
+const presses = new Map<string, () => void>();
+vi.mock("../../src/ui/look/kit/Button.js", async (original) => {
+  const real = await original<typeof import("../../src/ui/look/kit/Button.js")>();
+  return {
+    Button: (props: Parameters<typeof real.Button>[0]) => {
+      presses.set(String(props.children), props.onClick as () => void);
+      return createElement(real.Button, props);
+    },
+  };
+});
 // the server renderer has no store to subscribe to
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
@@ -121,6 +133,22 @@ describe("an export", () => {
     expect(odd).toContain("1 clip is missing: its code failed");
     expect(odd).toContain("2 frames don't match the project".replace("'", "&#x27;"));
     expect(odd).toContain("More about this video is in Output");
+  });
+
+  it("each button asks main for its own thing, about this export", async () => {
+    const asked: string[] = [];
+    const note = (what: string) => async (id: number) => {
+      asked.push(`${what} ${id}`);
+      return "ok";
+    };
+    const exports = { show: note("show"), play: note("play"), cancel: note("cancel") };
+    vi.stubGlobal("window", { kinetic: { exports } });
+    shown({ ...done(), id: 7 });
+    presses.get("Show in Folder")?.();
+    presses.get("Play Video")?.();
+    shown({ ...running(85), id: 8 });
+    presses.get("Cancel Export")?.();
+    expect(asked).toEqual(["show 7", "play 7", "cancel 8"]);
   });
 
   it("says why it failed and what to do, never main's own words", () => {

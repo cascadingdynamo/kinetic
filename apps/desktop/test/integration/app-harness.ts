@@ -644,6 +644,9 @@ export async function launchApp(o: {
   pickedProject?: string;
   /** What Import Files… gets from the file dialog (full paths; test hooks only). */
   pickedFiles?: string[];
+  /** What Choose… in the Export Video dialog gets from the folder dialog; "" cancels (test hooks
+      only). */
+  pickedExportFolder?: string;
   /** What every update check answers (a `CheckResult`) instead of asking GitHub (test hooks
       only). */
   updateCheck?: unknown;
@@ -691,6 +694,9 @@ export async function launchApp(o: {
       ...(o.localesDir ? { KINETIC_TEST_LOCALES_DIR: o.localesDir } : {}),
       ...(o.pickedProject !== undefined ? { KINETIC_TEST_OPEN_FOLDER: o.pickedProject } : {}),
       ...(o.pickedFiles ? { KINETIC_TEST_IMPORT_FILES: JSON.stringify(o.pickedFiles) } : {}),
+      ...(o.pickedExportFolder !== undefined
+        ? { KINETIC_TEST_EXPORT_FOLDER: o.pickedExportFolder }
+        : {}),
       ...(o.settingsFile ? { KINETIC_TEST_SETTINGS_FILE: o.settingsFile } : {}),
       ...(o.updateCheck ? { KINETIC_TEST_UPDATE_CHECK: JSON.stringify(o.updateCheck) } : {}),
       ...(o.updateFile ? { KINETIC_TEST_UPDATE_FILE: o.updateFile } : {}),

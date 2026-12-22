@@ -1529,6 +1529,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     show: services.videoFiles?.show ?? ((file) => shell.showItemInFolder(file)),
     play: services.videoFiles?.play ?? ((file) => shell.openPath(file)),
     log: (message, data) => services.diagnostics?.log("warn", message, data),
+    testHooks: services.testHooks,
   });
   // ---- agents' drafts (#401) ----
   // Listed, reviewed and discarded for the creator; accepting one is project:applyBatch with

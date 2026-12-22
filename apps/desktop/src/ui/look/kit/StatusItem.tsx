@@ -7,7 +7,7 @@
  * status bar's job). `label` is a button's accessible name where its words are not enough, and
  * `expanded` says whether the popover it opens is open (its tooltip keeps away then).
  */
-import { type ReactNode, useRef } from "react";
+import { type MouseEvent, type ReactNode, useRef } from "react";
 import { IconSizeProvider } from "../icons.js";
 import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
@@ -17,7 +17,7 @@ export interface StatusItemProps {
   children?: ReactNode;
   icon?: ReactNode;
   tone?: "default" | "ok" | "warn" | "bad";
-  onClick?: () => void;
+  onClick?: (e: MouseEvent) => void;
   tooltip?: Text<"tooltip" | "status">;
   shortcut?: string;
   cutTip?: Text<"tooltip" | "status" | "aria">;
