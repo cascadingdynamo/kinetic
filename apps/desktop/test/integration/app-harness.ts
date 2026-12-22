@@ -550,16 +550,18 @@ export interface AppHarness {
   releaseLibraryReads(): Promise<void>;
   /** On: every settings file write waits at a gate until off, as on a stalled disk (#182); for a
       test that holds a write at quit. `file` (settings.json, say): only that file's writes;
-      "snapshots": the files of a project snapshot being made. */
+      "snapshots": the files of a project snapshot being made; "imports": the copies an import makes. */
   holdWrites(on: boolean, file?: string): Promise<void>;
   /** A second launch hands `folder` over now (main's `second-instance` event, sent by the driver). */
   launchArrives(folder?: string): Promise<void>;
   /** What the ending so far logged as going wrong or late (it answers during the ending too). */
   endingNotes(): Promise<string[]>;
-  /** Sends one phase of a native drag of these files or folders over the window. */
+  /** Sends one phase of a native drag of these files or folders over the window, at a place on
+      the page (CSS pixels; default 400, 300). */
   dragFiles(
     phase: "dragEnter" | "dragOver" | "drop" | "dragCancel",
     files: string[],
+    at?: { x: number; y: number },
   ): Promise<void>;
   /** Reloads the UI window's page (from main) and returns once the new page has loaded. */
   reload(): Promise<void>;
@@ -640,6 +642,8 @@ export async function launchApp(o: {
   settingsFile?: string;
   /** The project picker response in tests. An empty string cancels. */
   pickedProject?: string;
+  /** What Import Files… gets from the file dialog (full paths; test hooks only). */
+  pickedFiles?: string[];
   /** What every update check answers (a `CheckResult`) instead of asking GitHub (test hooks
       only). */
   updateCheck?: unknown;
@@ -686,6 +690,7 @@ export async function launchApp(o: {
       ...(o.openDelayMs ? { KINETIC_TEST_OPEN_DELAY_MS: String(o.openDelayMs) } : {}),
       ...(o.localesDir ? { KINETIC_TEST_LOCALES_DIR: o.localesDir } : {}),
       ...(o.pickedProject !== undefined ? { KINETIC_TEST_OPEN_FOLDER: o.pickedProject } : {}),
+      ...(o.pickedFiles ? { KINETIC_TEST_IMPORT_FILES: JSON.stringify(o.pickedFiles) } : {}),
       ...(o.settingsFile ? { KINETIC_TEST_SETTINGS_FILE: o.settingsFile } : {}),
       ...(o.updateCheck ? { KINETIC_TEST_UPDATE_CHECK: JSON.stringify(o.updateCheck) } : {}),
       ...(o.updateFile ? { KINETIC_TEST_UPDATE_FILE: o.updateFile } : {}),
@@ -860,8 +865,8 @@ export async function launchApp(o: {
     async endingNotes() {
       return await driver.call<string[]>({ cmd: "endingNotes" });
     },
-    async dragFiles(phase, files) {
-      await driver.call({ cmd: "dragFiles", phase, files });
+    async dragFiles(phase, files, at = { x: 400, y: 300 }) {
+      await driver.call({ cmd: "dragFiles", phase, files, at });
     },
     async emulateViewport(width, height) {
       await driver.call({ cmd: "emulateViewport", width, height });

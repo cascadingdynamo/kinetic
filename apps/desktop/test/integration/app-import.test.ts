@@ -1,0 +1,258 @@
+/**
+ * Importing in the real window (design 2026-12-21, "One import"): Import Files… with the file
+ * dialog's answer, a drop on the Timeline's lanes and one outside them, one refused file among
+ * several, Cancel, one Undo, and a project closed in the middle of an import. The copies are held
+ * at a gate (`holdWrites`) where a test acts during one.
+ */
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { SNAPSHOT_STEPS } from "../../src/main/snapshots.js";
+import { flushBoundMs } from "../../src/main/store-flush.js";
+import { pngFile, wavFile } from "../helpers/media-files.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
+import { INTEGRATION_TIMEOUT_MS, slowImportMs, slowWritesMs } from "../helpers/test-timeouts.js";
+import { type AppHarness, clickOn, INPUT_WAIT_MS } from "./app-harness.js";
+import { timelineProject } from "./timeline-project.js";
+import { STORE, TL, timelineWindows } from "./timeline-window.js";
+
+const slow = Number(process.env.KINETIC_SLOW_IO || 0);
+/** For a wait on an import of `files` files and the project write after it. */
+const imported = (files: number) => ({
+  timeoutMs: INPUT_WAIT_MS + slowImportMs(files, slow) + slowWritesMs(1, slow),
+});
+/** For a test that imports `files` files in all and makes `writes` project writes. */
+const room = (files: number, writes: number) =>
+  INTEGRATION_TIMEOUT_MS + slowImportMs(files, slow) + slowWritesMs(writes, slow);
+
+const folders: string[] = [];
+// before timelineWindows' own, so it runs after the apps are closed
+afterEach(() => {
+  for (const dir of folders.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+const { project, openTimeline } = timelineWindows();
+
+const DOC = `${STORE}.project.load.project`;
+const NO_CLIPS = `${TL} .k-tl-empty`;
+const DROP = "!!document.querySelector('[data-drop-overlay]')";
+const JOB = "!!document.querySelector('[data-job]')";
+const EMPTY = timelineProject([{ id: "main", name: "Main", kind: "visual", clips: [] }]);
+const run = (a: AppHarness, id: string) =>
+  a.ui(`window.__kineticTest.api.runCommand(${JSON.stringify(id)}).then(() => 0)`);
+const toasted = (text: string) => `window.__kineticTest.toasts().includes(${JSON.stringify(text)})`;
+
+/** Files outside every project, by name. */
+function outside(files: Record<string, Buffer>): string[] {
+  const dir = realTempDir("kinetic-import-window-");
+  folders.push(dir);
+  return Object.entries(files).map(([name, bytes]) => {
+    writeFileSync(join(dir, name), bytes);
+    return join(dir, name);
+  });
+}
+/** Everything in the project's folder for `kind`, temporary copies too. */
+const copies = (dir: string, kind: "images" | "audio") => {
+  const at = join(dir, "assets", kind);
+  return existsSync(at) ? readdirSync(at).sort() : [];
+};
+type Point = { x: number; y: number };
+const centreOf = async (a: AppHarness, selector: string) =>
+  (await a.ui(`(() => { const r = document.querySelector('${selector}').getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`)) as Point;
+/** Drags the files over `at`, until `shows` tells that the page has drawn what that means. */
+async function dragOver(a: AppHarness, files: string[], at: Point, shows: string) {
+  await a.dragFiles("dragEnter", files, at);
+  await a.dragFiles("dragOver", files, at);
+  await a.waitFor(shows);
+}
+
+describe("importing files", () => {
+  it("Import Files… brings in what it can, names the file it can't, and one Undo takes it back", {
+    timeout: room(3, 2),
+  }, async () => {
+    const dir = project(EMPTY);
+    const files = outside({
+      "photo.png": pngFile(30, 20),
+      "notes.txt": Buffer.from("hi"),
+      "voice.wav": wavFile(1),
+    });
+    const a = await openTimeline(dir, false, undefined, files);
+    await clickOn(a, {
+      js: `[...document.querySelectorAll('${NO_CLIPS} button')].find((b) => b.textContent === "Import Files…")`,
+    });
+    await a.waitFor(toasted("Imported 2 files"), imported(3));
+    expect(
+      await a.ui(toasted("Couldn't import notes.txt. Kinetic reads pictures, sounds and fonts.")),
+    ).toBe(true);
+    const said = (await a.ui(
+      `window.__kineticTest.output().filter((x) => x.includes("notes.txt"))`,
+    )) as string[];
+    expect(said).toHaveLength(1);
+    // by name alone: agents can read Output
+    expect(said[0]).not.toContain("kinetic-import-window-");
+
+    const paths = `${DOC}.assets.map((x) => x.path)`;
+    const added = ["assets/images/photo.png", "assets/audio/voice.wav"];
+    expect(await a.ui(paths)).toEqual(added);
+    await a.whenSettled();
+    const saved = JSON.parse(readFileSync(join(dir, "project.json"), "utf8"));
+    expect(saved.assets.map((x: { path: string }) => x.path)).toEqual(added);
+    // assets alone: the Timeline is as empty as before
+    expect(await a.ui(`!!document.querySelector('${NO_CLIPS}')`)).toBe(true);
+    expect(await a.ui("window.__kineticTest.history.entries().length")).toBe(1);
+
+    await run(a, "app.undo");
+    await a.waitFor(`${DOC}.assets.length === 0`);
+    // the copies are the user's now
+    expect(copies(dir, "images")).toEqual(["photo.png"]);
+    expect(copies(dir, "audio")).toEqual(["voice.wav"]);
+  });
+
+  it("on the lanes they become clips where they are dropped; from the Add menu there, too", {
+    timeout: room(4, 3),
+  }, async () => {
+    const rect = { id: "r", component: "Rect", from: 0, duration: 300, props: {} };
+    const track = (id: string, clips: object[]) => ({ id, name: id, kind: "visual", clips });
+    const dir = project(timelineProject([track("low", [rect]), track("top", [])]));
+    const files = outside({
+      "one.png": pngFile(30, 20),
+      "two.png": pngFile(60, 40),
+      "voice.wav": wavFile(1),
+    });
+    const a = await openTimeline(dir, true, undefined, files.slice(0, 1));
+    const before = await a.ui(`JSON.stringify(${DOC}.tracks)`);
+    // the middle of the empty lane, and the frame there by the clip on the other one
+    const at = (await a.ui(`(() => {
+      const r = document.querySelector('${TL} .k-tl-lanes').getBoundingClientRect();
+      const h = document.querySelector('${TL} .k-tl-head').getBoundingClientRect().height;
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + h * 1.5) };
+    })()`)) as Point;
+    const frame = (await a.ui(`(() => {
+      const r = document.querySelector('${TL} [data-clip="r"]').getBoundingClientRect();
+      return ((${at.x} - r.left) / r.width) * 300;
+    })()`)) as number;
+
+    // the lanes show where they would go, so nothing covers them
+    await dragOver(a, files, at, `!!document.querySelector('${TL} .k-tl-ghost')`);
+    expect(await a.ui(DROP)).toBe(false);
+    await a.dragFiles("drop", files, at);
+    await a.waitFor(`${DOC}.assets.length === 3`, imported(3));
+    await a.whenSettled();
+    expect(await a.ui(`!!document.querySelector('${TL} .k-tl-ghost')`)).toBe(false);
+
+    type Clip = { from: number; duration: number; asset?: string; props?: object };
+    const tracks = (await a.ui(`${DOC}.tracks`)) as { id: string; kind: string; clips: Clip[] }[];
+    const ids = (await a.ui(`${DOC}.assets.map((x) => x.id)`)) as string[];
+    const pictures = tracks.find((x) => x.id === "top")?.clips ?? [];
+    const from = pictures[0]?.from ?? -1;
+    expect(Math.abs(from - frame)).toBeLessThan(3);
+    // one after another, five seconds each, at their own size
+    expect(pictures).toMatchObject([
+      { component: "Image", from, duration: 150, props: { asset: ids[0], w: 30, h: 20 } },
+      {
+        component: "Image",
+        from: from + 150,
+        duration: 150,
+        props: { asset: ids[1], w: 60, h: 40 },
+      },
+    ]);
+    expect(tracks.filter((x) => x.kind === "audio").map((x) => x.clips)).toMatchObject([
+      [{ asset: ids[2], from, duration: 30 }],
+    ]);
+    expect(await a.ui(`${STORE}.selection.clips.length`)).toBe(3);
+    // clips show themselves: no toast
+    expect(await a.ui("window.__kineticTest.toasts().filter((x) => /import/i.test(x))")).toEqual(
+      [],
+    );
+    expect(await a.ui("window.__kineticTest.history.entries().length")).toBe(1);
+
+    // clips, track and assets in one step
+    await run(a, "app.undo");
+    await a.waitFor(`${DOC}.assets.length === 0`);
+    expect(await a.ui(`JSON.stringify(${DOC}.tracks)`)).toBe(before);
+    await a.whenSettled();
+
+    // the same place through the Add menu; the copy that stayed is used again
+    // raw-click: an empty stretch of a lane, which is no element's centre
+    a.input({ type: "mouseDown", ...at, button: "right", clickCount: 1 });
+    a.input({ type: "mouseUp", ...at, button: "right", clickCount: 1 });
+    const item = `[...document.querySelectorAll('.k-menu--filter .k-menu-item')].find((x) =>
+      x.querySelector(".k-menu-label").textContent === "Import Files…")`;
+    await a.waitFor(`!!${item}`);
+    await clickOn(a, { js: item });
+    await a.waitFor(`${DOC}.tracks[1].clips.length === 1`, imported(1));
+    expect(await a.ui(`${DOC}.tracks[1].clips[0].from`)).toBe(from);
+    expect(await a.ui(`${DOC}.assets.map((x) => x.path)`)).toEqual(["assets/images/one.png"]);
+    expect(copies(dir, "images")).toEqual(["one.png", "two.png"]);
+  });
+
+  it("dropped outside the lanes they are only imported, and Cancel leaves nothing behind", {
+    timeout: room(2, 1),
+  }, async () => {
+    const dir = project(EMPTY);
+    const a = await openTimeline(dir, false);
+    const files = outside({ "photo.png": pngFile(30, 20) });
+    const at = await centreOf(a, "[data-preview-canvas]");
+    const drop = async () => {
+      await dragOver(a, files, at, DROP);
+      expect(await a.ui("document.querySelector('.k-drop-title')?.textContent")).toBe(
+        "Import File",
+      );
+      await a.dragFiles("drop", files, at);
+      await a.waitFor(`!${DROP}`);
+    };
+
+    await a.holdWrites(true, "imports");
+    await drop();
+    await a.waitFor(JOB);
+    expect(await a.ui("document.querySelector('[data-job]').textContent")).toContain(
+      "Importing 0%",
+    );
+    await clickOn(a, "[data-job] button");
+    // the same way to main as the button's own call, so that one has arrived
+    await a.ui("window.kinetic.imports.cancel(-1).then(() => 0)");
+    await a.holdWrites(false);
+    await a.waitFor(toasted("Import canceled"), imported(1));
+    await a.waitFor(`!${JOB}`);
+    expect(copies(dir, "images")).toEqual([]);
+    expect(await a.ui(`${DOC}.assets.length`)).toBe(0);
+    expect(await a.ui("window.__kineticTest.history.entries().length")).toBe(0);
+
+    await drop();
+    await a.waitFor(toasted("Imported 1 file"), imported(1));
+    expect(await a.ui(`${DOC}.assets.map((x) => x.path)`)).toEqual(["assets/images/photo.png"]);
+    expect(await a.ui(`${DOC}.tracks[0].clips.length`)).toBe(0);
+  });
+
+  const snapshotMs = SNAPSHOT_STEPS * slow;
+  /** How long main waits for a held import before it lets the project close all the same. */
+  const closeMs = flushBoundMs(slow) + snapshotMs;
+  it("closing the project in the middle adds nothing to it and leaves no copy", {
+    timeout: room(1, 1) + snapshotMs + closeMs,
+  }, async () => {
+    const dir = project(EMPTY);
+    const a = await openTimeline(dir, false);
+    const files = outside({ "photo.png": pngFile(30, 20) });
+    await a.snapshotsTaken(); // a close waits for it first
+    await a.whenSettled();
+    const before = readFileSync(join(dir, "project.json"), "utf8");
+
+    await a.holdWrites(true, "imports");
+    const at = await centreOf(a, "[data-preview-canvas]");
+    await dragOver(a, files, at, DROP);
+    await a.dragFiles("drop", files, at);
+    await a.waitFor(JOB);
+    // not awaited: it ends only at main's bound, as the copy is held
+    await a.ui(`(void window.__kineticTest.api.runCommand("file.close"), 0)`);
+    await a.waitFor(`${STORE}.project === null`, { timeoutMs: INPUT_WAIT_MS + closeMs });
+    await a.holdWrites(false);
+    await a.waitFor(
+      toasted("Couldn't import the file. The project was closed first."),
+      imported(1),
+    );
+    await a.waitFor(`!${JOB}`);
+    await a.whenSettled();
+    expect(copies(dir, "images")).toEqual([]);
+    expect(readFileSync(join(dir, "project.json"), "utf8")).toBe(before);
+  });
+});

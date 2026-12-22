@@ -88,6 +88,7 @@ type Cmd =
       cmd: "dragFiles";
       phase: "dragEnter" | "dragOver" | "drop" | "dragCancel";
       files: string[];
+      at: { x: number; y: number };
     }
   | { id: number; cmd: "emulateViewport"; width: number; height: number }
   | { id: number; cmd: "resize"; width: number; height: number }
@@ -280,7 +281,7 @@ const delayOpen = !!folder && openDelayMs > 0;
 const folders: string[] = [];
 
 /** `holdWrites`: while set, each settings file write (or only those of `file`; "snapshots" holds
-    the snapshots' files instead) waits at this gate, as on a stalled disk. */
+    the snapshots' files instead, "imports" an import's copies) waits at this gate, as on a stalled disk. */
 let writesHeld: { released: Promise<void>; release: () => void; file?: string } | undefined;
 
 /**
@@ -556,6 +557,10 @@ startWindowApp({
     writeNew: async (path, data) => {
       if (writesHeld?.file === "snapshots" && path.includes(".partial-")) await writesHeld.released;
       return await io.writeNew(path, data);
+    },
+    open: async (path, how) => {
+      if (writesHeld?.file === "imports" && how === "new") await writesHeld.released;
+      return await io.open(path, how);
     },
   }),
   restartSeam: {
@@ -1067,8 +1072,7 @@ startWindowApp({
         attachDebugger(wc);
         await wc.debugger.sendCommand("Input.dispatchDragEvent", {
           type: c.phase,
-          x: 400,
-          y: 300,
+          ...c.at,
           data: { items: [], files: c.files, dragOperationsMask: 1 },
         });
         return { ok: true };
