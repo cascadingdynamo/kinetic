@@ -8,8 +8,19 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "esbuild";
+import {
+  ALL_FORMATS,
+  BufferSource,
+  BufferTarget,
+  EncodedAudioPacketSource,
+  type EncodedPacket,
+  EncodedPacketSink,
+  Input,
+  Mp4OutputFormat,
+  Output,
+} from "mediabunny";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { box, m4aBoxes, putInto } from "../helpers/media-files.js";
+import { box, m4aBoxes, putInto, u32 } from "../helpers/media-files.js";
 import { soundFixture, wavFile } from "../helpers/sound-bytes.js";
 import { type Driver, removeTestDir, startDriver } from "./electron-harness.js";
 import { timelineProject } from "./timeline-project.js";
@@ -28,6 +39,38 @@ const BUSY = (() => {
   const titles = box("udta", Buffer.alloc(title.length * 700_000, title));
   return putInto(m4aBoxes({ seconds: 5 }), ["moov", "trak"], titles);
 })();
+
+/** The packets of tone.m4a 20 times, 70 seconds, with their times in steps of 1/`scale`. */
+async function longM4a(scale: number): Promise<Buffer> {
+  const input = new Input({ formats: ALL_FORMATS, source: new BufferSource(FILES["tone.m4a"]) });
+  const track = await input.getPrimaryAudioTrack();
+  const decoderConfig = await track?.getDecoderConfig();
+  if (!track || !decoderConfig) throw new Error("no sound");
+  const packets: EncodedPacket[] = [];
+  for await (const packet of new EncodedPacketSink(track).packets()) packets.push(packet);
+  const target = new BufferTarget();
+  const output = new Output({ format: new Mp4OutputFormat({ fastStart: false }), target });
+  const source = new EncodedAudioPacketSource("aac");
+  output.addAudioTrack(source);
+  await output.start();
+  const total = packets.length * 20;
+  for (let i = 0; i < total; i++) {
+    const packet = packets[i % packets.length]?.clone({
+      timestamp: (i * 1024) / 44_100,
+      duration: 1024 / 44_100,
+    });
+    if (packet) await source.add(packet, { decoderConfig });
+  }
+  await output.finalize();
+  const file = Buffer.from(target.buffer ?? new ArrayBuffer(0));
+  // its index stands last, so a longer table in it moves nothing
+  const time = (i: number) => Math.round((i * 1024 * scale) / 44_100);
+  const lasts = Array.from({ length: total }, (_, i) => [u32(1), u32(time(i + 1) - time(i))]);
+  file.writeUInt32BE(scale, file.lastIndexOf("mdhd") + 16);
+  file.write("free", file.lastIndexOf("stts"));
+  const table = box("stts", u32(0), u32(total), ...lasts.flat());
+  return putInto(file, ["moov", "trak", "mdia", "minf", "stbl"], table);
+}
 
 /** `measure(ask)`: how far what `SoundFiles` reads of each file is from the samples it was made of. */
 const MEASURE = `
@@ -210,8 +253,50 @@ window.soundResult = null;
     const r = (await a.ui("window.soundResult")) as { sounds: Results; gap: number };
     expect(r).toMatchObject({ problem: "unreadable", meanwhile: 100, after: 100 });
     expectSounds(r.sounds);
-    // the file's own work takes more than 5 s
+    // the file's own work takes more than 5 s, for each of its two workers
+    console.info(`the page was held up for at most ${Math.round(r.gap)} ms`);
     expect(r.gap).toBeLessThan(2500);
+  });
+
+  it("an M4A has the same samples whatever the steps of its times, at every second's border", async () => {
+    const files = {
+      "exact.m4a": await longM4a(44_100),
+      "ms.m4a": await longM4a(1000),
+      "coarse.m4a": await longM4a(600),
+      "tone.mp3": FILES["tone.mp3"],
+    };
+    const a = await open(files).app;
+    await a.ui(
+      `${await script(`
+const p = ${STORE}.project;
+const ask = (n, at, length) =>
+  window.kinetic.project.soundPiece(p.waveSources[n], at, length, p.sessionId);
+window.soundResult = null;
+(async () => {
+  const read = async (name, from, to) => {
+    const own = new SoundFiles(ask);
+    const [sound] = await own.samples(name, from, to);
+    own.close();
+    return sound;
+  };
+  const unlike = (a, b) => a.length !== b.length ? "length " + b.length : a.findIndex((v, i) => v !== b[i]);
+  const exact = await read("exact.m4a", 0, 44100 * 100);
+  const result = { length: exact.length, loud: exact.some((v) => Math.abs(v) > 0.1), whole: {}, seeks: [] };
+  for (const name of ["ms.m4a", "coarse.m4a"]) result.whole[name] = unlike(exact, await read(name, 0, 44100 * 100));
+  for (let s = 1; s < 70; s += 6)
+    for (const name of ["exact.m4a", "ms.m4a", "coarse.m4a"]) {
+      const from = s * 44100 - 200;
+      const at = unlike(exact.subarray(from, from + 400), await read(name, from, from + 400));
+      if (at !== -1) result.seeks.push([name, s, at]);
+    }
+  return result;
+})().then((r) => { window.soundResult = r; }, (e) => { window.soundResult = { error: String(e) }; });`)};0`,
+    );
+    await a.waitFor("window.soundResult !== null", { label: "the sounds read", timeoutMs: 60_000 });
+    const r = (await a.ui("window.soundResult")) as { length: number };
+    expect(r).toMatchObject({ loud: true, whole: { "ms.m4a": -1, "coarse.m4a": -1 }, seeks: [] });
+    expect(r.length % 1024).toBe(0);
+    expect(r.length).toBeGreaterThan(44_100 * 70);
   });
 
   it("closing the project ends the workers of its sounds, one in the middle of its work too", async () => {
