@@ -21,6 +21,7 @@ type Cmd =
   | {
       id: number;
       cmd: "export";
+      withoutSoundEncoder?: boolean;
       dir: string;
       out: string;
       abortAt?: number;
@@ -164,6 +165,11 @@ app.whenReady().then(async () => {
         };
         let firstWrite = 0;
         const ac = new AbortController();
+        // as where the computer has no encoder for sound
+        const inPage = (script: string) =>
+          BrowserWindow.getAllWindows()[0]?.webContents.executeJavaScript(`${script};0`);
+        if (c.withoutSoundEncoder)
+          await inPage("window.ownEncoder = AudioEncoder; window.AudioEncoder = undefined");
         try {
           const r = await host.exportMp4(
             await loadProjectFolder(c.dir),
@@ -193,6 +199,8 @@ app.whenReady().then(async () => {
           };
         } catch (e) {
           return { ok: false, progress, error: errInfo(e) };
+        } finally {
+          if (c.withoutSoundEncoder) await inPage("window.AudioEncoder = window.ownEncoder");
         }
       }
       case "during-export": {

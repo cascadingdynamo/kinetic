@@ -1,5 +1,6 @@
 /** Which answers of an encoder are a no (#442). With a stand-in for WebCodecs, which Node lacks: the
     real one is in integration/export-stream.test.ts. */
+import { AudioSampleSource } from "mediabunny";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { checkEncoder, checkSides, testSound } from "../../src/host/encoder-check.js";
 
@@ -11,9 +12,16 @@ const page = vi.hoisted(() => ({
   cancelled: 0,
   frames: 0,
   now: "",
+  sound: [] as string[],
+  tried: [] as (boolean | undefined)[],
 }));
 vi.mock("../../src/host/encoder.js", async (original) => ({
   ...(await original<object>()),
+  soundSource: (addOn?: boolean) => {
+    const how = page.sound[page.tried.push(addOn) - 1];
+    const add = () => (how === "hangs" ? new Promise(() => {}) : Promise.reject(new Error(how)));
+    return { source: new AudioSampleSource({ codec: "aac", bitrate: 1 }), seen: {}, add };
+  },
   WebCodecsMp4Encoder: class {
     constructor(readonly write: (at: number, bytes: Uint8Array) => Promise<void>) {}
     async start(video: object, { software = false }: { software?: boolean }) {
@@ -115,9 +123,16 @@ it("takes sound only when each side's click is in its place and as loud", () => 
     expect(() => checkSides(sides)).toThrow("The sound came back wrong");
 });
 
-it("says that the sound doesn't work here, where no browser encodes it", async () => {
-  Object.assign(page, { hardware: "works" });
-  const { sound, errors } = await checkEncoder(video, new AbortController().signal, 5000, 48_000);
-  expect(sound).toBe("failed");
-  expect(errors).toEqual([expect.stringMatching(/^sound: /)]);
+it.each<[string, string, object]>([
+  ["refuses", "refuses", { sound: "failed" }],
+  // one that didn't say no is tried by the export
+  ["refuses", "hangs", { sound: "unclear", soundAddOn: true }],
+  ["hangs", "refuses", { sound: "unclear" }],
+])("sound: the computer's own %s, Kinetic's %s", async (own, addOn, expected) => {
+  Object.assign(page, { hardware: "works", sound: [own, addOn], tried: [] });
+  const { signal } = new AbortController();
+  const { errors, ...answer } = await checkEncoder(video, signal, 20, 48_000);
+  expect(page.tried).toEqual([false, true]);
+  expect(answer).toEqual({ software: false, ...expected });
+  expect(errors).toEqual([0, 1].map(() => expect.stringMatching(/^sound: /)));
 });

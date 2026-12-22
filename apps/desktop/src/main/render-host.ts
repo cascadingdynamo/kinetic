@@ -115,6 +115,8 @@ const SPACE_EVERY = 64e6;
 /** How long an answer of the encoder serves the export it was asked for: as long as a question to
     the user waits. Later ones ask again. */
 const ENCODER_MS = 10 * 60_000;
+/** Without the graphics hardware; the sound with the encoder that comes with Kinetic. */
+type Encoders = { software: boolean; soundAddOn?: true };
 const encoderKey = ({ width, height, fps }: VideoSpec, sound?: ExportSound) =>
   `${width} ${height} ${fps} ${sound ? "sound" : ""}`;
 const ORIGIN = `${RENDER_HOST_SCHEME}://host`;
@@ -124,6 +126,7 @@ const SERVED: Record<string, string> = {
   "/host.js": "text/javascript; charset=utf-8",
   "/render-worker.js": "text/javascript; charset=utf-8",
   "/sound-worker.js": "text/javascript; charset=utf-8",
+  "/mediabunny-aac-encoder.worker.js": "text/javascript; charset=utf-8",
 };
 
 /** Must run before the app is ready. Importing this module does it automatically. */
@@ -391,10 +394,10 @@ export class RenderHost {
   /** The bytes of pictures at full size that the running exports hold. */
   private readonly fullRoom = { bytes: 0 };
   private closed = false;
-  /** Whether to encode in software, so that one export request asks once: `exportMp4` takes the
+  /** Which encoders to use, so that one export request asks once: `exportMp4` takes the
       answer out. A new map for each page and GPU process: a try that they interrupt then notes its
       answer in a map nobody reads. */
-  private encoders = new Map<string, { software: boolean; until: number }>();
+  private encoders = new Map<string, { use: Encoders; until: number }>();
   private readonly onChildGone = (_e: unknown, { type }: { type: string }) => {
     if (type === "GPU") this.encoders = new Map();
   };
@@ -1285,15 +1288,14 @@ export class RenderHost {
    * The checks before an export (#442), without making a file: throws what `exportMp4` would when
    * the export can't start (`ExportRefusedError` for want of room or of an encoder). For a question
    * put before the export; `exportMp4` checks again by itself. `out`: left out while its drive may
-   * not be looked at. The answer: whether to encode without the graphics hardware, and what is
-   * known when room may run short.
+   * not be looked at. The answer: which encoders to use, and what is known when room may run short.
    */
   async checkExport(
     p: LoadedProject,
     out: string | undefined,
     range?: { first: number; last: number },
     signal?: AbortSignal,
-  ): Promise<{ software: boolean; space?: LowSpace }> {
+  ): Promise<Encoders & { space?: LowSpace }> {
     const { video, sound } = this.exportSpec(p, range);
     const to = out === undefined ? undefined : resolve(out);
     const asar = to === undefined ? null : await whyNotThrough(to, p.dir);
@@ -1309,12 +1311,12 @@ export class RenderHost {
     signal?: AbortSignal,
   ) {
     const space = out === undefined ? undefined : await checkSpace(out, video, !!sound);
-    const software = await this.needsSoftware(p, video, sound, signal);
-    return { software, ...(space ? { space } : {}) };
+    const use = await this.encodersFor(p, video, sound, signal);
+    return { ...use, ...(space ? { space } : {}) };
   }
 
   /** Has the page try the encoder. No answer is no refusal: the export then finds out. */
-  private async needsSoftware(
+  private async encodersFor(
     p: LoadedProject,
     video: VideoSpec,
     sound: ExportSound | undefined,
@@ -1324,10 +1326,10 @@ export class RenderHost {
     const started = Date.now();
     const { encoders } = this;
     const known = encoders.get(encoderKey(video, sound));
-    if (known && started < known.until) return known.software;
-    const keep = (software: boolean) => {
-      encoders.set(encoderKey(video, sound), { software, until: Date.now() + ENCODER_MS });
-      return software;
+    if (known && started < known.until) return known.use;
+    const keep = (use: Encoders) => {
+      encoders.set(encoderKey(video, sound), { use, until: Date.now() + ENCODER_MS });
+      return use;
     };
     let answer: Extract<Result, { type: "encoder" }>;
     try {
@@ -1345,15 +1347,16 @@ export class RenderHost {
     } catch (error) {
       if (signal?.aborted || this.closed) throw error;
       this.diag.log("warn", "export encoder check unavailable", { error: String(error) });
-      return keep(false);
+      return keep({ software: false });
     }
     const { software, failed = false, errors } = answer;
+    const use = { software, ...(answer.soundAddOn ? { soundAddOn: true as const } : {}) };
     const heard = answer.sound ? { sound: answer.sound } : {};
-    const told = { ...video, software, failed, ...heard, errors, ms: Date.now() - started };
+    const told = { ...video, ...use, failed, ...heard, errors, ms: Date.now() - started };
     this.diag.log(errors.length ? "warn" : "info", "export encoder check", told);
     if (failed) throw noEncoder(video);
     if (answer.sound === "failed") throw noSoundEncoder();
-    return keep(software);
+    return keep(use);
   }
 
   /** Every frame number given and answered is the project's; the file itself starts at 0. */
@@ -1411,7 +1414,7 @@ export class RenderHost {
       return "replace" as const;
     };
     await spareProject();
-    const { software, space } = await this.beforeStart(p, out, video, sound, signal);
+    const { software, soundAddOn, space } = await this.beforeStart(p, out, video, sound, signal);
     this.encoders.delete(encoderKey(video, sound));
     // Removes the .partial a killed export left (only ours), or says why it can't start.
     let claimed: Awaited<ReturnType<typeof claimPartial>>;
@@ -1453,6 +1456,7 @@ export class RenderHost {
           video,
           ...(sound ? { sound } : {}),
           ...(software ? { software } : {}),
+          ...(soundAddOn ? { soundAddOn } : {}),
           ...limits,
           ...(pairs ? { pairs } : {}),
         }),

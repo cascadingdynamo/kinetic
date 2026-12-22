@@ -3,6 +3,7 @@
  * Frames come in as an ImageBitmap plus an integer frame index; the output is written in chunks.
  */
 import { SOUND_RATE } from "@kinetic/engine";
+import { registerAacEncoder } from "@mediabunny/aac-encoder";
 import {
   AudioSample,
   AudioSampleSource,
@@ -21,11 +22,14 @@ import {
   soundPackets,
 } from "../shared/export-sound.js";
 import type { VideoSpec } from "../worker/protocol.js";
+import { chooseAddOn } from "./aac-add-on.js";
+
+type EncodeHow = { software?: boolean; samples?: number; soundAddOn?: boolean };
 
 export interface VideoEncoderBackend {
   /** `software`: without the graphics hardware. `samples`: how much sound the video gets; left out,
-      it has no sound track. */
-  start(o: VideoSpec, how?: { software?: boolean; samples?: number }): Promise<void>;
+      it has no sound track. `soundAddOn`: with the encoder that comes with Kinetic. */
+  start(o: VideoSpec, how?: EncodeHow): Promise<void>;
   /** Encodes the bitmap as frame `frameIndex` (integer, from 0). */
   addFrame(bitmap: ImageBitmap, frameIndex: number): Promise<void>;
   /** Adds the samples (`SOUND_RATE`, in stereo) that follow those added before. */
@@ -38,15 +42,22 @@ export interface VideoEncoderBackend {
 
 /**
  * The sound of every export: AAC-LC in stereo. `checkEncoder` tries it and the export uses it, so
- * its settings are here and only here. An encoder whose first packet couldn't pass the file's own
+ * its settings are here and only here. `addOn`: with the encoder that comes with Kinetic, not the
+ * computer's own. An encoder whose first packet couldn't pass the file's own
  * check (`checkMp4`) fails at once, not after a long export.
  */
-export function soundSource() {
+export function soundSource(addOn = false) {
   const seen = { delay: 0, packets: 0 };
   const source = new AudioSampleSource({
     codec: "aac",
     fullCodecString: "mp4a.40.2",
     bitrate: SOUND_BITRATE,
+    // Mediabunny asks for an encoder right after this, with the same object
+    onEncoderConfig: (config) => {
+      if (!addOn) return;
+      registerAacEncoder();
+      chooseAddOn(config);
+    },
     onEncodedPacket: ({ timestamp }, meta) => {
       if (seen.packets++ > 0) return;
       seen.delay = Math.max(0, Math.round(-timestamp * SOUND_RATE));
@@ -97,7 +108,7 @@ export class WebCodecsMp4Encoder implements VideoEncoderBackend {
   /** What `checkEncoder` tries and what the export uses are both set here, and only here. */
   async start(
     o: VideoSpec,
-    { software = false, samples }: { software?: boolean; samples?: number } = {},
+    { software = false, samples, soundAddOn }: EncodeHow = {},
   ): Promise<void> {
     if (this.cancelled) return;
     this.fps = o.fps;
@@ -118,7 +129,7 @@ export class WebCodecsMp4Encoder implements VideoEncoderBackend {
     });
     output.addVideoTrack(source, { frameRate: o.fps, maximumPacketCount: o.total });
     if (samples !== undefined) {
-      this.sound = soundSource();
+      this.sound = soundSource(soundAddOn);
       output.addAudioTrack(this.sound.source, { maximumPacketCount: soundPackets(samples) });
     }
     this.output = output;

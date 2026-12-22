@@ -283,7 +283,7 @@ The app-wide "try to break it" review ran on 2026-12-17. [Its page](research/202
 | Practice | Status | Build when |
 |---|---|---|
 | Vulnerability check of dependencies | Missing | Any time. A scheduled run that reports; blocking would stop work on harmless findings |
-| Licence audit | A unit test compares the production package names, versions and licences in `THIRD_PARTY_NOTICES.md` with the lockfile | Check bundled code outside the lockfile when updating dependencies. Review M4's AAC encoder (#435) when adding it |
+| Licence audit | A unit test compares the production package names, versions and licences in `THIRD_PARTY_NOTICES.md` with the lockfile | Check bundled code outside the lockfile when updating dependencies. FFmpeg in the sound encoder has [checks of its own](guide/packaging.md#the-sound-encoders-source) |
 | Signing | Planned for Windows (#30); Mac has no issue | Others download Kinetic |
 | Testing upgrades and rollbacks | Missing; belongs with installing on restart (#694) | That is built. Include opening a newer project after going back |
 | Proof of where a build came from | The [offline verifier](../apps/desktop/src/main/update-proof.ts) checks one release or Mac manifest against a pinned Sigstore trust root, its GitHub workflow on main, the numeric IDs of the repository and its owner, and the commit behind the release tag | Tested with the real v0.54.0 proof; the update notices and the verified download use it. On Mac both proofs for the same release are required |

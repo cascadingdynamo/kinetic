@@ -381,6 +381,7 @@ class Run {
       await this.encoder.start(job.video, {
         ...(job.software ? { software: true } : {}),
         ...(samples === undefined ? {} : { samples }),
+        ...(job.soundAddOn ? { soundAddOn: true } : {}),
       });
       if (!this.ended) this.draw(job);
     } catch (error) {

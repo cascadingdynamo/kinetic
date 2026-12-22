@@ -71,7 +71,7 @@ type Made = ReturnType<typeof projectOf>;
 interface Exported {
   ok: boolean;
   sound: { clips: number; cut: number; broken: object[] } | null;
-  encoderCheck?: { sound?: string; errors: string[] };
+  encoderCheck?: { sound?: string; soundAddOn?: boolean; errors: string[] };
   progress: [number, number][];
   peak: number;
   initial: number;
@@ -191,6 +191,30 @@ it.each([
     (at) => at >= 0 && at < end - start - 200,
   );
   await expectAsMixed(made, r.out, first, [places[0] as number, places.at(-1) as number]);
+});
+
+it("uses the encoder that comes with Kinetic where the computer's own fails, from its own file", async () => {
+  const made = projectOf(30, 90, { beat: beats(3, 44_100) }, [
+    { asset: "beat", from: 0, duration: 90, volume: 1.4 },
+  ]);
+  const own = await exportIt(made);
+  // Linux has none
+  const has = process.platform !== "linux";
+  expect(own.encoderCheck?.soundAddOn, JSON.stringify(own)).toBe(has ? undefined : true);
+  const r = await exportIt(made, { withoutSoundEncoder: true });
+  expect(r, JSON.stringify(r)).toMatchObject({
+    ok: true,
+    sound: { clips: 1 },
+    encoderCheck: { sound: "works", soundAddOn: true, errors: [expect.any(String)] },
+  });
+  await expectAsMixed(made, r.out, 0, [SOUND_RATE, 2 * SOUND_RATE]);
+  // the page has the add-on by now, and goes back to the computer's own
+  const again = await exportIt(made);
+  expect(again.encoderCheck).toMatchObject({
+    sound: "works",
+    errors: has ? [] : [expect.any(String)],
+  });
+  expect(again.encoderCheck?.soundAddOn).toBe(has ? undefined : true);
 });
 
 it("makes a video without a sound track when nothing is heard", async () => {

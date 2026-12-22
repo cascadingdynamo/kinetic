@@ -23,6 +23,7 @@
     "@kinetic/engine": "*",
     "@kinetic/project": "*",
     "@lezer/highlight": "1.2.5",
+    "@mediabunny/aac-encoder": "1.66.5",
     "@modelcontextprotocol/server": "2.5.0",
     "@sigstore/bundle": "5.0.1",
     "@sigstore/protobuf-specs": "0.5.2",

@@ -310,6 +310,8 @@ export interface EncoderAnswer {
   /** The same for the sound, when it was tried: it was encoded and decoded right, or it was not,
       or that took too long. */
   sound?: "works" | "failed" | "unclear";
+  /** The export must encode its sound with the encoder that comes with Kinetic. */
+  soundAddOn?: true;
   /** What went wrong in the tries, for the log. */
   errors: string[];
 }
@@ -327,6 +329,7 @@ export type HostJob =
       sound?: ExportSound;
       /** Encode without the graphics hardware (`EncoderAnswer`). */
       software?: true;
+      soundAddOn?: true;
       pairs?: ExportPairs;
     } & JobLimits)
   /** Encodes a few frames as an export of `video` would. No project code runs, nothing is

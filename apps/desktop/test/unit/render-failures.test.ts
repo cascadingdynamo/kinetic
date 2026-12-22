@@ -1579,7 +1579,7 @@ it("asks the page for the sound, checks the file for it and says what went into 
   const asked: unknown[] = [];
   page.run = async (jobId, job) => {
     if (job.type !== "export") return page.says({ type: "strip", jobId, png: null });
-    asked.push(job.sound);
+    asked.push(job.sound, job.soundAddOn);
     page.says({ type: "loaded", jobId, problems: [], components: {} });
     await page.chunk(jobId, 0, Buffer.from("video"));
     page.says({ type: "progress", jobId, done: 1, total: 1 });
@@ -1594,9 +1594,15 @@ it("asks the page for the sound, checks the file for it and says what went into 
   const r = await host.exportMp4(sounding(), out);
   expect(asked).toEqual([
     { start: 0, length: 1600, items: [expect.objectContaining({ clipId: "c", asset: "s" })] },
+    undefined,
   ]);
   expect(check.mock.lastCall?.[3]).toMatchObject({ sound: { delay: 2112 } });
   expect(r.sound).toEqual({ clips: 1, cut: 3, broken: [] });
+  // the encoder that passed the try makes the file
+  page.encoder = { sound: "works", soundAddOn: true, errors: ["sound: no"] };
+  await host.exportMp4(sounding(), out);
+  expect(asked.at(-1)).toBe(true);
+  page.encoder = undefined;
   // a page that forgot it is no silent video
   mixed = undefined;
   await expect(host.exportMp4(sounding(), out)).rejects.toThrow("unexpected reply");

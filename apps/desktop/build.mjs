@@ -2,6 +2,7 @@
 // (hidden render host page), ui-preload.cjs, ui.js + ui.css + ui.html (the UI window), window.html
 // (every extra window's empty page), render-worker.js and sound-worker.js (module workers),
 // code-view.js (the code view, a module the page loads on first use), mcp-bridge.cjs (MCP's go-between on Windows),
+// mediabunny-aac-encoder.worker.js (the sound encoder for computers without one, copied as it is),
 // bundler-worker.cjs (the component bundler's process, which main starts with this executable as Node).
 // Usage: node build.mjs [--driver <file.ts>]...  (each --driver adds a test-only main entry,
 // dist/test-<file name>.cjs, e.g. driver.ts -> test-driver.cjs)
@@ -13,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { buildRefusal, IN_USE_EXIT } from "./bin/dist-use.mjs";
 import { clearBuildStamp, writeBuildStamp } from "./bin/stale.mjs";
-import { BUNDLER_WORKER, browserNodeEnv, strictStrings } from "./build-defines.mjs";
+import { AAC_ADD_ON, BUNDLER_WORKER, browserNodeEnv, strictStrings } from "./build-defines.mjs";
 import { copyLocales } from "./build-locales.mjs";
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -139,6 +140,7 @@ await Promise.all([
     ...browser,
     format: "iife",
     entryPoints: [join(root, "src/host/host.ts")],
+    plugins: [AAC_ADD_ON.plugin],
     outfile: join(dist, "host.js"),
   }),
   build({
@@ -188,6 +190,7 @@ await Promise.all([
 copyFileSync(join(root, "src/ui/index.html"), join(dist, "ui.html"));
 copyFileSync(join(root, "src/ui/window.html"), join(dist, "window.html"));
 copyFileSync(join(root, "src/host/host.html"), join(dist, "host.html"));
+copyFileSync(AAC_ADD_ON.worker(), join(dist, AAC_ADD_ON.file));
 // The go-between for MCP on Windows: plain Node, started on its own (mcp-bridge.cjs).
 copyFileSync(join(root, "src/main/mcp-bridge.cjs"), join(dist, "mcp-bridge.cjs"));
 // The language files (English is built into the bundles): dist/locales, read by main (locales.ts).

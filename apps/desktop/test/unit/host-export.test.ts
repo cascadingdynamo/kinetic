@@ -172,7 +172,8 @@ const assets = [
 const heard = () => {
   mix.closed = 0;
   const loaded = { ...load, project: { ...load.project, assets } };
-  give({ type: "export", jobId: 1, load: loaded, first: 1, video, sound, ...limits });
+  const soundAddOn = true;
+  give({ type: "export", jobId: 1, load: loaded, first: 1, video, sound, soundAddOn, ...limits });
   return workers.at(-1) as Worker;
 };
 
@@ -181,7 +182,7 @@ it("feeds the sound of each picture right after it, and says what was mixed", as
   const w = heard();
   w.loaded();
   await vi.advanceTimersByTimeAsync(0);
-  expect(encoder.start).toHaveBeenLastCalledWith(video, { samples: 3200 });
+  expect(encoder.start).toHaveBeenLastCalledWith(video, { samples: 3200, soundAddOn: true });
   expect(encoder.addSound).not.toHaveBeenCalled();
   for (const frame of [1, 2]) {
     w.frame(frame);

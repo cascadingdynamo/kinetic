@@ -157,10 +157,10 @@ export function noEncoder(video: VideoSpec): ExportRefusedError {
   });
 }
 
-/** This computer can't make AAC. The picture's own words are `noEncoder`'s. */
+/** Neither the computer's own encoder nor Kinetic's made AAC. The picture's words are `noEncoder`'s. */
 export const noSoundEncoder = () =>
   new ExportRefusedError({
     code: "export.noEncoder",
-    message: say`This computer can't encode the project's sound as AAC: a short test must work first, and it failed. Nothing was written.`,
+    message: say`This computer can't encode the project's sound as AAC: a short test must work first, and it failed, also with the encoder that comes with Kinetic. Nothing was written.`,
     fix: say`Export once more. If it fails again, tell the user. With every audio track muted, the video can be made without sound.`,
   });

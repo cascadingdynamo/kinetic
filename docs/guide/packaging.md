@@ -124,6 +124,9 @@ If anything fails, the draft stays unpublished and no tag exists. Fix the proble
 
 **Dry run:** to test the build on GitHub without releasing anything, open the repo's **Actions** tab, pick **Release** and click **Run workflow**. Only the `package-dry-run`, `smoke-dry-run` and `smoke-windows-dry-run` jobs run. They build and verify the files, keep them for 3 days as a download named `kinetic-packages`, and smoke-test the `.deb` and AppImage on both Ubuntu versions, 22.04 and 24.04, exactly as a release does: `smoke-dry-run` uses the same smoke action as the release's `smoke` job, on the packages from the download. The Windows installer is smoke-tested on Windows too (`smoke-windows-dry-run`), as a release's is. Its packages are builds numbered by the run: the 42nd run with `0.6.0` next makes `Kinetic-0.6.0-42-windows-x64-setup.exe`. It uses Actions minutes, so run it only when the packaging itself changed.
 
+### The sound encoder's source
+Every package has the worker file of `@mediabunny/aac-encoder` in its archive (named in `AAC_ADD_ON` in `apps/desktop/build-defines.mjs`), exactly as published. It contains FFmpeg's AAC encoder (LGPL-2.1-or-later). [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) has the notice, both licence texts and how to replace it.
+
 ### The Mac file
 GitHub has few Macs: a job can wait an hour and then be dropped. So the Mac app has a workflow of its own (`.github/workflows/release-mac.yml`, **Release Mac app**), and the release neither waits for it nor fails with it.
 

@@ -126,12 +126,17 @@ export function checkSides(sides: readonly Float32Array[]): void {
   }
 }
 
-async function trySound(samples: number, signal: AbortSignal, ms: number): Promise<Try> {
+async function trySound(
+  samples: number,
+  addOn: boolean,
+  signal: AbortSignal,
+  ms: number,
+): Promise<Try> {
   const { stop, stopped } = limited(signal, ms);
   const target = new BufferTarget();
   const output = new Output({ format: new Mp4OutputFormat(), target });
   const run = async () => {
-    const { source, seen, add } = soundSource();
+    const { source, seen, add } = soundSource(addOn);
     output.addAudioTrack(source);
     await output.start();
     const given = testSound(samples);
@@ -183,25 +188,38 @@ export async function checkEncoder(
   const answer = await checkPicture(video, signal, ms);
   if (samples === undefined || answer.failed) return answer;
   signal.throwIfAborted();
-  const sound = await trySound(samples, signal, ms);
-  const errors = sound.is === "works" ? answer.errors : [...answer.errors, sound.error];
-  return { ...answer, sound: sound.is, errors };
+  const sound = await firstThatWorks((addOn) => trySound(samples, addOn, signal, ms), signal);
+  return {
+    ...answer,
+    sound: sound.is,
+    ...(sound.second ? { soundAddOn: true } : {}),
+    errors: [...answer.errors, ...sound.errors],
+  };
 }
 
-/** Tries the encoder the export would get, then once the one without graphics hardware. */
+/** Tries the computer's own encoder, then once the other: the picture's without graphics hardware,
+    the sound's that comes with Kinetic. `second`: the export must use that one. */
+async function firstThatWorks(attempt: (second: boolean) => Promise<Try>, signal: AbortSignal) {
+  const first = await attempt(false);
+  if (first.is === "works") return { second: false, is: first.is, errors: [] };
+  signal.throwIfAborted();
+  const second = await attempt(true);
+  if (second.is === "works") return { second: true, is: second.is, errors: [first.error] };
+  const errors = [first.error, second.error];
+  if (first.is === "failed" && second.is === "failed")
+    return { second: false, is: first.is, errors };
+  // the one that didn't say no
+  return { second: first.is === "failed", is: "unclear" as const, errors };
+}
+
 async function checkPicture(
   video: VideoSpec,
   signal: AbortSignal,
   ms: number,
 ): Promise<EncoderAnswer> {
-  const first = await tryEncoder(video, false, signal, ms);
-  if (first.is === "works") return { software: false, errors: [] };
-  signal.throwIfAborted();
-  const second = await tryEncoder(video, true, signal, ms);
-  if (second.is === "works") return { software: true, errors: [first.error] };
-  const errors = [first.error, second.error];
-  if (first.is === "failed" && second.is === "failed")
-    return { software: false, failed: true, errors };
-  // the one that didn't say no
-  return { software: first.is === "failed", errors };
+  const { second, is, errors } = await firstThatWorks(
+    (software) => tryEncoder(video, software, signal, ms),
+    signal,
+  );
+  return { software: second, ...(is === "failed" ? { failed: true } : {}), errors };
 }
