@@ -31,12 +31,12 @@ export const soundFor = (
 
 /** An MP4 written as the export writes one, through Mediabunny, but with made-up packets. Each
  *  picture ends in its frame number (one byte), with a key frame each second. `write` gets its
- *  pieces in the order the export would. */
+ *  pieces in the order the export would. `reordered` stores pictures in pairs, the later one first. */
 export async function writeMp4(
   video: { width: number; height: number; fps: number; total: number },
   write: (position: number, bytes: Uint8Array) => void | Promise<void>,
   sound?: MadeSound,
-  { order = "interleaved", pictureBytes = 6, soundBytes = 24 } = {},
+  { order = "interleaved", pictureBytes = 6, soundBytes = 24, reordered = false } = {},
 ): Promise<void> {
   const { width, height, fps, total } = video;
   const output = new Output({
@@ -92,7 +92,10 @@ export async function writeMp4(
     sounds.close();
   }
   for (let frame = 0; frame < total; frame++) {
-    await addPicture(frame);
+    const inSecond = frame % fps;
+    const later = inSecond % 2 === 1 && inSecond + 1 < fps && frame + 1 < total;
+    const earlier = inSecond > 0 && inSecond % 2 === 0;
+    await addPicture(reordered ? frame + (later ? 1 : earlier ? -1 : 0) : frame);
     if (order === "interleaved")
       while (next < packets && start(next) < (frame + 1) / fps) await addSound(next++);
   }

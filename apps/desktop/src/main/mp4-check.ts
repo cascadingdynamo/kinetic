@@ -8,7 +8,11 @@ import { exportReadBudget, type VideoSpec } from "../worker/protocol.js";
 
 /** The sound a video must hold: AAC-LC in stereo at `RATE`. */
 export interface SoundSpec {
-  /** The samples of silence the encoder put first, as measured. The file must skip exactly these. */
+  /**
+   * The samples of silence the encoder put first, as measured. The file must skip exactly these.
+   * Known from the encoder's first packet: check that it is a whole number from 0 to 4,096 before
+   * the first frame is drawn. Refused only here, it costs the whole export.
+   */
   delay: number;
 }
 const RATE = 48_000;
@@ -93,7 +97,7 @@ function table(b: Buffer, width: number, name: string): number {
   return entries;
 }
 
-/** A tkhd has no clock of its own (it uses the movie's), so its `scale` means nothing. */
+/** A tkhd uses the movie's clock. It has the track's ID where the others have their `scale`. */
 function clock(b: Buffer, name: "mvhd" | "tkhd" | "mdhd"): { scale: number; duration: number } {
   const wide = b[0] === 1;
   const length = { mvhd: 100, tkhd: 84, mdhd: 24 }[name];
@@ -102,7 +106,7 @@ function clock(b: Buffer, name: "mvhd" | "tkhd" | "mdhd"): { scale: number; dura
   const at = fields + (name === "tkhd" ? 8 : 4);
   const scale = b.readUInt32BE(fields);
   const duration = wide ? Number(b.readBigUInt64BE(at)) : b.readUInt32BE(at);
-  requireThat((scale > 0 || name === "tkhd") && duration > 0, `${name} duration`);
+  requireThat(scale > 0 && duration > 0, `${name} duration`);
   return { scale, duration };
 }
 
@@ -211,6 +215,24 @@ function checkVideoTimes(boxes: Map<string, Buffer>, spec: VideoSpec, scale: num
   }
 }
 
+/** In the media clock. Encoders may store pictures in another order than they show in. */
+function firstShown(boxes: Map<string, Buffer>, total: number, tick: number): number {
+  const offsets = boxes.get("ctts");
+  if (!offsets) return 0;
+  const runs = table(offsets, 8, "ctts");
+  let first = Number.POSITIVE_INFINITY;
+  let frame = 0;
+  for (let i = 0; i < runs; i++) {
+    const count = offsets.readUInt32BE(8 + i * 8);
+    requireThat(count > 0, "ctts");
+    // Within a run the first frame shows first.
+    first = Math.min(first, frame * tick + offsets.readInt32BE(12 + i * 8));
+    frame += count;
+  }
+  requireThat(frame === total, "ctts");
+  return first;
+}
+
 /** The body of the MPEG-4 descriptor `b` starts with. */
 function descriptor(b: Buffer, tag: number): Buffer {
   requireThat(b[0] === tag, "esds");
@@ -229,7 +251,7 @@ function descriptor(b: Buffer, tag: number): Buffer {
 /** Both places that state the format must agree: players differ in which one they believe. */
 function checkAac(stsd: Buffer): void {
   const entry = box(children(stsd.subarray(8), ["mp4a"]), "mp4a", 28);
-  requireThat(stsd.readUInt32BE(4) === 1 && stsd.length === entry.length + 16, "stsd");
+  requireThat(stsd.readUInt32BE(4) === 1, "stsd");
   requireThat(
     entry.readUInt16BE(8) === 0 &&
       entry.readUInt16BE(16) === 2 &&
@@ -239,16 +261,10 @@ function checkAac(stsd: Buffer): void {
   const es = descriptor(box(children(entry.subarray(28), ["esds"]), "esds", 4).subarray(4), 3);
   const decoder = descriptor(es.subarray(3), 4);
   const config = descriptor(decoder.subarray(13), 5);
-  requireThat(
-    es[2] === 0 &&
-      decoder[0] === 0x40 &&
-      config.length >= 2 &&
-      // AAC-LC, 48 kHz, stereo, 1,024 samples a packet
-      config.readUInt16BE(0) === 0x1190 &&
-      // an extension that doubles the rate when decoded
-      !(config.length >= 5 && config.readUInt16BE(2) === 0x56e5 && config.readUInt8(4) >= 128),
-    "sound format",
-  );
+  // AAC-LC, 48 kHz, stereo, 1,024 samples a packet. FFmpeg's encoder adds that the sound has no
+  // extension (SBR). Anything else could hold one, which some decoders search for in every byte.
+  const plain = ["1190", "119056e500"].includes(config.toString("hex"));
+  requireThat(es[2] === 0 && decoder[0] === 0x40 && plain, "sound format");
 }
 
 /** Counts the packets. Together they last `length` samples. */
@@ -263,7 +279,7 @@ function checkSoundTimes(boxes: Map<string, Buffer>, length: number): number {
     const count = times.readUInt32BE(8 + i * 8);
     const each = times.readUInt32BE(12 + i * 8);
     // Only the last packet may say that it is partly filled.
-    const last = i + 1 === runs && count === 1 && each > 0 && each < PACKET;
+    const last = i + 1 === runs && count === 1 && each < PACKET;
     requireThat(count > 0 && (each === PACKET || last), "sound rate");
     packets += count;
     samples += count * each;
@@ -272,21 +288,27 @@ function checkSoundTimes(boxes: Map<string, Buffer>, length: number): number {
   return packets;
 }
 
-/** The one edit that starts the sound after the encoder's silence, or none without such silence. */
-function checkEdit(track: Map<string, Buffer>, delay: number, duration: number): void {
-  if (delay === 0) {
-    requireThat(!track.has("edts"), "sound start");
-    return;
-  }
+/** What comes before `start` in the media is skipped by one edit. At 0 there may be none. */
+function checkStart(
+  track: Map<string, Buffer>,
+  start: number,
+  duration: number,
+  name: string,
+): void {
+  if (start === 0 && !track.has("edts")) return;
   const elst = box(children(box(track, "edts"), ["elst"]), "elst");
   const wide = elst[0] === 1;
-  requireThat((wide || elst[0] === 0) && table(elst, wide ? 20 : 12, "elst") === 1, "sound start");
-  const [length, start] = wide
+  requireThat((wide || elst[0] === 0) && table(elst, wide ? 20 : 12, "elst") === 1, name);
+  const [length, from] = wide
     ? [Number(elst.readBigUInt64BE(8)), Number(elst.readBigInt64BE(16))]
     : [elst.readUInt32BE(8), elst.readInt32BE(12)];
   requireThat(
-    length === duration && start === delay && elst.readUInt32BE(elst.length - 4) === 65536,
-    "sound start",
+    length === duration &&
+      // below 0 it shows nothing
+      from >= 0 &&
+      from === start &&
+      elst.readUInt32BE(elst.length - 4) === 65536,
+    name,
   );
 }
 
@@ -296,16 +318,16 @@ function checkSound(
   spec: VideoSpec,
   delay: number,
   movieScale: number,
-): { duration: number; chunks: Generator<Chunk, undefined> } {
+): { id: number; duration: number; chunks: Generator<Chunk, undefined> } {
   const track = children(trak, ["tkhd", "edts", "mdia"]);
   const tkhd = box(track, "tkhd");
-  const { duration } = clock(tkhd, "tkhd");
+  const { scale: id, duration } = clock(tkhd, "tkhd");
   // on, and at full volume
   requireThat(
     (tkhd.readUInt8(3) & 1) === 1 && tkhd.readUInt16BE(tkhd.length - 48) === 256,
     "sound off",
   );
-  checkEdit(track, delay, duration);
+  checkStart(track, delay, duration, "sound start");
   const media = children(box(track, "mdia"), ["hdlr", "mdhd", "minf"]);
   requireThat(box(media, "hdlr", 12).toString("latin1", 8, 12) === "soun", "sound track");
   const mdhd = clock(box(media, "mdhd"), "mdhd");
@@ -322,7 +344,7 @@ function checkSound(
   const boxes = children(box(children(box(media, "minf"), ["stbl"]), "stbl"), TABLES);
   checkAac(box(boxes, "stsd", 8));
   const packets = checkSoundTimes(boxes, mdhd.duration);
-  return { duration, chunks: chunksOf(boxes, packets, PACKET_BYTES) };
+  return { id, duration, chunks: chunksOf(boxes, packets, PACKET_BYTES) };
 }
 
 /** Without `sound` the file must hold no sound track. */
@@ -369,16 +391,25 @@ export async function checkMp4(
   signal?.throwIfAborted();
   const moov = await read(file, movie.body, movie.length);
   signal?.throwIfAborted();
-  const { scale: movieScale, duration } = clock(box(children(moov, ["mvhd"]), "mvhd"), "mvhd");
+  const wanted = sound ? 2 : 1;
   const traks: Buffer[] = [];
-  for (const [name, body] of boxesIn(moov)) if (name === "trak") traks.push(body);
+  for (const [name, body] of boxesIn(moov)) {
+    if (name !== "trak") continue;
+    // A damaged index can hold millions: stop at the first one too many.
+    requireThat(traks.length < wanted, "track count");
+    traks.push(body);
+  }
   const [picture, second] = traks;
-  requireThat(picture !== undefined && traks.length === (sound ? 2 : 1), "track count");
+  requireThat(picture !== undefined && traks.length === wanted, "track count");
+  const mvhd = box(children(moov, ["mvhd"]), "mvhd");
+  const { scale: movieScale, duration } = clock(mvhd, "mvhd");
+  requireThat(mvhd.readUInt32BE(mvhd.length - 80) === 65536, "movie rate");
 
   const track = children(picture, ["tkhd", "edts", "mdia"]);
   const tkhd = box(track, "tkhd");
-  const shown = clock(tkhd, "tkhd").duration;
+  const { scale: id, duration: shown } = clock(tkhd, "tkhd");
   checkDuration(shown, movieScale, spec, "tkhd");
+  requireThat((tkhd.readUInt8(3) & 1) === 1, "picture off");
   requireThat(
     tkhd.readUInt32BE(tkhd.length - 8) === spec.width * 65536 &&
       tkhd.readUInt32BE(tkhd.length - 4) === spec.height * 65536,
@@ -393,9 +424,11 @@ export async function checkMp4(
   const chunks = [chunksOf(boxes, spec.total)];
 
   if (second) {
-    // Either would move the picture against the sound.
-    requireThat(!track.has("edts") && !boxes.has("ctts"), "picture start");
+    const start = firstShown(boxes, spec.total, mdhd.scale / spec.fps);
+    checkStart(track, start, shown, "picture start");
+    requireThat(mvhd.readUInt16BE(mvhd.length - 76) === 256, "sound off");
     const heard = checkSound(second, spec, delay, movieScale);
+    requireThat(heard.id !== id, "track IDs");
     requireThat(duration === Math.max(shown, heard.duration), "mvhd duration");
     chunks.push(heard.chunks);
   } else checkDuration(duration, movieScale, spec, "mvhd");

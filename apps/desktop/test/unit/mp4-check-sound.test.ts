@@ -73,6 +73,13 @@ it("counts a last packet that is partly filled to the sample", async () => {
   await refused(await made({ last: last - 1 }), "sound length", { delay: DELAY });
 });
 
+it("allows the sound to end on the video's last whole sample", async () => {
+  const spec = { ...video, fps: 7, total: 1 }; // 6,857.14 samples
+  const ending = (samples: number) => made({ packets: 9, last: samples + DELAY - 8 * 1024 }, spec);
+  await check(await ending(6857), { delay: DELAY }, spec);
+  await refused(await ending(6856), "sound length", { delay: DELAY }, spec);
+});
+
 it("wants the sound to start with the picture", async () => {
   // late: the encoder's silence isn't skipped, or not all of it
   await refused(await made({ delay: 0 }), "edts", { delay: DELAY });
@@ -97,6 +104,7 @@ it("wants 48 kHz stereo AAC-LC, in every place that says so", async () => {
     [0x29, 0x90], // HE-AAC
     [0x11, 0x94], // 960 samples a packet
     [0x11, 0x90, 0x56, 0xe5, 0x80], // plays at 96 kHz
+    [0x11, 0x90, 0, 0x56, 0xe5, 0x80], // the same, for a decoder that searches for it
     [0x11],
   ])
     await refused(await made({ config: Uint8Array.from(config) }), "sound format", sound);
@@ -138,6 +146,109 @@ it.each<[string, string, number, number, number]>([
   await refused(file, /failed its own check/, { delay: DELAY });
 });
 
+type Change = [box: string, nth: number, offset: number, value: number];
+const changed = (file: Buffer, changes: Change[]) => {
+  for (const [name, nth, offset, value] of changes)
+    file.writeUInt32BE(value, at(file, name, nth) + offset);
+  return file;
+};
+it.each<[string, string, Change[]]>([
+  ["its sample entry says 44.1 kHz", "sound format", [["mp4a", 1, 24, 44_100 * 65536]]],
+  ["it says it is MP3", "sound format", [["esds", 1, 11, 0x6b150000]]],
+  ["its sample entry has another layout", "sound format", [["mp4a", 1, 8, 0x10000]]],
+  ["its description has more fields", "sound format", [["esds", 1, 8, 0x80041140]]],
+  ["its packets last longer than it says", "sound length", [["stts", 2, 20, 801]]],
+  ["packets are moved", "sound order", [["sgpd", 1, -4, 0x63747473]]],
+  ["not every packet is a key", "sound order", [["sgpd", 1, -4, 0x73747373]]],
+  [
+    "the first packet is the short one",
+    "sound rate",
+    [
+      ["stts", 2, 8, 1],
+      ["stts", 2, 12, 800],
+      ["stts", 2, 16, 142],
+      ["stts", 2, 20, 1024],
+    ],
+  ],
+  [
+    "two packets are short",
+    "sound rate",
+    [
+      ["stts", 2, 8, 141],
+      ["stts", 2, 16, 2],
+      ["stts", 2, 20, 912],
+    ],
+  ],
+  ["both tracks have one ID", "track IDs", [["tkhd", 2, 12, 1]]],
+  ["its track has no ID", "tkhd duration", [["tkhd", 2, 12, 0]]],
+  [
+    "the movie counts in seconds",
+    "tkhd duration",
+    [
+      ["mvhd", 1, 12, 1],
+      ["mvhd", 1, 16, 3],
+      ["tkhd", 1, 20, 3],
+      ["tkhd", 2, 20, 3],
+      ["elst", 1, 8, 3],
+    ],
+  ],
+  ["the movie is silent", "sound off", [["mvhd", 1, 24, 0]]],
+  ["the movie plays at double speed", "movie rate", [["mvhd", 1, 20, 0x20000]]],
+  ["the picture is off", "picture off", [["tkhd", 1, 0, 2]]],
+])("refuses a file with good sound when %s", async (_, why, changes) => {
+  const file = await made({ last: 800 });
+  await check(file, { delay: DELAY });
+  await refused(changed(file, changes), why, { delay: DELAY });
+});
+it("refuses a picture that is off, or a movie at another speed, without sound too", async () => {
+  await refused(changed(await madeMp4(video), [["tkhd", 1, 0, 2]]), "picture off", undefined);
+  await refused(changed(await madeMp4(video), [["mvhd", 1, 20, 1]]), "movie rate", undefined);
+});
+
+it("refuses a sound track whose header is too long, though all places agree", async () => {
+  const file = await made();
+  const long = file.readUInt32BE(at(file, "tkhd") + 20) + 2;
+  changed(file, [
+    ["mvhd", 1, 16, long],
+    ["tkhd", 2, 20, long],
+    ["elst", 1, 8, long],
+  ]);
+  await refused(file, "tkhd duration", { delay: DELAY });
+});
+
+it("allows packets up to the most AAC may have, listed one by one or as one size", async () => {
+  for (const [soundBytes, ok] of [
+    [1536, true],
+    [1537, false],
+  ] as const) {
+    const listed = await madeMp4(video, soundFor(video), { soundBytes });
+    // the list becomes a box nobody reads
+    const list = 4 * soundFor(video).packets;
+    const one = changed(Buffer.from(listed), [
+      ["stsz", 2, -8, 20],
+      ["stsz", 2, 4, soundBytes],
+      ["stsz", 2, 12, list],
+      ["stsz", 2, 16, 0x66726565],
+    ]);
+    for (const file of [listed, one])
+      if (ok) await check(file, { delay: DELAY });
+      else await refused(file, "sample size", { delay: DELAY });
+  }
+});
+
+it("refuses bytes after the last chunk", async () => {
+  const file = Buffer.concat([await made(), Buffer.alloc(4)]);
+  const mdat = at(file, "mdat", 1) - 8;
+  file.writeUInt32BE(file.readUInt32BE(mdat) + 4, mdat);
+  await refused(file, "sample coverage", { delay: DELAY });
+});
+
+it("stops at the first track too many", async () => {
+  // cut short, so that what follows isn't a box: a check that reads on would report that instead
+  const file = changed(await made(), [["trak", 2, -8, 16]]);
+  await refused(file, "track count", undefined);
+});
+
 it("refuses sound that lies in the picture's data", async () => {
   const file = await made();
   const [pictures, sounds] = [at(file, "stco", 1), at(file, "stco")];
@@ -145,22 +256,58 @@ it("refuses sound that lies in the picture's data", async () => {
   await refused(file, "chunk position", { delay: DELAY });
 });
 
-it("refuses a picture moved against the sound", async () => {
-  const sound = { delay: DELAY };
-  const file = await made();
-  const shifted = Buffer.from(file);
-  shifted.write("ctts", at(file, "stss", 1) - 4, "latin1");
-  await refused(shifted, "picture start", sound);
-  // an edit list in the picture's track, in room taken from the padding after the index
+/** Adds an edit to the picture's track that starts at `start`, in room taken from the padding. */
+function withPictureEdit(file: Buffer, start: number): Buffer {
   const [moov, trak, free] = [at(file, "moov", 1), at(file, "trak", 1), at(file, "free", 1)];
-  const grow = (body: number, by: number) =>
-    file.writeUInt32BE(file.readUInt32BE(body - 8) + by, body - 8);
-  grow(moov, 8);
-  grow(trak, 8);
-  grow(free, -8);
-  const edit = Buffer.from([0, 0, 0, 8, ...Buffer.from("edts")]);
-  const parts = [file.subarray(0, trak), edit, file.subarray(trak, free)];
-  await refused(Buffer.concat([...parts, file.subarray(free + 8)]), "picture start", sound);
+  const edit = Buffer.alloc(36);
+  edit.write("edts", 4, "latin1");
+  edit.write("elst", 12, "latin1");
+  const length = file.readUInt32BE(at(file, "tkhd", 1) + 20);
+  for (const [i, n] of [36, 0, 28, 0, 0, 1, length, start, 65536].entries())
+    if (n) edit.writeInt32BE(n, i * 4);
+  const grown = Buffer.from(file);
+  for (const [body, by] of [
+    [moov, 36],
+    [trak, 36],
+    [free, -36],
+  ] as const)
+    grown.writeUInt32BE(grown.readUInt32BE(body - 8) + by, body - 8);
+  const rest = [grown.subarray(trak, free), grown.subarray(free + 36)];
+  return Buffer.concat([grown.subarray(0, trak), edit, ...rest]);
+}
+
+it("wants the picture to start at 0, also when its frames are stored in another order", async () => {
+  const sound = { delay: DELAY };
+  const plain = await made();
+  await check(withPictureEdit(plain, 0), sound);
+  await refused(withPictureEdit(plain, 1), "picture start", sound);
+
+  const reordered = await madeMp4(video, soundFor(video), { reordered: true });
+  await check(await madeMp4(video, undefined, { reordered: true }));
+  await check(reordered, sound);
+  await refused(withPictureEdit(reordered, -1), "picture start", sound);
+  const ctts = at(reordered, "ctts", 1);
+  const frame = reordered.readUInt32BE(at(reordered, "mdhd", 1) + 12) / video.fps;
+  const moved = (by: number) => {
+    const file = Buffer.from(reordered);
+    for (let i = ctts + 12; i < ctts + 8 + 8 * file.readUInt32BE(ctts + 4); i += 8)
+      file.writeInt32BE(file.readInt32BE(i) + by, i);
+    return file;
+  };
+  // every picture one frame late, as encoders write that can't store a negative offset
+  await refused(moved(frame), "edts", sound);
+  await check(withPictureEdit(moved(frame), frame), sound);
+  await refused(withPictureEdit(moved(-1), -1), "picture start", sound);
+  // more pictures than there are, and none that seems to start at 0
+  await refused(changed(reordered, [["ctts", 1, 8, 2]]), "ctts", sound);
+  await refused(
+    changed(reordered, [
+      ["ctts", 1, 8, 0],
+      ["ctts", 1, 16, 2],
+    ]),
+    "ctts",
+    sound,
+  );
 });
 
 it("stops when canceled", async () => {
