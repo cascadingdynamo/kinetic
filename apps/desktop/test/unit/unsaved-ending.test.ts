@@ -492,6 +492,43 @@ describe("unsaved work in editors joins the one question (review 48B C2)", () =>
     });
     offSrc();
   });
+
+  it("a quit waits for a project change still on its way, and its question names both", async () => {
+    const offSrc = ending.registerUnsavedSource(source(["components/Title.ts"]).src);
+    const refusal = Promise.withResolvers<unknown>();
+    vi.mocked(window.kinetic.project.applyBatch).mockReturnValueOnce(refusal.promise as never);
+    const change = keepOne();
+    const closing = ending.closeBlocked();
+    await new Promise((r) => setTimeout(r));
+    expect(asked).toEqual([]);
+    refusal.resolve({ problem: { key: "project.write.diskFull" }, code: "ENOSPC" });
+    await Promise.all([change, closing]);
+    expect(asked).toMatchObject([
+      { body: "1 change isn't in project.json. You have unsaved changes in Title.ts." },
+    ]);
+    expect([closed, h.unsavedCount()]).toEqual([0, 1]);
+    offSrc();
+  });
+
+  it("writes that never answer don't hold a quit for ever: it asks, then quits", async () => {
+    await keepOne();
+    const s = source(["components/Title.ts"]);
+    // the editor's save waits behind the project's write
+    const offSrc = ending.registerUnsavedSource({ ...s.src, flush: h.changesAnswered });
+    vi.useFakeTimers();
+    try {
+      vi.mocked(window.kinetic.project.applyBatch).mockReturnValueOnce(new Promise(() => {}));
+      void h.retrySave();
+      answer = true;
+      void ending.closeBlocked();
+      await vi.advanceTimersByTimeAsync(2 * h.ANSWER_WAIT_MS);
+      expect(asked).toHaveLength(1);
+      expect([closed, h.unsavedCount()]).toEqual([1, 0]);
+    } finally {
+      vi.useRealTimers();
+      offSrc();
+    }
+  });
 });
 
 describe("Code Editor transitions with real tab state (#345)", () => {

@@ -17,6 +17,7 @@
 import { t, userText } from "../../shared/strings/index.js";
 import { confirmStopExport, exportRunning, subscribeExport } from "../export-job.js";
 import {
+  answeredInTime,
   changesAnsweredInTime,
   discardUnsaved,
   subscribeHistory,
@@ -162,8 +163,9 @@ function body(count: number, files: readonly string[]) {
 
 /** True when the project may close (nothing unsaved, or the user chose to drop them). */
 export async function confirmLoseUnsaved(kind: "quit" | "close"): Promise<boolean> {
-  // closing forgets the changes still queued, and one the disk is about to refuse: wait for them
-  if (kind === "close" && !(await changesAnsweredInTime())) {
+  // the question must name a change the disk is about to refuse, and closing forgets the ones still
+  // queued: wait for them. A quit goes on without an answer: its ending waits once more, bounded
+  if (!(await changesAnsweredInTime()) && kind === "close") {
     useStore.getState().toast(t("project.unsaved.stillSaving"), "bad");
     return false;
   }
@@ -184,7 +186,7 @@ export async function confirmLoseUnsaved(kind: "quit" | "close"): Promise<boolea
       if (!restoreHolds.has(src)) restoreHolds.set(src, src.discard());
     }
   }
-  await discardUnsaved();
+  await discardUnsaved(kind === "quit");
   return true;
 }
 
@@ -211,7 +213,12 @@ export async function closeBlocked(key: string = MAIN_WINDOW, forQuestion = fals
   quitting = true;
   let requested = false;
   try {
-    for (const src of [...sources]) await src.flush?.();
+    // bounded: a save that never answers can't hold the quit for ever (its file is asked about)
+    await answeredInTime(
+      (async () => {
+        for (const src of [...sources]) await src.flush?.();
+      })(),
+    );
     if (closeHeld() || showBlockingInput() || !(await confirmStopExport())) return;
     stopExport = true;
     if (showBlockingInput() || !(await confirmLoseUnsaved("quit"))) return;
