@@ -20,6 +20,27 @@ export function rejectedReload(load: LoadPayload): Problem[] | null {
   return project ? null : problems.filter((x) => x.code !== "unknown-component");
 }
 
+/** What each file held at its last read, for as long as a payload still has those bytes. */
+const lastRead = new Map<string, { bytes: WeakRef<LoadAsset["bytes"]>; contentHash: string }>();
+
+/** Comparing with the bytes read before is sure, where a file's size and times aren't, and far
+    cheaper than hashing them again. The same bytes are also kept only once. */
+async function readAsset(file: string): Promise<Pick<LoadAsset, "bytes" | "contentHash">> {
+  const read = await readFile(file);
+  const last = lastRead.get(file);
+  const kept = last?.bytes.deref();
+  if (last && kept && Buffer.compare(kept, read) === 0)
+    return { bytes: kept, contentHash: last.contentHash };
+  // sent to the page, a part of a larger buffer would take all of it along
+  const whole = read.byteLength === read.buffer.byteLength;
+  const bytes = whole ? new Uint8Array(read.buffer) : new Uint8Array(read);
+  // not `hashOf`: hashing a large picture there would hold main up
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  const contentHash = Buffer.from(digest).toString("hex");
+  lastRead.set(file, { bytes: new WeakRef(bytes), contentHash });
+  return { bytes, contentHash };
+}
+
 /** An open resets History and transfers Preview to the new session. Report unusable
     timing with this read's other problems before the editor can make that switch. */
 export async function buildEditorLoad(
@@ -53,7 +74,7 @@ export async function buildLoadPayload(
     const file = p.assetFiles.get(id);
     if (!file) continue;
     if (over?.()) return null;
-    assets.push({ id, kind: type, bytes: new Uint8Array(await readFile(file)) });
+    assets.push({ id, kind: type, ...(await readAsset(file)) });
   }
   const readOnly = readOnlyOf(p.json);
   return {

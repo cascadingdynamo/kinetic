@@ -2,11 +2,13 @@
  * Hot reload in the real window: edit the project on disk and the app keeps its frame, keeps the
  * last good preview when a change is broken, and survives its folder being renamed.
  */
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PNG } from "pngjs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { copyExample } from "../helpers/example.js";
+import { INTEGRATION_TIMEOUT_MS, slowWritesMs } from "../helpers/test-timeouts.js";
 import {
   type AppHarness,
   EXAMPLE_PROJECT,
@@ -15,6 +17,7 @@ import {
   OPEN_WAIT_MS,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
+import { timelineProject } from "./timeline-project.js";
 
 let app: AppHarness | undefined;
 const temps: string[] = [];
@@ -138,5 +141,97 @@ describe("hot reload", () => {
         ),
       { timeout: INPUT_WAIT_MS },
     );
+  });
+});
+
+/** Draws the picture, then tells through its clip error which load of this code drew it, how many
+    pictures the worker has decoded so far and how wide this one is. */
+const COUNTS = `import { defineComponent } from "kinetic";
+const g = globalThis as any;
+g.loads = (g.loads ?? 0) + 1;
+if (g.decodes === undefined) {
+  g.decodes = 0;
+  const decode = g.createImageBitmap;
+  g.createImageBitmap = (...given: unknown[]) => {
+    g.decodes++;
+    return decode.apply(g, given);
+  };
+}
+export default defineComponent({
+  name: "Counts",
+  props: {},
+  draw(ctx, _props, _time, h) {
+    const picture = h.image("pic");
+    ctx.drawImage(picture, 0, 0);
+    throw new Error("load " + g.loads + ", decoded " + g.decodes + ", wide " + picture.width + ";");
+  },
+});
+`;
+const slow = Number(process.env.KINETIC_SLOW_IO || 0);
+const EDITS = 6;
+
+describe("pictures over edits", () => {
+  it("a picture is decoded once over a fast series of edits, and again when its file is replaced", {
+    timeout: INTEGRATION_TIMEOUT_MS + slowWritesMs(EDITS + 2, slow),
+  }, async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kinetic-pictures-"));
+    temps.push(dir);
+    const file = join(dir, "assets", "pic.png");
+    const png = (width: number) => PNG.sync.write(new PNG({ width, height: 8 }));
+    mkdirSync(join(dir, "assets"));
+    mkdirSync(join(dir, "components"));
+    writeFileSync(file, png(64));
+    writeFileSync(join(dir, "components", "Counts.ts"), COUNTS);
+    const clip = { id: "c", component: "Counts", from: 0, duration: 600, props: {} };
+    const doc = {
+      ...timelineProject([
+        { id: "low", name: "Low", kind: "visual", clips: [] },
+        { id: "top", name: "Top", kind: "visual", clips: [clip] },
+      ]),
+      assets: [{ id: "pic", type: "image", path: "assets/pic.png" }],
+    };
+    writeFileSync(join(dir, "project.json"), JSON.stringify(doc, null, 2));
+    const a = await launchApp({ size: [1280, 800], folder: dir });
+    app = a;
+
+    const told = (what: string) =>
+      `Number(${STORE}.clipErrors[0]?.message.match(/${what} (\\d+)/)?.[1] ?? -1)`;
+    const edits = { timeoutMs: INPUT_WAIT_MS + slowWritesMs(EDITS, slow) };
+    await a.waitFor(`${told("wide")} === 64`, { timeoutMs: OPEN_WAIT_MS });
+    await a.whenSettled();
+    const first = (await a.ui(told("load"))) as number;
+    expect(await a.ui(told("decoded"))).toBe(1);
+
+    /** Adds `n` clips without waiting between them, then waits for main's own reload as well. */
+    const edit = async (n: number, from: number) => {
+      const calls = Array.from({ length: n }, (_, i) => ({
+        type: "addClip",
+        payload: {
+          track: "low",
+          clip: { component: "Rect", from: from + i * 10, duration: 10, props: {} },
+        },
+      }));
+      await a.ui(`(window.__assets = ${STORE}.project.load.assets, 0)`);
+      const done = await a.ui(`Promise.all(${JSON.stringify(calls)}.map((call) =>
+        window.__kineticTest.history.applyBatch([call], { by: "you" })))`);
+      expect(done).toEqual(Array(n).fill(true));
+      await a.waitFor(`${STORE}.project.load.assets !== window.__assets`, {
+        ...edits,
+        label: "main read the project again",
+      });
+      await a.whenSettled(edits.timeoutMs);
+    };
+    await edit(EDITS, 0);
+    expect(await a.ui(told("load"))).toBeGreaterThan(first + 1);
+    expect(await a.ui(told("decoded"))).toBe(1);
+    expect(await a.ui(told("wide"))).toBe(64);
+
+    // the same name, another picture; put there whole, so no half-written one is read
+    writeFileSync(join(dir, "next.png"), png(32));
+    await a.moveFolder(join(dir, "next.png"), file); // a file moves by the same rules
+    await a.waitFor(`${told("wide")} === 32`, { ...edits, label: "the new picture is drawn" });
+    expect(await a.ui(told("decoded"))).toBe(2);
+    await edit(1, 300);
+    expect(await a.ui(told("decoded"))).toBe(2);
   });
 });
