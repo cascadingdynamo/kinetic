@@ -115,8 +115,9 @@ const SPACE_EVERY = 64e6;
 /** How long an answer of the encoder serves the export it was asked for: as long as a question to
     the user waits. Later ones ask again. */
 const ENCODER_MS = 10 * 60_000;
-/** Without the graphics hardware; the sound with the encoder that comes with Kinetic. */
-type Encoders = { software: boolean; soundAddOn?: true };
+/** Without the graphics hardware; the sound with the encoder that comes with Kinetic; whether the
+    sound's encoder gave no answer. */
+type Encoders = { software: boolean; soundAddOn?: true; soundUnchecked?: true };
 const encoderKey = ({ width, height, fps }: VideoSpec, sound?: ExportSound) =>
   `${width} ${height} ${fps} ${sound ? "sound" : ""}`;
 const ORIGIN = `${RENDER_HOST_SCHEME}://host`;
@@ -1347,7 +1348,7 @@ export class RenderHost {
     } catch (error) {
       if (signal?.aborted || this.closed) throw error;
       this.diag.log("warn", "export encoder check unavailable", { error: String(error) });
-      return keep({ software: false });
+      return keep({ software: false, ...(sound ? { soundUnchecked: true } : {}) });
     }
     const { software, failed = false, errors } = answer;
     const use = { software, ...(answer.soundAddOn ? { soundAddOn: true as const } : {}) };
@@ -1356,7 +1357,7 @@ export class RenderHost {
     this.diag.log(errors.length ? "warn" : "info", "export encoder check", told);
     if (failed) throw noEncoder(video);
     if (answer.sound === "failed") throw noSoundEncoder();
-    return keep(use);
+    return keep({ ...use, ...(answer.sound === "unclear" ? { soundUnchecked: true } : {}) });
   }
 
   /** Every frame number given and answered is the project's; the file itself starts at 0. */
@@ -1384,9 +1385,10 @@ export class RenderHost {
       /** What was mixed into it; null: there was nothing to hear, so it has no sound track. */
       sound?: MixedInto | null;
       /** Set when room could have run short, and when it was encoded without the graphics hardware
-          (`checkWarnings`). */
+          or its sound's encoder gave no answer (`checkWarnings`). */
       space?: LowSpace;
       software?: true;
+      soundUnchecked?: true;
     } & Partial<Comparison & FrameCheck>
   > {
     const { recovery, first, last, video, sound } = this.exportSpec(p, range);
@@ -1414,7 +1416,13 @@ export class RenderHost {
       return "replace" as const;
     };
     await spareProject();
-    const { software, soundAddOn, space } = await this.beforeStart(p, out, video, sound, signal);
+    const { software, soundAddOn, soundUnchecked, space } = await this.beforeStart(
+      p,
+      out,
+      video,
+      sound,
+      signal,
+    );
     this.encoders.delete(encoderKey(video, sound));
     // Removes the .partial a killed export left (only ours), or says why it can't start.
     let claimed: Awaited<ReturnType<typeof claimPartial>>;
@@ -1523,6 +1531,7 @@ export class RenderHost {
             : null,
         ...(space ? { space } : {}),
         ...(software ? { software } : {}),
+        ...(soundUnchecked ? { soundUnchecked } : {}),
         ...compared,
         ...(kept ? { full: kept } : {}),
       };

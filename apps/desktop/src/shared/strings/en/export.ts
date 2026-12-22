@@ -7,6 +7,11 @@ export const exporting = {
     slot: "console",
     note: "Why an export didn't start: changes on screen couldn't be saved yet, and the video is made from the saved project.",
   },
+  "export.soundUnchecked": {
+    text: "The video's sound wasn't checked: a short test of the sound encoder gave no answer. Listen to the video before you use it",
+    slot: "console",
+    note: "Warning after an export that was saved, in Output, a terminal and an AI agent's answer. Before an export Kinetic encodes a moment of sound as a test; here that test took too long, so nothing shows that the video's sound is right.",
+  },
   "export.quit.title": {
     text: "Stop the export and quit?",
     slot: "confirm",

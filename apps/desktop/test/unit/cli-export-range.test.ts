@@ -150,6 +150,9 @@ it("warns when room was short, and when the graphics hardware was left out", asy
   exportMp4.mockResolvedValue({ problems: [], clipErrors: [], software: true });
   await run([]);
   expect(printed).toContain("warning: The graphics hardware");
+  exportMp4.mockResolvedValue({ problems: [], clipErrors: [], soundUnchecked: true });
+  expect(await run([])).toBe(0);
+  expect(printed).toContain("warning: The video's sound wasn't checked");
 });
 
 it("says an empty project has nothing to export, not that the range is wrong", async () => {

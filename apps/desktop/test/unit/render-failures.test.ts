@@ -16,7 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { estimatedBytes } from "../../src/main/export-checks.js";
+import { checkWarnings, estimatedBytes } from "../../src/main/export-checks.js";
 import * as partial from "../../src/main/export-partial.js";
 import { FailedCalls } from "../../src/main/failed-calls.js";
 import { layoutOf } from "../../src/main/frame-strip.js";
@@ -1606,6 +1606,54 @@ it("asks the page for the sound, checks the file for it and says what went into 
   // a page that forgot it is no silent video
   mixed = undefined;
   await expect(host.exportMp4(sounding(), out)).rejects.toThrow("unexpected reply");
+});
+
+it("goes on when the test of the sound gave no answer, and says so", async () => {
+  const out = join(page.profile, "out.mp4");
+  vi.spyOn(mp4, "checkMp4").mockResolvedValue();
+  let addOn: boolean | undefined;
+  page.run = async (jobId, job) => {
+    if (job.type !== "export") return page.says({ type: "strip", jobId, png: null });
+    addOn = job.soundAddOn;
+    page.says({ type: "loaded", jobId, problems: [], components: {} });
+    await page.chunk(jobId, 0, Buffer.from("video"));
+    page.says({ type: "progress", jobId, done: 1, total: 1 });
+    const sound = { delay: 0, cut: 0, broken: [] };
+    page.says({ type: "done", jobId, frames: 1, clipErrors: [], sound });
+  };
+  const warned = async () => checkWarnings(await host.exportMp4(sounding(), out));
+  // undefined: the whole test failed, so the sound wasn't tried either
+  for (const sound of ["unclear", undefined] as const) {
+    page.encoder = sound && { sound, errors: ["sound: slow"] };
+    expect(await warned()).toEqual([expect.stringContaining("sound wasn't checked")]);
+    // also when the answer is one kept from a look before
+    await host.checkExport(sounding(), out);
+    expect(await warned()).toHaveLength(1);
+  }
+  page.encoder = { sound: "works" };
+  expect(await warned()).toEqual([]);
+  // the computer's own said no and Kinetic's gave no answer: Kinetic's makes the file
+  page.encoder = { sound: "unclear", soundAddOn: true, errors: ["sound: no", "sound: slow"] };
+  expect(await warned()).toHaveLength(1);
+  expect(addOn).toBe(true);
+  // the computer's own gave no answer, but Kinetic's passed and makes the file
+  page.encoder = { sound: "works", soundAddOn: true, errors: ["sound: slow"] };
+  expect(await warned()).toEqual([]);
+  expect(addOn).toBe(true);
+});
+
+it("tries the sound though the same video was tried without any", async () => {
+  page.encoder = {};
+  const silent = sounding();
+  (silent.json as { tracks: object[] }).tracks = [];
+  await host.checkExport(silent, undefined);
+  await host.checkExport(silent, undefined);
+  expect(page.tried).toHaveLength(1);
+  page.encoder = { sound: "failed", errors: ["sound: no"] };
+  await expect(host.checkExport(sounding(), undefined)).rejects.toMatchObject({
+    refusal: { code: "export.noEncoder" },
+  });
+  expect(page.tried).toHaveLength(2);
 });
 
 it("refuses an export whose sound this computer can't encode, before a file is made", async () => {

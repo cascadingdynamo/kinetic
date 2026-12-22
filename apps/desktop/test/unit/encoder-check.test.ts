@@ -1,6 +1,6 @@
 /** Which answers of an encoder are a no (#442). With a stand-in for WebCodecs, which Node lacks: the
     real one is in integration/export-stream.test.ts. */
-import { AudioSampleSource } from "mediabunny";
+import { AudioSample, AudioSampleSource } from "mediabunny";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { checkEncoder, checkSides, testSound } from "../../src/host/encoder-check.js";
 
@@ -19,6 +19,19 @@ vi.mock("../../src/host/encoder.js", async (original) => ({
   ...(await original<object>()),
   soundSource: (addOn?: boolean) => {
     const how = page.sound[page.tried.push(addOn) - 1];
+    if (how === "works") {
+      // Mediabunny writes and reads this one itself, without WebCodecs
+      const source = new AudioSampleSource({ codec: "pcm-f32" });
+      const add = (left: Float32Array, right: Float32Array) => {
+        const data = new Float32Array([...left, ...right]);
+        const numberOfFrames = left.length;
+        seen.packets = Math.ceil(numberOfFrames / 1024);
+        const as = { format: "f32-planar", numberOfChannels: 2, sampleRate: 48_000 } as const;
+        return source.add(new AudioSample({ ...as, data, numberOfFrames, timestamp: 0 }));
+      };
+      const seen = { delay: 0, packets: 0 };
+      return { source, seen, add };
+    }
     const add = () => (how === "hangs" ? new Promise(() => {}) : Promise.reject(new Error(how)));
     return { source: new AudioSampleSource({ codec: "aac", bitrate: 1 }), seen: {}, add };
   },
@@ -124,15 +137,20 @@ it("takes sound only when each side's click is in its place and as loud", () => 
 });
 
 it.each<[string, string, object]>([
+  ["refuses", "works", { sound: "works", soundAddOn: true }],
   ["refuses", "refuses", { sound: "failed" }],
-  // one that didn't say no is tried by the export
-  ["refuses", "hangs", { sound: "unclear", soundAddOn: true }],
+  // no answer in time is no no: one that passes is taken, else one that didn't say no
+  ["hangs", "works", { sound: "works", soundAddOn: true }],
   ["hangs", "refuses", { sound: "unclear" }],
+  ["hangs", "hangs", { sound: "unclear" }],
+  ["refuses", "hangs", { sound: "unclear", soundAddOn: true }],
 ])("sound: the computer's own %s, Kinetic's %s", async (own, addOn, expected) => {
   Object.assign(page, { hardware: "works", sound: [own, addOn], tried: [] });
   const { signal } = new AbortController();
-  const { errors, ...answer } = await checkEncoder(video, signal, 20, 48_000);
+  const ms = addOn === "works" ? 500 : 20;
+  const { errors, ...answer } = await checkEncoder(video, signal, ms, 48_000);
   expect(page.tried).toEqual([false, true]);
   expect(answer).toEqual({ software: false, ...expected });
-  expect(errors).toEqual([0, 1].map(() => expect.stringMatching(/^sound: /)));
+  expect(errors).toHaveLength(addOn === "works" ? 1 : 2);
+  for (const error of errors) expect(error).toMatch(/^sound: /);
 });
