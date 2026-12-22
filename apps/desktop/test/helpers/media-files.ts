@@ -156,15 +156,27 @@ export function wavFile(seconds: number, rate = 8000): Buffer {
   );
 }
 
-/** Frames of 128 kbit/s at 44.1 kHz: 1152 samples each. */
-export function mp3File(frames: number): Buffer {
-  const frame = Buffer.alloc(417);
-  frame.writeUInt32BE(0xfffb9000);
-  return Buffer.concat(Array<Buffer>(frames).fill(frame));
+const MP3_KBITS = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
+/** A frame at 44.1 kHz: 1152 samples, whatever its kbit/s. `mark`: text where an encoder's facts
+    stand, with the number of frames it claims. */
+export function mp3Frame(kbits = 128, mark?: "Xing" | "Info" | "VBRI", claims = 0): Buffer {
+  const frame = Buffer.alloc(Math.floor((144 * kbits) / 44.1));
+  frame.writeUInt32BE(0xfffb0000 + MP3_KBITS.indexOf(kbits) * 0x1000);
+  if (mark) frame.write(mark, 36, "latin1");
+  if (mark === "VBRI") {
+    frame.writeUInt16BE(1, 40);
+    frame.writeUInt32BE(claims, 50);
+  } else if (mark) {
+    frame.writeUInt32BE(1, 40);
+    frame.writeUInt32BE(claims, 44);
+  }
+  return frame;
 }
+export const mp3File = (frames: number, kbits = 128): Buffer =>
+  Buffer.concat(Array<Buffer>(frames).fill(mp3Frame(kbits)));
 
-/** An M4A of one sound track. `fragments`: runs of samples after it, each with its count and, when
-    given, a table of that many lengths. Without them the length is in the header. */
+/** An M4A of one sound track, whose samples last 960 each. `fragments`: runs of samples after it,
+    each with its count and, when given, a table of that many lengths. */
 export function m4aBoxes(o: {
   seconds?: number;
   video?: boolean;
@@ -172,9 +184,34 @@ export function m4aBoxes(o: {
   leadIn?: number;
   /** The lead-in is noted Apple's way, beside the title. */
   apple?: boolean;
+  /** That note is written as QuickTime does, without a version before it. */
+  quickTime?: boolean;
+  /** The seconds its header gives, if not the true ones. */
+  claims?: number;
+  /** The samples its table of lengths gives, if not as many as it holds. */
+  claimsSamples?: number;
   fragments?: { count: number; table?: boolean }[];
 }): Buffer {
   const rate = 48000;
+  const total = (o.seconds ?? 0) * rate + (o.leadIn ?? 0);
+  const samples = o.fragments ? 0 : Math.ceil(total / 960);
+  const last = total - (samples - 1) * 960;
+  const tables = [
+    samples === 0
+      ? box("stts", u32(0), u32(0))
+      : box(
+          "stts",
+          u32(0),
+          u32(2),
+          u32((o.claimsSamples ?? samples) - 1),
+          u32(960),
+          u32(1),
+          u32(last),
+        ),
+    box("stsc", u32(0), u32(1), u32(1), u32(samples), u32(1)),
+    box("stco", u32(0), u32(1), u32(0)),
+    box("stsz", u32(0), u32(0), u32(samples), ...Array<Buffer>(samples).fill(u32(4))),
+  ];
   const track = (id: number, kind: string, entry: Buffer) =>
     box(
       "trak",
@@ -190,11 +227,11 @@ export function m4aBoxes(o: {
           u32(0),
           u32(0),
           u32(rate),
-          u32((o.seconds ?? 0) * rate + (o.leadIn ?? 0)),
+          u32(o.claims === undefined ? total : o.claims * rate),
           u32(0),
         ),
         box("hdlr", u32(0), u32(0), Buffer.from(kind), Buffer.alloc(13)),
-        box("minf", box("stbl", box("stsd", u32(0), u32(1), entry))),
+        box("minf", box("stbl", box("stsd", u32(0), u32(1), entry), ...tables)),
       ),
     );
   // one description inside another: AAC, and how it is coded
@@ -220,6 +257,8 @@ export function m4aBoxes(o: {
     box("name", u32(0), Buffer.from("iTunSMPB")),
     box("data", u32(1), u32(0), Buffer.from(` 00000000 ${hex} 00000000 0000000000000000`)),
   );
+  const items = [box("hdlr", Buffer.alloc(25)), box("ilst", note)];
+  const meta = o.quickTime ? box("meta", ...items) : box("meta", u32(0), ...items);
   const run = (f: { count: number; table?: boolean }) =>
     box(
       "moof",
@@ -239,12 +278,13 @@ export function m4aBoxes(o: {
       box("mvhd", u32(0), u32(0), u32(0), u32(1000), u32(0), Buffer.alloc(80)),
       ...(o.video ? [track(2, "vide", box("avc1", Buffer.alloc(78)))] : []),
       track(1, "soun", mp4a),
-      ...(o.apple ? [box("udta", box("meta", u32(0), box("ilst", note)))] : []),
+      ...(o.apple ? [box("udta", meta)] : []),
       ...(o.fragments
         ? [box("mvex", box("trex", u32(0), u32(1), u32(1), u32(960), u32(1), u32(0)))]
         : []),
     ),
     ...(o.fragments ?? []).map(run),
+    box("mdat", Buffer.alloc(samples * 4)),
   ]);
 }
 

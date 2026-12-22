@@ -34,7 +34,7 @@ const damaged: MediaProblem = {
   why: say`The file is damaged or incomplete. Get it again, then import that.`,
 };
 const soundNames = joined(
-  READABLE_SOUNDS.map((name) => say`${name}`),
+  READABLE_SOUNDS.map(({ name }) => say`${name}`),
   ", ",
 );
 const unreadableSound: MediaProblem = {
@@ -339,14 +339,14 @@ async function look(
     return PROBLEMS.raw;
   if (text(0, 8) === "FUJIFILM") return PROBLEMS.raw;
   if (start === "1a45dfa3" || (four === "RIFF" && form === "AVI ")) return PROBLEMS.video;
-  if (
-    ["OggS", "fLaC", "caff", "MThd"].includes(four) ||
-    (four === "FORM" && (form === "AIFF" || form === "AIFC"))
-  )
-    return unreadableSound;
   if (/^(?:\xef\xbb\xbf)?\s*<(?:svg|[?!])/.test(text(0, 512)))
     return /<svg[\s>]/.test(text(0, head.length)) ? PROBLEMS.svg : PROBLEMS.unknown;
-  return sound(h, false);
+  const found = await sound(h, false);
+  // sounds no reader takes
+  const other =
+    ["OggS", "fLaC", "caff", "MThd"].includes(four) ||
+    (four === "FORM" && (form === "AIFF" || form === "AIFC"));
+  return found === PROBLEMS.unknown && other ? unreadableSound : found;
 }
 
 /** What the open file is, or why it can't be used. Throws only the disk's own errors, and the

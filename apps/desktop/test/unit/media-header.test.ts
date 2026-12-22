@@ -21,6 +21,7 @@ import {
   jpegFile,
   m4aBoxes,
   mp3File,
+  mp3Frame,
   pngFile,
   wavFile,
   webpFile,
@@ -117,6 +118,8 @@ describe("what a file is, by its header", () => {
     ["MOV", ftyp("qt  "), "import.video"],
     ["WebM", Buffer.from("1a45dfa39f4286810142f781", "hex"), "import.video"],
     ["AIFF", Buffer.from("FORM\0\0\0\0AIFFCOMM"), "import.unreadableSound"],
+    ["Ogg", Buffer.from("OggS\0\x02\0\0\0\0\0\0\0\0"), "import.unreadableSound"],
+    ["FLAC", Buffer.from("fLaC\x80\0\0\x22"), "import.unreadableSound"],
     ["CAF", Buffer.from("caff\0\x01\0\0desc"), "import.unreadableSound"],
     ["TTC", Buffer.from("ttcf\0\x01\0\0"), "import.fontCollection"],
     ["text", Buffer.from("Shopping: milk, bread"), "import.unsupported"],
@@ -150,6 +153,9 @@ describe("the length of a sound", () => {
     file.set([0x24, 0], 48 + 21);
     return file;
   };
+  /** 400 frames of a varying bit rate, 10.4 s. */
+  const quiet = mp3File(40, 32);
+  const loud = mp3File(360, 320);
   const id3 = Buffer.concat([Buffer.from("ID3\x03\0\0\0\0\x01\0", "latin1"), Buffer.alloc(128)]);
   const float = wavFile(1);
   float.writeUInt16LE(3, 20);
@@ -169,12 +175,58 @@ describe("the length of a sound", () => {
       "MP3 with a tag at its end",
       Buffer.concat([mp3File(9), Buffer.from("TAG"), Buffer.alloc(125)]),
     ],
+    ["MP3 of a varying bit rate that starts quiet", Buffer.concat([quiet, loud])],
+    ["MP3 of a varying bit rate that starts loud", Buffer.concat([loud, quiet])],
+    ["MP3 with a count of 0", Buffer.concat([mp3Frame(128, "Xing", 0), quiet, loud])],
+    [
+      "MP3 that claims 4 billion frames",
+      Buffer.concat([mp3Frame(128, "Xing", 0xffffffff), mp3File(2)]),
+    ],
+    ["MP3 with Fraunhofer's count", Buffer.concat([mp3Frame(128, "VBRI", 400), loud, quiet])],
+    ["two MP3 files in one, each with its tag", Buffer.concat([id3, info(20), id3, info(30)])],
+    ["MP3 with junk inside", Buffer.concat([quiet, Buffer.alloc(9000, 0xff), loud])],
+    [
+      "MP3 with frames a byte short",
+      Buffer.concat([quiet, ...Array<Buffer>(300).fill(mp3Frame().subarray(0, 416)), loud]),
+    ],
+    ["M4A", m4aBoxes({ seconds: 3 })],
+    ["M4A whose header claims a day", m4aBoxes({ seconds: 3, claims: 86_400 })],
+    [
+      "M4A in pieces whose header claims a day",
+      m4aBoxes({ claims: 86_400, fragments: [{ count: 50 }] }),
+    ],
     ["M4A in pieces", m4aBoxes({ fragments: [{ count: 50 }, { count: 30, table: true }] })],
   ])("%s: as the library says", async (_name, bytes) => {
     const found = await factsOf(bytes);
     if (!("seconds" in found)) throw new Error("no length");
     expect(found.seconds).toBeGreaterThan(0);
     expect(found.seconds).toBeCloseTo((await byLibrary(bytes)) ?? Number.NaN, 5);
+  });
+
+  it("MP3 cut off: what is there, not what it says", async () => {
+    const whole = Buffer.concat([mp3Frame(128, "Info", 100), mp3File(100)]);
+    // 50 whole frames and a part of one
+    expect(await factsOf(whole.subarray(0, 417 * 51 + 200))).toEqual({
+      kind: "audio",
+      seconds: (50 * 1152) / 44100,
+    });
+  });
+
+  it("M4A with a QuickTime note or something else at its end", async () => {
+    const three = { kind: "audio", seconds: 3 };
+    const file = m4aBoxes({ seconds: 3, leadIn: 2112, apple: true, quickTime: true });
+    expect(await factsOf(file)).toEqual(three);
+    for (const junk of [Buffer.alloc(20, 0x5a), Buffer.from("00000001ffffffff", "hex")])
+      expect(await factsOf(Buffer.concat([file, junk]))).toEqual(three);
+    const note = Buffer.from(file);
+    note.writeUInt32BE(0xffff, note.indexOf("ilst") - 4);
+    // the note is lost, so its lead-in counts
+    expect(await factsOf(note)).toEqual({ kind: "audio", seconds: 3 + 2112 / 48000 });
+  });
+
+  it("M4A cut off in its sound is damaged", async () => {
+    const file = m4aBoxes({ seconds: 3 });
+    expect(await factsOf(file.subarray(0, -9))).toMatchObject({ code: "import.damaged" });
   });
 
   it("M4A without its lead-in, and an MP4 with a picture track is a video", async () => {
@@ -251,8 +303,66 @@ describe("a damaged or hostile file", () => {
     // 150 KB that claim 2^20 samples each took the library a minute and 2 GB, all in one go
     const claims = m4aBoxes({ fragments: Array(1600).fill({ count: 2 ** 20 }) });
     const { file, reads } = inMemory(claims);
-    expect(await mediaFacts(file, claims.length)).toMatchObject({ kind: "audio" });
+    // more samples than it has bytes
+    expect(await mediaFacts(file, claims.length)).toMatchObject({ code: "import.damaged" });
     expect(reads()).toBeLessThan(20);
+    const table = m4aBoxes({ seconds: 3, claimsSamples: 2 ** 31 });
+    expect(await mediaFacts(inMemory(table).file, table.length)).toEqual({
+      kind: "audio",
+      seconds: 3,
+    });
+  });
+
+  it("an MP3 of many hours: exact by its count, else never too short", async () => {
+    // 3 GB: an hour of silence in it, which only the smallest frames tell
+    const [low, high] = [mp3Frame(32), mp3Frame(320)];
+    const [silence, music] = [138_000, 2_800_000];
+    const middle = low.length * silence;
+    const size = middle + high.length * music;
+    const file = (first: Buffer): OpenFile => ({
+      ...inMemory(first).file,
+      read: async (into, start) => {
+        const n = Math.min(into.length, first.length + size - start);
+        for (let done = 0; done < n; ) {
+          const at = start + done - first.length;
+          const frame = at < 0 ? first : at < middle ? low : high;
+          const from = at < 0 ? at + first.length : (at < middle ? at : at - middle) % frame.length;
+          done += frame.copy(into, done, from, from + n - done);
+        }
+        return n;
+      },
+    });
+    const seconds = ((silence + music) * 1152) / 44100;
+    const counted = mp3Frame(128, "Xing", silence + music);
+    expect(await mediaFacts(file(counted), counted.length + size)).toEqual({
+      kind: "audio",
+      seconds,
+    });
+    const open = await mediaFacts(file(Buffer.alloc(0)), size);
+    if (!("seconds" in open)) throw new Error("no length");
+    expect(open.seconds).toBeGreaterThan(seconds);
+    expect(open.seconds).toBeLessThan(seconds * 10.1);
+    // one bit rate all through is close
+    const even = 2_900_000;
+    const same: OpenFile = {
+      ...file(low),
+      read: async (into, start) => {
+        const n = Math.min(into.length, even * high.length - start);
+        for (let done = 0; done < n; )
+          done += high.copy(
+            into,
+            done,
+            (start + done) % high.length,
+            ((start + done) % high.length) + n - done,
+          );
+        return n;
+      },
+    };
+    const found = await mediaFacts(same, even * high.length);
+    if (!("seconds" in found)) throw new Error("no length");
+    const truth = (even * 1152) / 44100;
+    expect(found.seconds).toBeGreaterThanOrEqual(truth - 1e-6);
+    expect(found.seconds).toBeLessThan(truth * 1.01);
   });
 
   it("gives up on a header made of millions of tiny parts, and lets others work meanwhile", async () => {

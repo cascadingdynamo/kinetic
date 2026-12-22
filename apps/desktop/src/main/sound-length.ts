@@ -1,10 +1,11 @@
 /**
- * How long a sound plays, from its header. Not with mediabunny, which plays it later: it makes an
- * object for each sample a file claims to have, without a pause, so a file of 150 KB held the app
- * for a minute. Here a claimed count is only multiplied. Tests hold the answers to mediabunny's.
+ * How long a sound plays. Not with mediabunny, which plays it later: it makes an object for each
+ * sample a file claims to have, without a pause, so a file of 150 KB held the app for a minute.
+ * Here a claimed count is only multiplied, and never believed past what the file's size can hold.
+ * Tests hold the answers to mediabunny's.
  */
-import { READABLE_SOUNDS, type ReadableSound } from "../shared/readable-sounds.js";
-import { Damaged, type Header } from "./header-reader.js";
+import { READABLE_SOUNDS } from "../shared/readable-sounds.js";
+import { Damaged, type Header, PIECE } from "./header-reader.js";
 
 /** Seconds; "codec": coded in a way Kinetic can't play; "video": it has a picture track; null: not
     this kind of file. */
@@ -12,6 +13,8 @@ type Length = number | "codec" | "video" | null;
 
 /** Pieces read for a sound: many hours in fragments of a few seconds. */
 const MOST_PIECES = 16_384;
+/** Pieces of an MP3 gone through frame by frame, about 1 GB: 6 hours at 320 kbit/s, 17 at 128. */
+const MOST_WALKED = 15_000;
 
 async function wav(h: Header): Promise<Length> {
   if (h.size < 12) return null;
@@ -72,8 +75,9 @@ const KBITS = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
 const KBITS_LOW = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
 
 function mp3Frame(b: Buffer, at = 0) {
-  const [sync, second = 0, third = 0, fourth = 0] = b.subarray(at, at + 4);
-  if (sync !== 0xff || (second & 0xe6) !== 0xe2) return null;
+  if (b[at] !== 0xff || at + 4 > b.length) return null;
+  const [second = 0, third = 0, fourth = 0] = [b[at + 1], b[at + 2], b[at + 3]];
+  if ((second & 0xe6) !== 0xe2) return null;
   const id = (second >> 3) & 3;
   const version = MP3_VERSIONS[id];
   const step = MP3_RATES[(third >> 2) & 3];
@@ -81,27 +85,24 @@ function mp3Frame(b: Buffer, at = 0) {
   if (!version || !step || !kbits) return null;
   const rate = Math.round(version[0] * step);
   const mono = fourth >> 6 === 3;
-  // its mean size; one frame is that in whole bytes, and one more when it is padded
-  const mean = (version[1] * kbits * 125) / rate;
-  const size = Math.floor(mean) + ((third >> 1) & 1);
-  // where an encoder writes its facts: behind the first frame's own, which vary in size
-  const info = id === 3 ? (mono ? 21 : 36) : mono ? 13 : 21;
-  // the same for every frame of one sound
-  const stream = `${id} ${rate} ${mono}`;
+  const bytes = (rated: number) => (version[1] * rated * 125) / rate;
   return {
     rate,
     samples: version[1],
-    mean,
-    size,
-    stream,
-    info,
+    size: Math.floor(bytes(kbits)) + ((third >> 1) & 1),
+    /** The size at the lowest bit rate there is. */
+    least: Math.floor(bytes(id === 3 ? 32 : 8)),
+    // where an encoder writes its facts: behind the first frame's own, which vary in size
+    info: id === 3 ? (mono ? 21 : 36) : mono ? 13 : 21,
+    /** The same for every frame of one sound. */
+    stream: id * 8 + ((third >> 2) & 3) * 2 + (mono ? 1 : 0),
   };
 }
 
-/** Where the sound starts: tags stand before it, and up to 4 KB of something else. */
-async function firstMp3Frame(h: Header) {
-  let at = 0;
-  for (; at + 10 <= h.size; ) {
+/** The first frame from `at` on, behind tags and up to `reach` bytes of something else. `stream`:
+    only one of that sound. */
+async function nextMp3Frame(h: Header, at: number, reach: number, stream?: number) {
+  while (at + 10 <= h.size) {
     const tag = await h.bytes(at, 10);
     const size = tag.readUInt32BE(6);
     if (tag.toString("latin1", 0, 3) !== "ID3" || (size & 0x80808080) !== 0) break;
@@ -109,10 +110,10 @@ async function firstMp3Frame(h: Header) {
     at += 10 + [6, 7, 8, 9].reduce((n, i) => n * 128 + (tag[i] ?? 0), 0);
   }
   if (at + 4 > h.size) return null;
-  const near = Buffer.from(await h.bytes(at, Math.min(4096, h.size - at)));
+  const near = Buffer.from(await h.bytes(at, Math.min(reach, h.size - at)));
   for (let i = 0; i + 4 <= near.length; i++) {
     const frame = mp3Frame(near, i);
-    if (!frame) continue;
+    if (!frame || (stream !== undefined && frame.stream !== stream)) continue;
     // two bytes that look like a frame are common in any file: the next one must follow
     const next = at + i + frame.size;
     if (next === h.size) return { at: at + i, frame };
@@ -124,48 +125,86 @@ async function firstMp3Frame(h: Header) {
   return null;
 }
 
+/** An encoder's facts in place of sound: LAME's (for a varying or a constant bit rate), Fraunhofer's. */
+const [XING, INFO, VBRI] = [0x58696e67, 0x496e666f, 0x56425249];
+
+/**
+ * An MP3 has its length nowhere for certain: a count may be missing, 0 or wrong, and a bit rate
+ * may vary. So this goes from frame to frame as a player does, through the whole file, which an
+ * import reads anyway to copy it.
+ */
 async function mp3(h: Header): Promise<Length> {
-  const first = await firstMp3Frame(h);
+  const first = await nextMp3Frame(h, 0, 4096);
   if (!first) {
     if (h.size >= 3 && (await h.bytes(0, 3)).toString("latin1") === "ID3") throw new Damaged();
     return null;
   }
-  const { frame } = first;
-  let from = first.at;
-  let leadIn = 0;
-  const info = Buffer.from(await h.bytes(from, Math.min(frame.size, h.size - from)));
-  const word = info.toString("latin1", frame.info, frame.info + 4);
-  if ((word === "Xing" || word === "Info") && info.length >= frame.info + 12) {
-    const flags = info.readUInt32BE(frame.info + 4);
-    let lame = frame.info + 8;
-    for (const [flag, bytes] of [
-      [1, 4],
-      [2, 4],
-      [4, 100],
-      [8, 4],
-    ] as const)
-      if (flags & flag) lame += bytes;
-    if (
-      /^(LAME|Lavf|Lavc)/.test(info.toString("latin1", lame, lame + 4)) &&
-      lame + 24 <= info.length
-    )
-      // what every decoder adds itself, and what the encoder says it added
-      leadIn = 529 + (info.readUInt16BE(lame + 21) >> 4);
-    if (flags & 1) return (info.readUInt32BE(frame.info + 8) * frame.samples - leadIn) / frame.rate;
-    from += frame.size;
-  } else if (info.toString("latin1", 36, 40) === "VBRI" && info.length >= 54) {
-    return (info.readUInt32BE(50) * frame.samples) / frame.rate;
+  const { rate, samples, least, stream } = first.frame;
+  const facts = Buffer.from(await h.bytes(first.at, Math.min(first.frame.size, h.size - first.at)));
+  const { leadIn, count } = encoderFacts(facts, first.frame.info);
+  let at = first.at;
+  let frames = 0;
+  let smallest = Number.POSITIVE_INFINITY;
+  for (let left = MOST_WALKED; at + 4 <= h.size; left--) {
+    if (left <= 0) {
+      // Too long to go through: the count, if the rest can hold it; else as if the rest had only
+      // frames of the smallest size so far. That is up to 1% too long for a constant bit rate,
+      // and more for a varying one (up to ten times, at 320 kbit/s with silences).
+      const rest = h.size - at;
+      frames =
+        count >= frames && (count - frames) * least <= rest
+          ? count
+          : frames + Math.ceil(rest / smallest);
+      break;
+    }
+    // a byte early, for the frame before being a byte short
+    const from = Math.max(first.at, at - 1);
+    const piece = await h.bytes(from, Math.min(PIECE, h.size - from));
+    const end = from + piece.length;
+    const word = (i: number) => (i + 4 <= piece.length ? piece.readUInt32BE(i) : 0);
+    let lost = false;
+    // the facts stand in a frame's first 40 bytes
+    while (!lost && at + 4 <= end && (at + 40 <= end || end === h.size)) {
+      let frame = mp3Frame(piece, at - from);
+      // some encoders make frames a byte short
+      if (frame?.stream !== stream && at > from) {
+        frame = mp3Frame(piece, at - from - 1);
+        if (frame?.stream === stream) at--;
+      }
+      if (frame?.stream !== stream) {
+        lost = true;
+        break;
+      }
+      const [xing, vbri] = [word(at - from + frame.info), word(at - from + 36)];
+      const sound = xing !== XING && xing !== INFO && vbri !== VBRI;
+      at += frame.size;
+      if (!sound || at > h.size) continue;
+      frames++;
+      smallest = Math.min(smallest, frame.size);
+    }
+    if (!lost) continue;
+    // something else: a tag, the start of another file, damage; what follows it may play
+    const next = await nextMp3Frame(h, at, PIECE, stream);
+    if (!next) break;
+    at = next.at;
+    left -= 3;
   }
-  // shortcut: a varying bit rate without a count of frames (no known encoder leaves it out) gives
-  // a wrong length; going through every frame would tell it
-  let end = h.size;
-  if (end - from >= 128 && (await h.bytes(end - 128, 3)).toString("latin1") === "TAG") end -= 128;
-  if (end - from >= 32) {
-    const tag = await h.bytes(end - 32, 32);
-    if (tag.toString("latin1", 0, 8) === "APETAGEX")
-      end -= tag.readUInt32LE(12) + (tag.readUInt32LE(20) & 0x80000000 ? 32 : 0);
-  }
-  return (Math.round((end - from) / frame.mean) * frame.samples - leadIn) / frame.rate;
+  return (frames * samples - leadIn) / rate;
+}
+
+/** What LAME's kind of header says: samples of lead-in, and frames of sound (0: not given). */
+function encoderFacts(b: Buffer, at: number): { leadIn: number; count: number } {
+  const word = b.length >= at + 12 ? b.readUInt32BE(at) : 0;
+  if (word !== XING && word !== INFO) return { leadIn: 0, count: 0 };
+  const flags = b.readUInt32BE(at + 4);
+  // a count, a size, a table and a quality stand before the encoder's name, each if its flag is set
+  const lame = at + 8 + [4, 4, 100, 4].reduce((n, size, i) => n + (flags & (1 << i) ? size : 0), 0);
+  const named = /^(LAME|Lavf|Lavc)/.test(b.toString("latin1", lame, lame + 4));
+  return {
+    // what every decoder adds itself, and what the encoder says it added
+    leadIn: named && lame + 24 <= b.length ? 529 + (b.readUInt16BE(lame + 21) >> 4) : 0,
+    count: flags & 1 ? b.readUInt32BE(at + 8) : 0,
+  };
 }
 
 interface Box {
@@ -175,20 +214,28 @@ interface Box {
   end: number;
 }
 
-/** The boxes between two places of an MP4, each further on than the last. */
-async function* boxes(h: Header, { at, end }: Omit<Box, "type">): AsyncGenerator<Box> {
+/** The boxes between two places of an MP4, each further on than the last. `needed`: one that makes no
+    sense is just the end, unless it is of these types. */
+async function* boxes(
+  h: Header,
+  { at, end }: Omit<Box, "type">,
+  needed?: string[],
+): AsyncGenerator<Box> {
   while (at + 8 <= end) {
     const head = await h.bytes(at, 8);
     const type = head.toString("latin1", 4, 8);
     let size = head.readUInt32BE(0);
     let start = at + 8;
-    if (size === 1) {
+    if (size === 1 && start + 8 <= end) {
       size = Number((await h.bytes(start, 8)).readBigUInt64BE(0));
       start += 8;
     }
     // 0: to the end
     const next = size === 0 ? end : at + size;
-    if (next < start || next > end) throw new Damaged();
+    if (next < start || next > end) {
+      if (needed && !needed.includes(type)) return;
+      throw new Damaged();
+    }
     yield { type, at: start, end: next };
     at = next;
   }
@@ -201,6 +248,35 @@ async function* inside(h: Header, box: Box, type: string, child?: string): Async
     if (child === undefined) yield b;
     else for await (const c of boxes(h, b)) if (c.type === child) yield c;
   }
+}
+
+/** How many samples a track's table of sizes (`stsz`, or `stz2` with sizes of 4 to 16 bits) has: no
+    more than the table, or for one size the file, has room for. */
+async function sampleCount(h: Header, b: Box): Promise<number> {
+  const head = await h.bytes(b.at, 12);
+  const [size, count] = [head.readUInt32BE(4), head.readUInt32BE(8)];
+  const room = (b.end - b.at - 12) * 8;
+  if (b.type === "stz2") return Math.min(count, Math.floor(room / Math.max(size & 255, 4)));
+  return Math.min(count, size === 0 ? room / 32 : Math.floor(h.size / size));
+}
+
+/** How long a track's samples last together, by its tables. Its header says so too, and may lie. */
+async function tableLength(h: Header, stbl: Box): Promise<number> {
+  let left = 0;
+  let lengths: Box | undefined;
+  for await (const b of boxes(h, stbl)) {
+    if (b.type === "stsz" || b.type === "stz2") left = await sampleCount(h, b);
+    if (b.type === "stts") lengths = b;
+  }
+  let total = 0;
+  // runs of samples of one length: how many, and the length
+  for (let at = (lengths?.at ?? 0) + 8; lengths && left > 0 && at + 8 <= lengths.end; at += 8) {
+    const run = await h.bytes(at, 8);
+    const count = Math.min(run.readUInt32BE(0), left);
+    total += count * run.readUInt32BE(4);
+    left -= count;
+  }
+  return total;
 }
 
 /** Whether a track's first kind of sample is a sound that Chromium plays. */
@@ -232,6 +308,8 @@ interface Track {
   scale: number;
   /** In units of `scale`. */
   length: number;
+  /** Those of its fragments so far. */
+  samples: number;
   /** What an edit list leaves out at the start (an encoder's lead-in), or adds, in seconds. */
   shift: number;
   playable: boolean;
@@ -239,7 +317,7 @@ interface Track {
 
 /** A sound track's facts; "video" for a picture track, null for any other. */
 async function trackOf(h: Header, trak: Box, movieScale: number): Promise<Track | "video" | null> {
-  const track: Track = { id: 0, scale: 0, length: 0, shift: 0, playable: false };
+  const track: Track = { id: 0, scale: 0, length: 0, samples: 0, shift: 0, playable: false };
   let kind = "";
   let edits: Box | undefined;
   for await (const b of boxes(h, trak)) {
@@ -253,14 +331,13 @@ async function trackOf(h: Header, trak: Box, movieScale: number): Promise<Track 
         if (m.type === "hdlr") kind = (await h.bytes(m.at + 8, 4)).toString("latin1");
         if (m.type === "mdhd") {
           const wide = (await h.bytes(m.at, 1))[0] === 1;
-          const d = await h.bytes(m.at + (wide ? 20 : 12), wide ? 12 : 8);
-          track.scale = d.readUInt32BE(0);
-          const length = wide ? Number(d.readBigInt64BE(4)) : d.readInt32BE(4);
-          // all ones: not known
-          track.length = length === -1 ? 0 : wide ? length : length >>> 0;
+          track.scale = (await h.bytes(m.at + (wide ? 20 : 12), 4)).readUInt32BE(0);
         }
         if (m.type === "minf")
-          for await (const s of inside(h, m, "stbl", "stsd")) track.playable = await playable(h, s);
+          for await (const stbl of inside(h, m, "stbl")) {
+            for await (const s of inside(h, stbl, "stsd")) track.playable = await playable(h, s);
+            track.length = await tableLength(h, stbl);
+          }
       }
     }
   }
@@ -290,17 +367,23 @@ async function trackOf(h: Header, trak: Box, movieScale: number): Promise<Track 
 }
 
 /** The lead-in in samples that Apple's encoders note beside the title instead of in an edit list.
-    shortcut: counted at the track's own rate, so HE-AAC, coded at half its rate, comes out 0.05 s
+    shortcut: counted at the track's own rate, so HE-AAC, coded at half its rate, comes out up to 0.1 s
     short; its decoder settings would tell. */
 async function appleLeadIn(h: Header, udta: Box): Promise<number> {
-  for await (const meta of inside(h, udta, "meta")) {
-    // it starts with a version, unlike other boxes that hold boxes
-    const items = inside(h, { ...meta, at: meta.at + 4 }, "ilst", "----");
-    for await (const item of items) {
-      const b = await h.bytes(item.at, Math.min(item.end - item.at, 512));
-      const note = /iTunSMPB.{4}data.{8} [0-9A-F]{8} ([0-9A-F]{8}) /s.exec(b.toString("latin1"));
-      if (note?.[1]) return Number.parseInt(note[1], 16);
+  try {
+    for await (const meta of inside(h, udta, "meta")) {
+      // it starts with a version, unlike other boxes that hold boxes, but not in QuickTime's way
+      const plain = (await h.bytes(meta.at + 4, 4)).toString("latin1") === "hdlr";
+      const items = inside(h, { ...meta, at: meta.at + (plain ? 0 : 4) }, "ilst", "----");
+      for await (const item of items) {
+        const b = await h.bytes(item.at, Math.min(item.end - item.at, 512));
+        const note = /iTunSMPB.{4}data.{8} [0-9A-F]{8} ([0-9A-F]{8}) /s.exec(b.toString("latin1"));
+        if (note?.[1]) return Number.parseInt(note[1], 16);
+      }
     }
+  } catch (e) {
+    // titles and pictures: the sound plays without them
+    if (!(e instanceof Damaged)) throw e;
   }
   return 0;
 }
@@ -325,6 +408,9 @@ async function fragmentEnd(h: Header, traf: Box, track: Track, usual: number, la
       const head = await h.bytes(b.at, 8);
       const flags = head.readUInt32BE(0) & 0xffffff;
       const count = head.readUInt32BE(4);
+      // each sample has a byte at least
+      track.samples += count;
+      if (track.samples > h.size) throw new Damaged();
       if (!(flags & 0x100)) {
         time += count * each;
         continue;
@@ -350,7 +436,8 @@ async function m4a(h: Header, audioOnly: boolean): Promise<Length> {
   const usual = new Map<number, number>();
   let end = 0;
   let leadIn = 0;
-  for await (const top of boxes(h, { at: 0, end: h.size })) {
+  // what else stands at its end doesn't matter
+  for await (const top of boxes(h, { at: 0, end: h.size }, ["moov", "moof", "mdat"])) {
     if (top.type === "moov") {
       let movieScale = 0;
       for await (const b of boxes(h, top)) {
@@ -381,7 +468,10 @@ async function m4a(h: Header, audioOnly: boolean): Promise<Length> {
   return end / track.scale + (track.shift || -leadIn / track.scale);
 }
 
-const READERS: Record<ReadableSound, (h: Header, audioOnly: boolean) => Promise<Length>> = {
+const READERS: Record<
+  (typeof READABLE_SOUNDS)[number]["name"],
+  (h: Header, audioOnly: boolean) => Promise<Length>
+> = {
   WAV: wav,
   MP3: mp3,
   M4A: m4a,
@@ -391,7 +481,7 @@ const READERS: Record<ReadableSound, (h: Header, audioOnly: boolean) => Promise<
     its cover. */
 export async function soundLength(h: Header, audioOnly: boolean): Promise<Length> {
   h.mostPieces = MOST_PIECES;
-  for (const name of READABLE_SOUNDS) {
+  for (const { name } of READABLE_SOUNDS) {
     const length = await READERS[name](h, audioOnly);
     if (length !== null) return length;
   }
