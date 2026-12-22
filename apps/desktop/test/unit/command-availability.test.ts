@@ -111,6 +111,7 @@ const TABLE: Readonly<Record<string, Row>> = {
   "view.exitPreviewFullscreen": needs,
   "view.zoomFit": needs,
   "view.zoom100": needs,
+  "clip.addText": needs,
   "clip.split": { project: "needs" },
   "clip.delete": { project: "needs" },
   "clip.nudgeLeft": { project: "needs" },

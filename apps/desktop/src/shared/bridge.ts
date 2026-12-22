@@ -46,6 +46,13 @@ export interface ProjectWriteExact {
     you, an agent by its name, another program, or an extension by its owner id. */
 export type ProjectChangeBy = "you" | "outside" | `agent:${string}` | `extension:${string}`;
 
+/** The starter font's path in the project (`project.copyStarterFont`), or why it isn't there:
+    `notFolder` for a link or a file where assets/fonts should be, `closed` for a project closed
+    meanwhile. `code` is the system's, for the log. */
+export type StarterFontAnswer =
+  | { path: string }
+  | { problem: "diskFull" | "readOnly" | "notFolder" | "closed" | "failed"; code?: string };
+
 /** What a batch carries besides its calls (`project.applyBatch`). */
 export interface ProjectBatchMeta {
   by: ProjectChangeBy;
@@ -579,6 +586,9 @@ export interface KineticBridge {
      * of this open project (#205). Docs: docs/guide/settings.md.
      */
     applyBatch(calls: OperationCall[], meta: ProjectBatchMeta): Promise<ProjectBatchAnswer>;
+    /** Copies the starter font and its licence into the project open as `sessionId`, never over a
+        file. It is no asset yet: `addAsset` makes it one, and Undo leaves the file. */
+    copyStarterFont(sessionId: number): Promise<StarterFontAnswer>;
     /**
      * Tells main the props the components of the project at `dir` declare, as the Preview's worker
      * loaded them. Only a complete build can authorize prop edits. A partial build still identifies files.

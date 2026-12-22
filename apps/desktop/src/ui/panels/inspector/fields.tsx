@@ -11,7 +11,15 @@
  * own, indented under the value's name; each edits the whole value with the member changed.
  */
 import { CLIP_LABELS, type ClipLabel, type OperationCall, type Problem } from "@kinetic/project";
-import { type CSSProperties, type ReactNode, useId, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type ReactNode,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { t, userText } from "../../../shared/strings/index.js";
 import { type ClipMeta, labelCalls, labelState } from "../../editing/clip-meta.js";
 import { editValue } from "../../editing/edit-value.js";
@@ -35,6 +43,7 @@ import { Button } from "../../look/kit/Button.js";
 import { ColorField, type ColorPart } from "../../look/kit/ColorField.js";
 import { type DraftWatch, useDraftGuard } from "../../look/kit/draft-guard.js";
 import { Fieldset } from "../../look/kit/Fieldset.js";
+import { hostWindow } from "../../look/kit/host-window.js";
 import { IconButton } from "../../look/kit/IconButton.js";
 import { InlineNumber } from "../../look/kit/InlineNumber.js";
 import { Menu } from "../../look/kit/Menu.js";
@@ -70,6 +79,7 @@ import { KeyCell, KeySlot } from "./key-cell.js";
 import { clipsOwner, useMenuFor } from "./menu-for.js";
 import { indexPath } from "./modifiers-model.js";
 import type { RowContext } from "./row-context.js";
+import { takeTextFocus } from "./text-focus.js";
 
 export type { RowContext } from "./row-context.js";
 
@@ -378,6 +388,21 @@ export function TextRow({
 }) {
   const id = useId();
   const row = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  // a clip just added: its words take the keyboard, and Esc goes back to the clip
+  const back = useRef<(() => boolean) | undefined>(undefined);
+  // after every draw: the row may already be here, for the text clip selected before
+  useLayoutEffect(() => {
+    const asked = takeTextFocus(edits.ids, edits.path);
+    const el = input.current;
+    if (!asked || !el) return;
+    // a frame later: the menu or palette it was run from has given the focus back by then
+    hostWindow(el).requestAnimationFrame(() => {
+      el.focus();
+      el.select();
+      back.current = asked;
+    });
+  });
   const [draft, setDraft] = useState<string | null>(null);
   const [watch, stale] = useStaleMark(edits);
   const guard = useDraftGuard(watch, () => setDraft(null), row);
@@ -395,6 +420,7 @@ export function TextRow({
     <div ref={row} className={rowClass(true, true)}>
       <NameCell id={id} name={name} />
       <TextField
+        inputRef={input}
         label={name}
         labelledBy={id}
         value={draft ?? (mixed ? "" : value)}
@@ -405,9 +431,12 @@ export function TextRow({
           setDraft(v);
         }}
         onEnter={() => write(false)}
-        onBlur={() => write(true)}
+        onBlur={() => {
+          back.current = undefined;
+          write(true);
+        }}
         onEscape={() => {
-          if (draft === null) return false;
+          if (draft === null) return back.current?.() ?? false;
           drop();
           return true;
         }}

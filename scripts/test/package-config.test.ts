@@ -1,9 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DEV_RESOURCE_PATHS } from "../../apps/desktop/src/main/templates/resource-dir.js";
+import {
+  DEV_RESOURCE_PATHS,
+  STARTER_FONT_RESOURCE,
+} from "../../apps/desktop/src/main/templates/resource-dir.js";
 import {
   listTemplates,
   registerBuiltInTemplates,
@@ -143,6 +146,18 @@ describe("electron-builder config: template resources", () => {
   it.each(resources)("leaves out what creating a project skips for $id", ({ path }) => {
     const filter = (config.extraResources ?? []).find((e) => e.to === path)?.filter;
     expect(filter).toEqual(["**/*", "!.kinetic/**", "!project.json.backup*"]);
+  });
+});
+
+describe("electron-builder config: the starter font", () => {
+  it("ships the font and its licence from the folder dev reads", () => {
+    const entry = (config.extraResources ?? []).find((e) => e.to === STARTER_FONT_RESOURCE);
+    expect(entry).toEqual({
+      from: DEV_RESOURCE_PATHS[STARTER_FONT_RESOURCE],
+      to: STARTER_FONT_RESOURCE,
+    });
+    const from = join(import.meta.dirname, "../..", entry?.from ?? "");
+    expect(readdirSync(from).sort()).toEqual(["Inter-Bold.ttf", "LICENSE.txt"]);
   });
 });
 

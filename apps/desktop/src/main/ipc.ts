@@ -41,6 +41,7 @@ import type {
   ProjectBatchMeta,
   ProjectOutsideChange,
   ProjectPayload,
+  StarterFontAnswer,
 } from "../shared/bridge.js";
 import { CHANGE_BY } from "../shared/change-by.js";
 import { NO_PROJECT_REFUSAL } from "../shared/code-files.js";
@@ -130,10 +131,12 @@ import {
   ProjectSnapshots,
   snapshotsKeptOf,
 } from "./snapshots.js";
+import { copyStarterFont } from "./starter-font.js";
 import { flushBoundMs } from "./store-flush.js";
 import { createProject, takenNames } from "./templates/create-project.js";
 import { CreatesInFlight } from "./templates/creates-in-flight.js";
 import { readNewProjectRequest } from "./templates/request.js";
+import { resourceFolder, STARTER_FONT_RESOURCE } from "./templates/resource-dir.js";
 import { updateReleaseUrl } from "./update-candidate.js";
 import type { createUpdateDownload } from "./update-download.js";
 import { AsarPathError } from "./way-out.js";
@@ -1440,6 +1443,27 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       services.diagnostics?.recordOperation(operationRecord(calls, by, step));
       // numbered by the session it was written for (see ProjectPayload.writes)
       return { inverse: r.inverse, touched: r.touched, write: r.write, exact: r.exact };
+    });
+    projectWrites = run.catch(() => {});
+    return run;
+  });
+  // in the writes' queue, so closing the project or the app waits for a copy under way
+  handle("project:copyStarterFont", (e, owner: unknown) => {
+    requireUi(e, "project:copyStarterFont");
+    const { resourceRoot } = services;
+    if (!resourceRoot) throw new Error("project:copyStarterFont needs services.resourceRoot");
+    const run = projectWrites.then(async (): Promise<StarterFontAnswer> => {
+      const s = session;
+      const open = () => !leaving && session === s && ownsSession(owner);
+      if (!s || !open()) return { problem: "closed" };
+      const source = resourceFolder(
+        resourceRoot,
+        STARTER_FONT_RESOURCE,
+        services.packaged ?? false,
+      );
+      const r = await copyStarterFont(s.dir, source, services.io ?? REAL_IO, open);
+      if ("problem" in r) services.diagnostics?.log("warn", "The starter font wasn't copied", r);
+      return r;
     });
     projectWrites = run.catch(() => {});
     return run;

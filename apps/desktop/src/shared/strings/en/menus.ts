@@ -18,6 +18,11 @@ export const menus = {
     slot: "menu",
     note: "Menu bar menu with Undo and Redo.",
   },
+  "menu.add": {
+    text: "Add",
+    slot: "menu",
+    note: "Menu bar menu, after Edit, with what can be put into the video (Add Text). A verb.",
+  },
   "menu.view": {
     text: "View",
     slot: "menu",

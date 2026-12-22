@@ -13,6 +13,8 @@ export interface TimelineViewport {
   fit(): void;
   /** Show the selected key’s frame and outgoing easing. */
   keyMenu?(): void;
+  /** Puts the keyboard on a clip; false when it isn't drawn (scrolled out of view). */
+  focusClip?(id: string): boolean;
 }
 
 let current: TimelineViewport | null = null;

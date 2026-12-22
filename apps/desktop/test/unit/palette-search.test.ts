@@ -64,27 +64,20 @@ describe("the palette's search", () => {
     ["gtf", ["Go to Frame…"]],
     ["delete", ["Delete Clips", "Delete and Close Gap"]],
     ["cut", ["Keyboard Shortcuts"]],
+    ["add", ["Add Text"]],
+    ["text", ["Add Text"]],
     ["safe zones", ["Safe Zones: None", "Edit Safe Zones…", "Show Safe Zones Folder"]],
   ])("%j lists only what it names", (query, all) => {
     expect(find(query)).toEqual(all);
   });
 
   // the last ones name things Kinetic has under other words, or not yet: no match is the honest answer
-  it.each([
-    "add",
-    "text",
-    "scene",
-    "dup",
-    "paly",
-    "banana",
-    "xyz",
-    "split banana",
-    "undo",
-    "render",
-    "magnet",
-  ])("%j finds nothing", (query) => {
-    expect(find(query)).toEqual([]);
-  });
+  it.each(["scene", "dup", "paly", "banana", "xyz", "split banana", "undo", "render", "magnet"])(
+    "%j finds nothing",
+    (query) => {
+      expect(find(query)).toEqual([]);
+    },
+  );
 
   it.each<[query: string, found: string]>([
     ["updates", "Automatic Update Checks"],
