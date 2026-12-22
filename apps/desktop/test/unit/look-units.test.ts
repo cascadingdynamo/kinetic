@@ -28,6 +28,10 @@ import {
 
 /** Opt-outs: `"<path>: <source line>": "<reason>"`. A stale entry fails like a violation. */
 const OPT_OUTS: Record<string, OptOut> = {
+  "look/kit.css: @container (max-width: 180px) {":
+    "container query conditions cannot read custom properties",
+  "panels/inspector/inspector.css: @container inspector (max-width: 140px) {":
+    "container query conditions cannot read custom properties",
   "panels/history/history.css: @container (max-width: 240px) {":
     "container query conditions cannot read custom properties",
   "layout/Overlay.tsx: transform: `translate(${r.x}px, ${r.y}px)`,":
@@ -226,13 +230,13 @@ describe("look units", () => {
   });
 
   it("lists the opt-outs (with their reasons)", () => {
-    // 1 CSS (container queries cannot read custom properties) and 8 measured-geometry sites in TS
+    // 3 CSS (container queries cannot read custom properties) and 8 measured-geometry sites in TS
     // (the hidden twins' placement went with the twins, Task 10; a narrow strip's tab cap, #93;
     // the kit Viewport's pan offset, M3 Task 11; the cue ring's box, palette Task 10; a menu's
     // placement, a `style` held over several lines since its filter field, read whole since
     // review R8; a floating tip's style is use-anchored.ts's anchoredStyle now, which the scan
     // does not flag)
-    expect(Object.keys(OPT_OUTS)).toHaveLength(10);
+    expect(Object.keys(OPT_OUTS)).toHaveLength(12);
     expect(OPT_OUTS["panels/history/history.css: @container (max-width: 240px) {"]).toBe(
       "container query conditions cannot read custom properties",
     );

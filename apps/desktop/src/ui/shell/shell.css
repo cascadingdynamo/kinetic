@@ -9,6 +9,8 @@
 
 .k-app {
   display: grid;
+  /* the window sets the width, never a bar's items: a bar too full must not widen the dock */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: var(--k-bar-h) minmax(0, 1fr) var(--k-status-h);
   height: 100%;
 }
