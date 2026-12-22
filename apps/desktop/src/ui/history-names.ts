@@ -154,6 +154,30 @@ function modifierNamed(
   return { name: userText(type), props: getModifier(type)?.props as Record<string, PropDef> };
 }
 
+/** A modifier of a clip by its type; undefined when no document of `src` has it. */
+export function knownModifier(
+  src: NameSource,
+  clipId: string | undefined,
+  id: string | undefined,
+): UiText | undefined {
+  const m = id === undefined ? undefined : byId(clipOf(src, clipId)?.modifiers, id);
+  const type = str(m?.type);
+  return type === undefined ? undefined : userText(type);
+}
+
+/** What declares the prop at `path` of a clip or of its modifier, when that is known. */
+export function valueDef(
+  path: readonly unknown[],
+  clipId: string,
+  src: NameSource,
+): PropDef | undefined {
+  const [where, a, , b] = path.map(str);
+  const clip = clipOf(src, clipId);
+  const props = where === "modifiers" ? modifierNamed(clip, a ?? "").props : propsOf(clip, src);
+  const key = where === "modifiers" ? b : a;
+  return props && key !== undefined && Object.hasOwn(props, key) ? props[key] : undefined;
+}
+
 /**
  * A clip value's name by its path in a value operation's payload: a transform key by its name
  * ("Opacity"), a component prop by the title its component declares ("Offset Y"), a
@@ -382,15 +406,15 @@ function oneSavedName(v: Touched, src: NameSource, before: unknown): UiText {
 }
 
 /** A clip's name as the Timeline shows it; undefined when no document of `src` has the clip. */
-function knownClip(src: NameSource, id: string | undefined): string | undefined {
+export function knownClip(src: NameSource, id: string | undefined): string | undefined {
   const clip = clipOf(src, id);
   return clip && shownClipName(clip);
 }
 /** A track's name; undefined when no document of `src` has one for it. */
-const knownTrack = (src: NameSource, id: string): string | undefined =>
+export const knownTrack = (src: NameSource, id: string): string | undefined =>
   str(itemOf(src, "tracks", id)?.name) || undefined;
 /** An asset's path; undefined when no document of `src` has the asset. */
-const knownAsset = (src: NameSource, id: string): string | undefined =>
+export const knownAsset = (src: NameSource, id: string): string | undefined =>
   str(itemOf(src, "assets", id)?.path) || undefined;
 
 /** Use the Timeline's name from the same document as the rest of this entry. */

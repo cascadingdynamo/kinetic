@@ -211,7 +211,11 @@ export async function reviewDraft(
   const names = () => {
     let doc = base;
     return steps.map(({ call, ids = [] }) => {
-      const before = namesBefore(doc, [call], named(call));
+      // the rate too: the frames of the call are at it
+      const before = {
+        ...Object(namesBefore(doc, [call], named(call))),
+        settings: doc.settings,
+      };
       const next = applyBatch(doc, [call], seededContext(ctx, ids));
       if (!("problem" in next)) doc = next.doc;
       return before;

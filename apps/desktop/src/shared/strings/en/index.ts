@@ -4,6 +4,7 @@ import { checksView } from "./checks-view.js";
 import { code } from "./code.js";
 import { codeEditor } from "./code-editor.js";
 import { dock } from "./dock.js";
+import { draftChanges } from "./draft-changes.js";
 import { drafts } from "./drafts.js";
 import { engineComponents } from "./engine-components.js";
 import { engineModifiers } from "./engine-modifiers.js";
@@ -48,6 +49,7 @@ export const areas = {
   "recent-projects": recentProjects,
   snapshots,
   drafts,
+  "draft-changes": draftChanges,
   dock: dock,
   preview: preview,
   "safe-zones": safeZones,
@@ -89,6 +91,7 @@ export const en = {
   ...recentProjects,
   ...snapshots,
   ...drafts,
+  ...draftChanges,
   ...dock,
   ...preview,
   ...safeZones,

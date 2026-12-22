@@ -3,7 +3,7 @@
  * and write. There is no DOM here: React's hooks are replaced by a small stand-in, and the dialog's
  * elements are read and pressed as it returns them.
  */
-import { cpSync, linkSync, rmSync } from "node:fs";
+import { cpSync, linkSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -68,6 +68,7 @@ vi.mock("react", async (original) => {
     },
     useRef: (current: unknown) => hook(() => ({ value: { current } })).value,
     useId: () => hook(() => ({ value: `id${page.at}` })).value,
+    useCallback: (f: unknown) => f,
     useSyncExternalStore: (_: unknown, get: () => unknown) => get(),
     useEffect(run: () => (() => void) | undefined, deps: unknown[]) {
       const h = hook(() => ({}));
@@ -192,7 +193,8 @@ async function reopen() {
   await settled();
 }
 const showProject = () => {
-  page.project = { dir, load: { project: {} } };
+  const project = JSON.parse(readFileSync(join(dir, "project.json"), "utf8"));
+  page.project = { dir, load: { project } };
 };
 function use(folder: string) {
   dir = folder;
@@ -265,6 +267,15 @@ afterEach(() => {
 
 const two = (value = "A") =>
   stage(dir, "a", null, title(value)).then((r) => stage(dir, "a", r, width(340)));
+
+it("says in each row what the change does", async () => {
+  await two();
+  await reopen();
+  expect(kind(Checkbox).map((e) => e.props.label)).toEqual([
+    "Change Text of Text to A",
+    "Change Width of Rect to 340 px",
+  ]);
+});
 
 it("starts the focus on the changes, before and after they load, and on nothing else", async () => {
   await two();

@@ -1,6 +1,7 @@
 /** What the draft review dialog shows and sends (#401), apart from React so it can be tested. */
 import { sameDocument } from "@kinetic/project";
 import type { DraftChoice, DraftReview } from "../../shared/bridge.js";
+import { isObj } from "../../shared/names-before.js";
 
 export type RowKind = "take" | "both" | "blocked" | "unchanged";
 export interface Row {
@@ -45,6 +46,29 @@ export function rowsOf(review: DraftReview): Row[] {
         ...(change.needs === undefined ? {} : { needs: change.needs }),
       };
     return { index, kind: "unchanged", on: false };
+  });
+}
+
+const rateOf = (doc: unknown) =>
+  isObj(doc) && isObj(doc.settings) && typeof doc.settings.fps === "number"
+    ? doc.settings.fps
+    : undefined;
+
+/**
+ * The call each row names, and the frame rate its frames are at. For a change that goes in: the one
+ * that is written, as a move can shift its frames. Else the proposed one, as the draft had the
+ * project. `doc`: the project now.
+ */
+export function namedCalls({ steps, calls }: DraftReview, doc: unknown) {
+  const fps = rateOf(doc) ?? 30;
+  // one for each change that goes in, in order
+  const writes = [...calls];
+  let now = fps;
+  return steps.map(({ call, change, names }) => {
+    const written = change.status === "selected" ? writes.shift() : undefined;
+    const row = { call: written ?? call, fps: written ? now : (rateOf(names) ?? fps) };
+    if (written?.type === "updateSettings") now = rateOf({ settings: written.payload }) ?? now;
+    return row;
   });
 }
 

@@ -3,7 +3,6 @@ import { t, userText } from "../../shared/strings/index.js";
 import { registerOverlay } from "../commands/overlay-registry.js";
 import { setOverlay } from "../commands/overlays.js";
 import { applyBatchResult, historyEra } from "../history.js";
-import { entryName } from "../history-names.js";
 import { AgentIcon, AlertIcon, ErrorIcon, HistoryIcon } from "../look/icons.js";
 import { Badge, BadgeSlot } from "../look/kit/Badge.js";
 import { Button } from "../look/kit/Button.js";
@@ -20,10 +19,13 @@ import { Tooltip } from "../look/kit/Tooltip.js";
 import { Announce } from "../look/kit/VisuallyHidden.js";
 import { appendOutput } from "../output/log.js";
 import { pageComponents, subscribePageComponents } from "../page-components.js";
+import { pageNames } from "../page-names.js";
+import { useTimeFormat } from "../settings/time-format.js";
 import { useStore } from "../store.js";
 import { MAIN_WINDOW } from "../window-scope.js";
+import { changeName } from "./change-names.js";
 import { DraftPicture } from "./DraftPicture.js";
-import { countsOf, rowsOf } from "./review-model.js";
+import { countsOf, namedCalls, rowsOf } from "./review-model.js";
 import { acceptable, chosenOf, draftSession, rowOf } from "./review-session.js";
 import "./drafts.css";
 
@@ -101,6 +103,7 @@ function DraftReviewDialog({ open }: { open: boolean }) {
   const doc = useStore((s) => s.project?.load.project);
   // it follows the document: only the Preview's worker knows what edited code declares
   const table = useSyncExternalStore(subscribePageComponents, pageComponents);
+  const format = useTimeFormat();
   const [session] = useState(() => draftSession(window.kinetic.project));
   const state = useSyncExternalStore(session.subscribe, session.get);
   const { drafts, look, failed, busy } = state;
@@ -131,12 +134,13 @@ function DraftReviewDialog({ open }: { open: boolean }) {
 
   const rows = review ? rowsOf(review) : [];
   const counts = countsOf(rows);
-  const by = draft ? (`agent:${draft.agent}` as const) : "you";
+  const named = review ? namedCalls(review, doc) : [];
   const nameOf = (index: number) => {
-    const step = review?.steps[index];
-    if (!step) return t("history.op.other");
-    // a clip the draft added has a name only there
-    return entryName({ by, calls: [step.call] }, { doc, earlier: [step.names], components: table });
+    const row = named[index];
+    if (!row) return t("history.op.other");
+    // a clip the draft added has a name only in the draft's own names
+    const names = pageNames(doc, [review?.steps[index]?.names]);
+    return changeName(row.call, { names, fps: row.fps, format });
   };
   const needing = rows.find((r) => r.needs !== undefined);
   const nothingWhy =
@@ -412,7 +416,7 @@ function DraftReviewDialog({ open }: { open: boolean }) {
                       <li key={row.index} className="k-drafts-row" data-draft-row={row.kind}>
                         {row.kind === "both" ? (
                           <>
-                            <Tooltip title={userText(name)}>
+                            <Tooltip title={userText(name)} shrink>
                               <span className="k-drafts-name">{name}</span>
                             </Tooltip>
                             <Tooltip
@@ -438,6 +442,7 @@ function DraftReviewDialog({ open }: { open: boolean }) {
                         ) : (
                           <Checkbox
                             label={userText(name)}
+                            shrink
                             checked={row.on}
                             disabled={row.kind !== "take"}
                             {...(row.kind === "blocked"

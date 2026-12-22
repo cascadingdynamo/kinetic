@@ -474,4 +474,6 @@ it("names what each change refers to as the draft had it, also a clip it added o
   );
   expect(names[1]).toMatchObject([{ id, component: "Rect" }]);
   expect(names[2]).toMatchObject([{ id, name: "Badge" }]);
+  // and the frame rate its frames are at
+  expect(steps[0]?.names).toMatchObject({ settings: { fps: 30 } });
 });

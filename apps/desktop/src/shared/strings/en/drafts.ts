@@ -95,7 +95,7 @@ export const drafts = {
   "drafts.which": {
     text: "Value for {name}",
     slot: "aria",
-    note: "Name of the Current or Proposed choice. {name}: the change, as History names it.",
+    note: "Name of the Current or Proposed choice. {name}: what the change does, such as Move Title to 2.00s.",
   },
   "drafts.values": {
     text: "Current {current}, proposed {proposed}",

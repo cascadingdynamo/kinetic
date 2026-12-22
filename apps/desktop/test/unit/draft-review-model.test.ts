@@ -5,6 +5,7 @@ import {
   choose,
   countsOf,
   madeOf,
+  namedCalls,
   onlyTurned,
   rowsOf,
 } from "../../src/ui/drafts/review-model.js";
@@ -57,6 +58,25 @@ describe("a change that can't go in alone", () => {
     const off = [{ status: "skipped" as const }, { status: "conflict" as const, field }];
     expect(rowsOf(review(...off, { ...blocked, needs: 0 }))[2]).toMatchObject({ needs: 0 });
     expect(rowsOf(review(...off, blocked))[2]?.needs).toBeUndefined();
+  });
+});
+
+describe("the call a row names", () => {
+  const move = (from: number) => ({ type: "moveClip", payload: { clip: "title", from } });
+  const rate = { type: "updateSettings", payload: { fps: 60 } };
+  const names = { settings: { fps: 24 } };
+  it("is the one that is written, at the rate the written calls before it leave", () => {
+    const r = {
+      ...review({ status: "selected" }, { status: "skipped" }, { status: "selected" }),
+      calls: [rate, move(90)],
+    };
+    const steps = r.steps.map((s, i) => ({ ...s, call: i === 0 ? rate : move(10), names }));
+    expect(namedCalls({ ...r, steps }, { settings: { fps: 30 } })).toEqual([
+      { call: rate, fps: 30 },
+      // left out: as proposed, at the rate the draft had
+      { call: move(10), fps: 24 },
+      { call: move(90), fps: 60 },
+    ]);
   });
 });
 
