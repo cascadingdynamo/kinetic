@@ -61,8 +61,8 @@ export function textsIn(value: unknown): Set<string> {
   while (stack.length > 0) {
     const v = stack.pop();
     if (typeof v === "string") out.add(v);
-    else if (Array.isArray(v)) for (const x of v) stack.push(x);
-    else if (typeof v === "object" && v !== null) stack.push(...Object.values(v));
+    // never spread into arguments: a list may be longer than a call takes
+    else if (typeof v === "object" && v !== null) for (const x of Object.values(v)) stack.push(x);
   }
   return out;
 }

@@ -1419,7 +1419,7 @@ export class RenderHost {
         this.checkRecovery(recovery, p.json, true);
         if (length !== stream.bytes)
           throw new Error("The video changed during export. Nothing was saved.");
-        await checkMp4(claimed.handle, length, video);
+        await checkMp4(claimed.handle, length, video, { signal });
       };
       const decode = pairs !== undefined || r.prints !== undefined;
       let compared: Partial<Comparison> & FrameCheck = decode

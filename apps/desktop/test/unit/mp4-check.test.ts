@@ -31,12 +31,13 @@ function movie(wide = false) {
   const header = (offset: number) =>
     box(
       "moov",
-      box("mvhd", times, words(1000), duration(667), Buffer.alloc(80)),
+      box("mvhd", times, words(1000), duration(667), words(65536), Buffer.alloc(76)),
       box(
         "trak",
         box(
           "tkhd",
-          times,
+          words(times.readUInt32BE() + 1), // on
+          times.subarray(4),
           words(1, 0),
           duration(667),
           Buffer.alloc(52),

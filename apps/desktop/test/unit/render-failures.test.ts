@@ -1055,6 +1055,8 @@ it("revokes a read immediately if canceled at the start of comparison", async ()
   await expect(
     host.exportMp4(forExport(), out, undefined, ac.signal, undefined, [0]),
   ).rejects.toMatchObject({ name: "AbortError" });
+  // so that a cancel also stops the check
+  expect(vi.mocked(mp4.checkMp4).mock.lastCall?.[3]).toEqual({ signal: ac.signal });
   expect(await reply.promise).toBeNull();
   expect(existsSync(out)).toBe(false);
 });

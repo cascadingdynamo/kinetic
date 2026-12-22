@@ -44,6 +44,8 @@ const page = vi.hoisted(() => ({
   at: 0,
   /** A state was set: React would render again. */
   again: false,
+  /** Runs once, before that render. */
+  early: undefined as (() => void) | undefined,
   effects: [] as (() => void)[],
   project: null as unknown,
   session: null as ReturnType<typeof draftSession> | null,
@@ -134,6 +136,8 @@ function screen(): El[] {
   for (const run of page.effects.splice(0)) run();
   if (!page.again) return all;
   page.again = false;
+  page.early?.();
+  page.early = undefined;
   return screen();
 }
 const marked = (name: string) => screen().find((e) => name in e.props);
@@ -309,6 +313,23 @@ it("closes the kit's dialog, which gives the focus back, before it leaves the pa
   open = false;
   expect(screen()).toEqual([]);
   expect(shows).toEqual([false]);
+});
+
+it("reads the drafts again when it reopens before the closed dialog has left the page", async () => {
+  await two();
+  await reopen();
+  press("data-draft-accept");
+  await settled();
+  expect(rows()).toEqual([]);
+  await stage(dir, "b", null, title("B"));
+  open = false;
+  page.early = () => {
+    open = true;
+  };
+  screen();
+  expect(open).toBe(true);
+  await settled();
+  expect(on()).toEqual([true]);
 });
 
 it("sends main the choices on screen, and writes only those", async () => {

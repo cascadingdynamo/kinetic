@@ -158,20 +158,28 @@ function move(from: number, ...edits: OperationCall[]) {
   return result.doc;
 }
 
-it.each([{ type: "trimClip", payload: { clip: "title", edge: "end", frame: 80 } }, size(25, 96)])(
-  "an unrelated append keeps title text selectable after move and $type",
-  async (change) => {
+it.each([
+  // the title was for the whole clip, not for the part a trim left
+  { change: { type: "trimClip", payload: { clip: "title", edge: "end", frame: 80 } }, kept: [] },
+  { change: size(25, 96), kept: [edit] },
+])(
+  "an unrelated append changes nothing about the title after move and $change.type",
+  async ({ change, kept }) => {
     const first = await append(null, edit, size(10));
     move(10);
     const next = await append(first.revision, width);
     const current = move(10, change);
     const before = await reviewDraft(dir, key, next.revision, ctx);
-    expect(before.changes.map((c) => c.status)).toEqual(["selected", "blocked", "selected"]);
+    expect(before.changes.map((c) => c.status)).toEqual([
+      kept.length ? "selected" : "blocked",
+      "blocked",
+      "selected",
+    ]);
     const wider = { ...width, payload: { ...width.payload, value: 360 } };
     const last = await append(next.revision, wider);
     const after = await reviewDraft(dir, key, last.revision, ctx);
     expect(after.changes.slice(0, before.changes.length)).toEqual(before.changes);
-    expect(after.calls).toEqual([edit, width, wider]);
+    expect(after.calls).toEqual([...kept, width, wider]);
     expect(applyBatch(after.doc, after.inverse, ctx)).toMatchObject({ doc: current });
   },
 );
