@@ -11,6 +11,7 @@ import {
   valueAt,
   withFrameRate,
 } from "./conflicts.js";
+import { dependence, type Ran } from "./draft-independence.js";
 import {
   applyBatch,
   type OperationCall,
@@ -82,31 +83,34 @@ function run(
   return sameDocument(pinned.ids, ids) ? result : problem(say`The draft used different ids.`);
 }
 
-// On different inputs, only a single clip value has a known review boundary so far.
-// The inverse names the whole value, including keys the forward edit didn't write.
+// A single clip value can be compared, and offered where the creator changed it too. Its inverse
+// names the whole value, including keys the forward edit didn't write. Any other change goes in
+// only where it is independent of what differs (draft-independence.ts).
 function review(
+  call: OperationCall,
   changed: Touched[],
   omitted: Touched[],
-  before: ProjectDoc,
-  after: ProjectDoc,
-  inverse: OperationCall[],
+  made: Ran,
+  now: Ran,
   ctx: OperationContext,
 ): Omitted | null {
   if (!changed.length && !omitted.length) return null;
-  const reach = undoReach(inverse);
+  const { before, after } = now;
+  const reach = undoReach(now.inverse);
   const field = reach[0];
-  const writes = touchedValues(before, after);
-  if (
-    reach.length !== 1 ||
-    !field ||
-    !("clip" in field) ||
-    !writes.every((v) => touchesOverlap([v], reach))
-  )
-    return { status: "blocked", reason: say`The operation needs its original inputs.` };
+  const target =
+    reach.length === 1 &&
+    field &&
+    "clip" in field &&
+    touchedValues(before, after).every((v) => touchesOverlap([v], reach))
+      ? locateValue(after, field.clip, field.path)
+      : null;
+  if (!target || isReason(target) || !field || !("clip" in field))
+    return dependence(call, [...changed, ...omitted], made, now, ctx)
+      ? { status: "blocked", reason: say`It depends on something that is different now.` }
+      : null;
   // An id can still validate after its asset was replaced. Both sides of the
   // comparison depend on the referenced assets, including keys and nested values.
-  const target = locateValue(after, field.clip, field.path);
-  if (isReason(target)) return { status: "blocked", reason: say`The target is not a clip value.` };
   const definition = valueDef(after, target, ctx);
   if (typeof definition === "string") return { status: "blocked", reason: definition };
   const current = valueAt(before, field);
@@ -146,6 +150,7 @@ function plan(
   { call, ids = [], choice }: DraftStep,
   changed: Touched[],
   omitted: Touched[],
+  made: Ran,
   candidate: ProjectDoc,
   ctx: OperationContext,
 ): Omitted | (Selected & { call: OperationCall; doc: ProjectDoc }) {
@@ -154,7 +159,14 @@ function plan(
   const trial = run(candidate, [next], ids, ctx);
   if ("problem" in trial) return { status: "blocked", reason: trial.problem };
   if (sameDocument(candidate, trial.doc)) return { status: "unchanged" };
-  const change = review(changed, omitted, candidate, trial.doc, trial.inverse, ctx);
+  const change = review(
+    call,
+    changed,
+    omitted,
+    made,
+    { before: candidate, after: trial.doc, inverse: trial.inverse },
+    ctx,
+  );
   if (change) {
     if (change.status === "conflict" && sameDocument(choice, change.field))
       return { status: "selected", field: change.field, call: next, doc: trial.doc };
@@ -281,7 +293,14 @@ function replay(
       change = { status: "blocked", reason: say`The timing changed.` };
     else {
       const changed = draftObservations(original, candidate, intervening);
-      change = plan(step, changed, omitted, candidate, ctx);
+      change = plan(
+        step,
+        changed,
+        omitted,
+        { before: original, after: staged.doc, inverse: staged.inverse },
+        candidate,
+        ctx,
+      );
     }
     if (change.status === "selected") {
       const { call, doc, ...selected } = change;
