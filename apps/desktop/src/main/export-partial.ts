@@ -351,16 +351,19 @@ export async function claimPartial(out: string, opts: ClaimOptions = {}): Promis
 }
 
 /**
- * Drops `<out>.partial` when it is a second name of the file at `<out>`: what a kill, or a delete
- * that failed, leaves of a new video (`publishNew`). The video stays. True when it was one.
+ * Drops `<out>.partial` when it is a second name of the file at `<out>` (or `saved`): what a kill,
+ * or a delete that failed, leaves of a new video (`publishNew`). The video stays. True when it was
+ * one.
  */
 export async function dropSecondName(
   out: string,
+  /** The video's own name, when it was saved beside `out`. */
+  saved = out,
   fs: Fs = { rename, link, rm },
   platform = process.platform,
 ): Promise<boolean> {
   const isVideo = async (path: string) => {
-    const [a, b] = await Promise.all([path, out].map((p) => stats(p).catch(() => null)));
+    const [a, b] = await Promise.all([path, saved].map((p) => stats(p).catch(() => null)));
     return !!a?.isFile() && a.nlink > 1n && !!b && sameId(identityOf(a), identityOf(b));
   };
   const partial = `${out}.partial`;
@@ -380,21 +383,17 @@ const isLeftover =
 
 /**
  * Removes what the export to `out` by the process `pid` left when it was killed: its `.partial`
- * with that process's mark, or the second name of the video it had saved. Nothing else, and never
- * one that a running export writes.
+ * with that process's mark, or the second name of the video it had saved (at `saved`). Nothing
+ * else, and never one that a running export writes.
  */
-export async function removeLeftover(
-  out: string,
-  pid: number,
-  alive: (pid: number) => boolean = pidAlive,
-): Promise<void> {
+export async function removeLeftover(out: string, pid: number, saved = out): Promise<void> {
   const partial = `${out}.partial`;
   if (claimedHere.has(partial)) return;
-  if (await dropSecondName(out)) return;
-  const found = await inspect(partial, alive, Date.now);
+  if (await dropSecondName(out, saved)) return;
+  const found = await inspect(partial, pidAlive, Date.now);
   if (found.state !== "stale" || (await pidOfFile(partial)) !== pid) return;
   const fs: Fs = { rename, link, rm };
-  await removeIfIt(partial, isLeftover(found.judged, alive, Date.now), fs, process.platform);
+  await removeIfIt(partial, isLeftover(found.judged, pidAlive, Date.now), fs, process.platform);
 }
 
 /** Removes a leftover at `partial` (only the very file judged) and creates ours exclusively. */
@@ -408,7 +407,7 @@ async function createPartial(
   running: () => Error,
 ): Promise<FileHandle> {
   await dropOldAside(partial, alive, fs);
-  await dropSecondName(out, fs, platform);
+  await dropSecondName(out, out, fs, platform);
   const now = opts.now ?? Date.now;
   const found = await inspect(partial, alive, now);
   if (found.state === "foreign") {

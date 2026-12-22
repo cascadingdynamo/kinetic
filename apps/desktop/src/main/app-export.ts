@@ -16,7 +16,7 @@ import {
   projectLength,
   say,
 } from "@kinetic/engine";
-import { isRefusal, type Project, validateProject } from "@kinetic/project";
+import { isRefusal, type Project, type Refusal, validateProject } from "@kinetic/project";
 import { BrowserWindow, dialog, type IpcMainInvokeEvent, type WebContents } from "electron";
 import type {
   ExportOpened,
@@ -28,6 +28,7 @@ import type {
 } from "../shared/exports.js";
 import { isDeviceName } from "../shared/file-name.js";
 import type { AppState } from "../shared/state-schema.js";
+import type { LoadPayload } from "../worker/protocol.js";
 import { checkSpace, checkWarnings, estimatedBytes } from "./export-checks.js";
 import { CannotWriteError, removeLeftover } from "./export-partial.js";
 import { freeBytes, RESERVE } from "./free-space.js";
@@ -43,11 +44,14 @@ import {
 import { isAbsent, whyNotWrite } from "./output-guard.js";
 import { loadProjectFolder } from "./project-folder.js";
 import type { RenderHost } from "./render-host.js";
+import { type ExportSounds, exportSounds } from "./waveform-files.js";
 
 /** The page hears of progress at most this often. */
 const SHOW_EVERY_MS = 100;
 /** The most names tried beside a taken one. */
 const MOST_NAMES = 100;
+/** How often the project is read when its files change meanwhile. */
+const MOST_READS = 3;
 
 export type ExportRenderer = Pick<RenderHost, "exportMp4" | "close">;
 type Remembered = Pick<AppState, "exporting" | "exportPlaces">;
@@ -85,6 +89,10 @@ const NOT_SAVED = problem(
   "export.notSaved",
   say`The last changes to the project are still being saved, so the video would lack them. Nothing was exported.`,
 );
+const CHANGING = problem(
+  "export.failed",
+  say`The project's files kept changing while they were read. Nothing was exported.`,
+);
 const BAD_NAME = problem(
   "export.badName",
   say`The video can't have this name. Leave out slashes and other characters that file names can't hold.`,
@@ -104,9 +112,14 @@ export function videoName(typed: string, platform = process.platform): string | 
   return `${stem}.mp4`;
 }
 
+/** With what is wrong in the project, which a refusal gives apart. */
+const told = ({ code, message, wrong = [] }: Refusal & { wrong?: string[] }): ExportProblem => ({
+  code,
+  message: [message, ...wrong].join(" "),
+});
 const problemOf = (error: unknown): ExportProblem => {
   const known = failureOf(error);
-  if (known) return { code: known.code, message: known.message };
+  if (known) return told(known);
   return { code: "export.failed", message: error instanceof Error ? error.message : String(error) };
 };
 
@@ -120,6 +133,26 @@ const at = (path: string) =>
     was opened. */
 const sameVideo = (a: BigIntStats, b: BigIntStats) =>
   (["dev", "ino", "size", "mtimeNs", "birthtimeNs"] as const).every((k) => a[k] === b[k]);
+
+/** The project in `dir` with everything an export draws, or null while its files keep changing. All
+    of it is one version: whatever another program saves during the read shows in a second look. */
+async function readProject(dir: string) {
+  const look = () => loadProjectFolder(dir, { trackAssets: true });
+  let project = await look();
+  for (let n = 0; n < MOST_READS; n++) {
+    const load = await buildLoadPayload(project);
+    const sounds = await exportSounds(project);
+    const now = await look();
+    const same =
+      String(project.bytes) === String(now.bytes) &&
+      project.componentCode === now.componentCode &&
+      project.assetStamp?.hash === now.assetStamp?.hash;
+    if (same) return { project, saved: load && { load, sounds } };
+    project = now;
+  }
+  return null;
+}
+
 const isFolder = (path: string) =>
   stat(path).then(
     (s) => s.isDirectory(),
@@ -179,8 +212,8 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
       h.log("Could not note the running export", { error: String(e) });
     });
   /** Best effort: the next export to the same name removes what stays. */
-  const clean = async ({ out, pid }: NonNullable<Remembered["exporting"]>) => {
-    await removeLeftover(out, pid).catch((e: unknown) => {
+  const clean = async ({ out, pid, saved }: NonNullable<Remembered["exporting"]>) => {
+    await removeLeftover(out, pid, saved).catch((e: unknown) => {
       h.log("Could not remove an unfinished export", { error: String(e) });
     });
     const now = h.state.get().exporting;
@@ -288,8 +321,9 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
     if (h.folderOf(sessionId) !== dir) return CLOSED;
 
     // from here on the project can change: this copy is what is exported
-    const project = await loadProjectFolder(dir);
-    const saved = await buildLoadPayload(project);
+    const read = await readProject(dir);
+    if (!read) return CHANGING;
+    const { project, saved } = read;
     const { project: shape, problems } =
       project.json === null
         ? { project: null, problems: [] }
@@ -297,14 +331,8 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
     const wrong = [...project.problems, ...(shape ? [] : problems)].find(
       (p) => p.severity === "error",
     );
-    if (!saved || !shape || wrong) {
-      const {
-        code,
-        message,
-        wrong: words,
-      } = blocked(wrong?.message ?? say`Its files have errors.`);
-      return problem(code, `${message} ${words.join(" ")}`);
-    }
+    if (!saved || !shape || wrong)
+      return { ok: false, problem: told(blocked(wrong?.message ?? say`Its files have errors.`)) };
     const length = projectLength(shape);
     if (length === 0) return problem(NOTHING_TO_EXPORT.code, NOTHING_TO_EXPORT.message);
     const { first, last: end } = wanted ?? { first: 0, last: length - 1 };
@@ -340,7 +368,7 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
     id: number;
     by: AbortController;
     project: Awaited<ReturnType<typeof loadProjectFolder>>;
-    saved: NonNullable<Awaited<ReturnType<typeof buildLoadPayload>>>;
+    saved: { load: LoadPayload; sounds: ExportSounds };
     range: { first: number; last: number };
     out: string;
     /** The file the user said may be replaced; null when none was there. */
@@ -353,6 +381,7 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
     const name = basename(out);
     let savedAs = out;
     let stopped = o.by.signal;
+    let note: NonNullable<Remembered["exporting"]> = { out, pid: process.pid };
 
     /** The first name that is free. A project that is gone has no file left to protect here, as
         nothing is replaced. */
@@ -365,6 +394,9 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
         const why = gone ? null : await whyNotWrite(file, project);
         if (why === null) {
           savedAs = file;
+          // a crash right after leaves the unfinished file as a second name of this one
+          note = { ...note, saved: file };
+          await remember({ exporting: note });
           return file;
         }
         refused = why;
@@ -382,10 +414,10 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
     const work = async (ending: AbortSignal, progress: (done: number, total: number) => void) => {
       const signal = AbortSignal.any([ending, o.by.signal]);
       stopped = signal;
-      const awake = h.keepAwake();
+      let awake: (() => void) | undefined;
       let host: ExportRenderer | undefined;
-      const note = { out, pid: process.pid };
       try {
+        awake = h.keepAwake();
         // before the file is made: after a crash the next start knows where to look
         await remember({ exporting: note });
         // its clean-up must not meet the file made here
@@ -420,17 +452,16 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
           o.saved,
         );
       } finally {
-        awake();
         await host?.close().catch(() => {});
         await clean(note);
-        busy = false;
+        awake?.();
       }
     };
 
-    tell({ ...about, name, state: "running", step: "starting", done: 0, total });
     made = undefined;
     let end: ExportState;
     try {
+      tell({ ...about, name, state: "running", step: "starting", done: 0, total });
       const r = await h.jobs.run("export", work);
       const { fps, width, height } = o.shape.settings;
       const there = await at(savedAs).catch(() => null);
@@ -455,6 +486,7 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
         end = { ...about, name, state: "failed", problem: problemOf(error) };
       }
     }
+    busy = false;
     tell(end);
   }
 

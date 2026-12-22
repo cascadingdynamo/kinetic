@@ -28,6 +28,10 @@ import { realTempDir } from "../helpers/real-temp-dir.js";
 const disk = vi.hoisted(() => ({
   before: async (_step: string, _path: string): Promise<void> => {},
   free: undefined as number | undefined,
+  /** Runs before a file of the project is read whole. */
+  reading: async (_path: string): Promise<void> => {},
+  /** Runs before a second name of an unfinished file is dropped. */
+  aside: async (): Promise<void> => {},
 }));
 vi.mock("node:fs/promises", async (original) => {
   const real = await original<typeof import("node:fs/promises")>();
@@ -56,9 +60,12 @@ vi.mock("node:fs/promises", async (original) => {
       if (ours(from)) await disk.before("link", from);
       return real.link(from, to);
     },
+    async readFile(path: string, ...o: unknown[]) {
+      await disk.reading(String(path));
+      return (real.readFile as (...a: unknown[]) => Promise<unknown>)(path, ...o);
+    },
     async rename(from: string, to: string) {
-      // not when it is moved aside to be removed
-      if (ours(from) && !to.endsWith(".stale")) await disk.before("rename", from);
+      if (ours(from)) await (to.endsWith(".stale") ? disk.aside() : disk.before("rename", from));
       return real.rename(from, to);
     },
     statfs: async (path: string) =>
@@ -70,7 +77,10 @@ const showOpenDialog = vi.hoisted(() => vi.fn());
 const host = vi.hoisted(() => ({
   says: (_: unknown) => {},
   chunk: async (_id: number, _at: number, _b: Uint8Array): Promise<unknown> => false,
+  sound: async (..._asked: unknown[]): Promise<unknown> => null,
   gone: () => {},
+  /** Loads the page. */
+  loads: async (): Promise<void> => {},
   /** What the page does with an export job. */
   run: (_job: never): void => {},
   opened: 0,
@@ -90,6 +100,7 @@ vi.mock("electron", () => {
       ipc: {
         handle: (channel: string, f: (...a: unknown[]) => Promise<unknown>) => {
           if (channel === CHUNK_CHANNEL) host.chunk = (...a) => f({}, ...a);
+          if (channel === SOUND_CHANNEL) host.sound = (...a) => f({}, ...a);
         },
         on: (channel: string, f: (e: unknown, msg: unknown) => void) => {
           if (channel === REPLY_CHANNEL) host.says = (msg) => f({}, msg);
@@ -104,7 +115,10 @@ vi.mock("electron", () => {
     constructor() {
       host.opened++;
     }
-    loadURL = async () => host.says({ type: "ready" });
+    loadURL = async () => {
+      await host.loads();
+      host.says({ type: "ready" });
+    };
     isDestroyed = () => false;
     destroy = () => void host.destroyed++;
   }
@@ -131,7 +145,13 @@ import { createJobs } from "../../src/main/jobs.js";
 import { RenderHost } from "../../src/main/render-host.js";
 import type { ExportAsk, ExportStart, ExportState } from "../../src/shared/exports.js";
 import type { AppState } from "../../src/shared/state-schema.js";
-import { CHUNK_CHANNEL, type HostJob, REPLY_CHANNEL } from "../../src/worker/protocol.js";
+import {
+  CHUNK_CHANNEL,
+  type HostJob,
+  REPLY_CHANNEL,
+  SOUND_CHANNEL,
+} from "../../src/worker/protocol.js";
+import { wavFile } from "../helpers/sound-bytes.js";
 
 const SESSION = 7;
 const FRAMES = 4;
@@ -227,7 +247,9 @@ beforeEach(() => {
   drawing = drawn = () => {};
   host.opened = host.destroyed = 0;
   disk.before = async () => {};
+  disk.reading = disk.aside = async () => {};
   disk.free = undefined;
+  host.loads = async () => {};
   showOpenDialog.mockReset();
   show.mockClear();
   play.mockClear();
@@ -374,6 +396,76 @@ describe("what doesn't start", () => {
     expect(video().toString()).toBe("asset");
   });
 
+  it("one that isn't asked by the app's own page", async () => {
+    register({
+      requireUi: (_, name) => {
+        throw new Error(`${name}: not the app's page`);
+      },
+    });
+    for (const channel of handlers.keys())
+      await expect((async () => call(channel, SESSION))()).rejects.toThrow(`${channel}: not`);
+    expect(handlers.size).toBe(8);
+  });
+
+  it("one whose project closed while its changes were saved", async () => {
+    register({
+      writesDone: async () => {
+        open = false;
+        return true;
+      },
+    });
+    await place();
+    await refused("export.closed");
+  });
+
+  it("one to a folder that was chosen after its project closed", async () => {
+    const videos = join(root, "Videos");
+    mkdirSync(videos);
+    await place();
+    showOpenDialog.mockImplementationOnce(async () => {
+      open = false;
+      return { canceled: false, filePaths: [videos] };
+    });
+    expect(await call("exports:chooseFolder", SESSION, "Choose")).toBeNull();
+    open = true;
+    expect(await exported()).toMatchObject({ state: "done" });
+    expect([files(), files(videos)]).toEqual([["teaser.mp4"], []]);
+  });
+
+  // chmod doesn't stop root, and Windows has no such modes
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "one with a picture that can't be read, and it names the picture",
+    async () => {
+      writeFileSync(join(dir, "a.png"), "picture");
+      save(dir, {}, { assets: [{ id: "logo", type: "image", path: "a.png" }] });
+      chmodSync(join(dir, "a.png"), 0);
+      await place();
+      const answer = await start();
+      expect(answer).toMatchObject({ problem: { code: "export.blocked" } });
+      const { message } = (answer as { problem: { message: string } }).problem;
+      expect(message).toContain("a.png");
+      expect(message).toContain("permission denied");
+      expect(message).not.toContain("out_file");
+      expect(host.opened).toBe(0);
+    },
+  );
+
+  it("one whose files change each time they are read", async () => {
+    const photo = join(dir, "a.png");
+    writeFileSync(photo, "0");
+    save(dir, {}, { assets: [{ id: "a", type: "image", path: "a.png" }] });
+    await place();
+    let n = 0;
+    disk.reading = async (path) => {
+      if (path === photo) writeFileSync(photo, "x".repeat(++n));
+    };
+    expect(await start()).toMatchObject({
+      problem: { code: "export.failed", message: expect.stringContaining("kept changing") },
+    });
+    expect(n).toBe(3);
+    expect(host.opened).toBe(0);
+  });
+
   it("a second one while the first runs, from the first moment on", async () => {
     await place();
     const both = await Promise.all([start(), start({ name: "b" })]);
@@ -440,6 +532,16 @@ describe("a file of that name", () => {
       expect(readlinkSync(out())).toBe(join(root, "precious"));
       expect(readFileSync(join(root, "precious"), "utf8")).toBe("precious");
     }
+  });
+
+  it("that changed meanwhile: a name the project uses is left out beside it too", async () => {
+    drawn = () => {
+      writeFileSync(out(), "made since");
+      // not there yet, but the project's
+      save(dir, {}, { assets: [{ id: "a", type: "audio", path: "teaser 2.mp4" }] });
+    };
+    expect(await yes()).toMatchObject({ name: "teaser 3.mp4", asked: "teaser.mp4" });
+    expect(files()).toEqual(["teaser 3.mp4", "teaser.mp4"]);
   });
 
   it("that the project uses by now stays", async () => {
@@ -545,6 +647,34 @@ describe("a failure", () => {
     kept();
   });
 
+  it("because the host's page doesn't load", async () => {
+    host.loads = () => Promise.reject(new Error("no page"));
+    expect(await exported({ replace: true })).toMatchObject({
+      ...{ state: "failed", problem: { code: "export.failed", message: "no page" } },
+    });
+    expect([host.opened, host.destroyed]).toEqual([1, 1]);
+    kept();
+  });
+
+  it("because the computer can't be kept awake: the next one can still start", async () => {
+    let fails = true;
+    register({
+      keepAwake: () => {
+        if (fails) throw new Error("no blocker");
+        return () => {};
+      },
+    });
+    await place();
+    await start();
+    expect(await exported({ replace: true })).toMatchObject({
+      ...{ state: "failed", problem: { code: "export.failed", message: "no blocker" } },
+    });
+    kept();
+    fails = false;
+    expect(await start()).toMatchObject({ exists: true });
+    expect(await exported({ replace: true })).toMatchObject({ state: "done" });
+  });
+
   it("because the file written isn't the whole video", async () => {
     host.run = async (job: Extract<HostJob, { type: "export" }>) => {
       const { jobId, video: spec } = job;
@@ -634,6 +764,58 @@ describe("the project, while it is exported", () => {
     expect(await exported()).toMatchObject({ state: "done", frames: FRAMES, width: 16 });
   });
 
+  it("keeps the computer awake from its start until nothing of it is left", async () => {
+    await place();
+    const seen: number[] = [];
+    disk.before = async () => void seen.push(awake);
+    drawing = drawn = () => void seen.push(awake);
+    await exported();
+    expect(new Set(seen)).toEqual(new Set([1]));
+    expect(awake).toBe(0);
+  });
+
+  it("gives no sound that was replaced once Export was pressed", async () => {
+    const sound = join(dir, "a.wav");
+    writeFileSync(sound, wavFile(100));
+    save(dir, {}, { assets: [{ id: "a", type: "audio", path: "a.wav" }] });
+    // while the host starts, before anything is drawn
+    host.loads = async () => writeFileSync(sound, wavFile(200));
+    const pieces: unknown[] = [];
+    const run = host.run as (job: Extract<HostJob, { type: "export" }>) => void;
+    host.run = async (job: Extract<HostJob, { type: "export" }>) => {
+      pieces.push(await host.sound(job.jobId, "a", 0, 10));
+      run(job);
+    };
+    await place();
+    await exported();
+    expect(pieces).toEqual([{ reason: "changed" }]);
+    host.loads = async () => {};
+    await exported({ name: "b" });
+    expect(pieces[1]).toMatchObject({ seconds: 200 / 8000 });
+  });
+
+  it("is one version of it, also when another program saves it while it is read", async () => {
+    const photo = join(dir, "a.png");
+    const assets = [{ id: "a", type: "image", path: "a.png" }];
+    writeFileSync(photo, "before");
+    save(dir, {}, { assets });
+    await place();
+    disk.reading = async (path) => {
+      if (path !== photo) return;
+      disk.reading = async () => {};
+      writeFileSync(photo, "after");
+      save(dir, { width: 32 }, { assets });
+    };
+    let load: Extract<HostJob, { type: "export" }>["load"] | undefined;
+    const run = host.run as (job: Extract<HostJob, { type: "export" }>) => void;
+    host.run = (job: Extract<HostJob, { type: "export" }>) => {
+      load = job.load;
+      run(job);
+    };
+    expect(await exported()).toMatchObject({ state: "done", width: 32 });
+    expect(load?.assets.map((a) => Buffer.from(a.bytes).toString())).toEqual(["after"]);
+  });
+
   it("draws the pictures as they were when Export was pressed", async () => {
     const photo = join(dir, "a.png");
     writeFileSync(photo, "before");
@@ -719,6 +901,55 @@ describe("after a crash", () => {
     await next();
     expect(files()).toEqual(["teaser.mp4"]);
     expect(video().toString()).toBe("video");
+  });
+
+  it("drops the second name of a video that was saved beside the one asked for", async () => {
+    await place();
+    writeFileSync(join(dir, "teaser 2.mp4"), "two");
+    let noted: AppState["exporting"];
+    disk.before = async (step) => {
+      if (step === "link" && !existsSync(out())) writeFileSync(out(), "made since");
+    };
+    // the crash: the video has its name, and its second name is still there
+    disk.aside = async () => {
+      noted ??= state.exporting && { ...state.exporting };
+      throw new Error("crash");
+    };
+    expect(await exported()).toMatchObject({ name: "teaser 3.mp4" });
+    disk.before = disk.aside = async () => {};
+    expect(files()).toContain("teaser.mp4.partial");
+    const saved = video("teaser 3.mp4");
+    state = { exporting: noted && { ...noted, pid: GONE } };
+    register();
+    await cleaned;
+    expect(files().sort()).toEqual(["teaser 2.mp4", "teaser 3.mp4", "teaser.mp4"]);
+    expect(video("teaser 3.mp4")).toEqual(saved);
+    await place();
+    await start();
+    expect(await exported({ replace: true })).toMatchObject({ state: "done", name: "teaser.mp4" });
+  });
+
+  it("the next export to that name waits until it is cleaned up", async () => {
+    writeFileSync(partial(), marked(GONE));
+    state = { exporting: { out: out(), pid: GONE } };
+    const [reached, go] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const steps: string[] = [];
+    disk.aside = async () => {
+      disk.aside = async () => {};
+      reached.resolve();
+      await go.promise;
+      steps.push("cleaned");
+    };
+    disk.before = async (step) => void steps.push(step);
+    register();
+    await reached.promise;
+    await place();
+    expect(await start()).toMatchObject({ ok: true });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(host.opened).toBe(0);
+    go.resolve();
+    expect(await ended()).toMatchObject({ state: "done" });
+    expect(steps.slice(0, 2)).toEqual(["cleaned", "open"]);
   });
 
   it("knows the path before the file is made", async () => {

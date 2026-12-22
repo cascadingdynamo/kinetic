@@ -240,7 +240,7 @@ export const blocked = (why: Sentence): Refused & { wrong: Sentence[] } => ({
 });
 
 /** Why an export that threw `error` made no video, when that is nothing wrong in Kinetic. */
-export function failureOf(error: unknown): Refused | null {
+export function failureOf(error: unknown): (Refused & { wrong?: Sentence[] }) | null {
   if (error instanceof ExportRefusedError) return error.refusal;
   if (!(error instanceof Error)) return null;
   const { name, message } = error;
@@ -251,6 +251,9 @@ export function failureOf(error: unknown): Refused | null {
       problems?.find((p) => p.severity === "error")?.message ?? say`${quoted(message)}`,
     );
   }
+  // a picture or font that can't be read (buildLoadPayload)
+  const { asset } = error as Error & { asset?: Problem };
+  if (asset) return blocked(asset.message);
   if (message.startsWith("cannot write") || "syscall" in error) {
     // not the message itself: it is for a person at a command line, with paths and what to delete
     const why = (error as NodeJS.ErrnoException).code ?? /\((E[A-Z]+)\)$/.exec(message)?.[1];

@@ -78,6 +78,8 @@ let exportMp4: (...args: unknown[]) => Promise<unknown>;
 /** What the page does when it is asked to add the copies. */
 let onWrite: (w: ImportWrite) => void;
 let sessionId: number;
+/** How often the page was told that another project, or none, is open. */
+let changes: number;
 let end: () => Promise<void>;
 const mainFrame = {};
 const page = {
@@ -85,6 +87,7 @@ const page = {
   isDestroyed: () => false,
   send(channel: string, data: unknown) {
     if (channel === "project:payload") sessionId = (data as ProjectPayload).sessionId ?? -1;
+    if (channel === "drafts:changed") changes++;
     if (channel === "imports:write") onWrite(data as ImportWrite);
   },
 };
@@ -118,6 +121,7 @@ beforeEach(async () => {
   writeFileSync(photo, pngFile(30, 20));
   holdCopy = holdChange = undefined;
   onWrite = () => {};
+  changes = 0;
   const settings = new SettingsService(await SettingsStores.load(home));
   const main = registerBridgeHandlers({
     creates: new CreatesInFlight(),
@@ -184,6 +188,33 @@ it.each(["project:close", "project:open"])("%s lets a running export go on", asy
   );
 });
 
+it("an export asked for while a change is being saved has that change", async () => {
+  const a = project("a");
+  writeFileSync(join(a, "project.json"), textOf(a).replace("#000", "#000000"));
+  await call("project:open", a);
+  await call("exports:place", sessionId);
+  const given: unknown[] = [];
+  exportMp4 = async (p) => {
+    given.push((p as { json: { settings: unknown } }).json.settings);
+    return { clipErrors: [], video: { bytes: 1 } };
+  };
+  const saving = gate();
+  holdChange = saving.pass;
+  const change = { type: "updateSettings", payload: { durationFrames: 7 } };
+  const saved = call("project:applyBatch", [change], { by: "you" });
+  await saving.reached;
+  const asked = call("exports:start", { sessionId, name: "x" });
+  await new Promise((r) => setTimeout(r, 50));
+  expect(given).toEqual([]);
+  saving.open();
+  await saved;
+  expect(await asked).toEqual({ ok: true, id: 1 });
+  await vi.waitFor(() => expect(given).toMatchObject([{ durationFrames: 7 }]));
+  await vi.waitFor(async () =>
+    expect(await call("exports:state")).toMatchObject({ state: "done" }),
+  );
+});
+
 it.each(["closed", "switched"])(
   "a project %s while a file is copied keeps nothing of it",
   async (how) => {
@@ -199,9 +230,10 @@ it.each(["closed", "switched"])(
     expect(pictures(a)).toHaveLength(1); // the half file
 
     const gone = vi.fn();
-    const old = sessionId;
+    const [old, told] = [sessionId, changes];
     const leaving = (how === "closed" ? call("project:close") : call("project:open", b)).then(gone);
-    // main has let go of it once another import into it is refused
+    // refused from the first moment on; the import is stopped once the last snapshot is taken
+    await vi.waitFor(() => expect(changes).toBeGreaterThan(told));
     await vi.waitFor(async () => {
       const r = (await call("imports:run", 2, old, "drop")) as ImportAnswer;
       expect(r).toMatchObject({ problem: { code: "import.closed" } });
