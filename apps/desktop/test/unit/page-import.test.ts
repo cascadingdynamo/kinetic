@@ -10,7 +10,8 @@ let dragging = false;
 let made = true;
 const gestures = new Set<() => void>();
 const batches: { calls: OperationCall[]; label?: string }[] = [];
-vi.mock("../../src/ui/history.js", () => ({
+vi.mock("../../src/ui/history.js", async (original) => ({
+  ...(await original<typeof import("../../src/ui/history.js")>()),
   gestureInProgress: () => dragging,
   subscribeGesture: (fn: () => void) => {
     gestures.add(fn);
@@ -27,10 +28,6 @@ vi.mock("../../src/ui/history.js", () => ({
     show(JSON.parse(r.text));
     return true;
   },
-}));
-vi.mock("../../src/ui/project.js", () => ({
-  isSwitchingProject: () => false,
-  subscribeProjectSwitch: () => () => {},
 }));
 
 import { applyBatchToText, createOperationContext } from "@kinetic/project";
@@ -50,6 +47,7 @@ import {
 } from "../../src/ui/import-files.js";
 import { listOutput } from "../../src/ui/output/log.js";
 import { clipAdded } from "../../src/ui/panels/timeline/clip-added.js";
+import { duringSwitch } from "../../src/ui/project.js";
 import { useStore } from "../../src/ui/store.js";
 
 const doc = {
@@ -195,6 +193,52 @@ describe("an import", () => {
     await importFiles(1, "drop", { track: "main", frame: 0 });
     expect(tracks()[0]?.clips).toHaveLength(1);
     expect(useStore.getState().selection.clips).toEqual([]);
+  });
+
+  it("leaves the focus and the selection where the user has gone meanwhile", async () => {
+    const at = { track: "main", frame: 0 };
+    const [button, slider] = [{ tagName: "BUTTON" }, { tagName: "DIV" }];
+    typing = button;
+    imports([picture(0)]);
+    const done = importFiles(1, "drop", at);
+    typing = slider;
+    await done;
+    expect(tracks()[0]?.clips).toHaveLength(1);
+    expect(useStore.getState().selection.clips).toEqual([]);
+    // still on the control it was on, or on none since that one went away: the clips take it
+    for (const [n, later] of [slider, null].entries()) {
+      useStore.setState({ selection: EMPTY_SELECTION });
+      imports([picture(n + 1)]);
+      typing = slider;
+      const next = importFiles(1, "drop", at);
+      typing = later;
+      await next;
+      expect(useStore.getState().selection.clips).toHaveLength(1);
+    }
+  });
+
+  it("waits while the project is being closed, and adds only if it stays open", async () => {
+    for (const leaves of [false, true]) {
+      batches.length = 0;
+      show(doc);
+      const [asked, answered] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+      const switching = duringSwitch(() => answered.promise);
+      imports([picture(0)]);
+      const run = main;
+      main = (...a) => {
+        asked.resolve();
+        return run(...a);
+      };
+      const done = importFiles(1, "drop", { track: "main", frame: 0 });
+      await asked.promise;
+      for (let n = 0; n < 5; n++) await Promise.resolve();
+      expect(batches).toEqual([]);
+      if (leaves) show(doc, { sessionId: 2 });
+      answered.resolve();
+      await switching;
+      await done;
+      expect(batches).toHaveLength(leaves ? 0 : 1);
+    }
   });
 
   it("waits for a drag to end", async () => {

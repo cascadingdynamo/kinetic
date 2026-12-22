@@ -24,6 +24,7 @@ import {
   type Refusal,
 } from "@kinetic/project";
 import { asarItem } from "../shared/asar-name.js";
+import { roomToFree } from "../shared/disk-room.js";
 import { copyName, nameKey } from "../shared/file-name.js";
 import {
   type FileIo,
@@ -204,8 +205,10 @@ interface Copy {
   stamp: FileStamp;
 }
 
-const amount = (bytes: number): Sentence =>
-  bytes >= 1e9 ? say`${Math.ceil(bytes / 1e8) / 10} GB` : say`${Math.ceil(bytes / 1e6)} MB`;
+const amount = (bytes: number): Sentence => {
+  const room = roomToFree(bytes);
+  return "gb" in room ? say`${room.gb} GB` : say`${room.mb} MB`;
+};
 const diskFull = (short?: number): Refusal => ({
   code: "import.diskFull",
   message:

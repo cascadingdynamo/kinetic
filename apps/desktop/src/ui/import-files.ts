@@ -6,6 +6,7 @@
  * what the Timeline doesn't show, and Output names each refused file and why.
  */
 import { createOperationContext } from "@kinetic/project";
+import { roomToFree } from "../shared/disk-room.js";
 import type { ImportAnswer, ImportSource, ImportWrite, ShownJob } from "../shared/imports.js";
 import { oneLine } from "../shared/one-line.js";
 import { replaceSelection } from "../shared/selection.js";
@@ -15,7 +16,7 @@ import { type Command, isTextEntry } from "./commands/registry.js";
 import { applyBatch, gestureInProgress, subscribeGesture } from "./history.js";
 import { notifyAll } from "./listeners.js";
 import { modalOpen } from "./look/kit/close-guard.js";
-import { keepFocusAcross } from "./look/kit/focus-modality.js";
+import { isParkedFocus, keepFocusAcross } from "./look/kit/focus-modality.js";
 import { mainDocument } from "./look/kit/host-window.js";
 import { appendOutput } from "./output/log.js";
 import { newClipLength, newTrack } from "./panels/timeline/add-clip.js";
@@ -32,6 +33,8 @@ import { videoSizeOf } from "./video-size.js";
 /** An import the page asked for. `place`: where its clips go; none are made without one. */
 interface Run {
   place?: PointerPlace | undefined;
+  /** What had the focus as it began. */
+  focus: Element | null;
   /** The change was made. */
   added: boolean;
   /** How many clips it made. */
@@ -63,7 +66,7 @@ export async function importFiles(
     return;
   }
   const id = ++lastRun;
-  const run: Run = { place, added: false, clips: 0 };
+  const run: Run = { place, focus: mainDocument().activeElement, added: false, clips: 0 };
   runs.set(id, run);
   try {
     const r = await window.kinetic.imports.run(id, project.sessionId, from);
@@ -91,9 +94,12 @@ function whenQuiet(): Promise<void> {
   });
 }
 
-/** Whether the user is in the middle of something the new clips' selection would take away. */
-function busyElsewhere(): boolean {
-  return modalOpen() || isTextEntry(mainDocument().activeElement);
+/** Whether the user is in the middle of something the new clips' selection would take away: a
+    dialog, typing, or a control they went to since the import began. */
+function busyElsewhere({ focus }: Run): boolean {
+  const { activeElement: now, body } = mainDocument();
+  const nowhere = now === null || now === body || isParkedFocus(now);
+  return modalOpen() || isTextEntry(now) || !(nowhere || now === focus);
 }
 
 /** Adds what was copied (`calls`) and the clips, as one change. False when it wasn't made. */
@@ -122,18 +128,20 @@ async function addImported(
   if (all.length === 0) return true;
   // a refusal has its own toast
   if (!(await applyBatch(all, { by: "you", label: "command.file.import" }))) return false;
-  if (run) Object.assign(run, { added: true, clips: made.clips.length });
-  showClips(made.clips);
+  if (run) {
+    Object.assign(run, { added: true, clips: made.clips.length });
+    showClips(made.clips, run);
+  }
   return true;
 }
 
-function showClips(ids: string[]): void {
+function showClips(ids: string[], run: Run): void {
   const after = currentTimelineModel();
   const boxes = ids.flatMap((id) => after.clips.get(id) ?? []);
   const [first] = boxes;
   if (!first) return;
   const track = after.tracks[first.track];
-  if (!busyElsewhere()) {
+  if (!busyElsewhere(run)) {
     setProjectSelection(replaceSelection({ clips: ids }));
     if (track) timelineViewport()?.reveal?.(track.id, first.id);
   }
@@ -185,9 +193,8 @@ function fixFor(code: string): UiText<"errorFix"> {
 }
 
 function amount(bytes: number): UiText<"errorFix"> {
-  return bytes >= 1e9
-    ? t("import.diskFull.fixGB", { gb: Math.ceil(bytes / 1e8) / 10 })
-    : t("import.diskFull.fixMB", { mb: Math.ceil(bytes / 1e6) });
+  const room = roomToFree(bytes);
+  return "gb" in room ? t("import.diskFull.fixGB", room) : t("import.diskFull.fixMB", room);
 }
 
 function failed(count: number, name: string | undefined, fix: UiText<"errorFix">): void {
