@@ -129,7 +129,7 @@ describe("Space after a mouse click on a kit control", () => {
 
   it("a Checkbox: Space plays, the box stays as the click left it", async () => {
     const a = await kit();
-    const box = ".k-kit input[type=checkbox]:not(:disabled)";
+    const box = ".k-kit input[type=checkbox]:not([aria-disabled=true])";
     const checked = () => a.ui(`document.querySelector(${JSON.stringify(box)}).checked`);
     await click(a, box);
     const after = await checked();

@@ -12,6 +12,7 @@ import { focusTopDialog } from "../look/kit/Dialog.js";
 import { keepFocusAcross, setFocusFallback } from "../look/kit/focus-modality.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
 import { subscribeOnScreen } from "../panels/on-screen.js";
+import { ClipAdded } from "../panels/timeline/ClipAdded.js";
 import { useStore } from "../store.js";
 import { MAIN_WINDOW } from "../window-scope.js";
 import { BlockedScrim, useBlockedContent } from "./BlockedScrim.js";
@@ -126,6 +127,7 @@ export function App({ menuBar, children }: AppProps) {
         <Overlays windowKey={MAIN_WINDOW} />
         <CrashDialog />
         <FileDropOverlay />
+        <ClipAdded />
         <Toasts toasts={toasts} onDismiss={dismiss} windowKey={MAIN_WINDOW} />
       </div>
       <BlockedScrim windowKey={MAIN_WINDOW} />

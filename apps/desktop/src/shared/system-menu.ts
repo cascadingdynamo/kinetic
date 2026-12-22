@@ -25,7 +25,17 @@ const EntrySchema = z.union([ItemSchema, z.strictObject({ separator: z.literal(t
 export type SystemMenuEntry = z.infer<typeof EntrySchema>;
 
 /** The menus of the bar: the registry's categories ("Settings" is the app's own menu). */
-const MENUS = ["Settings", "File", "Edit", "View", "Playback", "Layout", "Window", "Help"] as const;
+const MENUS = [
+  "Settings",
+  "File",
+  "Edit",
+  "Add",
+  "View",
+  "Playback",
+  "Layout",
+  "Window",
+  "Help",
+] as const;
 
 /** The items macOS runs itself. Electron's own names for them are English only, so the page names
     them in its language. */

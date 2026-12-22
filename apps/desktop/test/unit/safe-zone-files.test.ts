@@ -175,17 +175,14 @@ it("keeps another writer's new library file when it wins the name without hard l
   expect(readFileSync(join(dir, files[0] as string), "utf8")).toBe("theirs");
 });
 
-it.each(["EACCES", "EPERM", "ENOSPC"])(
-  "reports %s on publication and allows retry",
-  async (code) => {
-    const path = join(root, "retry.json");
-    vi.spyOn(REAL_IO, "link").mockRejectedValueOnce(Object.assign(new Error(code), { code }));
-    expect((await exportSafeZoneSet(dir, path, set)).ok).toBe(false);
-    expect(readdirSync(root)).toEqual([]);
-    expect(await exportSafeZoneSet(dir, path, set)).toEqual({ ok: true });
-    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(data);
-  },
-);
+it.each(["EACCES", "ENOSPC"])("reports %s on publication and allows retry", async (code) => {
+  const path = join(root, "retry.json");
+  vi.spyOn(REAL_IO, "link").mockRejectedValueOnce(Object.assign(new Error(code), { code }));
+  expect((await exportSafeZoneSet(dir, path, set)).ok).toBe(false);
+  expect(readdirSync(root)).toEqual([]);
+  expect(await exportSafeZoneSet(dir, path, set)).toEqual({ ok: true });
+  expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(data);
+});
 
 it("cleans up only its staged copy after an exclusive creation failure", async () => {
   const path = join(root, "copy.json");

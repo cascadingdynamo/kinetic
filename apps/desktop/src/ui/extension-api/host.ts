@@ -135,7 +135,7 @@ type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
 type Within<A, B> = [A] extends [B] ? true : never;
 // Every API category is a command category. "Edit" is the app's own: it holds Undo and Redo of
 // the user's work, so extensions may not add to it (decided with kineticApi 0.4.0; checked at run
-// time too, `API_CATEGORIES`). "Settings" is the app's own too: Settings and one entry per
+// time too, `API_CATEGORIES`). "Add" is the app's own until an extension needs it. "Settings" is the app's own too: Settings and one entry per
 // setting, an extension's included, which the app adds itself.
 const API_CATEGORIES: readonly ApiCategory[] = [
   "File",
@@ -148,7 +148,10 @@ const API_CATEGORIES: readonly ApiCategory[] = [
 const sameApiCategories: Same<(typeof API_CATEGORIES)[number], ApiCategory> = true;
 void sameApiCategories;
 const sameCategory: Within<ApiCategory, CommandCategory> = true;
-const onlyEditIsAppOwn: Same<Exclude<CommandCategory, ApiCategory>, "Edit" | "Settings"> = true;
+const onlyEditIsAppOwn: Same<
+  Exclude<CommandCategory, ApiCategory>,
+  "Edit" | "Add" | "Settings"
+> = true;
 void onlyEditIsAppOwn;
 const samePlacement: Same<ApiPlacement, Placement> = true;
 const sameFacts: Same<ApiMachineFacts, MachineFacts> = true;

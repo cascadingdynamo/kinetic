@@ -57,6 +57,14 @@ const clipKeys = (
   kind: unknown,
 ): readonly string[] => (kind === "audio" ? colliding.audioClip : colliding.clip);
 
+/** Whether an upgrade gives a track's or a clip's member this name (`renamedOldKey`): it is kept,
+    and nothing reads it. */
+export function isRenamedOldKey(level: "track" | "clip", name: string): boolean {
+  const [, from, key] = /^v([12])_(.+?)(?:_(?:[2-9]|[1-9]\d+))?$/.exec(name) ?? [];
+  const keys: readonly string[] = (from === "1" ? V1_COLLIDING_KEYS : V2_COLLIDING_KEYS)[level];
+  return key !== undefined && keys.includes(key);
+}
+
 /** Where a colliding v1 key moves: `v1_<key>`, or `v1_<key>_2`, `_3`, ... when that is taken. */
 export function renamedV1Key(key: string, taken: ReadonlySet<string>): string {
   return renamedOldKey(1, key, taken);

@@ -230,7 +230,9 @@ it("stops between its steps, and between two assets, once a newer ask took its p
 });
 
 const mainFrame = {};
-const wc = { mainFrame, isDestroyed: () => false, send: () => {} };
+/** The channels main sent the page something on. */
+const sent: string[] = [];
+const wc = { mainFrame, isDestroyed: () => false, send: (channel: string) => sent.push(channel) };
 const ui = { sender: wc, senderFrame: mainFrame };
 async function bridge() {
   const h = registerBridgeHandlers({
@@ -377,6 +379,37 @@ it("keeps the newest render of each version, and none once the project closed", 
     expect(await begin(last, 3)).toBe(false);
     // read before the project closed or not: it can't be drawn
     expect(await begin(await late, 9)).toBe(false);
+  } finally {
+    await h.finishSnapshots();
+    h.dispose();
+  }
+});
+
+it("tells the page to count the waiting drafts again when a project opens or closes, or one is discarded", async () => {
+  const revision = await stage(dir, "a", null, title("Proposal"));
+  const broken = `${"a".repeat(64)}.json`;
+  writeFileSync(join(dir, ".kinetic", "drafts", broken), "{");
+  const { h, from, call } = await bridge();
+  const told = () =>
+    sent.splice(0).filter((c) => c === "project:payload" || c === "drafts:changed");
+  try {
+    expect(await call("drafts:waiting")).toEqual([]);
+    sent.length = 0;
+    await call("project:open", dir);
+    // after the project, so the page never counts the one before it
+    expect(told()).toEqual(["project:payload", "drafts:changed"]);
+    expect(await call("drafts:waiting")).toHaveLength(2);
+    await expect(from({ sender: wc, senderFrame: {} }, "drafts:waiting")).rejects.toThrow(
+      "only available",
+    );
+    await call("drafts:discard", "Agent", "a", revision);
+    expect(told()).toEqual(["drafts:changed"]);
+    expect(await call("drafts:waiting")).toEqual([broken]);
+    await call("drafts:discardUnreadable", broken);
+    expect(told()).toEqual(["drafts:changed"]);
+    expect(await call("drafts:waiting")).toEqual([]);
+    await call("project:close");
+    expect(told()).toEqual(["drafts:changed"]);
   } finally {
     await h.finishSnapshots();
     h.dispose();

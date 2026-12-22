@@ -17,6 +17,10 @@ import { codeFileRefusal, isComponentEntry } from "./code-files.js";
 
 export type ComponentTable = NonNullable<OperationContext["components"]>;
 
+/** Whether the project has a component of its own by this name (it wins over a built-in's, #254). */
+export const isProjectComponent = (components: ComponentTable | null, name: string): boolean =>
+  components?.has(name) === true && components.get(name) !== BUILTIN_COMPONENTS.get(name);
+
 const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const num = (v: unknown): number | undefined => (typeof v === "number" ? v : undefined);

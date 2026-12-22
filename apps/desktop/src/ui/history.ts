@@ -99,6 +99,7 @@ import {
   MAX_CODE_BYTES,
   NO_PROJECT_REFUSAL,
 } from "../shared/code-files.js";
+import { namesBefore } from "../shared/names-before.js";
 import {
   keepsChange,
   type ProjectWriteProblem,
@@ -112,7 +113,6 @@ import {
   entryName,
   type Named,
   type NameSource,
-  namesBefore,
   redoAfterUndoneText,
   redoRefusedText,
 } from "./history-names.js";
@@ -216,7 +216,8 @@ export interface Entry {
 export interface BatchOptions {
   by: ChangeBy;
   label?: StringKey;
-  /** The label's English text, kept on the entry (`Entry.labelText`). */
+  /** The label's English text, kept on the entry (`Entry.labelText`); without a label, the
+      entry's words. */
   labelText?: string;
   /** The gesture this batch ends (`beginGesture`). */
   gesture?: GestureId;
@@ -403,6 +404,9 @@ interface Pending {
 /** The document main has, as far as the page knows (the last payload, plus each answered write). */
 let base: ProjectDoc | undefined;
 let pending: Pending[] = [];
+/** The assets in the project.json main last looked at the files for: each came with its bytes or
+    with a problem that says why not (`awaitedAssets`). */
+let lookedAt: ReadonlySet<string> = new Set();
 /** Keep the latest drawable read and any later failure until its write is answered. */
 type DeferredPayload = { p: ProjectPayload; deliver: (p: ProjectPayload) => void };
 let held: (DeferredPayload & { failure?: DeferredPayload }) | undefined;
@@ -3692,6 +3696,7 @@ export function clearHistory(): void {
   undoneKept = [];
   unsavedCode = "";
   base = undefined;
+  lookedAt = new Set();
   held = undefined;
   const g = gesture;
   setGesture(undefined);
@@ -3771,6 +3776,7 @@ export function gatePayload(p: ProjectPayload, deliver: (p: ProjectPayload) => v
       clock = latestWrite;
     }
     if (p.load && isDoc(p.load.project)) base = p.load.project;
+    lookedAt = assetIds(base);
     deliver(overlay(p));
     return;
   }
@@ -3789,7 +3795,26 @@ export function gatePayload(p: ProjectPayload, deliver: (p: ProjectPayload) => v
     base = p.load.project;
     replay();
   }
+  // a read that failed is over too: nothing in what main has is still on its way
+  lookedAt = assetIds(base);
   deliver(overlay(p));
+}
+
+const assetIds = (doc: unknown): ReadonlySet<string> => {
+  const assets = (doc as { assets?: unknown } | undefined)?.assets;
+  return new Set((Array.isArray(assets) ? assets : []).map((a) => String(a?.id)));
+};
+
+/**
+ * The shown project's assets a change just added (an import, a Redo, an accepted draft): the page
+ * shows the change at once, and their files come with the read main makes after writing it. Until
+ * then a clip that lacks one isn't an error. That read ends the wait whatever it finds, so a file
+ * that is really missing is told then; so does a change the disk refused, which no read follows.
+ */
+export function awaitedAssets(): readonly string[] {
+  if (unsaved.length > 0) return [];
+  const shown = useStore.getState().project?.load.project;
+  return [...assetIds(shown)].filter((id) => !lookedAt.has(id));
 }
 
 /** `p` with the page's unanswered changes and gesture preview on its document. */

@@ -23,6 +23,7 @@ import {
   withFrameRate,
 } from "./conflicts.js";
 import { rescaleFrames } from "./frame-values.js";
+import { isRenamedOldKey } from "./migrate.js";
 import { registryOf, tracksOf, withOnlyClips } from "./operations/clips.js";
 import type { OperationContext } from "./operations/context.js";
 import { sameDocument } from "./operations/self-check.js";
@@ -282,8 +283,12 @@ const MUTED: Readonly<Record<string, Kind>> = {
   reason: "checks",
 };
 
-const kindIn = (table: Readonly<Record<string, Kind>>, name: string): Kind | undefined =>
-  Object.hasOwn(table, name) ? table[name] : undefined;
+const kindIn = (table: Readonly<Record<string, Kind>>, name: string): Kind | undefined => {
+  if (Object.hasOwn(table, name)) return table[name];
+  // what an upgrade moved aside is read by nothing, as a name is
+  const level = table === CLIP_MEMBERS ? "clip" : table === TRACK ? "track" : undefined;
+  return level && isRenamedOldKey(level, name) ? "words" : undefined;
+};
 const kindsIn = (table: Readonly<Record<string, Kind>>, item: unknown) =>
   Object.keys(isObj(item) ? item : {}).map((k) => kindIn(table, k));
 

@@ -1,6 +1,8 @@
 /** What the draft review dialog shows and sends (#401), apart from React so it can be tested. */
 import { sameDocument } from "@kinetic/project";
 import type { DraftChoice, DraftReview } from "../../shared/bridge.js";
+import { isObj } from "../../shared/names-before.js";
+import { currentLocale } from "../../shared/strings/index.js";
 
 export type RowKind = "take" | "both" | "blocked" | "unchanged";
 export interface Row {
@@ -8,7 +10,6 @@ export interface Row {
   kind: RowKind;
   /** "take": goes in; "both": the agent's value is taken (else yours stays). */
   on: boolean;
-  reason?: string;
   /** Blocked: the row left out before it that alone keeps it out, when replay found one. */
   needs?: number;
   current?: unknown;
@@ -41,11 +42,72 @@ export function rowsOf(review: DraftReview): Row[] {
         index,
         kind: "blocked",
         on: false,
-        reason: change.reason,
         ...(change.needs === undefined ? {} : { needs: change.needs }),
       };
     return { index, kind: "unchanged", on: false };
   });
+}
+
+export const rateOf = (doc: unknown) =>
+  isObj(doc) && isObj(doc.settings) && typeof doc.settings.fps === "number"
+    ? doc.settings.fps
+    : undefined;
+
+/**
+ * The call each row names, and the frame rate its frames are at. For a change that goes in: the one
+ * that is written, as a move can shift its frames. Else the proposed one, as the draft had the
+ * project. `doc`: the project now.
+ */
+export function namedCalls({ steps, calls }: DraftReview, doc: unknown) {
+  const fps = rateOf(doc) ?? 30;
+  // one for each change that goes in, in order
+  const writes = [...calls];
+  let now = fps;
+  return steps.map(({ call, change, names }) => {
+    const written = change.status === "selected" ? writes.shift() : undefined;
+    const row = { call: written ?? call, fps: written ? now : (rateOf(names) ?? fps) };
+    if (written?.type === "updateSettings") now = rateOf({ settings: written.payload }) ?? now;
+    return row;
+  });
+}
+
+/**
+ * `doc` without the ids of what the draft adds itself: the creator can have given the same id to
+ * something of theirs since, and a row's names must not be of that. An id Kinetic makes is new, so
+ * only the calls' own count.
+ */
+export function withoutAdded(doc: unknown, steps: DraftReview["steps"]): unknown {
+  const ids = new Set<string>();
+  const add = (kind: string, item: unknown) => {
+    if (isObj(item) && typeof item.id === "string") ids.add(`${kind}/${item.id}`);
+  };
+  const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+  for (const { call } of steps) {
+    const p = isObj(call.payload) ? call.payload : {};
+    if (call.type === "addClip") add("clip", p.clip);
+    if (call.type === "addAsset") add("asset", p.asset);
+    if (call.type === "addModifier") add(`modifier/${p.clip}`, p.modifier);
+    if (call.type === "addTrack") {
+      add("track", p.track);
+      for (const clip of list(isObj(p.track) ? p.track.clips : [])) add("clip", clip);
+    }
+  }
+  if (ids.size === 0 || !isObj(doc)) return doc;
+  const without = (kind: string, v: unknown) =>
+    list(v)
+      .filter(isObj)
+      .map((x) => (ids.has(`${kind}/${x.id}`) ? { ...x, id: undefined } : x));
+  return {
+    ...doc,
+    assets: without("asset", doc.assets),
+    tracks: without("track", doc.tracks).map((track) => ({
+      ...track,
+      clips: without("clip", track.clips).map((clip) => ({
+        ...clip,
+        modifiers: without(`modifier/${clip.id}`, clip.modifiers),
+      })),
+    })),
+  };
 }
 
 /** The choices after the creator turned row `index` on or off. */
@@ -64,6 +126,39 @@ export function choose(
   return next;
 }
 
+/** When each draft was last written: the time, with the date when it isn't today, the seconds when
+    two drafts of one agent would read the same, and a number when they still do. `said`: what was
+    said of each while the list is open, which stays. */
+export function draftTimes(
+  drafts: readonly { agent: string; id: string; saved: number }[],
+  now = Date.now(),
+  said = new Map<string, string>(),
+) {
+  const today = new Date(now).toDateString();
+  const say = (saved: number, second?: "2-digit") =>
+    new Intl.DateTimeFormat(currentLocale(), {
+      ...(new Date(saved).toDateString() === today ? {} : { month: "short", day: "numeric" }),
+      hour: "numeric",
+      minute: "2-digit",
+      ...(second ? { second } : {}),
+    })
+      .format(saved)
+      // some versions of the language data have a narrow space before AM and PM
+      .replace(/\u202f/g, " ");
+  const read = drafts.map((d) => `${d.agent}/${say(d.saved)}`);
+  const listed = drafts.map((d, i) => {
+    const time = say(d.saved, read.filter((r) => r === read[i]).length > 1 ? "2-digit" : undefined);
+    return { agent: d.agent, time, key: JSON.stringify([d.agent, d.id, d.saved, time]) };
+  });
+  return listed.map(({ agent, time, key }) => {
+    const taken = listed.flatMap((d) => (d.agent === agent ? (said.get(d.key) ?? []) : []));
+    let words = time;
+    for (let n = 2; taken.includes(words); n++) words = `${time} (${n})`;
+    if (!said.has(key)) said.set(key, words);
+    return said.get(key) ?? words;
+  });
+}
+
 /** What is on screen of a draft. */
 export interface Look {
   review: DraftReview;
@@ -80,8 +175,8 @@ export interface Look {
 export const madeOf = (r: Pick<DraftReview, "revision" | "project" | "components">) =>
   `${r.revision}/${r.project}/${r.components}`;
 
-/** All a review shows and writes, by row: not `needs`, which main looks for only as long as it has
-    time. Of a row just `turned`, not whether it is on. */
+/** All a review offers and writes, by row. Not why a change is blocked: it stays out either way, and
+    turning another row can add a reason. Of a row just `turned`, not whether it is on. */
 function shownOf(review: DraftReview, turned: (index: number) => boolean) {
   const { interrupted, applied, maybeApplied, steps } = review;
   const rows = rowsOf(review);
@@ -90,10 +185,20 @@ function shownOf(review: DraftReview, turned: (index: number) => boolean) {
   const shown = steps.map(({ call, change }, i) => {
     const written = change.status === "selected" ? writes.shift() : null;
     return turned(i)
-      ? { call, row: { ...rows[i], on: null } }
-      : { call, change: { ...change, needs: null }, written };
+      ? { call, row: { ...unexplained(rows[i]), on: null } }
+      : { call, change: change.status === "blocked" ? { status: "blocked" } : change, written };
   });
   return { interrupted, applied, maybeApplied, shown };
+}
+
+const unexplained = (row: Row | undefined) => ({ ...row, needs: null });
+
+/** How many rows went on and off from `before` to `now`, without the ones just `turned`. */
+export function othersMoved(before: DraftReview, now: DraftReview, turned: readonly number[]) {
+  const was = rowsOf(before);
+  const moved = rowsOf(now).filter((r, i) => !turned.includes(i) && r.on !== was[i]?.on);
+  const on = moved.filter((r) => r.on).length;
+  return { on, off: moved.length - on };
 }
 
 /** Whether `now`, the answer to `choices`, is what is on screen but for the rows these turned. */
