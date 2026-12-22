@@ -248,6 +248,31 @@ it("has no draft ready for a second Accept after one was accepted or discarded",
   expect(await accept()).toBeNull();
 });
 
+it("offers only the drafts left while the list after an accept loads", async () => {
+  await stage(dir, "a", null, title("A"));
+  await stage(dir, "b", null, title("B"));
+  const { session, accept } = opened();
+  await session.open();
+  const ended = session.get().picked;
+  const run = session.run(async () => {
+    await accept(true);
+    return "";
+  });
+  await new Promise<void>((done) => {
+    const off = session.subscribe(() => {
+      if (session.get().busy) return;
+      off();
+      done();
+    });
+  });
+  const left = session.get().drafts?.map(rowOf) ?? [];
+  expect(left).toEqual([ended === "Agent/a" ? "Agent/b" : "Agent/a"]);
+  // a click before the list is there
+  await session.pick(left[0] as string);
+  await run;
+  expect(session.get()).toMatchObject({ picked: left[0], look: { changed: 0 }, refused: "" });
+});
+
 it("lists again when the project changes while the list after an accept loads", async () => {
   const revision = await stage(dir, "a", null, title("A"));
   const { drafts, reviewDraft } = draftApi(dir);

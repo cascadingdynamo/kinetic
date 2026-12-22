@@ -25,6 +25,9 @@ import { realExtraWindows } from "./extra-windows.js";
 const slow = Number(process.env.KINETIC_SLOW_IO || 0);
 const TEST_MS = INTEGRATION_TIMEOUT_MS + slowWritesMs(14, slow);
 const accepted = { timeoutMs: INPUT_WAIT_MS + slowWritesMs(7, slow) };
+/** Two drafts listed and one reviewed take 37 file steps, and the same again when the project's
+    reload comes meanwhile. */
+const reviewed = { timeoutMs: INPUT_WAIT_MS + slowWritesMs(3, slow) };
 const undone = { timeoutMs: INPUT_WAIT_MS + slowWritesMs(2, slow) };
 const discarded = { timeoutMs: INPUT_WAIT_MS + slowWritesMs(4, slow) };
 
@@ -39,7 +42,7 @@ const run = (app: AppHarness, id: string) =>
 /** Waits for the review's two rows; a timeout says what the page and main had instead. */
 const twoRows = (a: AppHarness) =>
   a
-    .waitFor(`document.querySelectorAll('${rows}').length===2`, { label: "two rows" })
+    .waitFor(`document.querySelectorAll('${rows}').length===2`, { ...reviewed, label: "two rows" })
     .catch(async (e: Error): Promise<never> => {
       const page = await a
         .ui(`(() => {
@@ -565,6 +568,8 @@ it("counts the drafts that wait in the status bar as they come and go, and a cli
     await a.waitFor("!!document.querySelector('[data-confirm-ok]')");
     await clickOn(a, "[data-confirm-ok]");
     await counts(a, 0, discarded);
+    // the count can go before the discard has ended, and until then Close is off
+    await a.waitFor(`!document.querySelector('${rows}')`, discarded);
     // the badge that opened the review is gone: the keyboard isn't left on nothing
     await clickOn(a, "[data-dialog-close]");
     await a.waitFor(

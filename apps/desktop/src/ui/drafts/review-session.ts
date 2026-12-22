@@ -229,7 +229,14 @@ export function draftSession(api: Pick<KineticBridge["project"], "drafts" | "rev
           busy: false,
           asking: true,
           refused,
-          ...(refused ? {} : { picked: "", version: "current" }),
+          // off the list at once: a pick while the new one loads would find it gone
+          ...(refused
+            ? {}
+            : {
+                picked: "",
+                version: "current",
+                drafts: state.drafts?.filter((d) => rowOf(d) !== state.picked) ?? null,
+              }),
         });
         await list();
       }
