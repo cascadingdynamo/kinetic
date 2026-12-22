@@ -595,6 +595,21 @@ describe("with a range", () => {
         code: "check.badRange",
         fix: say`Give from_frame and to_frame from 0 to 29, or leave both out to check without drawing.`,
       });
+    for (const [range, message, field] of [
+      [{ from_frame: 30 }, "There is no frame 30: give frames from 0 to 29.", "from_frame"],
+      [{ to_frame: 31 }, "There is no frame 31: give frames from 0 to 29.", "to_frame"],
+      [
+        { from_frame: 40, to_frame: 3 },
+        "There is no frame 40: give frames from 0 to 29.",
+        "from_frame",
+      ],
+      [
+        { from_frame: 9, to_frame: 3 },
+        "`from_frame` 9 is after `to_frame` 3: give the earlier frame first.",
+        "from_frame",
+      ],
+    ] as const)
+      expect(await call(range)).toMatchObject({ message, field });
     expect(host.checkFrames).not.toHaveBeenCalled();
   });
 

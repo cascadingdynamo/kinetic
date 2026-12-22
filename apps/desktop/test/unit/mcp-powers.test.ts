@@ -41,7 +41,10 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(base, { recursive: true, force: true }));
 
-const host = { exportMp4: vi.fn<PowerHost["exportMp4"]>() };
+const host = {
+  exportMp4: vi.fn<PowerHost["exportMp4"]>(),
+  checkExport: async () => ({ software: false }),
+};
 beforeEach(() => {
   host.exportMp4.mockReset().mockResolvedValue({ problems: [], clipErrors: [] });
 });

@@ -14,6 +14,7 @@ import { loadEvalTask } from "../../../../evals/mcp/load-task.js";
 import { manyClips, writeManyClips } from "../../../../evals/mcp/many-clips.js";
 import { type DraftError, draftRefusal } from "../../src/main/agent-drafts.js";
 import { CLI_COMMANDS } from "../../src/main/cli-commands.js";
+import { noEncoder, noSpace } from "../../src/main/export-checks.js";
 import { MAX_ANSWER, MAX_OLD_VALUE, MAX_REFUSAL } from "../../src/main/mcp/budgets.js";
 import { powersOf, settingsReader } from "../../src/main/mcp/powers.js";
 import { listTools } from "../../src/main/mcp/registry.js";
@@ -86,6 +87,7 @@ const REFUSALS: Record<string, Record<string, object>> = {
   },
   export: {
     "export.badFrames": { out_file: "draft.mp4", compare_frames: [2, 1] },
+    "export.badRange": { out_file: "draft.mp4", from_frame: 9, to_frame: 3 },
     "export.badName": { out_file: "NUL.mp4" },
     "export.notMp4": { out_file: "a.mov" },
     "export.noFolder": { out_file: "nowhere/a.mp4" },
@@ -95,6 +97,8 @@ const REFUSALS: Record<string, Record<string, object>> = {
     "export.nothing": { out_file: "nothing.mp4" },
     "export.blocked": { out_file: "blocked.mp4" },
     "export.cannotWrite": { out_file: "full.mp4" },
+    "export.noSpace": { out_file: "small.mp4" },
+    "export.noEncoder": { out_file: "odd.mp4" },
   },
   list_settings: {
     "setting.idAlone": { setting_id: "kinetic.editing.timeFormat", query: "time" },
@@ -156,6 +160,8 @@ const FAILS: Record<string, Error> = {
   "full.mp4": Object.assign(new Error("ENOSPC: no space left on device, write"), {
     syscall: "write",
   }),
+  "small.mp4": noSpace(312e6, "before"),
+  "odd.mp4": noEncoder({ width: 1080, height: 1920, fps: 30, total: 1 }),
 };
 const exportMp4 = async (_: unknown, file: string) => {
   const error = FAILS[basename(file)];
@@ -192,7 +198,13 @@ const context = (dir = base): CallContext => ({
   }),
   gate: async () => ({ access: "allowed" }),
   powers: (asked) =>
-    powersOf([dir], async () => ({ exportMp4 }), seen, profile(), "win32")("agent:test", asked),
+    powersOf(
+      [dir],
+      async () => ({ exportMp4, checkExport: async () => ({ software: false }) }),
+      seen,
+      profile(),
+      "win32",
+    )("agent:test", asked),
   report: (e) => {
     throw e;
   },
@@ -376,6 +388,8 @@ it("every refusal in the code is listed above", () => {
   const files = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f) =>
     f.endsWith(".ts"),
   );
+  // the export's refusals that the command line shares
+  files.push("../export-checks.ts");
   const codes = files.flatMap((file) =>
     [...readFileSync(join(dir, file), "utf8").matchAll(/\bcode: "([\w-]+\.[\w-]+)"/g)].map(
       (m) => m[1] as string,

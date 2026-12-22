@@ -45,6 +45,7 @@ import {
 import { SETTING_NOT_IN_DRAFT, type WorkMode, workModeOf } from "../agent-work-mode.js";
 import { type ApplyResult, applyCalls, type Planned, readCalls } from "../cli-apply.js";
 import { readDraftView, readViewOf } from "../draft-view.js";
+import { checkWarnings } from "../export-checks.js";
 import type { RefusedFile } from "../import-files.js";
 import { type LoadedProject, loadProjectFolder } from "../project-folder.js";
 import type { ChangeDocs } from "../project-write.js";
@@ -59,6 +60,7 @@ import {
   blocked,
   dropOwnSecondName,
   exportFile,
+  exportRange,
   failureOf,
   type Made,
   NOTHING_TO_EXPORT,
@@ -71,8 +73,9 @@ import { asarRefused, outsideRefusal, resolveProject } from "./projects.js";
 import { exactly, quote, quotePath, shownWhole } from "./quote.js";
 import type { SeenProjects } from "./seen.js";
 import type { Action, Asked, Drafted, Powers, ReadView, SettingsReader } from "./tool.js";
+import { span } from "./tools/check.js";
 
-export type PowerHost = Pick<RenderHost, "exportMp4">;
+export type PowerHost = Pick<RenderHost, "exportMp4" | "checkExport">;
 
 /** The settings these tools reach, and where their values are. */
 export type Profile = Pick<AgentSettingsOptions, "userDataDir" | "settings">;
@@ -542,10 +545,11 @@ export function powersOf(
       if (!r.whole) return noneCameIn(refused);
       return { ...r.refusal, ...(refused.length > 0 ? { wrong: refused.map(whyNot) } : {}) };
     },
-    async exporting(dir, outFile, { overwrite = false, onProgress, compareFrames }) {
+    async exporting(dir, outFile, { overwrite = false, onProgress, compareFrames, range }) {
       type Target = { loaded: LoadedProject; file: string; as: "new" | "replace" };
       const paths = platform === "win32" ? path.win32 : path.posix;
       let frames: number[] | undefined;
+      let part: { first: number; last: number } | undefined;
       const lengthOf = ({ json, componentCode: code, problems }: LoadedProject) => {
         // it would only fail after the answer; the render window draws nothing without these either
         const valid = validateProject(json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
@@ -564,7 +568,7 @@ export function powersOf(
           outside ? [paths.basename(file), paths.dirname(file)] : [relative(project, file)]
         ).map(shownWhole);
         if (shown.includes(null)) return CANT_SHOW_OUT;
-        if (!frames) {
+        if (!frames && !part) {
           const length = lengthOf(loaded);
           if (typeof length !== "number") return length;
         }
@@ -575,12 +579,37 @@ export function powersOf(
         const compare = frames
           ? ` and compare frame${frames.length === 1 ? "" : "s"} ${frames.join(", ")}`
           : "";
-        const wants = `export ${projectNamed(project, projects)} to ${where}${over}${compare}`;
+        const some = part ? `${span(part.first, part.last)} of ` : "";
+        const wants = `export ${some}${projectNamed(project, projects)} to ${where}${over}${compare}`;
         if (wants.length > MAX_ASKED) return CANT_SHOW_OUT;
         return {
           wants,
-          exact: { project, revision: bytes && hashOf(bytes), code, file, as, overwrite, frames },
+          exact: {
+            project,
+            revision: bytes && hashOf(bytes),
+            code,
+            file,
+            as,
+            overwrite,
+            frames,
+            part,
+          },
         };
+      };
+      /** The question, or why the export can't start: nobody is asked about one that can't. */
+      const question = async (project: string, target: Target, outside: boolean) => {
+        const what = wanted(project, target, outside);
+        if (isRefusal(what)) return what;
+        try {
+          // the drive outside the project isn't looked at before the yes: the export does it then
+          const file = outside ? undefined : target.file;
+          await (await renderHost()).checkExport(target.loaded, file, part, signal);
+          return what;
+        } catch (error) {
+          const no = failureOf(error);
+          if (no) return no;
+          throw error;
+        }
       };
       // the same one at each look, so that one yes covers the last look too
       const action: Action = {};
@@ -600,16 +629,20 @@ export function powersOf(
             message: say`project.json can't be read, so nothing can be exported.`,
             fix: say`Call check: it says what is wrong. Correct project.json, or tell the user. Then export again.`,
           };
-        // The final file check can see a different timeline. Sample only the one being exported.
-        if (compareFrames !== undefined && !frames) {
+        // The final file check can see a different timeline. Choose only from the one being exported.
+        if ((compareFrames && !frames) || (range && !part)) {
           const length = lengthOf(loaded);
           if (typeof length !== "number") return length;
+          const chosen = range ? exportRange(range, json) : null;
+          if (isRefusal(chosen)) return chosen;
+          part = chosen ?? undefined;
+          const { first, last } = part ?? { first: 0, last: length - 1 };
           try {
-            frames = exportFrames(compareFrames, length);
+            if (compareFrames) frames = exportFrames(compareFrames, { first, last });
           } catch {
             return {
               code: "export.badFrames",
-              message: say`Give 1 to ${MAX_CELLS / 2} different frames from 0 to ${length - 1}, in increasing order.`,
+              message: say`Give 1 to ${MAX_CELLS / 2} different frames from ${first} to ${last}${part ? ", the range exported" : ""}, in increasing order.`,
               field: "compare_frames",
               fix: say`Correct \`compare_frames\` or leave it out to export without a comparison.`,
             };
@@ -628,7 +661,7 @@ export function powersOf(
           const as = overwrite && made.has(out) ? "replace" : "new";
           action.ask ??= async () => {
             asked = { loaded, file: out, as };
-            return wanted(project, asked, true);
+            return question(project, asked, true);
           };
           const no = await allowed(action);
           if (no) return no;
@@ -646,7 +679,7 @@ export function powersOf(
         )
           return notAsAsked(outFile, target.file);
         const now = { loaded, ...target };
-        action.ask ??= async () => wanted(project, now, false);
+        action.ask ??= async () => question(project, now, false);
         return (await allowed(action)) ?? now;
       };
       const first = await look();
@@ -669,6 +702,7 @@ export function powersOf(
             return first.as === "new" ? "new" : last.as;
           },
           frames,
+          part,
         );
         const { json, bytes } = loaded;
         const { fps = 30 } = (json as { settings?: { fps?: number } }).settings ?? {};
@@ -682,6 +716,7 @@ export function powersOf(
             comparisonId = seen.keepComparison(loaded.dir, {
               png: r.comparison,
               frames,
+              ...(part ? { range: part } : {}),
               fps,
               projectRevision: revisionOf(bytes),
               componentCode: inputsOf(loaded).code,
@@ -699,8 +734,12 @@ export function powersOf(
         }
         await noteMade(made, file);
         return {
-          seconds: projectLength(json) / fps,
-          warnings: exportWarnings(json as Parameters<typeof exportWarnings>[0]),
+          seconds: (part ? part.last - part.first + 1 : projectLength(json)) / fps,
+          ...(part ? { range: part } : {}),
+          warnings: [
+            ...exportWarnings(json as Parameters<typeof exportWarnings>[0], part),
+            ...checkWarnings(r),
+          ],
           problems: r.problems,
           clipErrors: r.clipErrors,
           ...(r.video ? { video: r.video } : {}),

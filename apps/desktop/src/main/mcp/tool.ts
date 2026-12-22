@@ -124,11 +124,14 @@ export interface Powers extends Record<Exclude<AgentAccessCategory, "outsideFile
       overwrite?: boolean;
       onProgress?: (done: number, total: number) => void;
       compareFrames?: readonly number[];
+      range?: { from_frame?: number | undefined; to_frame?: number | undefined };
     },
   ): Promise<
     | Refusal
     | ({
         seconds: number;
+        /** The project's frames the file holds, when a range was asked for. */
+        range?: { first: number; last: number };
         warnings: string[];
         comparisonId?: string | null;
         /** Why `look` can't show parts of the comparison at full size. */
@@ -177,6 +180,8 @@ export interface Chain extends Unseen {
 export interface ExportComparison {
   png: Uint8Array;
   frames: readonly number[];
+  /** The project's frames exported, when a range was asked for. */
+  range?: { first: number; last: number };
   fps: number;
   projectRevision: string;
   componentCode: string | null;
