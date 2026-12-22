@@ -17,6 +17,7 @@ import {
   renamed,
   type Sentence,
   say,
+  soundsLeftOut,
 } from "@kinetic/engine";
 import { isRefusal, type Project, type Refusal, validateProject } from "@kinetic/project";
 import { BrowserWindow, dialog, type IpcMainInvokeEvent, type WebContents } from "electron";
@@ -532,6 +533,7 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
         notes: checkWarnings(r),
         failedClips: new Set(r.clipErrors.map((c) => c.clipId)).size,
         unlikeFrames: r.unlikeFrames?.length ?? null,
+        soundsLeftOut: soundsLeftOut(o.shape, range),
       };
     } catch (error) {
       if (stopped.aborted)

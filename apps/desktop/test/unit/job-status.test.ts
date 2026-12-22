@@ -88,7 +88,7 @@ describe("an export", () => {
   const done = (o: object = {}): ExportState => ({
     ...of,
     ...{ state: "done", frames: 300, fps: 30, width: 2, height: 2, bytes: 7.6e6 },
-    ...{ warnings: [], notes: [], failedClips: 0, unlikeFrames: null },
+    ...{ warnings: [], notes: [], failedClips: 0, unlikeFrames: 0, soundsLeftOut: 0 },
     ...o,
   });
   beforeEach(() => {
@@ -127,13 +127,29 @@ describe("an export", () => {
   it("offers the finished video, and says what isn't as asked", () => {
     expect(shown(done())).toContain("Exported, 10 s, 7.6 MB|Show in Folder|Play Video|");
     const odd = shown(
-      done({ asked: "a.mp4", failedClips: 1, unlikeFrames: 2, warnings: ["No sound"] }),
+      done({ asked: "a.mp4", failedClips: 1, unlikeFrames: 2, soundsLeftOut: 2, warnings: ["No"] }),
     );
     expect(odd).toContain("Exported with problems, 10 s, 7.6 MB");
     expect(odd).toContain("The name a.mp4 was taken");
-    expect(odd).toContain("1 clip is missing: its code failed");
+    expect(odd).toContain("1 clip couldn't be drawn".replace("'", "&#x27;"));
     expect(odd).toContain("2 frames don't match the project".replace("'", "&#x27;"));
+    expect(odd).toContain("2 sounds are left out");
     expect(odd).toContain("More about this video is in Output");
+  });
+
+  it("names the problem when it is the only one", () => {
+    expect(shown(done({ soundsLeftOut: 1 }))).toContain(
+      "with problems, 10 s, 7.6 MB|1 sound is left out|",
+    );
+    expect(shown(done({ failedClips: 2 }))).toContain("2 clips couldn&#x27;t be drawn|");
+  });
+
+  it("says that the frames weren't compared, which is no problem", () => {
+    const fact = "The frames weren&#x27;t compared with the project";
+    expect(shown(done())).not.toContain(fact);
+    expect(shown(done({ unlikeFrames: null }))).toContain(`|Exported, 10 s, 7.6 MB|${fact}|Show`);
+    expect(html()).toContain("k-badge--ok");
+    expect(html()).not.toContain("k-notice");
   });
 
   it("marks how it ended after the export's own icon, and says it in the same words", () => {

@@ -61,15 +61,18 @@ export type ExportState = { id: number; name: string; project: string } & (
       width: number;
       height: number;
       bytes: number;
-      /** What the video lacks, such as sounds left out: English, for Output. */
+      /** What the video lacks, such as sounds left out: English, for Output. The numbers below say
+          it to the user (`problemLines`). */
       warnings: string[];
       /** How it was made, such as without the graphics hardware: also for Output. Nothing is wrong
           with the video. */
       notes: string[];
-      /** Clips left out because their code failed, and frames of the file unlike the drawn ones
-          (null: not checked). */
+      /** Clips with a red box in their place, at least in some frames: their code failed, or an
+          image or font isn't set or can't be used. */
       failedClips: number;
+      /** Frames of the file unlike the drawn ones; null: not compared. */
       unlikeFrames: number | null;
+      soundsLeftOut: number;
     }
   | { state: "failed"; problem: ExportProblem }
   /** By the user, or because the app was ending: when it runs on after all, it says so. */

@@ -29,8 +29,8 @@ import { Tooltip } from "../look/kit/Tooltip.js";
 import {
   doneWords,
   failureWords,
-  flawed,
   percentText,
+  problemLines,
   videoBytes,
   videoTime,
 } from "./export-words.js";
@@ -186,19 +186,21 @@ function Done({ run }: { run: Of<"done"> }) {
     setProblem(answer === "ok" ? null : OPENED[answer]());
   };
   const facts = { time: videoTime(run.frames, run.fps), size: videoBytes(run.bytes) };
-  const unlike = run.unlikeFrames ?? 0;
+  const problems = problemLines(run);
   const notes = [
     run.asked !== undefined && t("export.done.taken", { asked: userText(run.asked) }),
-    run.failedClips > 0 && t("export.done.clips", { count: run.failedClips }),
-    unlike > 0 && t("export.done.frames", { count: unlike }),
+    ...problems,
     run.warnings.length > 0 && t("export.done.more"),
   ].filter((n) => n !== false);
   return (
     <>
       <Line icon={<EndMark run={run} />} name={run.name} />
       <div className="k-export-facts">
-        {flawed(run) ? t("export.done.facts.flawed", facts) : t("export.done.facts", facts)}
+        {problems.length > 0 ? t("export.done.facts.flawed", facts) : t("export.done.facts", facts)}
       </div>
+      {run.unlikeFrames === null && (
+        <div className="k-export-facts">{t("export.done.frames.unchecked")}</div>
+      )}
       {notes.map((n) => (
         <Notice key={n} tone="warn" icon={<AlertIcon />} text={n} live={false} as="div" />
       ))}

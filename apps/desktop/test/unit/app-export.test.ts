@@ -323,6 +323,7 @@ describe("a first export", () => {
         warnings: [],
         notes: [],
         failedClips: 0,
+        soundsLeftOut: 0,
       },
       bytes: video("My Film.mp4").length,
     });
@@ -333,6 +334,23 @@ describe("a first export", () => {
     ]);
     expect(await call("exports:state")).toEqual(end);
     expect(noted()).toEqual([]);
+  });
+
+  it("counts the sounds that the video lacks", async () => {
+    writeFileSync(join(dir, "a.wav"), wavFile(100));
+    const clips = [0, 1].map((n) => ({ id: `c${n}`, asset: "a", from: n, duration: 1 }));
+    save(
+      dir,
+      {},
+      {
+        assets: [{ id: "a", type: "audio", path: "a.wav" }],
+        tracks: [{ id: "t", name: "Sound", kind: "audio", clips }],
+      },
+    );
+    await place();
+    expect(await exported()).toMatchObject({ state: "done", soundsLeftOut: 2 });
+    const range = { first: 1, last: 2 };
+    expect(await exported({ name: "part", range })).toMatchObject({ soundsLeftOut: 1 });
   });
 
   it("remembers the folder and name for that project, while the folder is there", async () => {

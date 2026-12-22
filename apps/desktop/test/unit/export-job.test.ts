@@ -31,7 +31,7 @@ const running = (step: "starting" | "drawing"): ExportState => ({
 const done = (o: object = {}): ExportState => ({
   ...of(),
   ...{ state: "done", frames: 9, fps: 30, width: 2, height: 2, bytes: 1 },
-  ...{ warnings: [], notes: [], failedClips: 0, unlikeFrames: null },
+  ...{ warnings: [], notes: [], failedClips: 0, unlikeFrames: null, soundsLeftOut: 0 },
   ...o,
 });
 const failed = (): ExportState => ({
@@ -184,7 +184,7 @@ describe("what is said", () => {
   });
 
   it("the end in one toast, and the details in Output", () => {
-    tell(done({ warnings: ["No sound yet"], notes: ["Space was short"] }));
+    tell(done({ soundsLeftOut: 1, warnings: ["No sound yet"], notes: ["Space was short"] }));
     expect(toasts()).toEqual([["Exported teaser.mp4 with problems", "warn"]]);
     expect(listOutput().map((e) => [e.level, e.text])).toEqual([
       ["warn", "No sound yet"],
@@ -192,7 +192,7 @@ describe("what is said", () => {
     ]);
   });
 
-  it.each([{ failedClips: 1 }, { unlikeFrames: 2 }, { warnings: ["No sound yet"] }])(
+  it.each([{ failedClips: 1 }, { unlikeFrames: 2 }, { soundsLeftOut: 1 }])(
     "that a video with %o has problems, in the toast or over the open popover",
     (o) => {
       tell(done(o));

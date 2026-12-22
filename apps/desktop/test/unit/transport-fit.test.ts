@@ -20,8 +20,7 @@ it("shows Export's word before the frame count, then its icon, then lists it in 
   expect(shown(683)).toMatchObject({ export: "word", detail: false, tools: true });
   expect(shown(593)).toMatchObject({ export: "icon", tools: true, ends: true });
   for (let room = 338; room < 594; room++)
-    if (room < 418 || (room >= 450 && room < 482) || room >= 514)
-      expect(shown(room).export, `${room}`).toBe("icon");
+    if (room < 418 || room >= 514) expect(shown(room).export, `${room}`).toBe("icon");
   expect(shown(337)).toMatchObject({ export: "menu", time: true, steps: true });
   expect(shown(241)).toMatchObject({ export: "menu", time: false, steps: true });
 });
@@ -30,7 +29,8 @@ it("lists Export in the menu before the step buttons", () => {
   expect(shown(514)).toMatchObject({ export: "icon", steps: true, tools: true });
   for (let room = 482; room < 514; room++)
     expect(shown(room), `${room}`).toMatchObject({ export: "menu", steps: true, tools: true });
-  expect(shown(481)).toMatchObject({ export: "icon", steps: false, tools: true });
+  // and leaves it there when they go too: no icon that comes and goes
+  expect(shown(481)).toMatchObject({ export: "menu", steps: false, tools: true });
 });
 
 it("keeps the four tools in the row as long as it did without Export (#378)", () => {

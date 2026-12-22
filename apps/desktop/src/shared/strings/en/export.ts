@@ -263,7 +263,7 @@ export const exporting = {
     note: "In the Export Video dialog's footer, why the export can't start: the drive is too full. The next sentence says what to do.",
   },
   "export.problem.space.fix": {
-    text: "Free some on that drive.",
+    text: "Free some space.",
     slot: "errorFix",
     note: 'Follows "Not enough space." when the missing amount isn\'t known.',
   },

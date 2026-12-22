@@ -468,7 +468,7 @@ describe("the export in the status bar", () => {
     await a.waitFor("document.activeElement !== document.body");
   });
 
-  it("says that a video without a clip has problems, in one place's words as in the other's", {
+  it("says that a video with a clip that failed has problems, in one place's words as in the other's", {
     timeout: INTEGRATION_TIMEOUT_MS + FRAMES_WAIT_MS,
   }, async () => {
     const dir = film(30, [{ id: "b", component: "Boom", from: 30, duration: 10, props: {} }]);
@@ -489,7 +489,7 @@ describe("the export in the status bar", () => {
     expect(await a.ui(`document.querySelector('${PLACE}').getAttribute("aria-label")`)).toBe(said);
     expect(await a.ui(`!!document.querySelector('${PLACE} .k-badge--warn')`)).toBe(true);
     await clickOn(a, PLACE);
-    await a.waitFor(`${words}.includes("1 clip is missing: its code failed")`);
+    await a.waitFor(`${words}.includes("1 clip couldn't be drawn")`);
     expect(await a.ui(words)).toContain("Exported with problems, ");
     expect(await a.ui(`${SHEET}.getAttribute("aria-label")`)).toBe(said);
     expect(await a.ui(OUTSIDE)).toEqual([]);

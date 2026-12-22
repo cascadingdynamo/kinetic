@@ -72,15 +72,18 @@ export function failureWords(code: string): NoticeError & { fix: UiText<"errorFi
 }
 
 type Done = Extract<ExportState, { state: "done" }>;
-/** Whether the finished video isn't all it should be. */
-export const flawed = (s: Done) =>
-  s.failedClips > 0 || (s.unlikeFrames ?? 0) > 0 || s.warnings.length > 0;
+/** Why the finished video isn't all it should be, a line for each reason; none when it is. */
+export const problemLines = (s: Done): UiText<"notice">[] => [
+  ...(s.failedClips > 0 ? [t("export.done.clips", { count: s.failedClips })] : []),
+  ...(s.unlikeFrames ? [t("export.done.frames", { count: s.unlikeFrames })] : []),
+  ...(s.soundsLeftOut > 0 ? [t("export.done.sounds", { count: s.soundsLeftOut })] : []),
+];
 
 /** How a finished export is told, the same in the toast, the status bar and to a screen reader.
     "warn": there is something to read about it. */
 export function doneWords(s: Done) {
   const name = userText(s.name);
-  if (flawed(s))
+  if (problemLines(s).length > 0)
     return {
       tone: "warn",
       toast: t("export.done.flawed", { name }),

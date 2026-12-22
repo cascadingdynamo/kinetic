@@ -56,7 +56,7 @@ export const exportStatus = {
   "export.done.flawed": {
     text: "Exported {name} with problems",
     slot: "toast",
-    note: "When an export is done but the video isn't all it should be: clips or sounds are missing, or frames differ. The small window says which. {name}: 'teaser.mp4'.",
+    note: "When an export is done but the video isn't all it should be: clips couldn't be drawn, sounds are left out, or frames differ. The small window says which. {name}: 'teaser.mp4'.",
   },
   "export.done.status": {
     text: "Exported {name}",
@@ -89,14 +89,24 @@ export const exportStatus = {
     note: "In the small window about a finished export whose file has another name than the one the user chose. {asked}: 'teaser.mp4'.",
   },
   "export.done.clips": {
-    text: "{count, plural, one {# clip is missing: its code failed} other {# clips are missing: their code failed}}",
+    text: "{count, plural, one {# clip couldn't be drawn} other {# clips couldn't be drawn}}",
     slot: "notice",
-    note: "In the small window about a finished export: clips left out of the video.",
+    note: "In the small window about a finished export: clips with a red box in their place in the video, because their code failed, or an image or font isn't set or can't be used.",
   },
   "export.done.frames": {
     text: "{count, plural, one {# frame doesn't match the project} other {# frames don't match the project}}",
     slot: "notice",
     note: "In the small window about a finished export: frames of the file that aren't as they were drawn.",
+  },
+  "export.done.frames.unchecked": {
+    text: "The frames weren't compared with the project",
+    slot: "description",
+    note: "In the small window about a finished export, under its length and size: each frame of the file couldn't be compared with the one Kinetic drew, mostly because the video is long or large. A fact, not a problem.",
+  },
+  "export.done.sounds": {
+    text: "{count, plural, one {# sound is left out} other {# sounds are left out}}",
+    slot: "notice",
+    note: "In the small window about a finished export: audio clips that would be heard but aren't in the video.",
   },
   "export.done.more": {
     text: "More about this video is in Output",
