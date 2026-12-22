@@ -232,6 +232,12 @@ const bridge: KineticBridge = {
     snapshotCount: () => ipcRenderer.invoke("project:snapshotCount"),
     listSnapshots: () => ipcRenderer.invoke("project:listSnapshots"),
     drafts: () => ipcRenderer.invoke("drafts:list"),
+    waitingDrafts: () => ipcRenderer.invoke("drafts:waiting"),
+    onDrafts(cb) {
+      const on = () => cb();
+      ipcRenderer.on("drafts:changed", on);
+      return () => ipcRenderer.off("drafts:changed", on);
+    },
     reviewDraft: (agent, id, revision, choices) =>
       ipcRenderer.invoke("drafts:review", agent, id, revision, choices),
     previewDraft: (agent, id, revision, choices, version) =>

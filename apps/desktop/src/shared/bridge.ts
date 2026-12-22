@@ -103,7 +103,8 @@ export interface DraftAcceptance {
 }
 /** A pending draft of the open project, or one Kinetic can't read. */
 export type DraftSummary =
-  | { agent: string; id: string; revision: string }
+  /** `saved`: when its file was last written, in ms: tells two drafts of one agent apart. */
+  | { agent: string; id: string; revision: string; saved: number }
   | { problem: string /** its file name in the drafts folder, to discard it by */; file: string };
 export type DraftChange =
   | { status: "selected"; field?: DraftField }
@@ -127,8 +128,10 @@ export interface DraftReview {
   applied: boolean;
   /** Interrupted, and project.json changed since: its changes may be in it, or not. */
   maybeApplied: boolean;
-  /** Each call the agent proposed, in order, and what review makes of it. */
-  steps: { call: OperationCall; change: DraftChange }[];
+  /** Each call the agent proposed, in order, and what review makes of it. `names`: what it refers
+      to as the draft had it before that call (`namesBefore`), for what the project hasn't got, with its `settings`, the `key` the call
+      changes and how many `clips` its track has. */
+  steps: { call: OperationCall; change: DraftChange; names?: unknown }[];
   /** What accepting writes, as one batch, and the ids it makes. */
   calls: OperationCall[];
   ids: string[];
@@ -620,6 +623,11 @@ export interface KineticBridge {
     listSnapshots(): Promise<SnapshotInfo[]>;
     /** The open project's pending agent drafts (#401); none with no project open. */
     drafts(): Promise<DraftSummary[]>;
+    /** The file names of all drafts that wait, unread: enough to count them. */
+    waitingDrafts(): Promise<string[]>;
+    /** Calls `cb` when `waitingDrafts` may answer something else: a draft came, changed or went,
+        or another project (or none) is open. */
+    onDrafts(cb: () => void): () => void;
     /** A draft replayed on the project as it is now, with the creator's choices. */
     reviewDraft(
       agent: string,

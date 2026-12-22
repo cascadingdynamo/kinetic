@@ -13,6 +13,7 @@ import type { ProjectChangeBy as ChangeBy } from "../shared/bridge.js";
 import { agentOf, DEFAULT_AGENT } from "../shared/change-by.js";
 import { clipName as shownClipName } from "../shared/clip-name.js";
 import type { ComponentTable } from "../shared/component-table.js";
+import { clipIdOf, isObj, type Obj, str } from "../shared/names-before.js";
 import { en, listText, type StringKey, t, type UiText, userText } from "../shared/strings/index.js";
 
 /**
@@ -51,15 +52,15 @@ export interface NameSource {
   readonly earlier?: readonly unknown[];
   readonly components?: ComponentTable | null;
   readonly settingTitle?: (id: string) => string | undefined;
+  /** A project setting's value in words; undefined for one that has none (a list and the like). */
+  readonly settingValue?: (id: string, value: unknown) => string | undefined;
+  /** A check's name by what a mute calls it; undefined for one that no source names. */
+  readonly checkTitle?: (check: string) => string | undefined;
   /** A label key's text in the current language, Kinetic's or a running extension's (the page
       gives the extension host's `extensionText`); undefined when no one has it. Without it, only
       Kinetic's own keys have text. */
   readonly keyText?: (key: string) => string | undefined;
 }
-
-type Obj = Record<string, unknown>;
-const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
-const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 
 /**
  * The agent's name in `by` for a sentence: undefined when no agent made it, null when the agent
@@ -139,15 +140,58 @@ function titleIn(props: Record<string, PropDef> | undefined, key: string): UiTex
   return title ? userText(title) : undefined;
 }
 
-/** A modifier of `clip` by its type ("Shadow"), else its id; and its props' definitions. */
+/** The props that `clip`'s component declares, when it is known. */
+function propsOf(clip: Obj | undefined, src: NameSource): Record<string, PropDef> | undefined {
+  const component = str(clip?.component);
+  if (component === undefined) return undefined;
+  const def = registryOf({ components: src.components ?? null }).get(component);
+  return def?.props as Record<string, PropDef> | undefined;
+}
+
+/** The type of a clip's modifier in the first of `src`'s documents whose clip has it: a draft can add
+    one to a clip that the project has without it. */
+function modifierType(src: NameSource, clipId: string | undefined, id: string): string | undefined {
+  for (const doc of docsOf(src)) {
+    const m = byId(clipIn(doc, clipId)?.modifiers, id);
+    if (m) return str(m.type);
+  }
+  return undefined;
+}
+
+/** A clip's modifier by its type ("Shadow"), else its id; and its props' definitions. */
 function modifierNamed(
-  clip: Obj | undefined,
+  src: NameSource,
+  clipId: string | undefined,
   id: string,
 ): { name: UiText; props?: Record<string, PropDef> } {
-  const m = clip ? byId(clip.modifiers, id) : undefined;
-  const type = str(m?.type);
+  const type = modifierType(src, clipId, id);
   if (type === undefined) return { name: userText(id) };
   return { name: userText(type), props: getModifier(type)?.props as Record<string, PropDef> };
+}
+
+/** A modifier of a clip by its type; undefined when no document of `src` has it. */
+export function knownModifier(
+  src: NameSource,
+  clipId: string | undefined,
+  id: string | undefined,
+): UiText | undefined {
+  const type = id === undefined ? undefined : modifierType(src, clipId, id);
+  return type === undefined ? undefined : userText(type);
+}
+
+/** What declares the prop at `path` of a clip or of its modifier, when that is known. */
+export function valueDef(
+  path: readonly unknown[],
+  clipId: string,
+  src: NameSource,
+): PropDef | undefined {
+  const [where, a, , b] = path.map(str);
+  const props =
+    where === "modifiers"
+      ? modifierNamed(src, clipId, a ?? "").props
+      : propsOf(clipOf(src, clipId), src);
+  const key = where === "modifiers" ? b : a;
+  return props && key !== undefined && Object.hasOwn(props, key) ? props[key] : undefined;
 }
 
 /**
@@ -164,17 +208,10 @@ export function valueName(
 ): UiText | undefined {
   const [where, a, , b] = path.map(str);
   if (where === "transform" && a !== undefined) return TRANSFORM_NAMES[a]?.() ?? userText(a);
-  const clip = clipOf(src, clipId);
-  if (where === "props" && a !== undefined) {
-    const component = str(clip?.component);
-    const def =
-      component === undefined
-        ? undefined
-        : registryOf({ components: src.components ?? null }).get(component);
-    return titleIn(def?.props as Record<string, PropDef> | undefined, a) ?? userText(a);
-  }
+  if (where === "props" && a !== undefined)
+    return titleIn(propsOf(clipOf(src, clipId), src), a) ?? userText(a);
   if (where === "modifiers" && a !== undefined && b !== undefined) {
-    const modifier = modifierNamed(clip, a);
+    const modifier = modifierNamed(src, clipId, a);
     const prop = titleIn(modifier.props, b) ?? userText(b);
     return t("history.value.modifierProp", { prop, modifier: modifier.name });
   }
@@ -183,8 +220,6 @@ export function valueName(
 
 const pathOf = (c: OperationCall): readonly unknown[] =>
   isObj(c.payload) && Array.isArray(c.payload.path) ? c.payload.path : [];
-const clipIdOf = (c: OperationCall): string | undefined =>
-  isObj(c.payload) ? str(c.payload.clip) : undefined;
 
 /**
  * The one value all of `calls` changed, or undefined when they changed different values (or
@@ -252,7 +287,7 @@ const OP_NAMES: Record<
     const id = first && isObj(first.payload) ? str(first.payload.modifier) : undefined;
     if (ids.size !== 1 || on.size !== 1 || id === undefined)
       return t("history.op.setModifierEnabled");
-    const modifier = modifierNamed(clipOf(src, clipIdOf(first as OperationCall)), id).name;
+    const modifier = modifierNamed(src, clipIdOf(first as OperationCall), id).name;
     return on.has(true)
       ? t("history.op.modifierOn", { modifier })
       : t("history.op.modifierOff", { modifier });
@@ -385,15 +420,23 @@ function oneSavedName(v: Touched, src: NameSource, before: unknown): UiText {
   return t("history.op.changeValue", { value: touchedName(v, src) });
 }
 
-/** Use the Timeline's name from the same document as the rest of this entry. */
-function clipName(src: NameSource, id: string): string {
+/** A clip's name as the Timeline shows it; undefined when no document of `src` has the clip. */
+export function knownClip(src: NameSource, id: string | undefined): string | undefined {
   const clip = clipOf(src, id);
-  return clip ? shownClipName(clip, src.components) : id;
+  return clip && shownClipName(clip, src.components);
 }
+/** A track's name; undefined when no document of `src` has one for it. */
+export const knownTrack = (src: NameSource, id: string): string | undefined =>
+  str(itemOf(src, "tracks", id)?.name) || undefined;
+/** An asset's path; undefined when no document of `src` has the asset. */
+export const knownAsset = (src: NameSource, id: string): string | undefined =>
+  str(itemOf(src, "assets", id)?.path) || undefined;
+
+/** Use the Timeline's name from the same document as the rest of this entry. */
+const clipName = (src: NameSource, id: string): string => knownClip(src, id) ?? id;
 
 /** A track's name, else its id. */
-const trackName = (src: NameSource, id: string): string =>
-  str(itemOf(src, "tracks", id)?.name) || id;
+const trackName = (src: NameSource, id: string): string => knownTrack(src, id) ?? id;
 
 /** A project setting's title, else its id. */
 const settingName = (src: NameSource, id: string): string => src.settingTitle?.(id) || id;
@@ -403,7 +446,7 @@ const settingName = (src: NameSource, id: string): string => src.settingTitle?.(
 function valueOfClip(path: readonly string[], clip: string, src: NameSource): UiText | undefined {
   const [first, second] = path;
   return first === "modifiers" && path[2] !== "props" && second !== undefined
-    ? modifierNamed(clipOf(src, clip), second).name
+    ? modifierNamed(src, clip, second).name
     : valueName(path, clip, src);
 }
 
@@ -436,7 +479,7 @@ export function touchedName(touched: Touched, src: NameSource = {}, useClipId = 
   if (first === "prefs" && second !== undefined)
     return t("history.value.pref", { setting: settingName(src, second) });
   if (first === "assets" && second !== undefined)
-    return t("history.value.asset", { asset: str(itemOf(src, "assets", second)?.path) || second });
+    return t("history.value.asset", { asset: knownAsset(src, second) ?? second });
   // the whole file: its name, never translated
   return userText("project.json");
 }
@@ -498,64 +541,6 @@ export function docBeforeSave(inverse: readonly OperationCall[]): unknown {
   return inverse.length === 1 && only?.type === "replaceDocument" && isObj(only.payload)
     ? only.payload.doc
     : undefined;
-}
-
-/** Keep only own strings so an unrelated project field cannot carry an object into History. */
-const pick = (o: Obj, keys: readonly string[]): Obj =>
-  Object.fromEntries(
-    keys.filter((k) => Object.hasOwn(o, k) && typeof o[k] === "string").map((k) => [k, o[k]]),
-  );
-
-/**
- * What an entry keeps to name itself (re-review S1): from `doc`, the document before the change,
- * only the clips, tracks and assets `calls` and `touched` refer to, each with only what a name is
- * read from (a clip's name, component, asset and modifiers' id, type and name; a track's name; an
- * asset's path). Document-shaped, so the lookups here read it as they read a document; its size
- * follows the entry's, never the project's, and it shares nothing with the document. Every entry
- * keeps it the same way: a change made in Kinetic, a kept change, a save from another process.
- * Undefined when there is no document.
- */
-export function namesBefore(
-  doc: unknown,
-  calls: readonly OperationCall[],
-  touched: readonly Touched[],
-): unknown {
-  if (!isObj(doc)) return undefined;
-  const clips = new Set<string>();
-  const tracks = new Set<string>();
-  const assets = new Set<string>();
-  for (const c of calls) {
-    const clip = clipIdOf(c);
-    if (clip !== undefined) clips.add(clip);
-    const track = isObj(c.payload) ? str(c.payload.track) : undefined;
-    if (track !== undefined) tracks.add(track);
-  }
-  for (const v of touched) {
-    if ("file" in v) continue;
-    if (v.clip !== undefined) clips.add(v.clip);
-    const [first, second] = v.path;
-    if (first === "tracks" && typeof second === "string") tracks.add(second);
-    if (first === "assets" && typeof second === "string") assets.add(second);
-  }
-  const keptTracks = (Array.isArray(doc.tracks) ? doc.tracks : [])
-    .filter(isObj)
-    .flatMap((track) => {
-      const kept = (Array.isArray(track.clips) ? track.clips : [])
-        .filter((c): c is Obj => isObj(c) && clips.has(str(c.id) ?? ""))
-        .map((c) => ({
-          ...pick(c, ["id", "name", "component", "asset"]),
-          modifiers: (Array.isArray(c.modifiers) ? c.modifiers : [])
-            .filter(isObj)
-            .map((m) => pick(m, ["id", "type", "name"])),
-        }));
-      return kept.length > 0 || tracks.has(str(track.id) ?? "")
-        ? [{ ...pick(track, ["id", "name"]), clips: kept }]
-        : [];
-    });
-  const keptAssets = (Array.isArray(doc.assets) ? doc.assets : [])
-    .filter((a): a is Obj => isObj(a) && assets.has(str(a.id) ?? ""))
-    .map((a) => pick(a, ["id", "path"]));
-  return { tracks: keptTracks, assets: keptAssets };
 }
 
 /**

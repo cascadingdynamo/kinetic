@@ -124,6 +124,30 @@
     grid-column: 2;
   }
 }
+/* Narrower than the key column and its neighbours: the keys' line takes the whole row, and a
+   switch's name gives way, so no column reaches past the panel. */
+@container inspector (max-width: 140px) {
+  .k-insp-row {
+    column-gap: var(--k-space-1);
+  }
+  .k-insp-row,
+  .k-insp-row--named {
+    grid-template-columns: minmax(0, 1fr) var(--k-badge-icon-slot-w);
+  }
+  .k-insp-row--switch,
+  .k-insp-row--switch.k-insp-row--bare {
+    grid-template-columns:
+      minmax(0, var(--k-insp-name-w-narrow)) minmax(var(--k-toggle-w), 1fr)
+      var(--k-badge-icon-slot-w);
+  }
+  .k-insp-row:not(.k-insp-row--switch) > :has(+ .k-insp-key) {
+    grid-column: 1;
+  }
+  .k-insp-key {
+    grid-column: 1 / -1;
+    justify-self: end;
+  }
+}
 .k-insp-name {
   overflow: hidden;
   color: var(--k-dim);

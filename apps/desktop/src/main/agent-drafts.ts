@@ -228,14 +228,12 @@ async function requireFolder(folder: string, io: FileIo) {
   if (!(await available(folder, io))) throw new TargetChanged();
 }
 
-async function names(folder: string, io: FileIo) {
-  const files = (await io.readdir(folder)).filter((s) => /^[a-f0-9]{64}\.json$/i.test(s));
-  if (files.length > MAX_DRAFTS) throw new DraftError("full");
-  return files.sort();
+async function draftFiles(folder: string, io: FileIo) {
+  return (await io.readdir(folder)).filter((s) => /^[a-f0-9]{64}\.json$/i.test(s)).sort();
 }
 
 async function requireRoom(folder: string, io: FileIo) {
-  if ((await names(folder, io)).length >= MAX_DRAFTS) throw new DraftError("full");
+  if ((await draftFiles(folder, io)).length >= MAX_DRAFTS) throw new DraftError("full");
 }
 
 // The shared writer guards the file itself. Check the project folders too, including
@@ -268,7 +266,7 @@ async function inspect(path: string, io: FileIo) {
   if (bytes.length > limit) throw new DraftError("oversize");
   await requireFolder(folder, io);
   await file.check(path);
-  return { bytes, check: file.check };
+  return { bytes, saved: file.entry.mtimeMs ?? 0, check: file.check };
 }
 
 async function open(folder: string, name: string, io: FileIo) {
@@ -350,15 +348,26 @@ async function endByName(folder: string, name: string, ending: Ending | null, io
   for (const { s } of aged.slice(0, ended.length - MAX_ENDED)) await io.rm(join(folder, s));
 }
 
+/** The files of the drafts that wait, readable or not, without reading any: for a count. */
+export async function waitingDrafts(dir: string, part: Partial<FileIo> = {}): Promise<string[]> {
+  const io = ioOf(part);
+  const folder = folderOf(dir);
+  return (await available(folder, io)) ? draftFiles(folder, io) : [];
+}
+
 export async function listDrafts(dir: string, part: Partial<FileIo> = {}) {
   const io = ioOf(part);
   const folder = folderOf(dir);
-  const list: ((DraftKey & Version) | { problem: DraftError["code"]; file: string })[] = [];
+  const list: (
+    | (DraftKey & Version & { saved: number })
+    | { problem: DraftError["code"]; file: string }
+  )[] = [];
   if (!(await available(folder, io))) return list;
-  for (const name of await names(folder, io)) {
+  // more than that were put there by hand: the next ones follow as these are ended
+  for (const name of (await draftFiles(folder, io)).slice(0, MAX_DRAFTS)) {
     try {
       const d = await open(folder, name, io);
-      if (d) list.push({ agent: d.agent, id: d.id, ...d.version });
+      if (d) list.push({ agent: d.agent, id: d.id, ...d.version, saved: d.saved });
     } catch (e) {
       if (!(e instanceof DraftError)) throw e;
       list.push({ problem: e.code, file: name });

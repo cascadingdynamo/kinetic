@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { setLocale, userText as u } from "../../src/shared/strings/index.js";
 import { CardPicker, focusFellOut, heldAfterBlur } from "../../src/ui/look/kit/CardPicker.js";
+import { Checkbox, type CheckboxProps } from "../../src/ui/look/kit/Checkbox.js";
 import { ColorField } from "../../src/ui/look/kit/ColorField.js";
 import { CARD_COLUMNS } from "../../src/ui/look/kit/card-grid-math.js";
 import { DialogFoot } from "../../src/ui/look/kit/DialogFoot.js";
@@ -33,7 +34,11 @@ import { Select } from "../../src/ui/look/kit/Select.js";
 import { Slider } from "../../src/ui/look/kit/Slider.js";
 import { TextField } from "../../src/ui/look/kit/TextField.js";
 import { Toggle } from "../../src/ui/look/kit/Toggle.js";
-import { titleRepeatsName, tooltipDescription } from "../../src/ui/look/kit/Tooltip.js";
+import {
+  accessibleName,
+  titleRepeatsName,
+  tooltipDescription,
+} from "../../src/ui/look/kit/Tooltip.js";
 
 const field = (combobox?: { controls: string; expanded: boolean; activeDescendant?: string }) =>
   renderToStaticMarkup(
@@ -107,6 +112,92 @@ describe("TextField combobox", () => {
     const html = field({ controls: "list-1", expanded: false });
     expect(html).toContain('aria-expanded="false"');
     expect(html).not.toContain("aria-activedescendant");
+  });
+});
+
+/** A Checkbox whose elements `pressIn` gets. */
+function Pressed({ pressIn, ...props }: CheckboxProps & { pressIn: (el: unknown) => void }) {
+  const el = Checkbox(props);
+  pressIn(el);
+  return el;
+}
+
+describe("Checkbox", () => {
+  const html = (props: object) =>
+    renderToStaticMarkup(
+      h(Checkbox, { label: u("Move Clip"), checked: true, onChange: () => {}, ...props }),
+    );
+
+  it("off, says so and keeps the keyboard, so its reason can be read there", () => {
+    const off = html({ disabled: true, title: u("Move Clip can't go in: the timing changed") });
+    expect(off).toContain('aria-disabled="true"');
+    expect(off).not.toMatch(/ disabled(=|\s|>)/);
+    // the reason is a description, not the browser's own tip, which no keyboard shows
+    expect(off).not.toContain(" title=");
+    expect(html({})).not.toContain("aria-disabled");
+  });
+
+  it("off, takes no press", () => {
+    type El = { type?: unknown; props?: { children?: unknown; onChange?: (e: object) => void } };
+    /** Presses each input in `n`, as React would. */
+    const pressIn = (n: unknown): void => {
+      if (Array.isArray(n)) {
+        for (const each of n) pressIn(each);
+        return;
+      }
+      const { type, props } = (n ?? {}) as El;
+      if (type === "input") props?.onChange?.({ currentTarget: { checked: false } });
+      if (props?.children) pressIn(props.children);
+    };
+    const press = (disabled: boolean) => {
+      const onChange = vi.fn();
+      // rendered through a component of our own, whose elements can be read
+      renderToStaticMarkup(
+        h(Pressed, { label: u("Move Clip"), checked: true, onChange, disabled, pressIn }),
+      );
+      return onChange.mock.calls;
+    };
+    expect(press(false)).toEqual([[false]]);
+    expect(press(true)).toEqual([]);
+  });
+
+  it("is named by its label's words, so its tip adds only the reason", () => {
+    vi.stubGlobal("NodeFilter", { SHOW_ELEMENT: 1, SHOW_TEXT: 4 });
+    try {
+      const words = [{ textContent: "Move Clip" }];
+      const createTreeWalker = (root: { words: typeof words }) => {
+        const nodes = [...root.words];
+        return { nextNode: () => nodes.shift() ?? null };
+      };
+      const ownerDocument = { createTreeWalker };
+      const label = { words, ownerDocument };
+      const input = {
+        words: [],
+        ownerDocument,
+        ariaLabelledByElements: null,
+        getAttribute: () => null,
+        closest: (s: string) => (s === "label" ? label : null),
+      };
+      const name = accessibleName(input as never);
+      expect(tooltipDescription(name, "Move Clip can't go in: it is locked")).toBe(
+        "can't go in: it is locked",
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("with or without a tip it is one element tree, so turning it on or off keeps the focus", () => {
+    const shape = (s: string) =>
+      s.replace(/<span id=.*?<\/span>/, "").replace(/ aria-disabled="true"/, "");
+    expect(shape(html({ title: u("Already in the project"), disabled: true }))).toBe(
+      shape(html({})),
+    );
+  });
+
+  it("shrink cuts a long label in its row", () => {
+    expect(html({ shrink: true })).toContain("k-checkbox--shrink");
+    expect(html({ shrink: true })).toContain("k-tip-anchor--shrink");
   });
 });
 
