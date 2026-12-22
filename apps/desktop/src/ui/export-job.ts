@@ -7,7 +7,7 @@
 import type { ExportAsk, ExportStart, ExportState } from "../shared/exports.js";
 import { t, userText } from "../shared/strings/index.js";
 import { commandStatesChanged } from "./commands/registry.js";
-import { failureWords } from "./exporting/export-words.js";
+import { doneWords, failureWords } from "./exporting/export-words.js";
 import { changesAnsweredInTime, unsavedCount } from "./history.js";
 import { notifyAll } from "./listeners.js";
 import { confirm } from "./look/kit/confirm.js";
@@ -105,7 +105,8 @@ function logEnd(state: ExportState): void {
   if (state.state === "failed")
     appendOutput({ level: "error", source: "Export", text: state.problem.message });
   else if (state.state === "done")
-    for (const text of state.warnings) appendOutput({ level: "warn", source: "Export", text });
+    for (const text of [...state.warnings, ...state.notes])
+      appendOutput({ level: "warn", source: "Export", text });
 }
 
 /** Says once how an export ended: a toast, or the open popover's own words. */
@@ -121,18 +122,11 @@ function sayEnd(state: ExportState): void {
     if (open) said = words;
     else toast(words, "bad");
   } else if (state.state === "done") {
-    const { asked } = state;
-    const words =
-      asked === undefined
-        ? t("export.done", { name })
-        : t("export.done.beside", { name, asked: userText(asked) });
+    const { tone, toast: words } = doneWords(state);
     if (open) said = words;
-    else toast(words, asked !== undefined || flaws(state) ? "warn" : "ok");
+    else toast(words, tone);
   }
 }
-/** Whether the finished video isn't all it should be. */
-const flaws = (s: Extract<ExportState, { state: "done" }>) =>
-  s.failedClips > 0 || (s.unlikeFrames ?? 0) > 0 || s.warnings.length > 0;
 
 /** Connects the page to main's export, also one that a page before this one started. */
 export function connectExports(): () => void {

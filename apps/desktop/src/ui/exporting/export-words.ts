@@ -1,6 +1,7 @@
 /** Exporting in words: why one didn't start or failed, by its code (main's own message can hold
     words meant for agents), how long a video is, and how large. */
 import { roomToFree } from "../../shared/disk-room.js";
+import type { ExportState } from "../../shared/exports.js";
 import { currentLocale, t, type UiText, userText } from "../../shared/strings/index.js";
 import type { NoticeError } from "../look/kit/Notice.js";
 
@@ -68,6 +69,36 @@ export function failureWords(code: string): NoticeError & { fix: UiText<"errorFi
     default:
       return { what: t("export.failed.other"), fix: t("export.failed.other.fix") };
   }
+}
+
+type Done = Extract<ExportState, { state: "done" }>;
+/** Whether the finished video isn't all it should be. */
+export const flawed = (s: Done) =>
+  s.failedClips > 0 || (s.unlikeFrames ?? 0) > 0 || s.warnings.length > 0;
+
+/** How a finished export is told, the same in the toast, the status bar and to a screen reader.
+    "warn": there is something to read about it. */
+export function doneWords(s: Done) {
+  const name = userText(s.name);
+  if (flawed(s))
+    return {
+      tone: "warn",
+      toast: t("export.done.flawed", { name }),
+      status: t("export.done.flawed.status", { name }),
+    } as const;
+  if (s.asked !== undefined) {
+    const names = { name, asked: userText(s.asked) };
+    return {
+      tone: "warn",
+      toast: t("export.done.beside", names),
+      status: t("export.done.beside.status", names),
+    } as const;
+  }
+  return {
+    tone: "ok",
+    toast: t("export.done", { name }),
+    status: t("export.done.status", { name }),
+  } as const;
 }
 
 /** "42%", as the language writes it. */

@@ -528,7 +528,8 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
         frames: total,
         ...{ fps, width, height },
         bytes: r.video?.bytes ?? 0,
-        warnings: [...exportWarnings(o.shape, range), ...checkWarnings(r)],
+        warnings: exportWarnings(o.shape, range),
+        notes: checkWarnings(r),
         failedClips: new Set(r.clipErrors.map((c) => c.clipId)).size,
         unlikeFrames: r.unlikeFrames?.length ?? null,
       };

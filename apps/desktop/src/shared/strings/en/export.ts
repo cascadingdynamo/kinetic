@@ -163,7 +163,7 @@ export const exporting = {
     note: "In the Export Video dialog's footer, why the export didn't start. The next sentence says what to do.",
   },
   "export.problem.unsaved.fix": {
-    text: "Try again in a moment.",
+    text: "Try again soon.",
     slot: "errorFix",
     note: 'Follows "The project isn\'t saved yet."',
   },
@@ -178,14 +178,14 @@ export const exporting = {
     note: 'Follows "The folder isn\'t there."',
   },
   "export.problem.write": {
-    text: "Kinetic can't write there.",
+    text: "Can't write to this folder.",
     slot: "errorWhat",
     note: "In the Export Video dialog's footer, why the export didn't start. The next sentence says what to do.",
   },
   "export.problem.write.fix": {
-    text: "Choose another folder.",
+    text: "Choose another.",
     slot: "errorFix",
-    note: 'Follows "Kinetic can\'t write there."',
+    note: 'Follows "Can\'t write to this folder."',
   },
   "export.problem.taken": {
     text: "A folder has this name.",
@@ -193,7 +193,7 @@ export const exporting = {
     note: "In the Export Video dialog's footer, why the export didn't start. The next sentence says what to do.",
   },
   "export.problem.taken.fix": {
-    text: "Choose another name.",
+    text: "Try another name.",
     slot: "errorFix",
     note: 'Follows "A folder has this name."',
   },
@@ -203,7 +203,7 @@ export const exporting = {
     note: "In the Export Video dialog's footer, why the export didn't start. The next sentence says what to do.",
   },
   "export.problem.inUse.fix": {
-    text: "Choose another name.",
+    text: "Try another name.",
     slot: "errorFix",
     note: 'Follows "The project uses this file."',
   },
@@ -223,19 +223,19 @@ export const exporting = {
     note: "In the Export Video dialog's footer, why the export didn't start. The next sentence says what to do.",
   },
   "export.problem.blocked.fix": {
-    text: "Fix those in Live Checks.",
+    text: "See Live Checks.",
     slot: "errorFix",
     note: 'Follows "The project has errors."',
   },
   "export.problem.range": {
-    text: "The marks don't fit the video.",
+    text: "The marks don't fit.",
     slot: "errorWhat",
     note: "In the Export Video dialog's footer, why the export didn't start. The next sentence says what to do.",
   },
   "export.problem.range.fix": {
     text: "Mark the range again.",
     slot: "errorFix",
-    note: 'Follows "The marks don\'t fit the video."',
+    note: 'Follows "The marks don\'t fit."',
   },
   "export.problem.closed": {
     text: "The project was closed.",
@@ -263,7 +263,7 @@ export const exporting = {
     note: "In the Export Video dialog's footer, why the export can't start: the drive is too full. The next sentence says what to do.",
   },
   "export.problem.space.fix": {
-    text: "Free up space on that drive.",
+    text: "Free some on that drive.",
     slot: "errorFix",
     note: 'Follows "Not enough space." when the missing amount isn\'t known.',
   },

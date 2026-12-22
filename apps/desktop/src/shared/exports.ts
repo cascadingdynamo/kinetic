@@ -61,8 +61,11 @@ export type ExportState = { id: number; name: string; project: string } & (
       width: number;
       height: number;
       bytes: number;
-      /** English, for Output. */
+      /** What the video lacks, such as sounds left out: English, for Output. */
       warnings: string[];
+      /** How it was made, such as without the graphics hardware: also for Output. Nothing is wrong
+          with the video. */
+      notes: string[];
       /** Clips left out because their code failed, and frames of the file unlike the drawn ones
           (null: not checked). */
       failedClips: number;

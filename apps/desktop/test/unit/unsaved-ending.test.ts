@@ -203,7 +203,7 @@ describe("a running export at the end", () => {
   let tell: (state: string) => void;
   const EXPORT = {
     ...{ id: 1, name: "a.mp4", project: "a", step: "drawing", done: 0, total: 9 },
-    ...{ warnings: [], failedClips: 0, unlikeFrames: null, by: "ending" },
+    ...{ warnings: [], notes: [], failedClips: 0, unlikeFrames: null, by: "ending" },
   };
   const start = vi.fn(async () => ({ ok: true, id: 1 }));
   /** The page connected to an export that runs. */

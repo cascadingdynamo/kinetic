@@ -31,7 +31,7 @@ const running = (step: "starting" | "drawing"): ExportState => ({
 const done = (o: object = {}): ExportState => ({
   ...of(),
   ...{ state: "done", frames: 9, fps: 30, width: 2, height: 2, bytes: 1 },
-  ...{ warnings: [], failedClips: 0, unlikeFrames: null },
+  ...{ warnings: [], notes: [], failedClips: 0, unlikeFrames: null },
   ...o,
 });
 const failed = (): ExportState => ({
@@ -184,9 +184,30 @@ describe("what is said", () => {
   });
 
   it("the end in one toast, and the details in Output", () => {
-    tell(done({ warnings: ["No sound yet"] }));
-    expect(toasts()).toEqual([["Exported teaser.mp4", "warn"]]);
-    expect(listOutput().map((e) => [e.level, e.text])).toEqual([["warn", "No sound yet"]]);
+    tell(done({ warnings: ["No sound yet"], notes: ["Space was short"] }));
+    expect(toasts()).toEqual([["Exported teaser.mp4 with problems", "warn"]]);
+    expect(listOutput().map((e) => [e.level, e.text])).toEqual([
+      ["warn", "No sound yet"],
+      ["warn", "Space was short"],
+    ]);
+  });
+
+  it.each([{ failedClips: 1 }, { unlikeFrames: 2 }, { warnings: ["No sound yet"] }])(
+    "that a video with %o has problems, in the toast or over the open popover",
+    (o) => {
+      tell(done(o));
+      expect(toasts()).toEqual([["Exported teaser.mp4 with problems", "warn"]]);
+      id++;
+      tell(running("drawing"));
+      openExport(true);
+      tell(done(o));
+      expect(exportSaid()).toBe("Exported teaser.mp4 with problems");
+    },
+  );
+
+  it("no problem for how the video was made", () => {
+    tell(done({ notes: ["Space was short"] }));
+    expect(toasts()).toEqual([["Exported teaser.mp4", "ok"]]);
   });
 
   it("the name it has instead of the one asked for", () => {

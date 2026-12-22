@@ -308,7 +308,7 @@ describe("restartKinetic", () => {
     await expect(restartKinetic()).resolves.toBe("cancelled");
     expect(restart).not.toHaveBeenCalled();
     expect(toasts.splice(0).map(([text]) => text)).toEqual(["Restart once the export is done"]);
-    hear({ ...of, state: "done", warnings: [], failedClips: 0, unlikeFrames: null });
+    hear({ ...of, state: "done", warnings: [], notes: [], failedClips: 0, unlikeFrames: null });
     expect(toasts.splice(0).map(([text]) => text)).toEqual(["Exported a.mp4"]);
     await restartKinetic();
     expect(restart).toHaveBeenCalledOnce();

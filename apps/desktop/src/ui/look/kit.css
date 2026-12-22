@@ -2840,6 +2840,9 @@ button.k-status-item:hover {
 button.k-status-item:active {
   background: var(--k-press);
 }
+.k-status-item--fill {
+  color: var(--k-text);
+}
 /* a state's colour stays while it is pointed at: it is what the item says */
 .k-status-item--ok,
 button.k-status-item--ok:hover {
@@ -2858,15 +2861,6 @@ button.k-status-item--bad:hover {
 .k-tip-anchor:has(> .k-status-item--fill),
 .k-status-item--fill {
   width: 100%;
-}
-.k-status-item--fill {
-  color: var(--k-text);
-}
-.k-status-item--fill.k-status-item--ok {
-  color: var(--k-ok);
-}
-.k-status-item--fill.k-status-item--bad {
-  color: var(--k-bad);
 }
 .k-status-item:focus-visible {
   outline: var(--k-focus);

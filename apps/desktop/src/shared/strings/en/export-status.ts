@@ -53,15 +53,35 @@ export const exportStatus = {
     slot: "toast",
     note: "When an export is done but another file had taken its name meanwhile. {name}: the name it has, 'teaser 2.mp4'. {asked}: the name the user chose, 'teaser.mp4'.",
   },
+  "export.done.flawed": {
+    text: "Exported {name} with problems",
+    slot: "toast",
+    note: "When an export is done but the video isn't all it should be: clips or sounds are missing, or frames differ. The small window says which. {name}: 'teaser.mp4'.",
+  },
   "export.done.status": {
     text: "Exported {name}",
     slot: "status",
     note: "Tooltip and accessible name of the check mark in the status bar, and the title of the small window it opens. {name}: 'teaser.mp4'.",
   },
+  "export.done.beside.status": {
+    text: "Exported as {name}: {asked} was taken",
+    slot: "status",
+    note: "Like the tooltip 'Exported teaser.mp4', when another file had taken the name meanwhile. {name}: the name it has, 'teaser 2.mp4'. {asked}: the name the user chose, 'teaser.mp4'.",
+  },
+  "export.done.flawed.status": {
+    text: "Exported {name} with problems",
+    slot: "status",
+    note: "Tooltip and accessible name of the warning mark in the status bar when a finished video isn't all it should be, and the title of the small window that says why. {name}: 'teaser.mp4'.",
+  },
   "export.done.facts": {
     text: "Exported, {time}, {size}",
     slot: "description",
     note: "In the small window about a finished export, under the video's name. {time}: its length ('10 s'), {size}: the file's size ('7.6 MB').",
+  },
+  "export.done.facts.flawed": {
+    text: "Exported with problems, {time}, {size}",
+    slot: "description",
+    note: "In place of 'Exported, 10 s, 7.6 MB' when the video isn't all it should be; the lines under it say why. {time}: its length, {size}: the file's size.",
   },
   "export.done.taken": {
     text: "The name {asked} was taken",

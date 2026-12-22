@@ -88,7 +88,7 @@ describe("an export", () => {
   const done = (o: object = {}): ExportState => ({
     ...of,
     ...{ state: "done", frames: 300, fps: 30, width: 2, height: 2, bytes: 7.6e6 },
-    ...{ warnings: [], failedClips: 0, unlikeFrames: null },
+    ...{ warnings: [], notes: [], failedClips: 0, unlikeFrames: null },
     ...o,
   });
   beforeEach(() => {
@@ -129,10 +129,32 @@ describe("an export", () => {
     const odd = shown(
       done({ asked: "a.mp4", failedClips: 1, unlikeFrames: 2, warnings: ["No sound"] }),
     );
+    expect(odd).toContain("Exported with problems, 10 s, 7.6 MB");
     expect(odd).toContain("The name a.mp4 was taken");
     expect(odd).toContain("1 clip is missing: its code failed");
     expect(odd).toContain("2 frames don't match the project".replace("'", "&#x27;"));
     expect(odd).toContain("More about this video is in Output");
+  });
+
+  it("marks how it ended after the export's own icon, and says it in the same words", () => {
+    const bad = { state: "failed", problem: { code: "export.failed", message: "" } } as const;
+    const ends: [ExportState, string, string][] = [
+      [done(), "ok", "Exported teaser.mp4"],
+      [done({ failedClips: 1 }), "warn", "Exported teaser.mp4 with problems"],
+      [done({ name: "a 2.mp4", asked: "a.mp4" }), "warn", "Exported as a 2.mp4: a.mp4 was taken"],
+      [{ ...of, ...bad }, "bad", "Couldn&#x27;t export teaser.mp4"],
+    ];
+    for (const [state, tone, words] of ends) {
+      run = state;
+      open = false;
+      expect(html(), words).toContain(`aria-label="${words}"`);
+      expect(html(), words).toMatch(
+        new RegExp(`<button[^>]*><svg.*</svg>.*k-badge--${tone}.*<svg`),
+      );
+      open = true;
+      expect(html(), words).toContain(`role="dialog" aria-label="${words}"`);
+      expect(html().match(new RegExp(`k-badge--${tone}"`, "g")), words).toHaveLength(2);
+    }
   });
 
   it("each button asks main for its own thing, about this export", async () => {

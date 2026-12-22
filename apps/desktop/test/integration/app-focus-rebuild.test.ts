@@ -79,7 +79,7 @@ describe("a rebuild keeps the keyboard on its control (#78)", () => {
     await a?.quit("cleanup");
   });
 
-  it.each(["playback.toggle", "playback.loop", "view.previewFullscreen"])(
+  it.each(["playback.toggle", "playback.stepForward", "playback.loop", "view.previewFullscreen"])(
     "Ctrl+B on and off keeps it on %s",
     async (command) => {
       await tabTo(`[data-command="${command}"]`);
@@ -93,6 +93,33 @@ describe("a rebuild keeps the keyboard on its control (#78)", () => {
       }
     },
   );
+
+  it("Ctrl+B and F take it from Export's icon to its button with the word, and back", async () => {
+    const [width, height] = (await a.ui("[innerWidth, innerHeight]")) as [number, number];
+    const on = (form: string) =>
+      a.ui(`!!document.activeElement.closest('[data-export=${form}]:not([data-out])')`);
+    await a.emulateViewport(1100, height);
+    try {
+      await calm();
+      await tabTo('[data-command="file.export"]');
+      expect(await on("icon")).toBe(true);
+      const toggles: [() => void, () => void][] = [
+        [() => press(a, "b", [MOD]), () => press(a, "b", [MOD])],
+        [() => press(a, "F"), () => press(a, "Escape")],
+      ];
+      for (const [widen, narrow] of toggles) {
+        widen();
+        await calm();
+        expect(await on("word")).toBe(true);
+        narrow();
+        await calm();
+        expect(await on("icon")).toBe(true);
+      }
+    } finally {
+      await a.emulateViewport(width, height);
+      await calm();
+    }
+  });
 
   it("Ctrl+B parks focus in Preview and returns it to the Timeline control", async () => {
     await tabTo("[data-panel-body='timeline']");

@@ -24,6 +24,7 @@ const wide: TransportFit = {
 const lean: TransportFit = { ...wide, detail: false };
 const noWord: TransportFit = { ...lean, export: "icon" };
 const noEnds: TransportFit = { ...noWord, ends: false };
+const noExport: TransportFit = { ...noEnds, export: "menu" };
 const playOnly: TransportFit = { ...noEnds, steps: false };
 const toolsOnly: TransportFit = { ...playOnly, export: "menu" };
 const folded: TransportFit = { ...wide, tools: false, export: "icon" };
@@ -49,7 +50,7 @@ export interface TransportNeeds {
 
 /** Whole groups only. Keep the time and steps longer than the jumps to either end, and Export in
     the row for as long as the time beside it fits: a newcomer looks for it here. Only where the
-    four tools (#378) fit without it and not with it does it give way to them. */
+    step buttons, or the four tools (#378), fit without it and not with it does it give way. */
 export function fitTransport(room: number, n: TransportNeeds): TransportFit {
   const controls = n.play + 2 * n.pair;
   if (room >= controls + n.readout + n.tools + n.word) return wide;
@@ -59,6 +60,7 @@ export function fitTransport(room: number, n: TransportNeeds): TransportFit {
   // With one more cut, all four move together and the step buttons fit again.
   const side = n.frame + n.tools + n.icon + n.more;
   if (room >= n.play + n.pair + side) return noEnds;
+  if (room >= n.play + n.pair + side - n.icon) return noExport;
   if (room >= n.play + side) return playOnly;
   if (room >= n.play + side - n.icon) return toolsOnly;
   if (room >= controls + n.readout + n.icon + n.more) return folded;
@@ -128,9 +130,16 @@ export function useTransportFit() {
       current.checkVisibility({ visibilityProperty: true })
     )
       return;
-    el.querySelector<HTMLElement>(
-      fit.tools && fit.ends ? "[data-transport=toggle]" : ".k-transport-more button",
-    )?.focus();
+    // Export goes on to its other form, where that is in the row
+    const twin =
+      current?.closest("[data-export]") &&
+      el.querySelector<HTMLElement>("[data-export]:not([data-out]) button");
+    const next =
+      twin ||
+      el.querySelector<HTMLElement>(
+        fit.tools && fit.ends ? "[data-transport=toggle]" : ".k-transport-more button",
+      );
+    next?.focus();
   }, [fit]);
   return { row, fit };
 }

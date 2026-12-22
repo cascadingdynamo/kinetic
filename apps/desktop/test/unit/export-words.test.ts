@@ -16,7 +16,7 @@ it("says a missing amount of space in the unit that fits, and one that isn't kno
   const fix = (missing?: number) => problemWords("export.noSpace", missing).fix;
   expect(fix(320e6)).toBe("Free up 320 MB.");
   expect(fix(1.24e9)).toBe("Free up 1.3 GB.");
-  expect(fix()).toBe("Free up space on that drive.");
+  expect(fix()).toBe("Free some on that drive.");
 });
 
 it("has words for a code it doesn't know, which point at Output", () => {

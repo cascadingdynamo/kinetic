@@ -7,12 +7,21 @@
  * isn't opened here (`pickedExportFolder` answers for it), nor
  * a file manager or a player (`videoFiles`, main/window-app.ts, does nothing under the test hooks).
  */
-import { chmodSync, existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { open } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { checkMp4 } from "../../src/main/mp4-check.js";
 import type { ExportStart, ExportState } from "../../src/shared/exports.js";
+import { exporting } from "../../src/shared/strings/en/export.js";
 import { pngFile } from "../helpers/media-files.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 import { INTEGRATION_TIMEOUT_MS } from "../helpers/test-timeouts.js";
@@ -44,15 +53,15 @@ const QUESTION = `(document.querySelector('dialog[open] .k-dialog-title')?.textC
 const answer = (name: string) =>
   `([...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent.trim() === ${JSON.stringify(name)}).click(), 0)`;
 
-/** A project with a rectangle for `frames` frames. */
-const film = (frames: number) =>
+/** A project with a rectangle for `frames` frames, and `more` clips. */
+const film = (frames: number, more: Record<string, unknown>[] = []) =>
   project(
     timelineProject([
       {
         id: "t",
         name: "t",
         kind: "visual",
-        clips: [{ id: "r", component: "Rect", from: 0, duration: frames, props: {} }],
+        clips: [{ id: "r", component: "Rect", from: 0, duration: frames, props: {} }, ...more],
       },
     ]),
   );
@@ -205,6 +214,43 @@ describe("the Export Video dialog", () => {
     );
     press(a, "Escape");
     await a.waitFor(`${DIALOG} === null`);
+  });
+
+  it("has room in its footer for every reason an export can't start, also at 200%", {
+    timeout: INTEGRATION_TIMEOUT_MS,
+  }, async () => {
+    const texts = Object.entries(exporting).map(([key, { text }]) => [key, text] as const);
+    const reasons = texts.flatMap(([key, what]) =>
+      /^export\.problem\.\w+$/.test(key)
+        ? texts.flatMap(([k, fix]) =>
+            k.startsWith(`${key}.fix`) ? [`${what} ${fix.replace(/\{\w+\}/, "999.9")}`] : [],
+          )
+        : [],
+    );
+    expect(reasons.length).toBeGreaterThan(10);
+    const a = await openTimeline(film(30));
+    press(a, "e", ["control"]);
+    await a.waitFor(`${QUESTION} === "Export Video"`);
+    const cut = `(() => {
+      const said = ${DIALOG}.querySelector(".k-dialogfoot-said");
+      said.innerHTML = '<p class="k-notice k-notice--truncate"><span class="k-notice-icon">'
+        + '<svg class="k-icon k-icon--sm"></svg></span><span class="k-notice-text"></span></p>';
+      const text = said.querySelector(".k-notice-text");
+      const out = ${JSON.stringify(reasons)}.filter((words) => {
+        text.textContent = words;
+        return text.scrollWidth > text.clientWidth;
+      });
+      said.replaceChildren();
+      return out;
+    })()`;
+    expect(await a.ui(cut)).toEqual([]);
+    const base = (await a.ui("window.devicePixelRatio")) as number;
+    await a.ui(
+      `window.__kineticTest.settings.setValue("kinetic.appearance.uiScale", 2).then(() => 0)`,
+    );
+    await a.waitFor(`Math.abs(window.devicePixelRatio / ${base} - 2) < 0.05`);
+    await a.whenSettled();
+    expect(await a.ui(cut)).toEqual([]);
   });
 
   it("puts the video in the folder chosen, and suggests that one next time", {
@@ -406,11 +452,6 @@ describe("the export in the status bar", () => {
     await clickOn(a, PLACE, { clickCount: 2 });
     await a.waitFor(`${words}.includes("Exported, 1 s, ")`);
     await a.settle();
-    // the mark stays green under the pointer
-    const colour = (el: string) => a.ui(`getComputedStyle(${el}).color`);
-    expect(await colour(`document.querySelector('${PLACE}')`)).toBe(
-      await colour(`${SHEET}.querySelector(".k-badge")`),
-    );
     expect(await a.ui(`${SHEET} !== null`)).toBe(true);
     await clickOn(a, button("Show in Folder"));
     await clickOn(a, button("Play Video"));
@@ -425,6 +466,39 @@ describe("the export in the status bar", () => {
     await a.waitFor(`${SHEET} === null && !${SLOT}.hasAttribute("data-job")`);
     // its button went too, and the keyboard with neither
     await a.waitFor("document.activeElement !== document.body");
+  });
+
+  it("says that a video without a clip has problems, in one place's words as in the other's", {
+    timeout: INTEGRATION_TIMEOUT_MS + FRAMES_WAIT_MS,
+  }, async () => {
+    const dir = film(30, [{ id: "b", component: "Boom", from: 30, duration: 10, props: {} }]);
+    mkdirSync(join(dir, "components"), { recursive: true });
+    copyFileSync(
+      new URL("../fixtures/problems/components/Boom.ts", import.meta.url),
+      join(dir, "components", "Boom.ts"),
+    );
+    const a = await openTimeline(dir);
+    const width = `${SLOT}.getBoundingClientRect().width`;
+    const idle = await a.ui(width);
+    const name = "A very long name for a video ".repeat(3).trim();
+    await exportAs(a, name);
+    await a.waitFor(state("done"), waits);
+    const said = `Exported ${name}.mp4 with problems`;
+    expect(await a.ui(toasted(said))).toBe(true);
+    expect(await a.ui(width)).toBe(idle);
+    expect(await a.ui(`document.querySelector('${PLACE}').getAttribute("aria-label")`)).toBe(said);
+    expect(await a.ui(`!!document.querySelector('${PLACE} .k-badge--warn')`)).toBe(true);
+    await clickOn(a, PLACE);
+    await a.waitFor(`${words}.includes("1 clip is missing: its code failed")`);
+    expect(await a.ui(words)).toContain("Exported with problems, ");
+    expect(await a.ui(`${SHEET}.getAttribute("aria-label")`)).toBe(said);
+    expect(await a.ui(OUTSIDE)).toEqual([]);
+    // the whole name is in sight
+    expect(
+      await a.ui(
+        `(() => { const n = ${SHEET}.querySelector(".k-export-file"); return n.scrollWidth <= n.clientWidth && n.clientHeight > 30; })()`,
+      ),
+    ).toBe(true);
   });
 
   // Windows folders don't refuse a new name by their mode

@@ -315,7 +315,15 @@ describe("a first export", () => {
       state: "done",
       name: "My Film.mp4",
       project: "My Film",
-      ...{ frames: FRAMES, fps: 30, width: 16, height: 16, warnings: [], failedClips: 0 },
+      ...{
+        frames: FRAMES,
+        fps: 30,
+        width: 16,
+        height: 16,
+        warnings: [],
+        notes: [],
+        failedClips: 0,
+      },
       bytes: video("My Film.mp4").length,
     });
     expect(end).not.toHaveProperty("asked");
