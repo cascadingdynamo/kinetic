@@ -180,7 +180,9 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
   const root = resolve(dir);
   const assets = assetEntries(parsed.json);
   const realRoot = assets.length > 0 ? await realpath(root).catch(() => root) : root;
-  // a folder that no look has told of is taken to be on the project's disk
+  // shortcut: a folder that no look has told of is taken to be on the project's disk. If it is a mount
+  // that doesn't answer, this load keeps that disk's turn, so sounds and loads of other projects there
+  // wait too, until it answers. A guess of its own for each such folder would make loads slow.
   const usual =
     assets.length > 0
       ? await stat(root, { bigint: true }).then(
@@ -265,7 +267,8 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
     return { abs, version };
   };
   const seen = new Map<Asset, Awaited<ReturnType<typeof look>>>();
-  // sounds are read from the same disk, and one that is gone may keep only one thread
+  // sounds are read from the same disk, and one that is gone may keep only one thread (and the turn of
+  // the project's own disk, if it was never seen: see `usual`)
   await lookInTurn(
     assets,
     (a) => diskOf(place(a), usual),

@@ -552,8 +552,8 @@ interface Notes {
   /** The bytes of text they claim together. */
   text: number;
   /** The lead-in in samples that Apple's encoders note there instead of in an edit list.
-      shortcut: counted at the track's own rate, so HE-AAC, coded at half its rate, comes out up to
-      0.1 s short; its decoder settings would tell. */
+      shortcut: counted at the track's own rate, so HE-AAC, coded at half its rate, comes out 70 ms
+      too long at 44.1 kHz, with its decoder's delay; its decoder settings would tell. */
   leadIn: number;
 }
 

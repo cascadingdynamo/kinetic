@@ -12,6 +12,7 @@ import {
 import * as fsp from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { inTurn } from "../../src/main/disk-turns.js";
 import { loadProjectFolder } from "../../src/main/project-folder.js";
 import { audioFilesOf } from "../../src/main/sound-files.js";
 import { WaveformFiles } from "../../src/main/waveform-files.js";
@@ -188,6 +189,21 @@ it("a project's load waits for no more than what is being read, whatever wavefor
   expect(looks.filter((what) => what === "look")).toHaveLength(60);
   // one may begin between the loader's looks at all files and the waveforms' own
   expect(looks.filter((what) => what === "read").length).toBeLessThanOrEqual(1);
+});
+
+it("loads that follow each other without a rest let one waiting piece in after each", async () => {
+  const order: string[] = [];
+  const three = async (what: "load" | "piece") => {
+    for (let i = 0; i < 3; i++) {
+      const read = async () => {
+        order.push(what);
+        await new Promise(setImmediate);
+      };
+      await inTurn("busy", what === "piece", read, what === "load");
+    }
+  };
+  await Promise.all([three("load"), three("load"), three("piece")]);
+  expect(order.join(" ")).toBe("load piece load piece load piece load load load");
 });
 
 it("a long file that is read for its waveform lets pieces of others through", async () => {

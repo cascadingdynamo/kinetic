@@ -1,15 +1,24 @@
 /** Which file read may start: Node has four threads for all the app's files, and a disk that doesn't
     answer keeps each thread that asks it. So a project's sounds and assets are read one at a time from
     each disk, whichever project or export asks, and sounds never from more than three disks: two can
-    be gone, and there is a thread for a third and one for the rest. A project's load goes first. */
+    be gone, and there is a thread for a third and one for the rest. A project's load goes first, but
+    after each one other read that waits. */
 import { dirname } from "node:path";
 
 const MAX_SOUND_READS = 3;
 
 /** The disks with a read under way. */
 const busy = new Set<string>();
+/** The disks whose last turn was a load's. */
+const loaded = new Set<string>();
 let sounds = 0;
-let waiting: { disk: string; sound: boolean; load: boolean; go: () => void }[] = [];
+interface Turn {
+  disk: string;
+  sound: boolean;
+  load: boolean;
+  go: () => void;
+}
+let waiting: Turn[] = [];
 /** The disk that each file and folder was last on: it can't be asked which without a turn on it. */
 const known = new Map<string, string>();
 
@@ -22,15 +31,23 @@ export function noteDisk(file: string, disk: string): void {
   known.set(dirname(file), disk);
 }
 
-/** Starts all that may, loads first, else first come, first served. */
-function startNext(): void {
-  waiting = waiting.filter(({ disk, sound, go }) => {
-    if (busy.has(disk) || (sound && sounds >= MAX_SOUND_READS)) return true;
+function start(those: (turn: Turn) => boolean): void {
+  waiting = waiting.filter((turn) => {
+    const { disk, sound, load, go } = turn;
+    if (!those(turn) || busy.has(disk) || (sound && sounds >= MAX_SOUND_READS)) return true;
     busy.add(disk);
+    if (load) loaded.add(disk);
+    else loaded.delete(disk);
     if (sound) sounds++;
     go();
     return false;
   });
+}
+
+/** Starts all that may: after a load another read, else loads first, else first come, first served. */
+function startNext(): void {
+  start(({ disk, load }) => !load && loaded.has(disk));
+  start(() => true);
 }
 
 /** Runs `read`, which has one thread at a time, in the turn of that disk. `sound`: it counts as one of
