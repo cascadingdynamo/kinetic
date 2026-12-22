@@ -49,8 +49,8 @@ async function factsOf(asset: string): Promise<PlacedAsset | null> {
   return size ? { kind: "image", asset, ...size } : null;
 }
 
-/** False when nothing was added: a font, a file that can't be read, or a refused change (which has
-    its own toast). `name`: what History calls it. */
+/** False when nothing was added, which a toast says: a font, a file that can't be read, or a
+    refused change. `name`: what History calls it. */
 export async function placeAsset(
   asset: string,
   name: string,
@@ -62,7 +62,12 @@ export async function placeAsset(
   const facts = await factsOf(asset);
   // the document as it is now: it may have changed, or closed, during the read
   const project = useStore.getState().project;
-  if (!facts || !project || project.sessionId !== asked.project?.sessionId) return false;
+  if (!project || project.sessionId !== asked.project?.sessionId) return false;
+  if (!facts) {
+    const what = t("assets.place.what", { file: userText(name) });
+    asked.toast(t("app.error.toast", { what, fix: t("assets.place.fix") }), "bad");
+    return false;
+  }
   const model = currentTimelineModel();
   const { calls, clips } = clipsOf([facts], {
     model,

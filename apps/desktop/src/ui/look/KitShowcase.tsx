@@ -35,7 +35,9 @@ import {
   FileMissingIcon,
   FilterIcon,
   FolderIcon,
+  FontIcon,
   HistoryIcon,
+  ImageIcon,
   InfoIcon,
   KeepOnTopIcon,
   KeyframeIcon,
@@ -62,6 +64,7 @@ import {
   SettingsIcon,
   ShieldAlertIcon,
   SoloIcon,
+  SoundIcon,
   SpeakerIcon,
   SpeakerOffIcon,
   StepBackIcon,
@@ -1286,6 +1289,15 @@ export function KitShowcase({
           </Tile>
           <Tile name="PinIcon">
             <PinIcon />
+          </Tile>
+          <Tile name="ImageIcon">
+            <ImageIcon />
+          </Tile>
+          <Tile name="SoundIcon">
+            <SoundIcon />
+          </Tile>
+          <Tile name="FontIcon">
+            <FontIcon />
           </Tile>
           <Tile name="FileMissingIcon">
             <FileMissingIcon />

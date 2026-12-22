@@ -141,7 +141,7 @@ export function setParent(
 }
 
 /** Text for matching: no accents, lower case, trimmed. */
-function fold(s: string): string {
+export function fold(s: string): string {
   return s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
 }
 

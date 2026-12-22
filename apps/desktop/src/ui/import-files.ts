@@ -246,7 +246,7 @@ function report(r: ImportAnswer, run: Run, asked: number): void {
   }
   if (!r.ok) return;
   const fresh = r.files.filter((f) => !f.already).length;
-  // clips show themselves; an asset alone shows nowhere yet
+  // clips show themselves; an asset alone shows only in the Assets panel, which may be closed
   if (run.clips === 0 && r.files.length > 0)
     toast(
       fresh > 0

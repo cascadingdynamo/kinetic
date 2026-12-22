@@ -1,9 +1,9 @@
 /* The built-in layouts, built as dock trees (dock-tree.ts) and serialised through the converters,
    so they load the way every other layout does. Pure: the tree holds fractions; sizes come from
    the dock's size when they are serialised.
-   Edit:    Live Checks | Preview | Inspector on top, Timeline full width below (the default).
+   Edit:    Live Checks and Assets (tabs) | Preview | Inspector on top, Timeline full width below (the default).
    Focus:   Preview alone.
-   Compact: Live Checks and Inspector stacked as tabs left of Preview, Timeline below (1280×800). */
+   Compact: Live Checks, Assets and Inspector stacked as tabs left of Preview, Timeline below (1280×800). */
 import {
   type DockLeaf,
   type DockTree,
@@ -38,13 +38,13 @@ function build(name: BuiltInPreset): DockTree {
       ? {
           t: "split",
           dir: "row",
-          kids: [leaf("2", ["checks"]), leaf("1", ["preview"]), leaf("3", ["inspector"])],
+          kids: [leaf("2", ["checks", "assets"]), leaf("1", ["preview"]), leaf("3", ["inspector"])],
           sizes: [EDIT.left, 1 - EDIT.left - EDIT.right, EDIT.right],
         }
       : {
           t: "split",
           dir: "row",
-          kids: [leaf("2", ["checks", "inspector"]), leaf("1", ["preview"])],
+          kids: [leaf("2", ["checks", "assets", "inspector"]), leaf("1", ["preview"])],
           sizes: [COMPACT.left, 1 - COMPACT.left],
         };
   const bottom = name === "Edit" ? EDIT.bottom : COMPACT.bottom;

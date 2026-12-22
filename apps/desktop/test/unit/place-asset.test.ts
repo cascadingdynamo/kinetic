@@ -114,6 +114,9 @@ it("adds nothing for a font, a file that can't be read, or a project closed mean
   expect(await placeAsset("font", "f.ttf")).toBe(false);
   size = null;
   expect(await placeAsset("pic", "p.png")).toBe(false);
+  expect(useStore.getState().toasts.at(-1)?.text).toBe(
+    "Couldn't add p.png. Check that its file is in the project folder and opens in other apps.",
+  );
   soundPiece.mockResolvedValue({ reason: "missing" });
   expect(await placeAsset("song", "s.wav")).toBe(false);
   soundPiece.mockImplementation(async () => {

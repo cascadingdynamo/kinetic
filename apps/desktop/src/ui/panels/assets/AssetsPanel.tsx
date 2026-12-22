@@ -1,0 +1,405 @@
+/**
+ * The Assets panel (design 2026-12-21, "Assets panel", first version): the pictures, sounds and
+ * fonts the project has, each a row of one height with its kind's icon, its name, a badge when its
+ * file is missing or unreadable, and at the end the number of clips using it, or Remove Asset
+ * while none does. Enter, a double-click or a drag puts one on the Timeline (`placeAsset`).
+ *
+ * The list is one tab stop (arrows, Home and End move in it), and only the rows in view are drawn.
+ * A drag is the pointer's, never native drag and drop: the page keeps which asset it is of, and
+ * the Timeline shows where it would go, as for files dragged from outside.
+ */
+import "../panel.css";
+import "./assets.css";
+import {
+  type CSSProperties,
+  type PointerEvent,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { t } from "../../../shared/strings/index.js";
+import { formatShortcut } from "../../commands/keys.js";
+import { commandName, getCommands, runCommand } from "../../commands/registry.js";
+import { applyOp, awaitedAssets } from "../../history.js";
+import {
+  CloseIcon,
+  ErrorIcon,
+  FileMissingIcon,
+  FontIcon,
+  ImageIcon,
+  PlusIcon,
+  SelectClipIcon,
+  SoundIcon,
+} from "../../look/icons.js";
+import { Badge, BadgeSlot } from "../../look/kit/Badge.js";
+import { Button } from "../../look/kit/Button.js";
+import { EmptyState } from "../../look/kit/EmptyState.js";
+import { hostWindow } from "../../look/kit/host-window.js";
+import { IconButton } from "../../look/kit/IconButton.js";
+import { BOX_SCRUB_PX, wireScrub } from "../../look/kit/number-scrub.js";
+import { RowButton } from "../../look/kit/RowButton.js";
+import { SearchField } from "../../look/kit/SearchField.js";
+import { Tooltip } from "../../look/kit/Tooltip.js";
+import { Announce, VisuallyHidden } from "../../look/kit/VisuallyHidden.js";
+import { pageComponents, subscribePageComponents } from "../../page-components.js";
+import { useStore } from "../../store.js";
+import type { Dragged } from "../timeline/model/import-clips.js";
+import type { PointerPlace } from "../timeline/model/landing.js";
+import { placeAsset } from "../timeline/place-asset.js";
+import { timelineViewport } from "../timeline/viewport-handle.js";
+import {
+  type AssetKind,
+  type AssetRow,
+  assetLabel,
+  assetRows,
+  matching,
+  placeable,
+  rowForKey,
+  rowsInView,
+} from "./assets-view.js";
+
+const KIND_ICON: Record<AssetKind, () => ReactNode> = {
+  image: () => <ImageIcon />,
+  audio: () => <SoundIcon />,
+  font: () => <FontIcon />,
+};
+
+const place = (row: AssetRow, at?: PointerPlace) => void placeAsset(row.id, row.name, at);
+const remove = (row: AssetRow) =>
+  void applyOp({ type: "removeAsset", payload: { asset: row.id } }, "you");
+
+/** Wires a press on `row` until it ends: past a few pixels it is a drag to the Timeline's lanes.
+    `show` hears whether letting go here adds it, null once the drag is over. */
+function wireDrag(
+  row: AssetRow,
+  button: HTMLElement,
+  e: PointerEvent,
+  show: (lands: boolean | null) => void,
+): () => void {
+  const [x0, y0] = [e.clientX, e.clientY];
+  const what: Dragged = {
+    pictures: row.kind === "image" ? 1 : 0,
+    sounds: row.kind === "audio" ? 1 : 0,
+    unknown: 0,
+  };
+  let at: { x: number; y: number } | null = null;
+  const target = (): PointerPlace | null => {
+    const to = at && timelineViewport()?.dragFiles?.(at, what);
+    return to && to !== "refused" ? to : null;
+  };
+  const over = () => {
+    if (at) timelineViewport()?.dragFiles?.(null, what);
+    at = null;
+    show(null);
+  };
+  return wireScrub({
+    target: button,
+    pointerId: e.pointerId,
+    scrub: {
+      get started() {
+        return at !== null;
+      },
+      move(x, _keys, y = y0) {
+        if (!at && Math.hypot(x - x0, y - y0) < BOX_SCRUB_PX) return;
+        at = { x, y };
+        show(target() !== null);
+      },
+      end() {
+        const to = target();
+        over();
+        if (to) place(row, to);
+      },
+      cancel: over,
+    },
+  });
+}
+
+function RowBody({ row }: { row: AssetRow }) {
+  return (
+    <>
+      <span className="k-assets-pic" data-asset-pic={row.kind}>
+        {KIND_ICON[row.kind]()}
+      </span>
+      <span className="k-assets-name">{row.name}</span>
+      <BadgeSlot size="icon">
+        {row.file === "missing" && (
+          <Badge tone="bad" icon={<FileMissingIcon />} name="asset-missing" />
+        )}
+        {row.file === "unreadable" && (
+          <Badge tone="bad" icon={<ErrorIcon />} name="asset-unreadable" />
+        )}
+      </BadgeSlot>
+      <BadgeSlot>
+        {row.uses > 0 && (
+          <Badge tone="dim" icon={<SelectClipIcon />} count={row.uses} name="asset-uses" />
+        )}
+      </BadgeSlot>
+    </>
+  );
+}
+
+/** `focused`: what in the list has the keyboard, kept by the panel, which outlives the list. */
+function AssetList({
+  rows,
+  focused,
+}: {
+  rows: AssetRow[];
+  focused: RefObject<HTMLElement | null>;
+}) {
+  const hintId = useId();
+  const scroller = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const count = rows.length;
+
+  // only the rows in view are drawn; until the list is measured, the first ones
+  const [view, setView] = useState({ from: 0, to: 20 });
+  useLayoutEffect(() => {
+    const [box, ul] = [scroller.current, list.current];
+    if (!box || !ul) return;
+    const measure = () => {
+      // a hidden tab has no size: its rows stay as they were
+      if (box.clientHeight === 0 || ul.clientHeight === 0) return;
+      const now = rowsInView({
+        top: box.scrollTop,
+        height: box.clientHeight,
+        rowHeight: ul.clientHeight / count,
+        count,
+      });
+      setView((was) => (was.from === now.from && was.to === now.to ? was : now));
+    };
+    measure();
+    const ro = new (hostWindow(box).ResizeObserver)(measure);
+    ro.observe(box);
+    box.addEventListener("scroll", measure, { passive: true });
+    return () => {
+      ro.disconnect();
+      box.removeEventListener("scroll", measure);
+    };
+  }, [count]);
+
+  // The row with the list's one tab stop: the one the keyboard or a click was on last, or, once
+  // that is gone, the one now in its place.
+  const [current, setCurrent] = useState<{ key: string; at: number } | null>(null);
+  const found = rows.findIndex((r) => r.key === current?.key);
+  const stop = found >= 0 ? found : Math.min(current?.at ?? 0, count - 1);
+  // that row stays drawn when it is scrolled out of view, so the keyboard is never lost
+  const drawn = rows
+    .map((row, i) => ({ row, i }))
+    .filter(({ i }) => i === stop || (i >= view.from && i < view.to));
+
+  // The keyboard moves to the tab stop's row after a key moved it, and when the row it was on goes
+  // (Remove Asset, an Undo).
+  const moved = useRef(false);
+  useLayoutEffect(() => {
+    if (!list.current?.isConnected) return;
+    const el = focused.current;
+    const gone = el !== null && !el.isConnected;
+    if (gone) focused.current = null;
+    const doc = list.current.ownerDocument;
+    const free = !doc.activeElement || doc.activeElement === doc.body;
+    if (!moved.current && !(gone && free)) return;
+    moved.current = false;
+    const button = list.current.querySelector<HTMLElement>("[data-asset-stop] button");
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView({ block: "nearest" });
+  });
+
+  // the asset being dragged, and whether letting go here adds it
+  const [drag, setDrag] = useState<{ key: string; lands: boolean } | null>(null);
+  const abort = useRef<(() => void) | null>(null);
+  useEffect(() => () => abort.current?.(), []);
+
+  return (
+    <div
+      ref={scroller}
+      className="k-assets-scroll"
+      data-asset-drag={drag ? (drag.lands ? "lands" : "nowhere") : undefined}
+    >
+      <VisuallyHidden id={hintId} describes>
+        {t("assets.list.hint")}
+      </VisuallyHidden>
+      <ul
+        ref={list}
+        className="k-assets-list"
+        // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: a flat tree, as History's: one tab stop, its rows still a list's items
+        role="tree"
+        aria-label={t("assets.list")}
+        style={{ "--k-assets-count": count } as CSSProperties}
+      >
+        {drawn.map(({ row, i }) => (
+          <li
+            key={row.key}
+            role="none"
+            className="k-assets-row"
+            style={{ "--k-assets-at": i } as CSSProperties}
+            data-asset={row.id}
+            data-asset-stop={i === stop ? "" : undefined}
+            data-dragged={drag?.key === row.key ? "" : undefined}
+            onFocus={(e) => {
+              focused.current = e.target;
+              setCurrent({ key: row.key, at: i });
+            }}
+            onBlur={(e) => {
+              // the window going to the background keeps the focus on the row
+              if (e.target.ownerDocument.activeElement !== e.target) focused.current = null;
+            }}
+          >
+            <span
+              className="k-assets-press"
+              data-placeable={placeable(row) ? "" : undefined}
+              onPointerDown={(e) => {
+                const button = e.currentTarget.querySelector("button");
+                if (e.button !== 0 || !button || !placeable(row)) return;
+                abort.current?.();
+                abort.current = wireDrag(row, button, e, (lands) =>
+                  setDrag(lands === null ? null : { key: row.key, lands }),
+                );
+              }}
+            >
+              <Tooltip
+                title={assetLabel(row)}
+                placement="side"
+                describe={false}
+                disabled={drag !== null}
+              >
+                <RowButton
+                  className="k-assets-cells"
+                  label={assetLabel(row)}
+                  describedBy={hintId}
+                  tabIndex={i === stop ? 0 : -1}
+                  disabled={!placeable(row)}
+                  treeItem={{ level: 1, setSize: count, posInSet: i + 1 }}
+                  onKeyDown={(e) => {
+                    // a held Enter adds one clip, not one for each repeat
+                    if (e.key === "Enter" && e.repeat) e.preventDefault();
+                    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+                    if (e.key === "Delete" || e.key === "Backspace") {
+                      // the list's key, never the Timeline's as well
+                      e.preventDefault();
+                      if (row.uses === 0 && !e.repeat) remove(row);
+                      return;
+                    }
+                    const to = rowForKey(e.key, i, count);
+                    const next = to === undefined ? undefined : rows[to];
+                    if (to === undefined || !next) return;
+                    e.preventDefault();
+                    moved.current = true;
+                    setCurrent({ key: next.key, at: to });
+                  }}
+                  onClick={(e) => {
+                    // a key's click counts 0, a double-click's second one 2; one click only chooses
+                    if (e.detail === 0 || e.detail === 2) place(row);
+                  }}
+                >
+                  <RowBody row={row} />
+                </RowButton>
+              </Tooltip>
+            </span>
+            {row.uses === 0 && (
+              // over the count's place; out of the tree (Delete does the same from the row)
+              <span className="k-assets-remove" aria-hidden="true">
+                <IconButton
+                  size="row"
+                  icon={<CloseIcon size="sm" />}
+                  label={t("assets.remove")}
+                  shortcut={formatShortcut("Delete")}
+                  tabIndex={-1}
+                  onClick={() => remove(row)}
+                />
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** A project's assets; made afresh for each project opened, so a search doesn't outlive it. */
+function Assets() {
+  const project = useStore((s) => s.project);
+  const problems = useStore((s) => s.problems);
+  const workerProblems = useStore((s) => s.workerProblems);
+  const components = useSyncExternalStore(subscribePageComponents, pageComponents);
+  const rows = useMemo(
+    () =>
+      assetRows({
+        doc: project?.load.project,
+        components,
+        problems,
+        workerProblems,
+        awaited: awaitedAssets(),
+      }),
+    [project, components, problems, workerProblems],
+  );
+  const [query, setQuery] = useState("");
+  const shown = matching(rows, query);
+  const root = useRef<HTMLDivElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  // the last row went with the keyboard on it: the field over the list takes it
+  const focused = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const el = focused.current;
+    if (!el || el.isConnected || !root.current?.isConnected) return;
+    focused.current = null;
+    const doc = root.current.ownerDocument;
+    if (!doc.activeElement || doc.activeElement === doc.body) search.current?.focus();
+  });
+  const importing = getCommands().find((c) => c.id === "file.import");
+  const runImport = () => void runCommand("file.import");
+  return (
+    <div ref={root} className="k-panel k-assets" data-panel-body="assets">
+      <div className="k-assets-bar">
+        <SearchField
+          className="k-assets-search"
+          label={t("assets.search.label")}
+          placeholder={t("assets.search")}
+          query={query}
+          onQuery={setQuery}
+          inputRef={search}
+          onKeyDown={(e) => {
+            if (e.key !== "ArrowDown") return;
+            e.preventDefault();
+            root.current?.querySelector<HTMLElement>("[data-asset-stop] button")?.focus();
+          }}
+        />
+        {importing && (
+          <IconButton
+            size="sm"
+            icon={<PlusIcon />}
+            label={commandName(importing)}
+            {...(importing.shortcut ? { shortcut: formatShortcut(importing.shortcut) } : {})}
+            onClick={runImport}
+          />
+        )}
+      </div>
+      <Announce>
+        {query.trim() === ""
+          ? ""
+          : shown.length === 0
+            ? t("assets.noMatch")
+            : t("assets.search.found", { count: shown.length })}
+      </Announce>
+      {rows.length === 0 ? (
+        <EmptyState
+          title={t("assets.empty")}
+          actions={<Button onClick={runImport}>{t("command.file.import")}</Button>}
+        />
+      ) : shown.length === 0 ? (
+        <EmptyState title={t("assets.noMatch")} />
+      ) : (
+        <AssetList rows={shown} focused={focused} />
+      )}
+    </div>
+  );
+}
+
+export function AssetsPanel() {
+  return <Assets key={useStore((s) => s.opens)} />;
+}

@@ -21,6 +21,7 @@ describe("panel registry", () => {
     expect(getPanels().map((p) => [p.id, p.title, p.defaultPlacement])).toEqual([
       ["preview", "Preview", "centre"],
       ["checks", "Live Checks", "left"],
+      ["assets", "Assets", "left"],
       ["inspector", "Inspector", "right"],
       ["timeline", "Timeline", "bottom"],
       ["history", "History", "right"],

@@ -1,0 +1,100 @@
+/* The Assets panel: the search and Import bar, then one row per asset. Every row is one height
+   with fixed columns, so a badge that comes or goes, or a drag, moves nothing. */
+.k-assets {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.k-assets-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--k-space-1);
+  padding: var(--k-space-1) var(--k-space-2);
+  border-bottom: var(--k-line-w) solid var(--k-line);
+}
+.k-assets-search {
+  flex: 1;
+  min-width: 0;
+}
+.k-assets-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable; /* rows never narrow when the list starts to scroll */
+}
+/* as high as all its rows, of which only those in view are drawn, each at its place */
+.k-assets-list {
+  position: relative;
+  height: calc(var(--k-assets-count) * var(--k-asset-row-h));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.k-assets-row {
+  position: absolute;
+  top: calc(var(--k-assets-at) * var(--k-asset-row-h));
+  right: 0;
+  left: 0;
+  height: var(--k-asset-row-h);
+}
+.k-assets-press {
+  display: block;
+}
+/* The row's cells, on its button: the picture's place, the name, the file's state, the count. */
+.k-assets-cells {
+  display: grid;
+  grid-template-columns: var(--k-asset-pic-w) minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--k-space-2);
+  width: 100%;
+  height: var(--k-asset-row-h);
+  padding: 0 var(--k-space-2);
+  color: var(--k-text);
+  cursor: default;
+}
+.k-assets-press[data-placeable] .k-assets-cells {
+  cursor: grab;
+}
+.k-assets-scroll[data-asset-drag="lands"] .k-assets-cells {
+  cursor: grabbing;
+}
+.k-assets-scroll[data-asset-drag="nowhere"] .k-assets-cells {
+  cursor: no-drop;
+}
+.k-assets-pic {
+  display: grid;
+  place-items: center;
+  width: var(--k-asset-pic-w);
+  height: var(--k-asset-pic-h);
+  border-radius: var(--k-radius);
+  background: var(--k-panel-2);
+  color: var(--k-dim);
+}
+.k-assets-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.k-assets-row[data-dragged] .k-assets-name {
+  color: var(--k-dim);
+}
+/* Remove Asset, over the count's place of a row no clip uses; seen while the row is pointed at or
+   has the keyboard. */
+.k-assets-remove {
+  position: absolute;
+  top: calc((var(--k-asset-row-h) - var(--k-space-5)) / 2);
+  right: var(--k-space-2);
+  display: flex;
+  opacity: 0;
+}
+.k-assets-row:hover .k-assets-remove,
+.k-assets-row:focus-within .k-assets-remove {
+  opacity: 1;
+}
+/* a touch screen has no pointing */
+@media (hover: none) {
+  .k-assets-remove {
+    opacity: 1;
+  }
+}

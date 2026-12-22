@@ -811,6 +811,8 @@ export function extensionCssFindings(name: string, css: string): string[] {
 
 /** Opt-outs: `"<path>: <source line>": "<reason>"`. */
 const INTERACTIVE_OPT_OUTS: Record<string, OptOut> = {
+  "panels/assets/AssetsPanel.tsx: <span":
+    "around a row's RowButton: a press on it may become a drag to the Timeline; the button itself has the keyboard, and Enter does the same",
   "panels/timeline/TimelinePanel.tsx: <div":
     "the Timeline's scrolling body: a double-click on its empty lanes opens the Add menu at the pointer, as a right-click does; the keyboard's ways are A and Shift+F10",
   "shell/BlockedScrim.tsx: <div":
@@ -912,6 +914,7 @@ const NAME_OPT_OUTS: Record<string, OptOut> = {
     "names the project check list",
   'panels/Checks.tsx: aria-label={t("checks.group", { group: userText(g.title) })}':
     "names a clip check list",
+  'panels/assets/AssetsPanel.tsx: aria-label={t("assets.list")}': "names the Assets tree",
   'panels/history/HistoryPanel.tsx: <div className="k-history-bar" role="toolbar" aria-label={t("history.toolbar")}>':
     "names the History toolbar",
   'panels/history/HistoryPanel.tsx: <ul className="k-history-list" role="tree" aria-label={t("history.list")}>':
@@ -1343,6 +1346,7 @@ describe("interactive elements", () => {
     expect(Object.keys(INTERACTIVE_OPT_OUTS).sort()).toEqual(
       [
         'palette/Palette.tsx: <div id={listId} role="listbox" aria-label={t("palette.list")} className="k-palette-list">',
+        "panels/assets/AssetsPanel.tsx: <span",
         "panels/timeline/TimelinePanel.tsx: <div",
         "shell/BlockedScrim.tsx: <div",
         "shell/MenuBar.tsx: <button",
@@ -1720,6 +1724,8 @@ const RESTYLE_OPT_OUTS: Record<string, OptOut> = {
   "panels/checks.css: .k-check-row":
     "RowButton has no look of its own by design: the caller lays out the row it wraps",
   "shell/shell.css: .k-start-recent-item":
+    "RowButton has no look of its own by design: the caller lays out the row it wraps",
+  "panels/assets/assets.css: .k-assets-cells":
     "RowButton has no look of its own by design: the caller lays out the row it wraps",
   "panels/checks.css: .k-check-row--press":
     "RowButton has no look of its own by design: the caller lays out the row it wraps",
