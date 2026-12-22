@@ -17,6 +17,7 @@ import {
   OPEN_WAIT_MS,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
+import { previewCanvas, previewPixel } from "./preview-pixel.js";
 import { timelineProject } from "./timeline-project.js";
 
 let app: AppHarness | undefined;
@@ -170,58 +171,72 @@ export default defineComponent({
 const slow = Number(process.env.KINETIC_SLOW_IO || 0);
 const EDITS = 6;
 
+const told = (what: string) =>
+  `Number(${STORE}.clipErrors[0]?.message.match(/${what} (\\d+)/)?.[1] ?? -1)`;
+const edits = { timeoutMs: INPUT_WAIT_MS + slowWritesMs(EDITS, slow) };
+
+/** A picture of one opaque green. */
+const png = (width: number, height = 8) => {
+  const picture = new PNG({ width, height });
+  for (let i = 0; i < picture.data.length; i += 4) picture.data.set([0, 255, 0, 255], i);
+  return PNG.sync.write(picture);
+};
+
+/** Opens a project with this picture as `pic`, an empty track, the Counts clip and `above` it. */
+async function openPicture(picture: Buffer, above: Record<string, unknown>[] = []) {
+  const dir = mkdtempSync(join(tmpdir(), "kinetic-pictures-"));
+  temps.push(dir);
+  const file = join(dir, "assets", "pic.png");
+  mkdirSync(join(dir, "assets"));
+  mkdirSync(join(dir, "components"));
+  writeFileSync(file, picture);
+  writeFileSync(join(dir, "components", "Counts.ts"), COUNTS);
+  const clip = { id: "c", component: "Counts", from: 0, duration: 600, props: {} };
+  const doc = {
+    ...timelineProject([
+      { id: "low", name: "Low", kind: "visual", clips: [] },
+      { id: "top", name: "Top", kind: "visual", clips: [clip] },
+      ...above,
+    ]),
+    assets: [{ id: "pic", type: "image", path: "assets/pic.png" }],
+  };
+  writeFileSync(join(dir, "project.json"), JSON.stringify(doc, null, 2));
+  const a = await launchApp({ size: [1280, 800], folder: dir });
+  app = a;
+  return { a, dir, file };
+}
+
+/** Adds `n` clips without waiting between them, then waits for main's own reload as well. */
+async function edit(a: AppHarness, n: number, from: number) {
+  const calls = Array.from({ length: n }, (_, i) => ({
+    type: "addClip",
+    payload: {
+      track: "low",
+      clip: { component: "Rect", from: from + i * 10, duration: 10, props: {} },
+    },
+  }));
+  await a.ui(`(window.__assets = ${STORE}.project.load.assets, 0)`);
+  const done = await a.ui(`Promise.all(${JSON.stringify(calls)}.map((call) =>
+    window.__kineticTest.history.applyBatch([call], { by: "you" })))`);
+  expect(done).toEqual(Array(n).fill(true));
+  await a.waitFor(`${STORE}.project.load.assets !== window.__assets`, {
+    ...edits,
+    label: "main read the project again",
+  });
+  await a.whenSettled(edits.timeoutMs);
+}
+
 describe("pictures over edits", () => {
   it("a picture is decoded once over a fast series of edits, and again when its file is replaced", {
     timeout: INTEGRATION_TIMEOUT_MS + slowWritesMs(EDITS + 2, slow),
   }, async () => {
-    const dir = mkdtempSync(join(tmpdir(), "kinetic-pictures-"));
-    temps.push(dir);
-    const file = join(dir, "assets", "pic.png");
-    const png = (width: number) => PNG.sync.write(new PNG({ width, height: 8 }));
-    mkdirSync(join(dir, "assets"));
-    mkdirSync(join(dir, "components"));
-    writeFileSync(file, png(64));
-    writeFileSync(join(dir, "components", "Counts.ts"), COUNTS);
-    const clip = { id: "c", component: "Counts", from: 0, duration: 600, props: {} };
-    const doc = {
-      ...timelineProject([
-        { id: "low", name: "Low", kind: "visual", clips: [] },
-        { id: "top", name: "Top", kind: "visual", clips: [clip] },
-      ]),
-      assets: [{ id: "pic", type: "image", path: "assets/pic.png" }],
-    };
-    writeFileSync(join(dir, "project.json"), JSON.stringify(doc, null, 2));
-    const a = await launchApp({ size: [1280, 800], folder: dir });
-    app = a;
-
-    const told = (what: string) =>
-      `Number(${STORE}.clipErrors[0]?.message.match(/${what} (\\d+)/)?.[1] ?? -1)`;
-    const edits = { timeoutMs: INPUT_WAIT_MS + slowWritesMs(EDITS, slow) };
+    const { a, dir, file } = await openPicture(png(64));
     await a.waitFor(`${told("wide")} === 64`, { timeoutMs: OPEN_WAIT_MS });
     await a.whenSettled();
     const first = (await a.ui(told("load"))) as number;
     expect(await a.ui(told("decoded"))).toBe(1);
 
-    /** Adds `n` clips without waiting between them, then waits for main's own reload as well. */
-    const edit = async (n: number, from: number) => {
-      const calls = Array.from({ length: n }, (_, i) => ({
-        type: "addClip",
-        payload: {
-          track: "low",
-          clip: { component: "Rect", from: from + i * 10, duration: 10, props: {} },
-        },
-      }));
-      await a.ui(`(window.__assets = ${STORE}.project.load.assets, 0)`);
-      const done = await a.ui(`Promise.all(${JSON.stringify(calls)}.map((call) =>
-        window.__kineticTest.history.applyBatch([call], { by: "you" })))`);
-      expect(done).toEqual(Array(n).fill(true));
-      await a.waitFor(`${STORE}.project.load.assets !== window.__assets`, {
-        ...edits,
-        label: "main read the project again",
-      });
-      await a.whenSettled(edits.timeoutMs);
-    };
-    await edit(EDITS, 0);
+    await edit(a, EDITS, 0);
     expect(await a.ui(told("load"))).toBeGreaterThan(first + 1);
     expect(await a.ui(told("decoded"))).toBe(1);
     expect(await a.ui(told("wide"))).toBe(64);
@@ -231,7 +246,60 @@ describe("pictures over edits", () => {
     await a.moveFolder(join(dir, "next.png"), file); // a file moves by the same rules
     await a.waitFor(`${told("wide")} === 32`, { ...edits, label: "the new picture is drawn" });
     expect(await a.ui(told("decoded"))).toBe(2);
-    await edit(1, 300);
+    await edit(a, 1, 300);
     expect(await a.ui(told("decoded"))).toBe(2);
+  });
+
+  // Chromium decodes a file into ordinary memory, not the GPU's: the kept picture must outlast it
+  it("a picture decoded before the GPU process ended is still drawn once it is back", {
+    timeout: INTEGRATION_TIMEOUT_MS + slowWritesMs(1, slow),
+  }, async () => {
+    // above Counts, whose error placeholder fills the frame
+    const photo = {
+      id: "p",
+      component: "Image",
+      from: 0,
+      duration: 600,
+      props: { asset: "pic" },
+    };
+    const { a } = await openPicture(png(400, 400), [
+      { id: "photo", name: "Photo", kind: "visual", clips: [photo] },
+    ]);
+    const seen = `${previewPixel(540, 960)}.join() === "0,255,0,255"`;
+    await a.waitFor(seen, { timeoutMs: OPEN_WAIT_MS, label: "the picture at first" });
+    await a.whenSettled();
+    const loads = (await a.ui(told("load"))) as number;
+
+    const pid = await a.gpuPid();
+    if (!pid) throw new Error("the app has no GPU process");
+    process.kill(pid, "SIGKILL");
+    await vi.waitFor(
+      async () => {
+        const now = await a.gpuPid();
+        expect(now).not.toBeNull();
+        expect(now).not.toBe(pid);
+      },
+      { timeout: OPEN_WAIT_MS },
+    );
+    await a.waitFor(seen, { label: "the picture still on screen, with nothing asked for" });
+
+    // The worker's canvas comes back a moment after the process, and a frame that failed is not
+    // asked for again: move on until one is drawn.
+    let frame = 0;
+    await vi.waitFor(
+      async () => {
+        await a.ui(`${STORE}.setFrame(${++frame})`);
+        await a.whenSettled();
+        expect(await a.ui(`${previewCanvas}.dataset.shown`)).toBe(String(frame));
+        expect(await a.ui(seen), "the picture in a new frame, before any edit").toBe(true);
+      },
+      { timeout: OPEN_WAIT_MS },
+    );
+    expect(await a.ui(told("load"))).toBe(loads);
+
+    await edit(a, 1, 0);
+    expect(await a.ui(told("load"))).toBeGreaterThan(loads);
+    expect(await a.ui(told("decoded"))).toBe(1);
+    await a.waitFor(seen, { label: "the picture after an edit" });
   });
 });

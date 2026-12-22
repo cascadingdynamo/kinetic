@@ -3,6 +3,8 @@
 import { createHash } from "node:crypto";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { buildLoadPayload } from "../../src/main/load-payload.js";
 import type { LoadedProject } from "../../src/main/project-folder.js";
@@ -64,3 +66,17 @@ it.each(["", "cat"])(
     expect(a?.bytes.buffer.byteLength).toBe(words.length);
   },
 );
+
+it("lets a file's bytes go once no payload holds them", async () => {
+  setFlagsFromString("--expose-gc");
+  const collect = runInNewContext("gc") as () => void;
+  writeFileSync(file(), "cat");
+  // in a function of its own, so that nothing here holds the payload
+  const bytes = await (async () => new WeakRef((await assets())[0]?.bytes as Uint8Array))();
+  digest.mockClear(); // it keeps what it was called with
+  await vi.waitFor(() => {
+    collect();
+    // not the bytes themselves: a failed try's error would hold them
+    expect(bytes.deref() === undefined).toBe(true);
+  });
+});
