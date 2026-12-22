@@ -5,7 +5,9 @@
  * and only files picked in the dialog or dropped are read, once, for the project open then.
  * The import itself is real, on real files; only Electron and the page are stand-ins.
  */
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import type { ChildProcess } from "node:child_process";
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { OperationCall } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -276,6 +278,58 @@ describe("the project closes, or the page is gone, during an import", () => {
   });
 });
 
+describe.runIf(process.platform === "darwin")("a HEIC photo, on a Mac", () => {
+  const photo = () =>
+    file("IMG_1.HEIC", readFileSync(join(import.meta.dirname, "../fixtures/heic/turned.heic")));
+  let temp: string;
+  beforeEach(() => {
+    temp = join(root, "temp");
+    mkdirSync(temp);
+    vi.stubEnv("TMPDIR", temp);
+  });
+
+  it("comes in upright, with its size as shown", async () => {
+    start();
+    expect(await run([photo()])).toMatchObject({
+      ok: true,
+      files: [{ name: "IMG_1.jpg", kind: "image", width: 48, height: 64 }],
+    });
+    expect(readdirSync(temp)).toEqual([]);
+  });
+
+  it.each([
+    ["Cancel", "import.canceled"],
+    ["closing the project", "import.closed"],
+    ["quitting", "import.canceled"],
+  ])("%s during the conversion ends the converter and leaves nothing", async (how, code) => {
+    const jobs = createJobs();
+    const { end } = start({ jobs });
+    const started: ChildProcess[] = [];
+    const ends: unknown[] = [];
+    const see = (message: unknown) => {
+      started.push((message as { process: ChildProcess }).process);
+      // told while it is being started; a step later it runs
+      queueMicrotask(() => {
+        if (how === "Cancel") ends.push(call("imports:cancel", jobs.list()[0]?.id));
+        else ends.push(how === "quitting" ? jobs.stop(5000) : end());
+      });
+    };
+    subscribe("child_process", see);
+    try {
+      expect(await run([photo()])).toMatchObject({ ok: false, problem: { code } });
+    } finally {
+      unsubscribe("child_process", see);
+    }
+    await Promise.all(ends);
+    const [sips] = started;
+    if (!sips || started.length > 1) throw new Error("sips didn't start once");
+    expect(sips.spawnfile).toBe("/usr/bin/sips");
+    expect(sips.killed).toBe(true);
+    expect(copies()).toEqual([]);
+    expect(readdirSync(temp)).toEqual([]);
+  });
+});
+
 it("opens the system's file dialog for several files, and gives none when it is canceled", async () => {
   start();
   showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ["/x/a.png"] });
@@ -286,6 +340,19 @@ it("opens the system's file dialog for several files, and gives none when it is 
   });
   showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
   expect(await call("imports:choose", "Import Files")).toBe(0);
+});
+
+it("tells the page at once when a job starts and stops converting", () => {
+  const tell = jobsToPage(() => page as never);
+  const job = { id: 1, name: "import", done: 0, total: 0 };
+  tell([job]);
+  tell([{ ...job, total: 1, step: "converting" }]);
+  tell([{ ...job, total: 90 }]);
+  expect(sent.map((m) => m.data)).toEqual([
+    [{ id: 1, done: 0, total: 0 }],
+    [{ id: 1, done: 0, total: 1, step: "converting" }],
+    [{ id: 1, done: 0, total: 90 }],
+  ]);
 });
 
 it("tells the page of a job's start and end at once, and of its progress now and then", () => {
