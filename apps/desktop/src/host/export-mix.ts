@@ -20,7 +20,7 @@ const BLOCK = SOUND_RATE;
 const MOST_PLACES = 64;
 
 /** How many files to keep open for `sound`: all that two blocks in a row need. The one used longest
-    ago closes first, so none that the next block needs does. */
+    ago closes first, so none that the next block needs does. `SoundFiles` keeps fewer of large ones. */
 export function placesFor({ items, start }: ExportSound): number {
   let most = MAX_OPEN;
   for (const first of items) {

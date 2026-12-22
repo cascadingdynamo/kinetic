@@ -49,7 +49,11 @@ export class WaveformFiles {
   private readonly ended = new AbortController();
   private closed = false;
 
-  async refresh(files: ReadonlyMap<string, WaveformSource>): Promise<Record<string, string>> {
+  /** The token of each file. `limit`: as in `lookInTurn`; a file that wasn't looked at has none. */
+  async refresh(
+    files: ReadonlyMap<string, WaveformSource>,
+    limit?: number,
+  ): Promise<Record<string, string>> {
     const paths = new Map<string, string | null>();
     const sources = new Map<string, string>();
     const disks = new Map<string, string>();
@@ -68,7 +72,7 @@ export class WaveformFiles {
     let look = plain;
     for (let looks = 1; look.length > 0; looks++) {
       const young: typeof plain = [];
-      await lookInTurn(look, on, true, async ([id, file]) => {
+      const lookAt = async ([id, file]: [string, string]) => {
         if (this.closed) return;
         const token = await stat(file, { bigint: true }).then(
           (s) => {
@@ -85,12 +89,16 @@ export class WaveformFiles {
           () => createHash("sha256").update(file).digest("hex"),
         );
         sources.set(id, token);
-      });
+      };
+      await lookInTurn(look, on, true, lookAt, limit);
       if (this.closed || looks === MOST_LOOKS) break;
       look = young;
       if (look.length > 0) await pause(CLOCK_STEP_MS);
     }
-    for (const [id, file] of plain) paths.set(sources.get(id) as string, file);
+    for (const [id, file] of plain) {
+      const token = sources.get(id);
+      if (token !== undefined) paths.set(token, file);
+    }
     if (this.closed) return {};
     this.files = paths;
     this.disks = disks;
@@ -216,10 +224,15 @@ export class WaveformFiles {
 }
 
 /** The sounds of one export, by asset id: the files of its own read of the project, as they are
-    when this is called. */
-export async function exportSounds(p: LoadedProject) {
+    when this is called. `limit`: a disk that gives nothing for so many milliseconds is waited for no
+    more, and its sounds are `slow`. */
+export async function exportSounds(p: LoadedProject, limit: number) {
   const files = new WaveformFiles();
-  const tokens = new Map(Object.entries(await files.refresh(audioFilesOf(p))));
+  const sounds = audioFilesOf(p);
+  const tokens = new Map(Object.entries(await files.refresh(sounds, limit)));
+  const silent = new Set(
+    [...(p.silentSounds ?? []), ...sounds.keys()].filter((id) => !tokens.has(id)),
+  );
   return {
     /** `limit`: as in `WaveformFiles.piece`. */
     async piece(
@@ -230,7 +243,7 @@ export async function exportSounds(p: LoadedProject) {
     ): Promise<SoundPiece> {
       const token = tokens.get(asset as string);
       return token === undefined
-        ? { reason: "missing" }
+        ? { reason: silent.has(asset as string) ? "slow" : "missing" }
         : files.piece(p.dir, token, position, length, limit);
     },
     close: () => files.close(),

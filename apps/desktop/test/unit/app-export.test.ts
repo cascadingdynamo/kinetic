@@ -16,6 +16,7 @@ import {
   readlinkSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -140,6 +141,7 @@ vi.mock("electron", () => {
 });
 
 import { type AppExportHost, registerAppExport, videoName } from "../../src/main/app-export.js";
+import { inTurn } from "../../src/main/disk-turns.js";
 import { PARTIAL_TAG } from "../../src/main/export-partial.js";
 import { createJobs } from "../../src/main/jobs.js";
 import { RenderHost } from "../../src/main/render-host.js";
@@ -152,6 +154,7 @@ import {
   SOUND_CHANNEL,
 } from "../../src/worker/protocol.js";
 import { wavFile } from "../helpers/sound-bytes.js";
+import { fakeTimeIo } from "./helpers/fake-time-io.js";
 
 const SESSION = 7;
 const FRAMES = 4;
@@ -799,6 +802,29 @@ export default defineComponent({ name: "dot-${word}", props: {}, draw() {} });`;
     host.loads = async () => {};
     await exported({ name: "b" });
     expect(pieces[1]).toMatchObject({ seconds: 200 / 8000 });
+  });
+
+  it("doesn't wait for ever for a sound whose disk is dead: it goes on, and the sound is slow", async () => {
+    writeFileSync(join(dir, "a.wav"), wavFile(100));
+    save(dir, {}, { assets: [{ id: "a", type: "audio", path: "a.wav" }] });
+    await place();
+    let piece: unknown;
+    const run = host.run as (job: Extract<HostJob, { type: "export" }>) => void;
+    host.run = async (job: Extract<HostJob, { type: "export" }>) => {
+      piece = await host.sound(job.jobId, "a", 0, 10);
+      run(job);
+    };
+    const { promise, resolve: back } = Promise.withResolvers<void>();
+    void inTurn(String(statSync(dir, { bigint: true }).dev), true, () => promise);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      expect(await fakeTimeIo().run(start(), 60_000)).toMatchObject({ ok: true });
+    } finally {
+      vi.useRealTimers();
+      await vi.waitFor(() => expect(now()?.state).not.toBe("running"));
+      back();
+    }
+    expect(piece).toEqual({ reason: "slow" });
   });
 
   it("names every sound that stops it, within a limit", async () => {

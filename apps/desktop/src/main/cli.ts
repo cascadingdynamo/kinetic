@@ -76,6 +76,7 @@ import {
   checkWarnings,
   ExportRefusedError,
   SOUNDS_STOPPED,
+  STALL_MS,
   soundFacts,
   soundLine,
 } from "./export-checks.js";
@@ -700,7 +701,7 @@ class Cli {
       throw new UsageError(say`--as must be ${AGENT_NAME_RULE}`);
     const [from_frame, to_frame] = ["from", "to"].map((n) => wholeNumbers(o, n, 1)?.[0]);
     const outFile = userPath(o.out as string);
-    const loaded = await loadProjectFolder(userPath(pos.dir as string));
+    const loaded = await loadProjectFolder(userPath(pos.dir as string), { limit: STALL_MS });
     const shape = structure(loaded);
     // a project that can't be exported at all is refused for that, by exportMp4
     const range =

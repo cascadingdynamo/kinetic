@@ -16,7 +16,7 @@ import type { ExportPlace, ExportProblem, ExportStart, ExportState } from "../sh
 import { isDeviceName } from "../shared/file-name.js";
 import type { AppState } from "../shared/state-schema.js";
 import type { LoadPayload } from "../worker/protocol.js";
-import { checkSpace, checkWarnings, soundOf } from "./export-checks.js";
+import { checkSpace, checkWarnings, STALL_MS, soundOf } from "./export-checks.js";
 import { CannotWriteError, removeLeftover } from "./export-partial.js";
 import type { createJobs } from "./jobs.js";
 import { buildLoadPayload } from "./load-payload.js";
@@ -134,14 +134,14 @@ const at = (path: string) =>
 
 async function copyOf(project: Awaited<ReturnType<typeof loadProjectFolder>>) {
   const load = await buildLoadPayload(project);
-  const sounds = await exportSounds(project);
+  const sounds = await exportSounds(project, STALL_MS);
   return load && { load, sounds };
 }
 
 /** The project in `dir` with everything an export draws, or null while its files keep changing. All
     of it is one version: whatever another program saves during the read shows in a second look. */
 async function readProject(dir: string) {
-  const look = () => loadProjectFolder(dir, { trackAssets: true });
+  const look = () => loadProjectFolder(dir, { trackAssets: true, limit: STALL_MS });
   let project = await look();
   for (let n = 0; n < MOST_READS; n++) {
     // a file that is gone for a moment while it is saved fails this: judged after the second look

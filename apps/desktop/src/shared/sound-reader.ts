@@ -18,6 +18,9 @@ const MAX_DECODED = 64 * 1_048_576;
 /** Files kept open unless who makes a `SoundFiles` says otherwise, each with a worker (a few MB) and
     1 MB undecoded. Asks for more wait their turn. */
 export const MAX_OPEN = 16;
+/** Bytes of all open files together, from which on no more than `MAX_OPEN` stay open: a long MP3 takes
+    memory by its size. 40 of 17 MB took 2.5 GB at the peak, measured in Node. */
+const MAX_OPEN_BYTES = 700_000_000;
 /** Asks to main at a time for one file. */
 const MAX_ASKS = 2;
 /** The worker's own computing for one answer, in ticks of 0.1 s: 5 s, and one more for each MB of
@@ -90,7 +93,8 @@ class SoundFile {
   private started = false;
   /** Pieces the worker waits for. */
   private wanted = 0;
-  private size = 0;
+  /** Its bytes, once main gave the first piece. */
+  size = 0;
   private clock: ReturnType<typeof setInterval> | undefined;
   private ticks = 0;
   /** Ticks in which someone waited, since main last gave a piece. */
@@ -387,8 +391,7 @@ export class SoundFiles {
   private fileOf(sound: string): SoundFile | undefined {
     let file = this.files.get(sound);
     if (!file) {
-      const open = [...this.files.values()].filter((other) => other.open);
-      if (open.length >= this.places) {
+      for (let open = this.opened(); !this.hasPlace(open); open = this.opened()) {
         const [idle, stuck] = [open.find((other) => other.idle), open.find((other) => other.stuck)];
         if (idle) this.drop(idle);
         else if (stuck) stuck.giveWay();
@@ -399,6 +402,16 @@ export class SoundFiles {
     this.files.delete(sound);
     this.files.set(sound, file);
     return file;
+  }
+
+  private opened(): SoundFile[] {
+    return [...this.files.values()].filter((file) => file.open);
+  }
+
+  /** Whether one more may be opened beside these. */
+  private hasPlace(open: readonly SoundFile[]): boolean {
+    if (open.length >= this.places) return false;
+    return open.length < MAX_OPEN || open.reduce((n, { size }) => n + size, 0) < MAX_OPEN_BYTES;
   }
 
   /** A place may be free: those who wait look again, first come, first served. */

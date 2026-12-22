@@ -119,24 +119,33 @@ export async function inTurn<T>(
 }
 
 /** Looks at each file of a project's load, in one turn for each disk (`on`). So a load waits for one
-    read on a disk, not for one at each file. */
+    read on a disk, not for one at each file. `limit`: the milliseconds after which a disk that gives
+    nothing is given up (`unlessSilent`): its files are then not looked at. Left out: no end. */
 export async function lookInTurn<T>(
   files: Iterable<T>,
   on: (file: T) => string,
   sound: boolean,
   look: (file: T) => Promise<void>,
+  limit?: number,
 ): Promise<void> {
-  const left = [...files];
+  let left = [...files];
   for (let [first] = left; first !== undefined; [first] = left) {
     const disk = on(first);
+    let over = false;
+    // asked anew after each: a look tells which disk its folder is on
+    const next = () => (over ? undefined : left.find((file) => on(file) === disk));
     const lookAtAll = async () => {
-      // asked anew after each: a look tells which disk its folder is on
-      for (let i = 0; i >= 0; i = left.findIndex((file) => on(file) === disk))
-        for (const file of left.splice(i, 1)) {
-          await look(file);
-          gave(disk);
-        }
+      for (let file = next(); file !== undefined; file = next()) {
+        const looked = file;
+        await look(looked);
+        left = left.filter((other) => other !== looked);
+        gave(disk);
+      }
+      return true;
     };
-    await inTurn(disk, sound, lookAtAll, true);
+    const turn = () => inTurn(disk, sound, lookAtAll, true);
+    if (await (limit === undefined ? turn() : unlessSilent(disk, limit, turn))) continue;
+    over = true;
+    left = left.filter((file) => on(file) !== disk);
   }
 }

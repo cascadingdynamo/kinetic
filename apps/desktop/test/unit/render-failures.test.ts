@@ -1728,6 +1728,14 @@ it("keeps a long list of such sounds, and long names, in the limits, advice incl
   for (const line of text.split("\n- ").slice(1, -1)) expect(line).toMatch(/export again/i);
 });
 
+it("tells an agent of at most 20 such sounds, and how many more there are", async () => {
+  const text = await stoppedBy(
+    Array.from({ length: 30 }, (_, i) => [`${i}`, new Map([[`${i}`, "slow" as const]])]),
+  );
+  expect(text.split("\n- ")).toHaveLength(1 + 20 + 1);
+  expect(text).toMatch(/\n- and 10 more$/);
+});
+
 it("names all that is wrong when a project can't be drawn, as three missing files", async () => {
   const problems = ["a", "b", "c"].map((name) => ({
     severity: "error" as const,

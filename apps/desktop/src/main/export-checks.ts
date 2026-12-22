@@ -20,6 +20,9 @@ import type { BrokenSound, ExportSound, VideoSpec } from "../worker/protocol.js"
 import { partialState } from "./export-partial.js";
 import { freeBytes, RESERVE } from "./free-space.js";
 
+/** Milliseconds that a phase of an export, or a disk it reads from, may give nothing. */
+export const STALL_MS = 30_000;
+
 type Refused = Refusal & { fix: Sentence };
 
 /** An export that can't start or go on, for a reason that is nobody's mistake. */

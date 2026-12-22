@@ -6,6 +6,7 @@ import {
   mkdirSync,
   openSync,
   rmSync,
+  statSync,
   truncateSync,
   writeFileSync,
 } from "node:fs";
@@ -224,6 +225,44 @@ it("loads that follow each other without a rest let one waiting piece in after e
   expect(order.join(" ")).toBe("load piece load piece load piece load load load");
 });
 
+describe("an export, while a disk is dead", () => {
+  /** A read on the disk of dead1/ that gives nothing until the answer is called. */
+  const hang = () => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    void inTurn(String(statSync(root, { bigint: true }).dev + 1n), true, () => promise);
+    return resolve;
+  };
+
+  it("looks its sounds up all the same, and calls those on that disk slow", async () => {
+    const p = await loadProjectFolder(project("p", ["dead1/a.wav", "dead1/b.wav", "good/c.wav"]));
+    const back = hang();
+    const sounds = await exportSounds(p, 90);
+    back();
+    for (const id of ["s0", "s1"])
+      expect(await sounds.piece(id, 0, 4, 30_000)).toEqual({ reason: "slow" });
+    expect(await sounds.piece("s2", 0, 4, 30_000)).toHaveProperty("bytes");
+    expect(await sounds.piece("s3", 0, 4, 30_000)).toEqual({ reason: "missing" });
+  });
+
+  it("reads the project all the same: a sound is slow, a picture can't be read", async () => {
+    const dir = project("p", ["dead1/a.wav", "good/b.wav"]);
+    const file = join(dir, "project.json");
+    const json = JSON.parse(await fsp.readFile(file, "utf8"));
+    json.assets.push({ id: "photo", type: "image", path: "dead1/a.wav" });
+    writeFileSync(file, JSON.stringify(json));
+    await loadProjectFolder(dir);
+    const back = hang();
+    const p = await loadProjectFolder(dir, { limit: 90 });
+    back();
+    expect([...p.assetFiles.keys()]).toEqual(["s1"]);
+    expect(p.problems).toMatchObject([
+      { code: "unreadable-asset-file", message: expect.stringContaining('"photo"') },
+    ]);
+    const sounds = await exportSounds(p, 30_000);
+    expect(await sounds.piece("s0", 0, 4, 30_000)).toEqual({ reason: "slow" });
+  });
+});
+
 it("a long file that is read for its waveform lets pieces of others through", async () => {
   const [long, short] = [file("good", "long.wav", 4_000_000), file("good", "short.wav")];
   const files = new WaveformFiles();
@@ -253,12 +292,15 @@ describe("a file that is slow to read", () => {
   /** Two sounds of an export, with their opening checks done. */
   const opened = async () => {
     const paths = ["a", "b"].map((name) => file("good", `${name}.wav`, MB));
-    const sounds = await exportSounds({
-      dir: root,
-      json: { assets: paths.map((path, i) => ({ id: `s${i}`, type: "audio", path })) },
-      problems: [],
-      assetFiles: new Map(paths.map((path, i) => [`s${i}`, path])),
-    } as never);
+    const sounds = await exportSounds(
+      {
+        dir: root,
+        json: { assets: paths.map((path, i) => ({ id: `s${i}`, type: "audio", path })) },
+        problems: [],
+        assetFiles: new Map(paths.map((path, i) => [`s${i}`, path])),
+      } as never,
+      30_000,
+    );
     for (const id of ["s0", "s1"])
       expect(await sounds.piece(id, 0, 4, 30_000)).toHaveProperty("bytes");
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });

@@ -45,7 +45,7 @@ import {
 import { SETTING_NOT_IN_DRAFT, type WorkMode, workModeOf } from "../agent-work-mode.js";
 import { type ApplyResult, applyCalls, type Planned, readCalls } from "../cli-apply.js";
 import { readDraftView, readViewOf } from "../draft-view.js";
-import { checkWarnings, soundFacts } from "../export-checks.js";
+import { checkWarnings, STALL_MS, soundFacts } from "../export-checks.js";
 import type { RefusedFile } from "../import-files.js";
 import { type LoadedProject, loadProjectFolder } from "../project-folder.js";
 import type { ChangeDocs } from "../project-write.js";
@@ -644,7 +644,7 @@ export function powersOf(
       const look = async (): Promise<(Refusal & { fix?: Sentence }) | Target> => {
         const project = await resolveProject(projects, dir);
         if (typeof project !== "string") return project;
-        const loaded = await loadProjectFolder(project);
+        const loaded = await loadProjectFolder(project, { limit: STALL_MS });
         const outside = categories.includes("outsideFiles");
         const { json } = loaded;
         // which files the project uses can't be told

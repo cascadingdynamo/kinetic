@@ -362,7 +362,7 @@ describe("the sounds of an export", () => {
     }) as unknown as LoadedProject;
 
   it("are asked for by asset id, and only sounds of its own copy", async () => {
-    const sounds = await exportSounds(project());
+    const sounds = await exportSounds(project(), 30_000);
     expect(await sounds.piece("tone", 0, 4, 30_000)).toMatchObject({
       size: 5000,
       seconds: SECONDS,
@@ -375,7 +375,7 @@ describe("the sounds of an export", () => {
   });
 
   it("are the files as they were when it started", async () => {
-    const sounds = await exportSounds(project());
+    const sounds = await exportSounds(project(), 30_000);
     writeFileSync(file, OTHER);
     expect(await sounds.piece("tone", 0, 4, 30_000)).toEqual({ reason: "changed" });
   });
@@ -384,7 +384,7 @@ describe("the sounds of an export", () => {
     clock.step = 15_625_000n;
     for (let round = 0; round < 5; round++) {
       writeFileSync(file, SOUND);
-      const sounds = await exportSounds(project());
+      const sounds = await exportSounds(project(), 30_000);
       writeFileSync(file, OTHER);
       expect(await sounds.piece("tone", 0, 4, 30_000)).toEqual({ reason: "changed" });
     }

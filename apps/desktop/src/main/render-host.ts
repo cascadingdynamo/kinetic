@@ -82,6 +82,7 @@ import {
   noEncoder,
   noSoundEncoder,
   noSpace,
+  STALL_MS,
   soundOf,
 } from "./export-checks.js";
 import {
@@ -455,7 +456,10 @@ export class RenderHost {
         appVersion: typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "0.0.0-dev",
       });
     const host = new RenderHost(
-      { frameTimeoutMs: opts.frameTimeoutMs ?? 3000, stallTimeoutMs: opts.stallTimeoutMs ?? 30000 },
+      {
+        frameTimeoutMs: opts.frameTimeoutMs ?? 3000,
+        stallTimeoutMs: opts.stallTimeoutMs ?? STALL_MS,
+      },
       {
         timeoutMs: opts.heartbeatTimeoutMs ?? 5000,
         coldTimeoutMs: opts.coldHeartbeatTimeoutMs ?? 30000,
@@ -1484,7 +1488,9 @@ export class RenderHost {
           onProgress,
           stream,
           // a disk that is gone can keep this for good
-          sounds: saved?.sounds ?? (await unlessStopped(exportSounds(p), signal)),
+          sounds:
+            saved?.sounds ??
+            (await unlessStopped(exportSounds(p, this.limits.stallTimeoutMs), signal)),
           onFull: full?.keep("drawn"),
         },
       );
