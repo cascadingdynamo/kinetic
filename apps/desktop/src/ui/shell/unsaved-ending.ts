@@ -4,8 +4,8 @@
  * close is held (main's close guard, as for an open question: close-hold.ts), and a held close
  * asks "Quit without saving changes?"; Close Project and opening another project ask "Close
  * without saving changes?" (`confirmLoseUnsaved`). The danger answer drops them
- * (`discardUnsaved`) and goes on; Cancel keeps everything, and Retry Save is still there. A quit
- * the system asks for (logout, shutdown, Ctrl+C) is never held: the ending tries once more to save
+ * (`discardUnsaved`) and goes on: the page's ending still runs, and writes none of them. Cancel
+ * keeps everything, and Retry Save is still there. A quit the system asks for (logout, shutdown, Ctrl+C) is never held: the ending tries once more to save
  * them (`saveUnsavedForEnding`) and logs what it couldn't.
  *
  * A running export holds the close too, and asks "Stop the export and quit?" first; main's ending
@@ -35,7 +35,8 @@ export interface UnsavedSource {
   /** Finish pending saves before deciding whether the quit needs a question. */
   flush?(): Promise<void>;
   subscribe(fn: () => void): () => void;
-  /** Release the hold for this quit. Return how to restore it if the app runs on. */
+  /** Release the hold for this quit, and write none of it from now on. Return how to take both back
+      if the app runs on. */
   discard(): () => void;
 }
 
@@ -49,6 +50,7 @@ function quitCancelled(): void {
   stopExport = false;
   for (const restore of restoreHolds.values()) restore();
   restoreHolds.clear();
+  void report();
 }
 
 const sourceListeners = new Set<() => void>();
@@ -194,6 +196,8 @@ let quitting = false;
     the one page's hold covers every window. It goes on as its X does (`requestCloseWindow`)
     unless that window has invalid input too. */
 export async function closeBlocked(key: string = MAIN_WINDOW, forQuestion = false): Promise<void> {
+  // main held the close, so a quit already answered for didn't happen: its answers are forgotten
+  if (key === MAIN_WINDOW && !quitting) quitCancelled();
   // A question may already have closed by delivery. Never replay its X as a quit.
   if (closeHeld() || forQuestion) return;
   if (showBlockingInput(key === MAIN_WINDOW ? undefined : key)) return;
@@ -221,9 +225,6 @@ export async function closeBlocked(key: string = MAIN_WINDOW, forQuestion = fals
   } finally {
     quitting = false;
     // New input or a question can stop us before main even starts its ending.
-    if (!requested) {
-      quitCancelled();
-      void report();
-    }
+    if (!requested) quitCancelled();
   }
 }

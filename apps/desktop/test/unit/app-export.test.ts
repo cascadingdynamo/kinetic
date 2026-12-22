@@ -144,7 +144,7 @@ import { PARTIAL_TAG } from "../../src/main/export-partial.js";
 import { createJobs } from "../../src/main/jobs.js";
 import { RenderHost } from "../../src/main/render-host.js";
 import type { ExportAsk, ExportStart, ExportState } from "../../src/shared/exports.js";
-import type { AppState } from "../../src/shared/state-schema.js";
+import { type AppState, StateSchema } from "../../src/shared/state-schema.js";
 import {
   CHUNK_CHANNEL,
   type HostJob,
@@ -161,6 +161,8 @@ let handlers: Map<string, (...args: unknown[]) => unknown>;
 let sent: ExportState[];
 let state: Partial<AppState>;
 let jobs: ReturnType<typeof createJobs>;
+/** Runs before a change of the state is saved. */
+let saving: () => Promise<void>;
 let awake: number;
 let open: boolean;
 let cleaned: Promise<void>;
@@ -178,6 +180,8 @@ const start = (o: Partial<ExportAsk> = {}) =>
   call("exports:start", { sessionId: SESSION, name: "teaser", ...o }) as Promise<ExportStart>;
 const place = () => call("exports:place", SESSION);
 const now = () => sent.at(-1);
+/** The unfinished files the app has noted. */
+const noted = () => state.exporting ?? [];
 const ended = () =>
   vi.waitFor(() => {
     expect(now()?.state).not.toBe("running");
@@ -205,7 +209,12 @@ function register(o: Partial<AppExportHost> = {}) {
     writesDone: async () => true,
     state: {
       get: () => state,
-      update: async (change) => Object.assign(state, change),
+      update: async (change) => {
+        await saving();
+        const patch = typeof change === "function" ? change(state) : change;
+        // as the app's own state does
+        state = StateSchema.parse({ ...state, ...patch });
+      },
     },
     startHost: () =>
       RenderHost.start({ ...limits, diagnostics: { log, reportCrash: async () => "" } as never }),
@@ -241,6 +250,7 @@ beforeEach(() => {
   save(dir);
   sent = [];
   state = {};
+  saving = async () => {};
   awake = 0;
   open = true;
   limits = {};
@@ -314,7 +324,7 @@ describe("a first export", () => {
       ...["starting", "drawing", "checking", "done"],
     ]);
     expect(await call("exports:state")).toEqual(end);
-    expect(state.exporting).toBeUndefined();
+    expect(noted()).toEqual([]);
   });
 
   it("remembers the folder and name for that project, while the folder is there", async () => {
@@ -601,7 +611,7 @@ describe("a failure", () => {
   const kept = () => {
     expect(video().toString()).toBe("old video");
     expect(files()).toEqual(["teaser.mp4"]);
-    expect(state.exporting).toBeUndefined();
+    expect(noted()).toEqual([]);
   };
 
   it.each(
@@ -744,7 +754,7 @@ describe("a cancel, and a quit", () => {
     expect(await exported({ replace: true })).toMatchObject({ state: "cancelled", by });
     expect(video().toString()).toBe("old video");
     expect(files()).toEqual(["teaser.mp4"]);
-    expect(state.exporting).toBeUndefined();
+    expect(noted()).toEqual([]);
     if (step === "host") await vi.waitFor(() => expect(host.opened).toBe(1));
   });
 
@@ -779,6 +789,9 @@ describe("a cancel, and a quit", () => {
 });
 
 describe("the project, while it is exported", () => {
+  const PHOTO = [{ id: "a", type: "image", path: "a.png" }];
+  const dotCode = (word: string) => `import { defineComponent } from "kinetic";
+export default defineComponent({ name: "dot-${word}", props: {}, draw() {} });`;
   it("can be edited, closed and exported from again: the video is the copy", async () => {
     await place();
     drawing = () => {
@@ -840,6 +853,42 @@ describe("the project, while it is exported", () => {
     expect(load?.assets.map((a) => Buffer.from(a.bytes).toString())).toEqual(["after"]);
   });
 
+  it.each([
+    ["project.json", "width", () => save(dir, { width: 32 }, { assets: PHOTO })],
+    ["its code", "code", () => writeFileSync(join(dir, "components", "Dot.ts"), dotCode("after"))],
+    [
+      "a picture, by deleting it first,",
+      "picture",
+      () => {
+        rmSync(join(dir, "a.png"));
+        writeFileSync(join(dir, "a.png"), "after");
+        throw error("ENOENT");
+      },
+    ],
+  ])("is read again when only %s was saved meanwhile", async (_, what, change) => {
+    mkdirSync(join(dir, "components"));
+    writeFileSync(join(dir, "components", "Dot.ts"), dotCode("before"));
+    writeFileSync(join(dir, "a.png"), "before");
+    save(dir, {}, { assets: PHOTO });
+    await place();
+    disk.reading = async (path) => {
+      if (path !== join(dir, "a.png")) return;
+      disk.reading = async () => {};
+      change();
+    };
+    let load: Extract<HostJob, { type: "export" }>["load"] | undefined;
+    const run = host.run as (job: Extract<HostJob, { type: "export" }>) => void;
+    host.run = (job: Extract<HostJob, { type: "export" }>) => {
+      load = job.load;
+      run(job);
+    };
+    expect(await exported()).toMatchObject({ state: "done", width: what === "width" ? 32 : 16 });
+    expect(load?.componentCode).toContain(what === "code" ? "dot-after" : "dot-before");
+    expect(load?.assets.map((a) => Buffer.from(a.bytes).toString())).toEqual([
+      what === "picture" ? "after" : "before",
+    ]);
+  });
+
   it("draws the pictures as they were when Export was pressed", async () => {
     const photo = join(dir, "a.png");
     writeFileSync(photo, "before");
@@ -885,10 +934,10 @@ describe("after a crash", () => {
   const partial = () => `${out()}.partial`;
   const marked = (pid: number) => `half a video\n${PARTIAL_TAG}${pid}\n`;
   const next = async () => {
-    state = { exporting: { out: out(), pid: GONE } };
+    state = { exporting: [{ out: out(), pid: GONE }] };
     register();
     await cleaned;
-    expect(state.exporting).toBeUndefined();
+    expect(noted()).toEqual([]);
   };
 
   it("removes what that export left, and only that", async () => {
@@ -930,20 +979,20 @@ describe("after a crash", () => {
   it("drops the second name of a video that was saved beside the one asked for", async () => {
     await place();
     writeFileSync(join(dir, "teaser 2.mp4"), "two");
-    let noted: AppState["exporting"];
+    let left: AppState["exporting"];
     disk.before = async (step) => {
       if (step === "link" && !existsSync(out())) writeFileSync(out(), "made since");
     };
     // the crash: the video has its name, and its second name is still there
     disk.aside = async () => {
-      noted ??= state.exporting && { ...state.exporting };
+      left ??= state.exporting;
       throw new Error("crash");
     };
     expect(await exported()).toMatchObject({ name: "teaser 3.mp4" });
     disk.before = disk.aside = async () => {};
     expect(files()).toContain("teaser.mp4.partial");
     const saved = video("teaser 3.mp4");
-    state = { exporting: noted && { ...noted, pid: GONE } };
+    state = { exporting: left?.map((n) => ({ ...n, pid: GONE })) };
     register();
     await cleaned;
     expect(files().sort()).toEqual(["teaser 2.mp4", "teaser 3.mp4", "teaser.mp4"]);
@@ -955,7 +1004,7 @@ describe("after a crash", () => {
 
   it("the next export to that name waits until it is cleaned up", async () => {
     writeFileSync(partial(), marked(GONE));
-    state = { exporting: { out: out(), pid: GONE } };
+    state = { exporting: [{ out: out(), pid: GONE }] };
     const [reached, go] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
     const steps: string[] = [];
     disk.aside = async () => {
@@ -976,14 +1025,94 @@ describe("after a crash", () => {
     expect(steps.slice(0, 2)).toEqual(["cleaned", "open"]);
   });
 
-  it("knows the path before the file is made", async () => {
+  it("knows the path before the file is made, and the video's name before it has it", async () => {
     await place();
-    let noted: AppState["exporting"];
+    saving = () => new Promise((r) => setTimeout(r, 20));
+    const at: Record<string, AppState["exporting"]> = {};
     disk.before = async (step) => {
-      if (step === "open") noted = state.exporting;
+      at[step] = state.exporting;
     };
     await exported();
-    expect(noted).toEqual({ out: out(), pid: process.pid });
+    const note = { out: out(), pid: process.pid };
+    expect(at.open).toEqual([note]);
+    expect(at.link).toEqual([{ ...note, saved: out() }]);
+  });
+
+  it("keeps the note while the drive is away, and cleans up once it is back", async () => {
+    const drive = join(root, "Drive");
+    const away = { out: join(drive, "teaser.mp4"), pid: GONE };
+    state = { exporting: [away] };
+    register();
+    await cleaned;
+    expect(noted()).toEqual([away]);
+    // another export doesn't lose it
+    await place();
+    await exported();
+    expect(noted()).toEqual([away]);
+    mkdirSync(drive);
+    writeFileSync(`${away.out}.partial`, marked(GONE));
+    register();
+    await cleaned;
+    expect([files(drive), noted()]).toEqual([[], []]);
+  });
+
+  it("keeps the note of an export whose drive went away while it ran", async () => {
+    const videos = join(root, "Videos");
+    mkdirSync(videos);
+    await place();
+    showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [videos] });
+    await call("exports:chooseFolder", SESSION, "Choose");
+    drawn = () => renameSync(videos, join(root, "Unplugged"));
+    expect(await exported()).toMatchObject({ state: "failed" });
+    expect(noted()).toMatchObject([{ out: join(videos, "teaser.mp4"), pid: process.pid }]);
+  });
+
+  it.each([
+    ["the unfinished file", "EIO", process.platform],
+    ["the unfinished file", "EBUSY", "win32"],
+    ["the second name", "EIO", process.platform],
+    ["the second name", "EBUSY", "win32"],
+  ])("keeps the note while %s can't be removed (%s, %s)", async (what, code, platform) => {
+    if (what === "the second name") {
+      writeFileSync(out(), "video");
+      linkSync(out(), partial());
+    } else writeFileSync(partial(), marked(GONE));
+    const before = files();
+    const note = { out: out(), pid: GONE };
+    state = { exporting: [note] };
+    disk.aside = async () => {
+      throw error(code);
+    };
+    const real = process.platform;
+    Object.defineProperty(process, "platform", { value: platform });
+    try {
+      register();
+      await cleaned;
+    } finally {
+      Object.defineProperty(process, "platform", { value: real });
+    }
+    expect([files(), noted()]).toEqual([before, [note]]);
+    disk.aside = async () => {};
+    register();
+    await cleaned;
+    expect(existsSync(partial())).toBe(false);
+    expect(noted()).toEqual([]);
+  });
+
+  it("notes at most ten files, the latest first", async () => {
+    const away = (n: number) => ({ out: join(root, "Drive", `${n}.mp4`), pid: GONE });
+    state = { exporting: Array.from({ length: 10 }, (_, n) => away(n)) };
+    register();
+    await cleaned;
+    await place();
+    let during: AppState["exporting"];
+    disk.before = async (step) => {
+      if (step === "open") during = state.exporting;
+    };
+    await exported();
+    expect(during).toHaveLength(10);
+    expect(during?.[0]).toEqual({ out: out(), pid: process.pid });
+    expect(noted()).toEqual(Array.from({ length: 9 }, (_, n) => away(n)));
   });
 });
 
