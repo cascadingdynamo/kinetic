@@ -640,6 +640,10 @@ function withGesture(doc: ProjectDoc | undefined): ProjectDoc | undefined {
   return r.doc;
 }
 
+/** The document under the gesture's preview, for a drag to see whether what it moves changed: the
+    preview can hide it on the page (a key's move writes its old value back). */
+export const documentUnderGesture = (): unknown => top();
+
 /** Shows the document: every unanswered batch, and the gesture's preview on top. Returns the
     document under the preview and the one shown. */
 function show(): { under: ProjectDoc | undefined; shown: ProjectDoc | undefined } {
