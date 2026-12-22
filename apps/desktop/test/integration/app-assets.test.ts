@@ -114,10 +114,22 @@ describe("the Assets panel", () => {
       ["broken.png", "broken.png, Picture, Not Used, File Unreadable", "true", "asset-unreadable"],
     ]);
     // every column at one place, whatever a row holds
-    const lefts = (await a.ui(`["[data-asset-pic]", "[data-badge-slot]"].map((s) =>
+    const lefts =
+      (await a.ui(`["[data-asset-pic]", ".k-assets-name", "[data-badge-slot]"].map((s) =>
       new Set([...document.querySelectorAll('${PANEL} [data-asset]')].map((li) =>
         li.querySelector(s).getBoundingClientRect().left)).size)`)) as number[];
-    expect(lefts).toEqual([1, 1]);
+    expect(lefts).toEqual([1, 1, 1]);
+    // what is wrong with a file stands in its picture's place, and the name goes on to the count
+    expect(
+      await a.ui(`["gone", "broken"].map((id) =>
+        document.querySelector('${PANEL} [data-asset="' + id + '"] [data-asset-pic]')
+          .querySelectorAll("[data-badge], :scope > svg").length).join()`),
+    ).toBe("1,1");
+    expect(
+      await a.ui(
+        `document.querySelectorAll('${PANEL} [data-asset="gone"] [data-badge-slot]').length`,
+      ),
+    ).toBe(1);
   });
 
   it("by keyboard: one tab stop, arrows, Enter adds at the playhead, Delete removes, Undo", {

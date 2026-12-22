@@ -1,7 +1,7 @@
 /**
  * The Assets panel (design 2026-12-21, "Assets panel", first version): the pictures, sounds and
- * fonts the project has, each a row of one height with its picture (`AssetPic`), its name, a badge
- * when its file is missing or unreadable, and at the end the number of clips using it, or Remove
+ * fonts the project has, each a row of one height with its picture (`AssetPic`), or a badge there
+ * when its file is missing or unreadable, its name, and at the end the number of clips using it, or Remove
  * Asset while none does. Enter, a double-click or a drag puts one on the Timeline (`placeAsset`).
  *
  * The list is one tab stop (arrows, Home and End move in it), and only the rows in view are drawn.
@@ -29,13 +29,7 @@ import { formatShortcut } from "../../commands/keys.js";
 import { commandName, getCommands } from "../../commands/registry.js";
 import { applyOp, awaitedAssets } from "../../history.js";
 import { chooseAndImport } from "../../import-files.js";
-import {
-  CloseIcon,
-  ErrorIcon,
-  FileMissingIcon,
-  PlusIcon,
-  SelectClipIcon,
-} from "../../look/icons.js";
+import { CloseIcon, PlusIcon, SelectClipIcon } from "../../look/icons.js";
 import { Badge, BadgeSlot } from "../../look/kit/Badge.js";
 import { Button } from "../../look/kit/Button.js";
 import { EmptyState } from "../../look/kit/EmptyState.js";
@@ -159,14 +153,6 @@ function RowBody({ row, seen }: { row: AssetRow; seen: boolean }) {
     <>
       <AssetPic row={row} seen={seen} />
       <span className="k-assets-name">{row.name}</span>
-      <BadgeSlot size="icon">
-        {row.file === "missing" && (
-          <Badge tone="bad" icon={<FileMissingIcon />} name="asset-missing" />
-        )}
-        {row.file === "unreadable" && (
-          <Badge tone="bad" icon={<ErrorIcon />} name="asset-unreadable" />
-        )}
-      </BadgeSlot>
       <BadgeSlot>
         {row.uses > 0 && (
           <Badge tone="dim" icon={<SelectClipIcon />} count={row.uses} name="asset-uses" />

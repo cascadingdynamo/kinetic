@@ -1,10 +1,11 @@
 /**
  * What stands in the picture's place of a row: a picture's thumbnail, a sound's waveform, a font's
- * "Ag". Until it is made, and for a file that can't be shown, the kind's icon; the place has one
- * size, so nothing moves when it comes. Only decoration: the row's button says everything.
+ * "Ag". Until it is made, and for a file that can't be shown, the kind's icon; for a file that is
+ * missing or unreadable, that badge. The place has one size, so nothing moves when it comes. Only decoration: the row's button says everything.
  */
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { FontIcon, ImageIcon, SoundIcon } from "../../look/icons.js";
+import { ErrorIcon, FileMissingIcon, FontIcon, ImageIcon, SoundIcon } from "../../look/icons.js";
+import { Badge } from "../../look/kit/Badge.js";
 import { Wave } from "../../look/kit/TimelineClip.js";
 import { useStore } from "../../store.js";
 import { wavePoints } from "../timeline/waveform/peaks.js";
@@ -75,7 +76,11 @@ export function AssetPic({ row, seen }: { row: AssetRow; seen: boolean }) {
   const icon = kind === "image" ? <ImageIcon /> : kind === "font" ? <FontIcon /> : <SoundIcon />;
   return (
     <span className="k-assets-pic" data-asset-pic={kind} aria-hidden="true">
-      {row.file !== "ok" ? (
+      {row.file === "missing" ? (
+        <Badge tone="bad" icon={<FileMissingIcon />} name="asset-missing" />
+      ) : row.file === "unreadable" ? (
+        <Badge tone="bad" icon={<ErrorIcon />} name="asset-unreadable" />
+      ) : row.file === "arriving" ? (
         icon
       ) : kind === "audio" ? (
         <SoundPic id={id} seen={seen} />

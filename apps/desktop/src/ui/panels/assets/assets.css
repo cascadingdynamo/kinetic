@@ -38,10 +38,10 @@
   left: 0;
   height: var(--k-asset-row-h);
 }
-/* The row's cells, on its button: the picture's place, the name, the file's state, the count. */
+/* The row's cells, on its button: the picture's place, the name, the count. */
 .k-assets-cells {
   display: grid;
-  grid-template-columns: var(--k-asset-pic-w) minmax(0, 1fr) auto auto;
+  grid-template-columns: var(--k-asset-pic-w) minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--k-space-2);
   width: 100%;
