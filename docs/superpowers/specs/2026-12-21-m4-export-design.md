@@ -1,6 +1,6 @@
 # M4: export from the app
 
-Design for #440, #441, #442, #65 and #308. #64 and #47 are optional. The scope is approved; this design is not yet.
+**Status:** approved (owner, 2026-12-21), see [Decisions](#decisions-owner-2026-12-21). No product code is written yet. Covers #440, #441, #442, #65, #308 and #47. #64 waits for a signed Mac app.
 
 ## In short
 
@@ -30,16 +30,16 @@ Most of the hard part exists. The command line and agents already export to disk
 | Range marks | `apps/desktop/src/ui/panels/play-range.ts` | `I`, `O` and `Alt+X`; both ends included; saved for the project. Playback only today |
 | Cancel | `exportMp4`'s signal | Stops the encoder and worker, removes the partial file |
 | Stopping work when the app ends | `apps/desktop/src/main/window-app.ts:693` | The step exists in the one ending and does nothing yet |
-| Job list | Import design, its Task 3 | Not built. Name, progress, Cancel, and a status bar place with held room |
+| Job list | [Import design](2026-12-21-m4-import-design.md#progress), its Task 3 | Not built. Name, progress, Cancel, and a status bar place with held room |
 
 ## The design
 
 ### The dialog
 
-A static mockup accompanied this design. From top to bottom:
+From top to bottom:
 
 1. **Name.** The project's name, `.mp4` shown and fixed. Focus starts here.
-2. **Folder**, with Choose… opening the system's folder dialog. See decision 1 for the default.
+2. **Folder**, with Choose… opening the system's folder dialog. The first export suggests the project's folder; later ones the last folder used for that project.
 3. **Part:** Whole Video or Marked Range. Without marks, Marked Range is greyed and its tooltip gives the keys. Whole Video is chosen each time the dialog opens, so forgotten marks never cut a video short.
 4. One line of facts: "Frames 120–239, 4 s, 1080 × 1920 px, 30 fps".
 5. One line of held room for a warning: "Solo is ignored: the export includes every track that isn't hidden or muted." (#308), or that space may run short.
@@ -64,11 +64,15 @@ There are no quality, size or format choices: the output is the project's size a
 
 Done and failed stay until opened or until the next export. A toast says the same once, and a failure also goes to Output. Progress is announced to screen readers at the start and the end, not at every percent. Time left appears after a few seconds of measured speed. The last step reads "Checking" because a long file takes a moment to verify.
 
+The place in the status bar keeps its fixed size, but the popup it opens has no fixed height. It grows upward from the status bar with its text, and its buttons always stay inside.
+
+An import uses the same place, through the same job list. What it shows while an import and an export run together isn't settled; Task 4 settles it.
+
 ### Editing, closing and quitting
 
 - **Start.** The app waits for pending saves, then loads from disk as the CLI does. If the project can't be saved, Export refuses and says so, since the file on disk would be older than the screen.
-- **Edits, Undo, opening another project:** no effect on the running export.
-- **Quitting:** see decision 2. Jobs stop inside the existing ending's `stopAgents` step, which removes the partial file. If the person then turns the ending back, the app says the export was stopped.
+- **Edits, Undo, opening another project:** no effect on the running export. Sounds are the one thing read from disk during it, so a sound file whose bytes change meanwhile stops the export.
+- **Quitting** asks first while an export runs: "Stop the export and quit?" with Keep Exporting and Stop and Quit. Imports are stopped without a question. Jobs stop inside the existing ending's `stopAgents` step, which removes the partial file. If the person then turns the ending back, the app says the export was stopped.
 - **System shutdown** is never held up. The export stops as well as time allows.
 - **Sleep:** the app asks the system not to suspend it during an export (Electron's `powerSaveBlocker`, `prevent-app-suspension`); the screen may still turn off.
 
@@ -105,12 +109,13 @@ New here: the app remembers the path of its running export, and on its next star
 
 ### Sound
 
-The sound design is separate. For it to fit without rework:
+The [sound design](2026-12-21-m4-sound-design.md) is separate. The two meet here:
 
 - The encoder's `start` takes a list of tracks, and both need their packet count up front, as the reserved index requires: about `ceil(seconds × 48000 / 1024)` plus a few for AAC.
-- Sound must be **fed alongside the pictures**, at most about a second ahead. Fed at the end, everything waits in memory (measured below).
-- `checkMp4` learns a second track, and `sound_track` in the agent's answer becomes real.
-- The range cuts the sound at the same frames, and the encoder check tries sound too.
+- Sound must be **fed alongside the pictures**, at most about a second ahead. The sound design adds each frame's samples right after its picture. Fed at the end, everything waits in memory (measured below).
+- `checkMp4` learns a second track in the sound design's Task 4. In the agent's answer, `sound` replaces `sound_track` (its Task 6).
+- The popup for a finished export also says when a sound broke partway or the mix was cut off at full level.
+- The range cuts the sound at the same frames, and the one encoder check tries sound too. Without a working sound encoder the add-on is used; `export.noEncoder` is about the picture.
 
 ### What agents get
 
@@ -122,7 +127,7 @@ The same export with a range, `export.noSpace` and `export.noEncoder` as ordinar
 
 | | For | Against |
 |---|---|---|
-| **A. Own render host in the app (recommended)** | Reuses the tested path; a crash stays inside; progress and cancel exist | Images in memory twice |
+| **A. Own render host in the app (chosen)** | Reuses the tested path; a crash stays inside; progress and cancel exist | Images in memory twice |
 | B. Share an existing host | Less memory | One crash fails both; thumbnails and export compete |
 | C. Start `kinetic export` as a second app | Strongest separation | A second app to start, watch and end on three systems |
 
@@ -130,7 +135,7 @@ The same export with a range, `export.noSpace` and `export.noEncoder` as ordinar
 
 | | For | Against |
 |---|---|---|
-| **A. Index at the front, room reserved (today, recommended)** | Plays while downloading; low memory; one pass | Needs packet counts first; 0.1% of the size |
+| **A. Index at the front, room reserved (today, chosen)** | Plays while downloading; low memory; one pass | Needs packet counts first; 0.1% of the size |
 | B. Fragmented | No counts; more survives a crash | mediabunny's guide warns of weaker support and seeking |
 | C. Index at the end | Simplest | Slow to start on the web |
 
@@ -139,7 +144,7 @@ The same export with a range, `export.noSpace` and `export.noEncoder` as ordinar
 | | For | Against |
 |---|---|---|
 | A. Ask the browser (today) | Instant | A yes is no promise that encoding works |
-| **B. Encode a few frames at Export (recommended)** | Real answer before a file exists; can fall back | A short wait, not yet measured |
+| **B. Encode a few frames at Export (chosen)** | Real answer before a file exists; can fall back | A short wait, not yet measured |
 | C. Encode when the dialog opens | Answer already there | Starts a hidden window for people who only look |
 
 ## Tests run
@@ -175,10 +180,10 @@ On 100 MB test disks, APFS and exFAT gave the same results:
 
 ## Tasks
 
-Each is one PR. The job list comes from the import design; if export is built first, Task 4 builds it.
+Each is one PR. The job list comes from the import design's Task 3, which is built first. Changes to `encoder.ts` here and in the sound design's Task 6 take turns.
 
 ### Task 1: measure long exports (#441)
-Run the harness at 10 and 30 minutes, add a long case to the stress tests and fix what misses. Depends on nothing.
+Run the harness at 10 and 30 minutes, add a long case to the stress tests and fix what misses. Writing to disk is already built, so this is what is left of #441. Depends on nothing. The sound design's Task 9 repeats it with sound.
 **Risk:** Medium. It may change the stream or time limits that every export uses.
 
 ### Task 2: export a range from the CLI and MCP
@@ -198,30 +203,34 @@ Dialog, command, shortcut, Preview button, palette search words, solo line. Depe
 **Risk:** Medium. New UI that a first-time user must find; the palette change touches every command.
 
 ### Task 6: progress, done and failed
-The status bar place, its popover, toasts and Output lines, and a progress bar in the kit. Depends on 4; ships with 5.
+The status bar place, its popup, toasts and Output lines, and a progress bar in the kit. The popup is tested with the longest failure message, a long file name and larger text: it grows upward and its buttons stay inside. Depends on 4; ships with 5.
 **Risk:** Medium. Several states share one fixed place, and Show in Folder and Play Video open paths.
 
 ### Task 7: prove editing stays smooth (#65)
 The harness's measurements in the real editor while playing and dragging. Depends on 5 and 6.
 **Risk:** Medium. If it misses, exports must yield to the editor, which changes the render loop.
 
-### Task 8, optional: progress on the Dock and taskbar (#64)
-Electron shows it on macOS and Windows, not on Linux. Depends on 4.
+### Task 8, later: progress on the Dock and taskbar, and a notice (#64)
+Not in M4: it waits until there is a signed Mac app (decision 3). Electron shows it on macOS and Windows, not on Linux. Depends on 4.
 **Risk:** Low. Display only.
 
-### Task 9, optional: save a frame (#47)
+### Task 9: save a frame (#47)
 Reuses the frame rendering the CLI has. Depends on nothing.
 **Risk:** Low. One small file through the existing output guard.
 
-## Decisions for the owner
+## Decisions (owner, 2026-12-21)
+
+The design is approved, with the recommended choices. The options stay here for the record.
 
 1. **Which folder does the first export suggest?**
-   - **The project's folder (recommended).** It keeps the video with its project and always exists. A project under version control gains a large file.
-   - The system's Movies or Videos folder. Familiar, but apart from the project.
-   After the first time, the last folder used for that project is suggested.
+   - (a) The project's folder. It keeps the video with its project and always exists. A project under version control gains a large file.
+   - (b) The system's Movies or Videos folder. Familiar, but apart from the project.
+   - **Decided: (a).** After the first time, the last folder used for that project is suggested.
 2. **What does quitting do during an export?**
-   - **Ask (recommended):** "Stop the export and quit?" with Keep Exporting and Stop and Quit. Only while an export runs, because a long export can't be resumed.
-   - Stop it without asking.
+   - (a) Ask: "Stop the export and quit?" with Keep Exporting and Stop and Quit. Only while an export runs, because a long export can't be resumed.
+   - (b) Stop it without asking.
+   - **Decided: (a).**
 3. **Do the optional parts join M4?**
-   - **Task 9 yes, Task 8 later (recommended).** Saving a frame is common and small. System notices need a signed Mac app, so #64 is better done whole once there is one.
-   - Both, or neither.
+   - (a) Task 9 (save a frame) yes, Task 8 (Dock, taskbar and notices) later. Saving a frame is common and small. System notices need a signed Mac app.
+   - (b) Both. (c) Neither.
+   - **Decided: (a).** Task 9 is part of M4. Task 8 waits until there is a signed Mac app, so that #64 is done whole.
