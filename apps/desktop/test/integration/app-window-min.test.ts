@@ -2,7 +2,8 @@
  * The main window's least size (#78). Main sets it (`MAIN_MIN`, main/window-host.ts, scaled by
  * Interface Size), and at that page area nothing of the shell is past the window's edge: every
  * dock group, the menu bar's titles and the status bar's items are inside it, and the page does
- * not scroll. Below about 780 px the shell's bars used to make the dock wider than the window.
+ * not scroll. In the status bar no item, the version included, runs past its own side's end into
+ * the other side's.
  */
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { MAIN_MIN } from "../../src/main/window-host.js";
@@ -33,6 +34,12 @@ const OUTSIDE = `(() => { const out = [];
   check('[data-dock] .dv-groupview', g => 'group ' + (g.querySelector('.k-tab')?.dataset.panel ?? '?'));
   ${MENU_ROW ? "check('.k-menubar button', b => 'menu ' + (b.textContent ?? '').trim());" : "// a Mac's menus are in the system's menu bar"}
   check('.k-status-slot', s => 'status ' + (s.dataset.statusSlot ?? '?'));
+  for (const e of document.querySelectorAll('.k-statusbar .k-status-item')) {
+    const r = e.getBoundingClientRect();
+    const side = e.closest('.k-statusbar-left, .k-statusbar-right').getBoundingClientRect();
+    if (r.left < side.left - 0.5 || r.right > Math.min(side.right, innerWidth) + 0.5)
+      out.push('status item ' + (e.textContent || (e.closest('[data-status]')?.dataset.status ?? '?')));
+  }
   const se = document.scrollingElement;
   if (se.scrollWidth > innerWidth || se.scrollHeight > innerHeight) out.push('page scrolls ' + se.scrollWidth + 'x' + se.scrollHeight);
   return out; })()`;

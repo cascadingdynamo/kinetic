@@ -2803,6 +2803,17 @@ body[data-dragging] .k-toasts:not(.k-toasts--inline) {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+/* StatusItem `cutTip`: it gives way in a full bar, its words ending in an ellipsis; its tooltip's
+   anchor may shrink too. */
+.k-tip-anchor:has(> .k-status-item--shrink),
+.k-status-item--shrink {
+  min-width: 0;
+}
+.k-status-item-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 button.k-status-item {
   cursor: pointer;
   border-radius: var(--k-radius-sm);
