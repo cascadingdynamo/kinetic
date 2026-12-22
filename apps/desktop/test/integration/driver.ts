@@ -146,6 +146,7 @@ app.whenReady().then(async () => {
         }
       }
       case "export": {
+        encoderCheck = undefined;
         const progress: [number, number][] = [];
         const memory = () =>
           app

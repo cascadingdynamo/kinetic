@@ -72,7 +72,7 @@ import {
 } from "./cli-commands.js";
 import { runSettings } from "./cli-settings.js";
 import { readDraftView, readViewOf } from "./draft-view.js";
-import { ExportRefusedError, type LowSpace, lowSpaceWarning } from "./export-checks.js";
+import { checkWarnings, ExportRefusedError, type LowSpace } from "./export-checks.js";
 import { CannotWriteError } from "./export-partial.js";
 import { KeptHost } from "./kept-host.js";
 import { userPath } from "./launch-args.js";
@@ -680,7 +680,7 @@ class Cli {
       process.on(sig, on);
       return [sig, on] as const;
     });
-    let r: { problems: Problem[]; clipErrors: ClipError[]; space?: LowSpace };
+    let r: { problems: Problem[]; clipErrors: ClipError[]; space?: LowSpace; software?: true };
     try {
       r = await (await this.renderHost()).exportMp4(
         loaded,
@@ -717,7 +717,7 @@ class Cli {
     const seconds = shape ? frames / shape.settings.fps : null;
     const warnings = [
       ...(shape ? exportWarnings(shape, range ?? undefined) : []),
-      ...(r.space ? [lowSpaceWarning(r.space)] : []),
+      ...checkWarnings(r),
     ];
     const code = exitFor(r.problems, r.clipErrors);
     if (o.json) {

@@ -6,8 +6,8 @@ import { QUALITY_HIGH } from "mediabunny";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   checkSpace,
+  checkWarnings,
   estimatedBytes,
-  lowSpaceWarning,
   noEncoder,
 } from "../../src/main/export-checks.js";
 import { PARTIAL_TAG } from "../../src/main/export-partial.js";
@@ -56,7 +56,9 @@ it("refuses under the reserve, warns under the estimate, asking the target's own
   disk(500_000);
   const space = await checkSpace(out, video);
   expect(space).toEqual({ free: 500e6, estimate: estimatedBytes(video) });
-  expect(space && lowSpaceWarning(space)).toMatch(/500 MB free.*about 45 MB/);
+  expect(space && checkWarnings({ space })).toEqual([
+    expect.stringMatching(/500 MB free.*about 45 MB/),
+  ]);
   disk(600_000);
   expect(await checkSpace(out, video)).toBeUndefined();
 });
@@ -78,6 +80,9 @@ it("takes no answer, or one that makes no sense, for unknown", async () => {
   for (const [bavail, bsize, blocks] of [
     [0, 1000, 0],
     [0, 0, 1e9],
+    [-1, 1000, 1e9],
+    [Number.NaN, 1000, 1e9],
+    [Number.POSITIVE_INFINITY, 1000, 1e9],
   ] as const) {
     disk(bavail, bsize, blocks);
     expect(await freeBytes("/x")).toBeUndefined();
@@ -91,5 +96,7 @@ it("takes no answer, or one that makes no sense, for unknown", async () => {
 
 it("says that an odd size is the project's, not the computer's", () => {
   expect(noEncoder({ ...video, width: 1081 }).refusal.message).toContain("1081 × 1920");
+  const both = noEncoder({ ...video, width: 1081, height: 1921 }).refusal;
+  expect(both.fix).toBe("Make the project's width and height even numbers. Then export again.");
   expect(noEncoder(video).refusal.message).toContain("1080 × 1920 px at 30 fps");
 });

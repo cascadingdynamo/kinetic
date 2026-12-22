@@ -44,7 +44,7 @@ import {
 import { SETTING_NOT_IN_DRAFT, type WorkMode, workModeOf } from "../agent-work-mode.js";
 import { type ApplyResult, applyCalls, type Planned, readCalls } from "../cli-apply.js";
 import { readDraftView, readViewOf } from "../draft-view.js";
-import { lowSpaceWarning } from "../export-checks.js";
+import { checkWarnings } from "../export-checks.js";
 import { type LoadedProject, loadProjectFolder } from "../project-folder.js";
 import type { ChangeDocs } from "../project-write.js";
 import type { RenderHost } from "../render-host.js";
@@ -626,7 +626,7 @@ export function powersOf(
           ...(part ? { range: part } : {}),
           warnings: [
             ...exportWarnings(json as Parameters<typeof exportWarnings>[0], part),
-            ...(r.space ? [lowSpaceWarning(r.space)] : []),
+            ...checkWarnings(r),
           ],
           problems: r.problems,
           clipErrors: r.clipErrors,

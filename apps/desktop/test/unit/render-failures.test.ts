@@ -2,7 +2,15 @@
  * Failures the render window reports, from its reply to the crash report of a running server (#424).
  * With a stand-in for Electron; the real window: integration/render-host.test.ts.
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -43,7 +51,8 @@ const page = vi.hoisted(() => ({
   message: "",
   extra: {} as Record<string, unknown>,
   /** What trying the encoder shows; undefined: the page fails. */
-  encoder: undefined as Partial<EncoderAnswer> | undefined,
+  encoder: undefined as Partial<EncoderAnswer> | "hangs" | undefined,
+  childGone: new Set<(e: unknown, d: { type: string }) => void>(),
   tried: [] as unknown[],
 }));
 
@@ -77,6 +86,7 @@ vi.mock("electron", () => {
         if (job.type === "try-encoder") {
           page.tried.push(job.video);
           const { jobId } = job;
+          if (page.encoder === "hangs") return;
           return page.encoder
             ? page.says({ type: "encoder", jobId, software: false, errors: [], ...page.encoder })
             : page.says({ type: "fatal", jobId, message: "no answer" });
@@ -95,7 +105,14 @@ vi.mock("electron", () => {
     setPermissionRequestHandler: () => {},
   };
   return {
-    app: { isReady: () => true, whenReady: async () => {}, getPath: () => page.profile },
+    app: {
+      isReady: () => true,
+      whenReady: async () => {},
+      getPath: () => page.profile,
+      on: (name: string, f: (e: unknown, d: { type: string }) => void) =>
+        name === "child-process-gone" && page.childGone.add(f),
+      off: (_: string, f: (e: unknown, d: { type: string }) => void) => page.childGone.delete(f),
+    },
     BrowserWindow,
     powerMonitor: { on: () => {}, off: () => {} },
     protocol: { registerSchemesAsPrivileged: () => {} },
@@ -1309,6 +1326,111 @@ it("exports without the graphics hardware when only that works, and tells of sho
   });
   expect((await host.exportMp4(forExport(), out)).space).toMatchObject({ free: 500e6 });
   expect(job).toMatchObject({ type: "export", software: true });
+});
+
+const goneChild = (type: string) => {
+  for (const f of page.childGone) f({}, { type });
+};
+it.each([{}, { software: true, errors: ["no"] }, { errors: ["slow", "slow"] }, undefined])(
+  "asks the encoder once for a request that is looked at before and after a yes (%j)",
+  async (encoder) => {
+    page.encoder = encoder;
+    const free = freeSpace();
+    free.mockClear().mockResolvedValue(1e12);
+    wholePage();
+    const out = join(page.profile, "out.mp4");
+    const software = encoder?.software === true;
+    for (let look = 0; look < 2; look++)
+      expect(await host.checkExport(forExport(), out)).toEqual({ software });
+    const r = await host.exportMp4(forExport(), out);
+    expect(r.software).toBe(software || undefined);
+    expect(page.tried).toHaveLength(1);
+    // the room is another matter each time
+    expect(free).toHaveBeenCalledTimes(3);
+    // and the next request asks anew
+    await host.checkExport(forExport(), out);
+    expect(page.tried).toHaveLength(2);
+  },
+);
+
+it("keeps an encoder's answer only for that video, page and GPU process, and not for long", async () => {
+  const look = async (tries: number, input = forExport()) => {
+    page.tried = [];
+    await host.checkExport(input, undefined);
+    expect(page.tried).toHaveLength(tries);
+  };
+  await look(1);
+  await look(0);
+  goneChild("Utility");
+  await look(0);
+  for (const other of [{ width: 18 }, { height: 18 }, { fps: 60 }]) await look(1, sized(other));
+  goneChild("GPU");
+  await look(1);
+  page.gone();
+  await look(1);
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now + 9 * 60_000);
+  await look(0);
+  clock.mockReturnValue(now + 11 * 60_000);
+  await look(1);
+  clock.mockRestore();
+  // a no is asked again each time: the fault may have passed
+  goneChild("GPU");
+  page.encoder = { failed: true, errors: ["no", "no"] };
+  await expect(look(1)).rejects.toMatchObject({ refusal: { code: "export.noEncoder" } });
+  page.encoder = {};
+  await look(1);
+  await host.close();
+  expect(page.childGone.size).toBe(0);
+});
+
+it("doesn't keep an answer that a GPU process gave as it died", async () => {
+  page.encoder = "hangs";
+  const checking = host.checkExport(forExport(), undefined);
+  await vi.waitFor(() => expect(page.tried).toHaveLength(1));
+  goneChild("GPU");
+  page.says({ type: "encoder", jobId: 1, software: true, errors: ["lost"] });
+  expect(await checking).toEqual({ software: true });
+  page.encoder = {};
+  expect(await host.checkExport(forExport(), undefined)).toEqual({ software: false });
+});
+
+it("stops while the encoder is tried, and makes no file", async () => {
+  page.encoder = "hangs";
+  const claim = vi.spyOn(partial, "claimPartial");
+  const stop = new AbortController();
+  const out = join(page.profile, "out.mp4");
+  const exporting = host.exportMp4(forExport(), out, undefined, stop.signal);
+  await vi.waitFor(() => expect(page.tried).toHaveLength(1));
+  stop.abort();
+  await expect(exporting).rejects.toMatchObject({ name: "AbortError" });
+  expect(claim).not.toHaveBeenCalled();
+  page.encoder = {};
+  await host.checkExport(forExport(), out);
+  expect(page.tried).toHaveLength(2);
+});
+
+it.each(["claim", "flush", "rename"])("says the drive is full at the %s", async (step) => {
+  const full = Object.assign(new Error("disk"), { code: "ENOSPC" });
+  const out = join(page.profile, "out.mp4");
+  writeFileSync(out, "keep");
+  const { claimPartial } = partial;
+  vi.spyOn(partial, "claimPartial").mockImplementation(async (to, o) => {
+    if (step === "claim") throw full;
+    const rename = async (a: string, b: string) => {
+      if (b === to) throw full;
+      renameSync(a, b);
+    };
+    const claimed = await claimPartial(to, step === "rename" ? { ...o, rename } : o);
+    if (step === "flush") vi.spyOn(claimed.handle, "sync").mockRejectedValue(full);
+    return claimed;
+  });
+  wholePage();
+  await expect(host.exportMp4(forExport(), out)).rejects.toMatchObject({
+    refusal: { code: "export.noSpace", message: expect.stringContaining("ENOSPC") },
+  });
+  expect(readFileSync(out, "utf8")).toBe("keep");
+  expect(existsSync(`${out}.partial`)).toBe(false);
 });
 
 it.each([

@@ -71,9 +71,19 @@ export async function checkSpace(out: string, video: VideoSpec): Promise<LowSpac
 const leftoverBytes = async (partial: string) =>
   (await partialState(partial)) === "stale" ? (await lstat(partial)).blocks * 512 : 0;
 
-/** For the answer of an export that was saved all the same, or stopped later. */
-export const lowSpaceWarning = ({ free, estimate }: LowSpace): Sentence =>
-  say`Space was short: the drive had ${mb(free)} free when the export started. A video like this can take about ${mb(estimate)}, and ${LEAVES}.`;
+/** What the checks add to the `warnings` of an export that was saved. */
+export const checkWarnings = (r: { space?: LowSpace; software?: true }): Sentence[] => [
+  ...(r.space
+    ? [
+        say`Space was short: the drive had ${mb(r.space.free)} free when the export started. A video like this can take about ${mb(r.space.estimate)}, and ${LEAVES}.`,
+      ]
+    : []),
+  ...(r.software
+    ? [
+        say`The graphics hardware didn't pass a short encoding test in time, so the video was encoded without it, which is slower.`,
+      ]
+    : []),
+];
 
 /** H.264 takes no odd size, on any machine. */
 export const hasOddSize = ({ width, height }: VideoSpec) => width % 2 === 1 || height % 2 === 1;
@@ -88,7 +98,7 @@ export function noEncoder(video: VideoSpec): ExportRefusedError {
       ? say`An MP4 needs an even width and height, and the project is ${width} × ${height} px. Nothing was written.`
       : say`This computer can't encode the project's ${width} × ${height} px at ${fps} fps as H.264: a short test must work first, and it failed, also without the graphics hardware. Nothing was written.`,
     fix: odd
-      ? say`Change the project's width or height by one pixel. Then export again.`
+      ? say`Make the project's width and height even numbers. Then export again.`
       : say`Export once more. If it fails again, tell the user: a graphics driver update, a restart or a smaller project size can help.`,
   });
 }

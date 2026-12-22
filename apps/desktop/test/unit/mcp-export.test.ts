@@ -521,6 +521,7 @@ it("counts the escaped file name and leaves room for the comparison and omitted 
   exportMp4.mockResolvedValue({
     comparison: Uint8Array.of(1),
     space: { free: 999_999_999_999, estimate: 999_999_999_999 },
+    software: true,
     // the longest note
     full: { why: "busy", again: Array.from({ length: 8 }, (_, i) => 1_000_000 + i) },
     problems: Array.from({ length: 100 }, () => ({
@@ -545,7 +546,7 @@ it("counts the escaped file name and leaves room for the comparison and omitted 
     file: out_file,
     comparison_id: expect.any(String),
     note: expect.stringContaining("look"),
-    warnings: [expect.stringContaining("audio"), expect.stringContaining("Space")],
+    warnings: ["audio", "Space", "graphics hardware"].map((w) => expect.stringContaining(w)),
     left_out: { problems: 100, clip_errors: expect.any(Number) },
   });
   expect(saved.text.length).toBe(sizeOf(saved.data));

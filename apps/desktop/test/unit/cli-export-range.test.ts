@@ -116,13 +116,16 @@ it("says why an export has no room or no encoder, as every refusal", async () =>
   });
 });
 
-it("warns when room was short", async () => {
+it("warns when room was short, and when the graphics hardware was left out", async () => {
   const space = { free: 520e6, estimate: 46e6 };
   exportMp4.mockResolvedValue({ problems: [], clipErrors: [], space });
   expect(await run([])).toBe(0);
   expect(printed).toContain("warning: Space was short: the drive had 520 MB free");
   await run(["--json"]);
   expect(JSON.parse(printed.trim()).warnings).toHaveLength(1);
+  exportMp4.mockResolvedValue({ problems: [], clipErrors: [], software: true });
+  await run([]);
+  expect(printed).toContain("warning: The graphics hardware");
 });
 
 it("says an empty project has nothing to export, not that the range is wrong", async () => {

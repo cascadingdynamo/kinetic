@@ -106,6 +106,10 @@ export { RENDER_HOST_SCHEME };
 const MAX_CHUNK_BYTES = 16 * 1024 * 1024;
 /** How much an export writes between two looks at the free space. */
 const SPACE_EVERY = 64e6;
+/** How long an answer of the encoder serves the export it was asked for: as long as a question to
+    the user waits. Later ones ask again. */
+const ENCODER_MS = 10 * 60_000;
+const encoderKey = ({ width, height, fps }: VideoSpec) => `${width} ${height} ${fps}`;
 const ORIGIN = `${RENDER_HOST_SCHEME}://host`;
 /** The only files the custom scheme serves (from the folder holding the bundles). */
 const SERVED: Record<string, string> = {
@@ -378,6 +382,13 @@ export class RenderHost {
   /** The bytes of pictures at full size that the running exports hold. */
   private readonly fullRoom = { bytes: 0 };
   private closed = false;
+  /** Whether to encode in software, so that one export request asks once: `exportMp4` takes the
+      answer out. A new map for each page and GPU process: a try that they interrupt then notes its
+      answer in a map nobody reads. */
+  private encoders = new Map<string, { software: boolean; until: number }>();
+  private readonly onChildGone = (_e: unknown, { type }: { type: string }) => {
+    if (type === "GPU") this.encoders = new Map();
+  };
 
   private constructor(
     private readonly limits: { frameTimeoutMs: number; stallTimeoutMs: number },
@@ -388,6 +399,7 @@ export class RenderHost {
     this.recovery = new RenderRecovery(app.getPath("userData"), diag);
     this.heartbeat = new HeartbeatMonitor({ ...heartbeat, tickMs: 500 });
     powerMonitor.on("resume", this.onResume);
+    app.on("child-process-gone", this.onChildGone);
     this.partition = `render-host-${++instances}`;
     this.ses = session.fromPartition(this.partition, { cache: false });
     this.ses.protocol.handle(RENDER_HOST_SCHEME, async (req) => {
@@ -574,7 +586,9 @@ export class RenderHost {
     releaseOld();
   }
 
+  /** The page is gone, and its jobs with it. */
   private failPending(err: JobFailure): void {
+    this.encoders = new Map();
     for (const [id, p] of [...this.pending]) {
       this.finish(id);
       p.reject(typeof err === "function" ? err(p) : err);
@@ -1274,6 +1288,13 @@ export class RenderHost {
   private async needsSoftware(p: LoadedProject, video: VideoSpec, signal?: AbortSignal) {
     if (hasOddSize(video)) throw noEncoder(video);
     const started = Date.now();
+    const { encoders } = this;
+    const known = encoders.get(encoderKey(video));
+    if (known && started < known.until) return known.software;
+    const keep = (software: boolean) => {
+      encoders.set(encoderKey(video), { software, until: Date.now() + ENCODER_MS });
+      return software;
+    };
     let answer: Extract<Result, { type: "encoder" }>;
     try {
       // nothing of the project is loaded for it
@@ -1285,13 +1306,13 @@ export class RenderHost {
     } catch (error) {
       if (signal?.aborted || this.closed) throw error;
       this.diag.log("warn", "export encoder check unavailable", { error: String(error) });
-      return false;
+      return keep(false);
     }
     const { software, failed = false, errors } = answer;
     const told = { ...video, software, failed, errors, ms: Date.now() - started };
     this.diag.log(errors.length ? "warn" : "info", "export encoder check", told);
     if (failed) throw noEncoder(video);
-    return software;
+    return keep(software);
   }
 
   /** Every frame number given and answered is the project's; the file itself starts at 0. */
@@ -1312,8 +1333,10 @@ export class RenderHost {
       clipErrors: ClipError[];
       /** What checkMp4 found the file to be: `bytes` long, with one video track and no sound. */
       video?: VideoSpec & { bytes: number };
-      /** Set when room could have run short (`lowSpaceWarning`). */
+      /** Set when room could have run short, and when it was encoded without the graphics hardware
+          (`checkWarnings`). */
       space?: LowSpace;
+      software?: true;
     } & Partial<Comparison & FrameCheck>
   > {
     const { recovery, first, last, video } = this.exportSpec(p, range);
@@ -1342,6 +1365,7 @@ export class RenderHost {
     };
     await spareProject();
     const { software, space } = await this.beforeStart(p, out, video, signal);
+    this.encoders.delete(encoderKey(video));
     // Removes the .partial a killed export left (only ours), or says why it can't start.
     let claimed: Awaited<ReturnType<typeof claimPartial>>;
     try {
@@ -1436,6 +1460,7 @@ export class RenderHost {
         clipErrors: r.clipErrors,
         video: { ...video, bytes: stream.bytes },
         ...(space ? { space } : {}),
+        ...(software ? { software } : {}),
         ...compared,
         ...(kept ? { full: kept } : {}),
       };
@@ -1456,6 +1481,7 @@ export class RenderHost {
     clearInterval(this.liveness);
     this.reopening.cancel();
     powerMonitor.off("resume", this.onResume);
+    app.off("child-process-gone", this.onChildGone);
     this.markReady();
     const err = new Error("render host is closed");
     for (const [id, p] of [...this.pending]) {
