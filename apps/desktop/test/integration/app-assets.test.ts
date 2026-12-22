@@ -408,9 +408,19 @@ describe("the rows' pictures", () => {
     const places = (await a.ui(`[...document.querySelectorAll('${PANEL} [data-asset-pic]')]
       .map((pic) => { const p = pic.getBoundingClientRect();
         const c = pic.querySelector("canvas:not([hidden]), svg").getBoundingClientRect();
-        return [p.width, p.height, c.width <= p.width && c.height <= p.height].join(); })`)) as string[];
+        return [p.width, p.height, c.left >= p.left - 0.5 && c.right <= p.right + 0.5 &&
+          c.top >= p.top - 0.5 && c.bottom <= p.bottom + 0.5].join(); })`)) as string[];
     expect(new Set(places).size).toBe(1);
     expect(places[0]).toMatch(/true$/);
+    // the upright photo, 28 x 56, is drawn as high as its place and keeps its shape
+    const [high, wide] = (await a.ui(`((c) => { const box = c.getBoundingClientRect();
+      const place = c.closest("[data-asset-pic]").getBoundingClientRect();
+      return [box.height / place.height, box.width / box.height]; })(${shown("phone")})`)) as [
+      number,
+      number,
+    ];
+    expect(high).toBeCloseTo(1, 1);
+    expect(wide).toBeCloseTo(0.5, 1);
   });
 
   it("of a long list decodes only what shows, and nothing again after a scroll or a reload", {

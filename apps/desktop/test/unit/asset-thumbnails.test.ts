@@ -1,6 +1,7 @@
 /** The Assets panel's thumbnails (`panels/assets/thumbnails.ts`): what is decoded, and closed. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  drawFont,
   drawImage,
   fitThumb,
   KEEP,
@@ -31,6 +32,10 @@ const made = (n: number) =>
   });
 const playing = (on: boolean) =>
   useStore.setState((s) => ({ playback: { ...s.playback, playing: on } }));
+const crashPaused = (on: boolean) =>
+  useStore.setState({
+    project: on ? ({ load: { assets: [], recovery: { unknown: 2 } } } as never) : null,
+  });
 /** Every step that can go on without the gate has. */
 const settled = () => new Promise((r) => setImmediate(r));
 
@@ -53,6 +58,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   playing(false);
+  crashPaused(false);
   resetThumbs();
   vi.unstubAllGlobals();
 });
@@ -97,6 +103,65 @@ describe("the Assets panel's thumbnails", () => {
     expect(decodes).toEqual([]);
     playing(false);
     await vi.waitFor(() => expect(draw).toHaveBeenCalledOnce());
+  });
+
+  it("starts nothing while a crash has paused the Preview, and goes on after", async () => {
+    crashPaused(true);
+    const draw = vi.fn();
+    wantThumb(picture(1), draw);
+    await settled();
+    expect(decodes).toEqual([]);
+    crashPaused(false);
+    await vi.waitFor(() => expect(draw).toHaveBeenCalledOnce());
+  });
+
+  /** Asks for picture 1 and stops while its bytes are hashed; `hashed` lets that end. */
+  async function hashing() {
+    let end = (_: string) => {};
+    const identity = vi.fn(
+      () =>
+        new Promise<string>((r) => {
+          end = r;
+        }),
+    );
+    const image = vi.fn(async () => bitmap(1));
+    setThumbIo({ identity, image, font: image });
+    const draw = vi.fn();
+    const drop = wantThumb(picture(1), draw);
+    await settled();
+    expect(identity).toHaveBeenCalledOnce();
+    const hashed = async () => {
+      end("one");
+      await settled();
+    };
+    return { identity, image, draw, drop, hashed };
+  }
+
+  it("decodes nothing when Play starts while the bytes are hashed, and goes on after", async () => {
+    const { identity, image, draw, hashed } = await hashing();
+    playing(true);
+    await hashed();
+    expect(image).not.toHaveBeenCalled();
+    playing(false);
+    await vi.waitFor(() => expect(draw).toHaveBeenCalledOnce());
+    expect(image).toHaveBeenCalledOnce();
+    expect(identity).toHaveBeenCalledOnce();
+  });
+
+  it("decodes nothing for a row that left while its bytes were hashed, or after", async () => {
+    const before = await hashing();
+    before.drop();
+    await before.hashed();
+    expect(before.image).not.toHaveBeenCalled();
+
+    const after = await hashing();
+    playing(true);
+    await after.hashed();
+    after.drop();
+    playing(false);
+    await settled();
+    expect(after.image).not.toHaveBeenCalled();
+    expect(after.draw).not.toHaveBeenCalled();
   });
 
   it("keeps a set number and closes the one unused longest", async () => {
@@ -157,12 +222,16 @@ describe("decoding a picture", () => {
           readonly height: number,
         ) {}
         getContext = () => ({ drawImage: () => {} });
-        transferToImageBitmap = () => ({ width: this.width, height: this.height });
+        transferToImageBitmap = () => ({
+          width: this.width,
+          height: this.height,
+          close: () => {},
+        });
       },
     );
     vi.stubGlobal("createImageBitmap", async (_: Blob, o: object) => {
       asked.push(o);
-      return {};
+      return { close: () => {} };
     });
     return { asked, shut };
   }
@@ -173,6 +242,33 @@ describe("decoding a picture", () => {
     expect(await drawImage(JPEG)).toMatchObject({ width: 42, height: 56 });
     expect(asked).toEqual([{ type: "image/jpeg", desiredWidth: 750, desiredHeight: 1000 }]);
     expect(shut).toEqual(["frame", "decoder"]);
+  });
+
+  it("hands a file's own bytes to the browser, copying none itself", async () => {
+    browser(400, 200);
+    resetThumbs(); // the page's own hash and decoders
+    const files = [JPEG.slice(), Uint8Array.from([0x89, 0x50])];
+    const copies = files.map((bytes) => vi.spyOn(bytes, "slice"));
+    for (const bytes of files) {
+      const thumb = await new Promise((r) => wantThumb({ id: "p", kind: "image", bytes }, r));
+      expect(thumb).not.toBeNull();
+    }
+    for (const copy of copies) expect(copy).not.toHaveBeenCalled();
+
+    const font = Uint8Array.from([0, 1]);
+    const given = vi.fn();
+    vi.stubGlobal("document", {});
+    vi.stubGlobal(
+      "FontFace",
+      class {
+        constructor(_: string, source: unknown) {
+          given(source);
+        }
+        load = () => Promise.reject(new Error("not a font"));
+      },
+    );
+    await expect(drawFont(font)).rejects.toThrow("not a font");
+    expect(given.mock.calls[0]?.[0]).toBe(font);
   });
 
   it("asks for the smallest eighths no smaller than the thumbnail", async () => {

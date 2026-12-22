@@ -61,6 +61,7 @@
 }
 .k-assets-pic {
   display: grid;
+  grid-template: 100% / 100%; /* the canvas's greatest size is a share of these */
   place-items: center;
   width: var(--k-asset-pic-w);
   height: var(--k-asset-pic-h);

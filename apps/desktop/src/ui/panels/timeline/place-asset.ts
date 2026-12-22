@@ -20,10 +20,8 @@ import { currentTimelineModel } from "./use-model.js";
 import { timelineViewport } from "./viewport-handle.js";
 
 /** A picture's size as shown, a phone's rotation counted. Reads the header; decodes no pixels. */
-export async function pictureSizeOf(
-  bytes: Uint8Array,
-): Promise<{ width: number; height: number } | null> {
-  const url = URL.createObjectURL(new Blob([bytes.slice()]));
+export async function pictureSizeOf(file: Blob): Promise<{ width: number; height: number } | null> {
+  const url = URL.createObjectURL(file);
   try {
     return await new Promise((resolve) => {
       const img = new Image();
@@ -46,7 +44,7 @@ async function factsOf(asset: string): Promise<PlacedAsset | null> {
     return sound && "seconds" in sound ? { kind: "audio", asset, seconds: sound.seconds } : null;
   }
   const file = project.load.assets.find((a) => a.id === asset && a.kind === "image");
-  const size = file && (await pictureSizeOf(file.bytes));
+  const size = file && (await pictureSizeOf(new Blob([file.bytes as Uint8Array<ArrayBuffer>])));
   return size ? { kind: "image", asset, ...size } : null;
 }
 

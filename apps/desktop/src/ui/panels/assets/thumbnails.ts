@@ -1,12 +1,13 @@
 /**
  * The Assets panel's small pictures: a picture's thumbnail and a font's "Ag" in its own letters.
  * Rows on screen ask for theirs (`wantThumb`) and take the ask back when they leave. One is made at
- * a time and none is started while the Preview plays. They are kept by the file's bytes, so a
- * reload with the same bytes makes none again; past `KEEP` the one unused longest is closed.
+ * a time and none is started while the Preview plays or a crash has paused it. They are kept by the
+ * file's bytes, so a reload with the same bytes makes none again; past `KEEP` the one unused
+ * longest is closed.
  */
 import type { LoadAsset } from "../../../worker/protocol.js";
 import { hostWindow, mainDocument } from "../../look/kit/host-window.js";
-import { useStore } from "../../store.js";
+import { type StoreState, useStore } from "../../store.js";
 import { pictureSizeOf } from "../timeline/place-asset.js";
 
 /** The most a thumbnail measures: twice the row's place (`--k-asset-pic-w`, `-h`), for a sharp
@@ -17,11 +18,13 @@ export const KEEP = 256;
 
 /** Null: the file can't be shown (or a font has no "Ag"), so its row keeps the icon. */
 export type Thumb = ImageBitmap | null;
+/** A file's bytes, never shared memory: the browser's decoders take them without a copy here. */
+type Bytes = Uint8Array<ArrayBuffer>;
 export interface ThumbIo {
   /** Names the bytes: the same for the same bytes. */
-  identity(bytes: Uint8Array): Promise<string>;
-  image(bytes: Uint8Array): Promise<Thumb>;
-  font(bytes: Uint8Array): Promise<Thumb>;
+  identity(bytes: Bytes): Promise<string>;
+  image(bytes: Bytes): Promise<Thumb>;
+  font(bytes: Bytes): Promise<Thumb>;
 }
 
 /** `size` made to fit a thumbnail, never enlarged. */
@@ -37,14 +40,15 @@ function canvasOf(w: number, h: number) {
   return { canvas, ctx };
 }
 
-export async function drawImage(bytes: Uint8Array): Promise<Thumb> {
-  const size = await pictureSizeOf(bytes);
+export async function drawImage(bytes: Bytes): Promise<Thumb> {
+  const file = new Blob([bytes]);
+  const size = await pictureSizeOf(file);
   if (!size?.width || !size.height) return null;
   const [w, h] = fitThumb(size);
   if (bytes[0] !== 0xff || bytes[1] !== 0xd8) {
     // shortcut: Chromium decodes these at full size, then scales on the page's thread; a worker if
     // very large PNGs ever hold up the panel
-    return createImageBitmap(new Blob([bytes.slice()]), {
+    return createImageBitmap(file, {
       resizeWidth: w,
       resizeHeight: h,
       resizeQuality: "medium",
@@ -55,7 +59,7 @@ export async function drawImage(bytes: Uint8Array): Promise<Thumb> {
   const eighths = Math.min(8, Math.ceil((8 * w) / size.width));
   const decoder = new ImageDecoder({
     type: "image/jpeg",
-    data: bytes.slice(),
+    data: bytes,
     desiredWidth: Math.ceil((size.width * eighths) / 8),
     desiredHeight: Math.ceil((size.height * eighths) / 8),
   });
@@ -76,10 +80,10 @@ export async function drawImage(bytes: Uint8Array): Promise<Thumb> {
 }
 
 let faces = 0;
-export async function drawFont(bytes: Uint8Array): Promise<Thumb> {
+export async function drawFont(bytes: Bytes): Promise<Thumb> {
   const doc = mainDocument();
   const family = `asset-sample-${++faces}`;
-  const face = await new FontFace(family, bytes.slice().buffer).load();
+  const face = await new FontFace(family, bytes).load();
   doc.fonts.add(face);
   try {
     const { canvas, ctx } = canvasOf(W, H);
@@ -112,7 +116,7 @@ export async function drawFont(bytes: Uint8Array): Promise<Thumb> {
 
 const pageIo: ThumbIo = {
   async identity(bytes) {
-    return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes.slice())).join();
+    return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).join();
   },
   image: drawImage,
   font: drawFont,
@@ -151,13 +155,23 @@ function keep(name: string, thumb: Thumb): void {
   }
 }
 
-/** The file's thumbnail, made unless it is kept; undefined when its row left before that. */
+/** No thumbnail is started: the Preview plays, or a crash has paused it. */
+const held = ({ playback, project }: StoreState): boolean =>
+  playback.playing || project?.load.recovery?.unknown === 2;
+
+/** The file's thumbnail, made unless it is kept; undefined when its row left before that, or when
+    it has to wait after all and is first in the queue again. */
 async function make(want: Want): Promise<Thumb | undefined> {
-  const { bytes, kind } = want.asset;
+  const { kind } = want.asset;
+  const bytes = want.asset.bytes as Bytes;
   const name = identities.get(bytes) ?? `${kind} ${await io.identity(bytes)}`;
   identities.set(bytes, name);
   const known = keptAs(name);
   if (known !== undefined || want.gone) return known;
+  if (held(useStore.getState())) {
+    waiting.unshift(want);
+    return undefined;
+  }
   const thumb = await (kind === "font" ? io.font(bytes) : io.image(bytes)).catch(() => null);
   keep(name, thumb);
   return thumb;
@@ -167,7 +181,7 @@ async function work(): Promise<void> {
   if (busy) return;
   busy = true;
   try {
-    while (!useStore.getState().playback.playing) {
+    while (!held(useStore.getState())) {
       const want = waiting.shift();
       if (!want) return;
       const thumb = await make(want).catch(() => null);
@@ -178,7 +192,7 @@ async function work(): Promise<void> {
   }
 }
 useStore.subscribe((now, before) => {
-  if (before.playback.playing && !now.playback.playing) void work();
+  if (held(before) && !held(now)) void work();
 });
 
 /** Calls `draw` with the asset's thumbnail: at once when it is kept, else when it is made. `draw`

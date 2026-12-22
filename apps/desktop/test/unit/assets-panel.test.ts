@@ -131,6 +131,12 @@ describe("a row", () => {
     expect(applyOp).not.toHaveBeenCalled();
     r.remove(1, 0);
     expect(applyOp).toHaveBeenCalledTimes(1);
+    // both clicks of a double-click on the row itself
+    r.click(1, 1);
+    r.click(1, 2);
+    expect(placeAsset).not.toHaveBeenCalled();
+    r.click(1, 0);
+    expect(placeAsset).toHaveBeenCalledTimes(1);
   });
 
   it("is removed by Delete wherever in it the focus is, and the key goes no further", () => {
