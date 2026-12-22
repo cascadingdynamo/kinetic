@@ -17,7 +17,12 @@ import {
   zodSays,
 } from "@kinetic/engine";
 import { isPlainJson, isWritableJson, prefCallOf } from "@kinetic/project";
-import { accessUnset, chooseAgain, isAccessSetting } from "../shared/agent-access.js";
+import {
+  AGENT_ACCESS_SETTINGS,
+  accessUnset,
+  chooseAgain,
+  isAccessSetting,
+} from "../shared/agent-access.js";
 import { type Notice, sameNotice } from "../shared/notices.js";
 import { MAX_RECENT } from "../shared/recent-projects.js";
 import { AUTOMATIC_UPDATES_ID, CORE_SETTINGS, LANGUAGE_ID } from "../shared/settings/core.js";
@@ -25,6 +30,7 @@ import {
   isSettingId,
   MAX_STRING_VALUE_BYTES,
   ownerOf,
+  replacedValue,
   resolveValue,
   schemaOf,
 } from "../shared/settings/define.js";
@@ -61,6 +67,28 @@ export interface LoadedStores {
 }
 
 const AGENTS_CHOOSE: Notice = { key: "settings.notice.agentsChoose" };
+const OUTSIDE_RESET: Notice = { key: "settings.notice.outsideFilesReset" };
+
+/** What Files Outside the Project counts as when `values` hold its Allowed from before it covered
+    reading, else undefined. */
+const outsideReset = (values: Readonly<Record<string, unknown>>) =>
+  replacedValue(AGENT_ACCESS_SETTINGS.outsideFiles, values[AGENT_ACCESS_SETTINGS.outsideFiles.id]);
+
+/** Stores that reset, so it is said only once. Decided on what the file holds at the write, so a
+    choice made meanwhile stays. A failed write changes nothing: the old value counts as Ask First
+    wherever it is read, and the next start says it and tries again. */
+async function storeOutsideReset(user: KeyedFile): Promise<void> {
+  await user
+    .update(
+      (values) => {
+        const value = outsideReset(values);
+        const patch = value === undefined ? {} : { [AGENT_ACCESS_SETTINGS.outsideFiles.id]: value };
+        return { patch, result: undefined };
+      },
+      { reported: true },
+    )
+    .catch(() => {});
+}
 
 /** The keyed file a core setting of user or machine scope lives in. */
 function fileOf(stores: { user: KeyedFile; machine: KeyedFile }, def: AnySettingDef) {
@@ -84,7 +112,12 @@ export const SettingsStores = {
     log: MigrationLog = () => {},
     core: readonly AnySettingDef[] = CORE_SETTINGS,
   ): Promise<LoadedStores> {
-    const { stores, notices, clean } = await loadFiles(dir, io, log);
+    const { stores, notices, clean, held } = await loadFiles(dir, io, log);
+    if (outsideReset(stores.user.values()) !== undefined) {
+      notices.push(OUTSIDE_RESET);
+      // a held file's values are its backup's: `onReloaded` does it once the file reads again
+      if (!held) await storeOutsideReset(stores.user);
+    }
     const badIds = core
       .filter((def) => {
         const values = fileOf(stores, def)?.values();
@@ -125,6 +158,8 @@ async function loadFiles(
   stores: Pick<LoadedStores, "user" | "machine" | "state">;
   notices: Notice[];
   clean: boolean;
+  /** Another program holds settings.json. */
+  held: boolean;
 }> {
   // looked at first: the loads below use a pending file up
   const unpended = await Promise.all(
@@ -152,6 +187,7 @@ async function loadFiles(
       },
       notices: [...setAside, { key: "settings.notice.notUpdated", reason: reasonOf(e) }],
       clean: false,
+      held: false,
     };
   }
   // each keeps a backup to fall back on (`readJsonFile`)
@@ -168,7 +204,12 @@ async function loadFiles(
     migration === "none" &&
     unpended.every(Boolean) &&
     [machine, state].every(({ read }) => read === "ok" || read === "missing");
-  return { stores: { user: user.file, machine: machine.file, state: state.store }, notices, clean };
+  return {
+    stores: { user: user.file, machine: machine.file, state: state.store },
+    notices,
+    clean,
+    held: user.read === "locked",
+  };
 }
 
 /** The scopes main keeps files for (project scopes come with the project, Task 9). */
@@ -327,9 +368,14 @@ export class SettingsService {
       store.onLateNotice = (n) => this.lateNotice(n);
     // the load said it when the file was like that at the start
     if (accessUnset(stores.user.values())) this.noticesSaid.add(AGENTS_CHOOSE.key);
+    if (outsideReset(stores.user.values()) !== undefined) this.noticesSaid.add(OUTSIDE_RESET.key);
     stores.user.onReloaded = () => {
       this.announce("user");
       if (accessUnset(stores.user.values())) this.lateNotice(AGENTS_CHOOSE);
+      if (outsideReset(stores.user.values()) !== undefined) {
+        this.lateNotice(OUTSIDE_RESET);
+        void storeOutsideReset(stores.user);
+      }
     };
     stores.machine.onReloaded = () => this.announce("machine");
   }

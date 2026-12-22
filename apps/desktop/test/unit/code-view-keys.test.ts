@@ -51,6 +51,7 @@ const CONFLICTS: Record<string, string> = {
     "editor: moves the cursor a word, as every text editor does; Pan Left is the Preview's",
   "Ctrl+ArrowRight":
     "editor: moves the cursor a word, as every text editor does; Pan Right is the Preview's",
+  "Ctrl+I": "editor: selects the code around the cursor; Import Files… is in the menus too",
   "Ctrl+Shift+ArrowLeft":
     "editor: selects a word to the left, as every text editor does; Pan Left by a page is the Preview's",
   "Ctrl+Shift+ArrowRight":

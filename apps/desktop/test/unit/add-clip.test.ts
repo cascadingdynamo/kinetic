@@ -110,6 +110,7 @@ describe("Add Text", () => {
       "clip.addText",
       "clip.addCaption",
       "timeline.addMenu",
+      "file.import",
       "track.addVisual",
       "track.addAudio",
     ]);
@@ -365,6 +366,8 @@ describe("Add a component", () => {
       "Rectangle",
       "Gradient",
       "separator",
+      "Import Files…",
+      "separator",
       "Visual Track",
       "Audio Track",
     ]);
@@ -428,12 +431,20 @@ describe("Add a track", () => {
 
 describe("the Add menu", () => {
   const OWN = ["Text", "Caption", "Rectangle", "Gradient"];
+  const IMPORT = ["separator", "Import Files…"];
   const TRACKS = ["separator", "Visual Track", "Audio Track"];
 
-  it("lists Kinetic's components, the project's by name, then both kinds of track", () => {
-    expect(labels(addMenuItems())).toEqual([...OWN, ...TRACKS]);
+  it("lists Kinetic's components, the project's by name, then the import and both kinds of track", () => {
+    expect(labels(addMenuItems())).toEqual([...OWN, ...IMPORT, ...TRACKS]);
     setPageComponents(TABLE);
-    expect(labels(addMenuItems())).toEqual([...OWN, "separator", "Badge", "BarChart", ...TRACKS]);
+    expect(labels(addMenuItems())).toEqual([
+      ...OWN,
+      "separator",
+      "Badge",
+      "BarChart",
+      ...IMPORT,
+      ...TRACKS,
+    ]);
   });
 
   it("at a pointer puts the clip on that lane and frame", async () => {
@@ -459,7 +470,9 @@ describe("the Add menu", () => {
   ])("greys the clips and says why on a lane that can't take them: %j", (extra, why) => {
     show(doc({ tracks: [{ ...doc().tracks[0], ...extra } as never] }));
     const items = addMenuItems({ track: "main", frame: 0 }, laneOf("main"));
-    expect(labels(items)).toEqual([...OWN.map((x) => `-${x}`), ...TRACKS]);
+    // a sound may still go to an audio lane
+    const imports = "locked" in extra ? ["separator", "-Import Files…"] : IMPORT;
+    expect(labels(items)).toEqual([...OWN.map((x) => `-${x}`), ...imports, ...TRACKS]);
     expect(items[0]).toMatchObject({ hint: why });
   });
 });

@@ -191,11 +191,17 @@ export const MAX_CELLS = 16;
     Measured: 8 pairs of 1080 × 1920 take 18 MB (graphics) to 92 MB (noise), of 4K 61 to 369 MB. */
 export const MAX_FULL_BYTES = 128 * 1024 * 1024;
 
-/** Keep a private copy so the frame numbers still match the labels after encoding. */
-export function exportFrames(frames: readonly number[], total: number): number[] {
+/** Keep a private copy so the frame numbers still match the labels after encoding. They are the
+    project's, all from `first` to `last`. */
+export function exportFrames(
+  frames: readonly number[],
+  { first, last }: { first: number; last: number },
+): number[] {
   if (!Array.isArray(frames) || frames.length > MAX_CELLS / 2)
     throw new Error("Invalid export selection");
-  return increasingFrames(frames, total);
+  const wanted = increasingFrames(frames, last + 1);
+  if ((wanted[0] as number) < first) throw new Error("Expected frame numbers within the export");
+  return wanted;
 }
 
 /** A private copy of `frames`: at least one, in increasing order, all within the export. */
@@ -270,7 +276,8 @@ export interface StripPicture {
     inset?: StripPicture["crop"];
   }[];
 }
-/** The left cell of each pair comes from the encoder input and the right from the MP4. */
+/** The left cell of each pair comes from the encoder input and the right from the MP4. `frames` are
+    the project's. */
 export interface ExportPairs {
   width: number;
   height: number;
@@ -278,21 +285,39 @@ export interface ExportPairs {
   cells: StripPicture["crop"][];
 }
 
+/** What trying the encoder showed (host/encoder-check.ts). */
+export interface EncoderAnswer {
+  /** The export must do without the graphics hardware. */
+  software: boolean;
+  /** Every encoder said no. Absent also when that stayed unclear. */
+  failed?: true;
+  /** What went wrong in the tries, for the log. */
+  errors: string[];
+}
+
+/** `first`: the project's frame that is frame 0 of the file (`video` counts the file's). */
 export type HostJob =
   | ({ type: "render"; jobId: number; load: LoadPayload; frame: number } & JobLimits)
   | ({
       type: "export";
       jobId: number;
       load: LoadPayload;
+      first: number;
       video: VideoSpec;
+      /** Encode without the graphics hardware (`EncoderAnswer`). */
+      software?: true;
       pairs?: ExportPairs;
     } & JobLimits)
+  /** Encodes a few frames as an export of `video` would. No project code runs, nothing is
+      written; answered with `encoder`. */
+  | { type: "try-encoder"; jobId: number; video: VideoSpec }
   /** Decodes frames of a checked export: every one for its prints (`every`), else those of
       `pairs`, which it draws when given. */
   | {
       type: "compare";
       jobId: number;
       every: boolean;
+      first: number;
       video: VideoSpec;
       pairs?: ExportPairs;
       drawn?: Uint8Array;
@@ -342,6 +367,7 @@ export type HostReply =
       clipErrors: ClipError[];
       bounds: ClipBoundsMap;
     }
+  | ({ type: "encoder"; jobId: number } & EncoderAnswer)
   /** `png` is null only for a compare job without pairs; `prints` only from a compare job. */
   | { type: "strip"; jobId: number; png: Uint8Array | null; prints?: Uint8Array }
   /** One frame of `pairs` at its own size: as drawn from an export job, as decoded from a compare

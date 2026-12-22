@@ -391,6 +391,21 @@ describe("list_settings", () => {
 });
 
 describe("set_setting", () => {
+  it("asks nothing about a project that another would read the same as", async () => {
+    const folders = ["x'\u2019y", "x\u2019\u2019y"].map((n) => join(root, n));
+    for (const folder of folders) {
+      mkdirSync(folder);
+      writeFileSync(join(folder, "project.json"), JSON.stringify(exampleProject()));
+    }
+    project = folders[0] as string;
+    server = serve(folders);
+    const read_id = await server.look();
+    const input = { setting_id: LOOK.id, value: 5, project, read_id };
+    const answer = await server.call(setSetting, input);
+    expect(answer.asks).toBeUndefined();
+    expect(code(answer)).toBe("path.unusable");
+  });
+
   it("sets and resets, with the value it replaced; a user setting needs no read", async () => {
     expect((await set({ setting_id: TIME, value: "frames" })).data).toEqual({
       setting: { id: TIME, name: "Time Format" },

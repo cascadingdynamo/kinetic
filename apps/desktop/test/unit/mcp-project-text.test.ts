@@ -318,7 +318,7 @@ const LINES = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/;
 
 /** Members of an answer that hold the project's own text as data, whole; `values`, `props`: a
     clip's values by prop name. */
-const DATA = /^(name|id|component|text|path|file|\w+_id|\w+_name)$/;
+const DATA = /^(name|id|used_by_clips|component|text|path|file|\w+_id|\w+_name)$/;
 const DATA_HOLDERS = /^(values|props)$/;
 
 /** What is wrong with `text` as an agent reads it; nothing when the rule holds. */

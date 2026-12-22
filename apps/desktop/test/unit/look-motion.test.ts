@@ -36,6 +36,7 @@ const TIMERS: Record<string, string> = {
   REOPEN_MS: "how long a new sound output may be silent before it is opened again",
   REST_MS: "how long after the last sound the output is given back",
   SLOW_MS: "how long a sound file may not answer before Live Checks says so",
+  SHOW_JOB_AFTER_MS: "how long an import runs before the status bar shows it",
   GATHER_MS: "how long changes to the menus gather before the Mac's menu bar is told",
   APPLIES_TO_BUDGET_MS:
     "how long one Inspector section's appliesTo may run before it counts as slow (three in a row turn it off)",

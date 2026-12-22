@@ -1,52 +1,19 @@
-import { quoted, say } from "@kinetic/engine";
+import { joined, quoted, say } from "@kinetic/engine";
 import { z } from "zod";
-import { assetUses, holdsText } from "../asset-uses.js";
 import { assetsIn } from "./add-asset.js";
-import { idField, isObj, type Place, tracksOf } from "./clips.js";
-import type { OperationContext } from "./context.js";
+import { idField, isObj } from "./clips.js";
+import { clipsByAsset } from "./clips-by-asset.js";
 import { neighboursAt } from "./neighbours.js";
 import { notFound } from "./refusal.js";
 import { outsideClipsResultProblem } from "./rules.js";
-import type { Operation, ProjectDoc } from "./types.js";
-import { defAtPlace } from "./values.js";
+import type { Operation } from "./types.js";
 
 export interface RemoveAssetPayload {
   asset: string;
 }
 
-/**
- * The first clip that uses the asset: an audio clip's sound, or a prop (or modifier prop) that
- * holds its id where its definition has an asset (the value itself, a key, a list item or an
- * object member, as validation finds them: `assetUses`). A prop whose definition Kinetic can't
- * see (a project component without a table) counts when the id is anywhere inside it: any of its
- * values may be an asset.
- */
-function userOf(doc: ProjectDoc, id: string, ctx: OperationContext): string | undefined {
-  for (const t of tracksOf(doc))
-    for (const c of t.clips) {
-      if (!isObj(c)) continue;
-      if (t.kind === "audio") {
-        if (c.asset === id) return String(c.id);
-        continue;
-      }
-      const uses = (props: unknown, place: (name: string) => Place) =>
-        isObj(props) &&
-        Object.entries(props).some(([name, v]) => {
-          const def = defAtPlace(c, place(name), ctx);
-          if (def === undefined) return holdsText(v, id);
-          return assetUses(def, v, []).some((u) => u.id === id);
-        });
-      if (uses(c.props, (name) => ({ in: "props", name }))) return String(c.id);
-      const mods = Array.isArray(c.modifiers) ? c.modifiers : [];
-      if (
-        mods.some(
-          (m, index) => isObj(m) && uses(m.props, (name) => ({ in: "modifier", index, name })),
-        )
-      )
-        return String(c.id);
-    }
-  return undefined;
-}
+/** The most clips a refusal names. */
+const MAX_NAMED = 5;
 
 /**
  * Removes an asset no clip uses (every asset with that id, when the file holds it twice). The
@@ -80,10 +47,13 @@ export const removeAsset: Operation<RemoveAssetPayload> = {
         assetsIn(doc).flatMap((a) => (isObj(a) && typeof a.id === "string" ? [a.id] : [])),
         { field: "asset" },
       );
-    const user = userOf(doc, p.asset, ctx);
-    if (user !== undefined)
-      return say`Asset ${quoted(p.asset)} is used by clip ${quoted(user)}. Change or remove that clip first.`;
-    return null;
+    const users = clipsByAsset(doc, ctx).get(p.asset) ?? [];
+    if (users.length === 0) return null;
+    if (users.length === 1)
+      return say`Asset ${quoted(p.asset)} is used by clip ${quoted(users[0] ?? "")}. Change or remove that clip first.`;
+    const named = joined(users.slice(0, MAX_NAMED).map(quoted), ", ");
+    const more = users.length > MAX_NAMED ? say` and ${users.length - MAX_NAMED} more` : "";
+    return say`Asset ${quoted(p.asset)} is used by ${users.length} clips: ${named}${more}. Change or remove them first.`;
   },
 
   apply(doc, p) {

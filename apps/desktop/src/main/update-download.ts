@@ -7,11 +7,12 @@
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, rmSync } from "node:fs";
-import { lstat, mkdir, open, readFile, rm, statfs, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
 import { join, parse } from "node:path";
 import { promisify } from "node:util";
 import type { CheckResult, UpdateNotice, UpdateProblem } from "../shared/update-notice.js";
 import { placeAtFree, REAL_IO } from "./atomic-file.js";
+import { freeBytes, isFull, RESERVE } from "./free-space.js";
 import { UpdateTooLarge, updateSource } from "./update-fetch.js";
 
 type Verified = Extract<CheckResult, { kind: "verified" }>;
@@ -22,9 +23,6 @@ const STALL_MS = 30_000;
 const DOWNLOAD_MS = 60 * 60 * 1000;
 /** Names tried when files of the user's have the package's name: "x.dmg", "x (1).dmg", ... */
 const NAMES = 100;
-
-/** Free space a download leaves, so that projects and settings can still be saved. */
-const RESERVE = 500e6;
 
 /** The bytes aren't those of the verified proof. */
 class Altered extends Error {}
@@ -61,16 +59,15 @@ function problemOf(error: unknown): UpdateProblem {
   // only file errors keep their code: update-fetch.ts gives network errors none
   const { code } = error as NodeJS.ErrnoException;
   if (code === undefined) return "connection";
-  return code === "ENOSPC" || code === "EDQUOT" ? "space" : "folder";
+  return isFull(error) ? "space" : "folder";
 }
 
 const fileError = (code: string) => Object.assign(new Error(code), { code });
 
 /** The bytes to free before this many fit beside the reserve; 0 too when the system doesn't say. */
 async function shortBy(folder: string, bytes: number): Promise<number> {
-  const disk = await statfs(folder).catch(() => undefined);
-  if (!disk?.blocks) return 0;
-  return Math.max(0, bytes + RESERVE - disk.bavail * disk.bsize);
+  const free = await freeBytes(folder);
+  return free === undefined ? 0 : Math.max(0, bytes + RESERVE - free);
 }
 
 async function matches(path: string, { bytes, sha256 }: Verified, signal: AbortSignal) {

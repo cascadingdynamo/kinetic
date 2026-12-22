@@ -74,7 +74,7 @@ const load = {
   },
 };
 function start() {
-  give({ type: "export", jobId: 1, load, video, ...limits });
+  give({ type: "export", jobId: 1, load, first: 0, video, ...limits });
   return workers.at(-1) as Worker;
 }
 beforeEach(async () => {
@@ -100,6 +100,19 @@ beforeEach(async () => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it("tries the encoder without a worker, and exports in software when main says so", async () => {
+  // no OffscreenCanvas here: the answer stays open
+  give({ type: "try-encoder", jobId: 7, video });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(workers).toEqual([]);
+  expect(replies.at(-1)).toMatchObject({ type: "encoder", jobId: 7, software: false });
+  expect(replies.at(-1)).not.toHaveProperty("failed");
+  give({ type: "export", jobId: 1, load, first: 0, video, software: true, ...limits });
+  workers[0]?.loaded();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(encoder.start).toHaveBeenLastCalledWith(video, true);
 });
 
 it("reports malformed dimensions through project validation and finishes inspection", () => {
@@ -147,6 +160,80 @@ it("asks for exactly one frame at a time and counts only encoded frames", async 
     { type: "progress", done: 2, total: 2 },
     { type: "done", frames: 2 },
   ]);
+});
+
+/** What the worker is asked to draw, and which picture is encoded as which frame of the file. */
+async function exported(first: number, total: number) {
+  encoder.addFrame.mockClear();
+  give({ type: "export", jobId: 1, load, first, video: { ...video, total }, ...limits });
+  const w = workers.at(-1) as Worker;
+  w.loaded();
+  await vi.advanceTimersByTimeAsync(0);
+  const pictures: Picture[] = [];
+  while (replies.at(-1)?.type !== "done") {
+    const asked = w.sent.at(-1);
+    expect.assert(asked?.type === "bitmap");
+    pictures.push(w.frame(asked.frame));
+    await vi.advanceTimersByTimeAsync(0);
+  }
+  const files = (encoder.addFrame.mock.calls as unknown as [Picture, number][]).map(
+    ([picture, at]) => {
+      expect(picture).toBe(pictures[at]);
+      return at;
+    },
+  );
+  const told = replies.splice(0);
+  return { loads: w.sent[0], draws: w.sent.slice(1), files, told };
+}
+
+it.each([
+  [0, 5],
+  [0, 0],
+  [2, 4],
+  [3, 3],
+  [5, 5],
+])(
+  "asks the worker for frames %i to %i exactly as the full export does, and numbers them from 0",
+  async (first, last) => {
+    const full = await exported(0, 6);
+    const total = last - first + 1;
+    const part = await exported(first, total);
+    // the worker draws from the load and this message alone, so the pictures are the same
+    expect(part.loads).toEqual(full.loads);
+    expect(part.draws).toEqual(full.draws.slice(first, last + 1));
+    expect(part.files).toEqual(Array.from({ length: total }, (_, i) => i));
+    expect(part.told.filter((r) => r.type === "progress")).toEqual(
+      part.files.map((i) => ({ type: "progress", jobId: 1, done: i + 1, total })),
+    );
+    expect(part.told.at(-1)).toMatchObject({ type: "done", frames: total });
+  },
+);
+
+it("goes on at the same frame after a clip freezes in a range", async () => {
+  const clip = { id: "c", component: "Rect", from: 0, duration: 9, props: { w: 1, h: 1 } };
+  const tracks = [{ id: "t", name: "T", kind: "visual", clips: [clip] }];
+  const project = { ...load.project, tracks };
+  give({
+    type: "export",
+    jobId: 1,
+    load: { ...load, project },
+    first: 1,
+    video: { ...video, total: 1 },
+    ...limits,
+  });
+  const w = workers[0] as Worker;
+  w.loaded();
+  await vi.advanceTimersByTimeAsync(0);
+  w.say({ type: "drawing", clipId: "c", component: "Rect", frame: 1 });
+  await vi.advanceTimersByTimeAsync(limits.frameTimeoutMs);
+  const next = workers[1] as Worker;
+  next.loaded();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(next.sent.at(-1)).toMatchObject({ type: "bitmap", frame: 1, skip: ["c"] });
+  next.frame(1);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(encoder.addFrame).toHaveBeenCalledExactlyOnceWith(expect.anything(), 0);
+  expect(replies.at(-1)).toMatchObject({ type: "done", frames: 1, clipErrors: [{ frame: 1 }] });
 });
 
 /** The page's canvases: `own` is each one of the video's size, `ctx` the strip. */
@@ -197,7 +284,7 @@ it("captures only the selected bitmap before encoding and closing it", async () 
   const layout = layoutOf(2, video, 2);
   const pairs = { ...layout, frames: [1] };
   const { ctx, own, bytes, getContext } = canvases(layout);
-  give({ type: "export", jobId: 1, load, video, pairs, ...limits });
+  give({ type: "export", jobId: 1, load, first: 0, video, pairs, ...limits });
   const w = workers[0] as Worker;
   w.loaded();
   await vi.advanceTimersByTimeAsync(0);
@@ -231,7 +318,7 @@ async function decode(layout: ReturnType<typeof layoutOf>) {
   vi.stubGlobal("ImageData", class {});
   const drawn = new Uint8Array(layout.width * layout.height * 4);
   const pairs = { ...layout, frames: [1] };
-  give({ type: "compare", jobId: 2, every: false, video, size: 5, pairs, drawn });
+  give({ type: "compare", jobId: 2, every: false, first: 0, video, size: 5, pairs, drawn });
   await vi.advanceTimersByTimeAsync(0);
   return samples;
 }
@@ -254,11 +341,47 @@ it("captures the decoded side of a chosen frame at the video's own size", async 
   ]);
 });
 
+it("compares a range by the project's frame numbers, on both sides", async () => {
+  const layout = layoutOf(2, video, 2);
+  const { ctx, own } = canvases(layout);
+  const pairs = { ...layout, frames: [8] };
+  give({ type: "export", jobId: 1, load, first: 7, video, pairs, ...limits });
+  const w = workers[0] as Worker;
+  w.loaded();
+  await vi.advanceTimersByTimeAsync(0);
+  w.frame(7);
+  await vi.advanceTimersByTimeAsync(0);
+  const picked = w.frame(8);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(own.drawImage).toHaveBeenCalledExactlyOnceWith(picked, 0, 0);
+  const sample = { draw: vi.fn() };
+  exportSamples.mockImplementation(
+    async ({ frames }: { frames: number[] }, visit: (f: number, s: object) => unknown) => {
+      expect(frames).toEqual([1]);
+      await visit(1, sample);
+    },
+  );
+  vi.stubGlobal("ImageData", class {});
+  const drawn = new Uint8Array(layout.width * layout.height * 4);
+  give({ type: "compare", jobId: 2, every: false, first: 7, video, size: 5, pairs, drawn });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(ctx.fillText.mock.calls.map(([label]) => label)).toEqual(["8 drawn", "8 MP4"]);
+  expect(replies.filter((r) => r.type === "full")).toMatchObject([{ frame: 8 }, { frame: 8 }]);
+});
+
 it("ends neither the export nor the comparison when a capture at full size fails", async () => {
   const layout = layoutOf(2, video, 2);
   const { own } = canvases(layout);
   own.canvas.convertToBlob.mockRejectedValue(new Error("no memory"));
-  give({ type: "export", jobId: 1, load, video, pairs: { ...layout, frames: [0] }, ...limits });
+  give({
+    type: "export",
+    jobId: 1,
+    load,
+    first: 0,
+    video,
+    pairs: { ...layout, frames: [0] },
+    ...limits,
+  });
   const w = workers[0] as Worker;
   w.loaded();
   await vi.advanceTimersByTimeAsync(0);
@@ -316,6 +439,33 @@ it("prints every frame before encoding it, for main's check of the file", async 
   expect([done.prints[0], done.prints[PRINT_BYTES]]).toEqual([1, 2]);
 });
 
+it("prints the frames of a range from the file's frame 0 on, on both sides", async () => {
+  canvases(layoutOf(2, video, 2));
+  give({ type: "export", jobId: 1, load, first: 7, video, ...limits });
+  const w = workers[0] as Worker;
+  w.loaded();
+  for (const frame of [7, 8]) {
+    await vi.advanceTimersByTimeAsync(0);
+    w.frame(frame);
+  }
+  await vi.advanceTimersByTimeAsync(0);
+  exportSamples.mockImplementation(
+    async ({ frames }: { frames: number[] }, visit: (f: number, s: object) => unknown) => {
+      const draw = (c: { drawImage(): void }) => c.drawImage();
+      for (const frame of frames) await visit(frame, { draw });
+    },
+  );
+  give({ type: "compare", jobId: 2, every: true, first: 7, video, size: 5 });
+  await vi.advanceTimersByTimeAsync(0);
+  const printed = replies.flatMap((r) =>
+    (r.type === "done" || r.type === "strip") && r.prints ? [r.prints] : [],
+  );
+  expect(printed.map((p) => [p.length, p[0], p[PRINT_BYTES]])).toEqual([
+    [2 * PRINT_BYTES, 1, 2],
+    [2 * PRINT_BYTES, 1, 2],
+  ]);
+});
+
 it("prints no frame of a video too long for main to check frame by frame", async () => {
   const print = printContext();
   vi.stubGlobal(
@@ -355,7 +505,7 @@ it("keeps encoding if the optional comparison surface fails", async () => {
       }
     },
   );
-  give({ type: "export", jobId: 1, load, video, pairs, ...limits });
+  give({ type: "export", jobId: 1, load, first: 0, video, pairs, ...limits });
   const w = workers[0] as Worker;
   w.loaded();
   await vi.advanceTimersByTimeAsync(0);

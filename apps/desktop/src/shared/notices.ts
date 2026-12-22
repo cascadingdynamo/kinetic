@@ -29,6 +29,7 @@ export type Notice =
   | { key: "settings.notice.skipped"; count: number; kept: string }
   | { key: "settings.notice.badValues"; count: number }
   | { key: "settings.notice.agentsChoose" }
+  | { key: "settings.notice.outsideFilesReset" }
   | { key: "settings.notice.saveFailed" }
   | { key: "app.notice.restarted" }
   | { key: "app.notice.crashClosed"; project: string }
@@ -75,6 +76,8 @@ export function noticeText(n: Notice): UiText<"toast"> {
       return t("settings.notice.badValues", { count: n.count });
     case "settings.notice.agentsChoose":
       return t("settings.notice.agentsChoose");
+    case "settings.notice.outsideFilesReset":
+      return t("settings.notice.outsideFilesReset");
     case "settings.notice.saveFailed":
       return t("settings.notice.saveFailed");
     case "app.notice.restarted":

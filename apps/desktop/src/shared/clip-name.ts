@@ -1,4 +1,5 @@
 import { type ComponentTable, isProjectComponent } from "./component-table.js";
+import { isObj } from "./names-before.js";
 import { t, type UiText, userText } from "./strings/index.js";
 
 /** A value as text, unless it is empty or only spaces. */
@@ -31,17 +32,26 @@ export function componentName(
   }
 }
 
-/** The Timeline, History and edit questions show an unnamed clip by its component's name
-    or audio asset id. The clip id is the last resort. */
+/** A sound by its file in `assets`, else its id. */
+function soundName(id: string, assets: unknown): string {
+  const asset = Array.isArray(assets) ? assets.find((a) => isObj(a) && a.id === id) : undefined;
+  return asset ? assetName(asset) : id;
+}
+
+/** The Timeline, History, drafts and edit questions show an unnamed clip by its component's name
+    or its sound's file (`assets`: the document's). The asset's id, then the clip's, is the last
+    resort. */
 export function clipName(
   c: Readonly<Record<string, unknown>>,
-  components: ComponentTable | null = null,
+  components: ComponentTable | null | undefined,
+  assets: unknown,
 ): string {
   const component = textOf(c.component);
+  const asset = textOf(c.asset);
   return (
     textOf(c.name) ??
     (component && componentName(component, components)) ??
-    textOf(c.asset) ??
+    (asset && soundName(asset, assets)) ??
     String(c.id)
   );
 }

@@ -69,6 +69,7 @@ import {
   projectFileOf,
   waitingDrafts,
 } from "./agent-drafts.js";
+import { registerAppImport } from "./app-import.js";
 import { type FileIo, REAL_IO } from "./atomic-file.js";
 import { setCloseHeld } from "./close-hold.js";
 import { applyCodeChange, listCodeFiles, readCodeFile } from "./code-files.js";
@@ -85,6 +86,7 @@ import {
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { IssuedCalls } from "./issued-calls.js";
+import { createJobs } from "./jobs.js";
 import { listSafeZoneSets, SAFE_ZONES_FILE_MAX, SAFE_ZONES_MAX_DEPTH } from "./library.js";
 import { showSafeZonesFolder } from "./library-folder.js";
 import { listLocales, loadLocale } from "./locales.js";
@@ -173,6 +175,8 @@ export interface BridgeServices {
   /** The safe-zone library folder. Without it the library is empty and editing is unavailable. */
   safeZonesDir?: string | undefined;
   safeZoneFiles?: JsonFileDialogs | undefined;
+  /** The app's job list (imports); a list of its own when left out. */
+  jobs?: ReturnType<typeof createJobs> | undefined;
   /** The creates running now (the ending settles them, templates/creates-in-flight.ts). */
   creates?: CreatesInFlight | undefined;
   /** Tests only (`testHooks` on): `project:testRegisterTemplates` adds templates to main's registry. */
@@ -934,6 +938,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     payload = { ...payload, changed: [], reason: "open" };
     opened = true;
     session?.close();
+    const importsEnded = imports.end();
     forgetProjectBytes(); // the page's history starts empty for this project
     issued.clear(); // and no undo handed out before belongs to it
     outsideSaves.length = 0;
@@ -955,6 +960,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     });
     draftsChanged();
     for (const c of early.splice(0)) publishOutside(c, wc);
+    await inTime(importsEnded); // the old folder is let go with no copy under way
     await services.settings.state
       .update(({ recent }) => ({
         recent: addRecent(recent, next.dir, replaceRecent),
@@ -1065,6 +1071,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       // for writes already queued belong to the old page, even if they land after this open.
       const active = session;
       active.follow(null); // a review open in the old page is gone with it
+      void imports.end();
       const boundary: { through?: number } = {};
       previousPage = boundary;
       void projectWrites.then(() => {
@@ -1253,6 +1260,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const closed = lastPayload?.sessionId ?? null;
     const old = session;
     old?.close();
+    const importsEnded = imports.end();
     browser?.discardPreview();
     preview?.clear();
     forgetProjectBytes(); // no Undo can reach them now
@@ -1268,7 +1276,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     draftsChanged();
     await services.settings.state.update({ lastProject: undefined }).catch(() => {});
     // a reload under way may hold the folder's files, or its write lock (a move would keep it)
-    if (old) await inTime(old.whenRead());
+    if (old) await inTime(Promise.all([old.whenRead(), importsEnded]));
     return closed;
   }
   handle("project:revealFolder", async () => {
@@ -1476,6 +1484,21 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     });
     projectWrites = run.catch(() => {});
     return run;
+  });
+  // ---- importing files (app-import.ts) ----
+  const imports = registerAppImport({
+    handle,
+    listen: (channel, fn) => listen(channel, fn),
+    requireUi(e, call) {
+      requireUi(e, call);
+      refuseWhileRestarting(call);
+    },
+    fromUi,
+    jobs: services.jobs ?? createJobs(),
+    folderOf: (id) => (!leaving && ownsSession(id) ? session?.dir : undefined),
+    writesDone: () => projectWrites,
+    io: services.io,
+    testHooks: services.testHooks,
   });
   // ---- agents' drafts (#401) ----
   // Listed, reviewed and discarded for the creator; accepting one is project:applyBatch with
@@ -1702,6 +1725,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   return {
     async rendererGone(close) {
       listening = false;
+      void imports.end(); // the page that asked is gone
       preview?.lost();
       browser?.discardPreview();
       if (!close || !lastPayload) return;

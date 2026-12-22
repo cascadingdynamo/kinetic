@@ -140,6 +140,13 @@ export const pathText = (path: readonly PropertyKey[]): Quoted =>
 export const jsonOf = (v: unknown): Quoted =>
   noHiddenBreaks(JSON.stringify(v) ?? String(v)) as Quoted;
 
+/** `text` as JSON in printable ASCII alone, so that every character of it can be told. */
+export const asciiJson = (text: string): Quoted =>
+  JSON.stringify(text).replace(
+    /[^ -~]/g,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  ) as Quoted;
+
 /** `text` with the line breaks JSON leaves as they are (U+0085, U+2028, U+2029) written as JSON
     escapes, so no reader breaks a line there: for JSON, and for any text that leaves for a reader. */
 export const noHiddenBreaks = (text: string): string =>

@@ -333,6 +333,22 @@ describe("exportWarnings", () => {
     ]);
   });
 
+  it("counts only the clips that would sound in the range exported", () => {
+    const sounds = project([clip(), clip({ from: 9 })]);
+    const told = (first: number, last: number) => exportWarnings(sounds, { first, last });
+    for (const [first, last] of [
+      [0, 8],
+      [4, 4],
+      [13, 29],
+    ] as const)
+      expect(told(first, last)).toEqual([
+        `${NO_SOUND_YET}: 1 audio clip is left out of the video.`,
+      ]);
+    expect(told(4, 9)[0]).toContain("2 audio clips");
+    expect(told(5, 8)).toEqual([]);
+    expect(told(14, 29)).toEqual([]);
+  });
+
   it.each([
     ["without clips", project([])],
     ["with its sound muted", project([clip()], { muted: true })],

@@ -32,20 +32,14 @@ import { appPids, reportDriverStart } from "../helpers/driver-start.js";
 import type { EditCommand, NativeMenu } from "./app-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
 import { snapshotWaits, trackMainWork, trackSnapshots, workTracker } from "./main-settled.js";
+import { giveOwnClipboard } from "./own-clipboard.js";
 import { rendererLoss } from "./renderer-loss.js";
 
-// A developer's clipboard is theirs: on a Mac of theirs the test app's text goes to one of its own.
-if (process.platform === "darwin" && process.env.GITHUB_ACTIONS !== "true") {
-  let text = "";
-  const own = {
-    writeText: async (t: string) => {
-      text = t;
-    },
-    readText: async () => text,
-  };
-  Object.assign(clipboard, own);
-  if (clipboard.writeText !== own.writeText) throw new Error("the test clipboard isn't in place");
-}
+// A developer's clipboard is theirs: on a Mac of theirs the test app has one of its own.
+if (process.platform === "darwin" && process.env.GITHUB_ACTIONS !== "true")
+  giveOwnClipboard(clipboard, (each) =>
+    electronApp.on("web-contents-created", (_e, wc) => each(wc)),
+  );
 
 /** The text menu's items a test runs (text-menu.ts): what their roles run in the field. */
 type TextRole = "paste" | "copy" | "cut" | "selectAll" | "undo";
@@ -88,6 +82,7 @@ type Cmd =
       cmd: "dragFiles";
       phase: "dragEnter" | "dragOver" | "drop" | "dragCancel";
       files: string[];
+      at: { x: number; y: number };
     }
   | { id: number; cmd: "emulateViewport"; width: number; height: number }
   | { id: number; cmd: "resize"; width: number; height: number }
@@ -280,7 +275,7 @@ const delayOpen = !!folder && openDelayMs > 0;
 const folders: string[] = [];
 
 /** `holdWrites`: while set, each settings file write (or only those of `file`; "snapshots" holds
-    the snapshots' files instead) waits at this gate, as on a stalled disk. */
+    the snapshots' files instead, "imports" an import's copies) waits at this gate, as on a stalled disk. */
 let writesHeld: { released: Promise<void>; release: () => void; file?: string } | undefined;
 
 /**
@@ -556,6 +551,10 @@ startWindowApp({
     writeNew: async (path, data) => {
       if (writesHeld?.file === "snapshots" && path.includes(".partial-")) await writesHeld.released;
       return await io.writeNew(path, data);
+    },
+    open: async (path, how) => {
+      if (writesHeld?.file === "imports" && how === "new") await writesHeld.released;
+      return await io.open(path, how);
     },
   }),
   restartSeam: {
@@ -889,7 +888,7 @@ startWindowApp({
         return await imeStep(cwc, o);
       case "edit":
         // what the native Edit menu's role runs in the focused window (app-menu.ts)
-        cwc[o.what]();
+        await cwc[o.what](); // a promise with the test's own clipboard (own-clipboard.ts)
         return true;
       case "url":
         return cwc.getURL();
@@ -985,7 +984,7 @@ startWindowApp({
         return clipboard.readText();
       case "editCommand":
         // what the native Edit menu's role runs (app-menu.ts)
-        app.window.webContents[c.what]();
+        await app.window.webContents[c.what](); // a promise with the test's own clipboard
         return true;
       case "title":
         return app.window.getTitle();
@@ -1003,7 +1002,7 @@ startWindowApp({
         // what the last menu's item runs (its role's own webContents method), when it is enabled
         const item = textMenus.at(-1)?.find((i) => i.role.toLowerCase() === c.role.toLowerCase());
         if (!item?.enabled) return false;
-        app.window.webContents[c.role]();
+        await app.window.webContents[c.role](); // as for editCommand
         closeTextMenu?.();
         closeTextMenu = undefined;
         return true;
@@ -1067,8 +1066,7 @@ startWindowApp({
         attachDebugger(wc);
         await wc.debugger.sendCommand("Input.dispatchDragEvent", {
           type: c.phase,
-          x: 400,
-          y: 300,
+          ...c.at,
           data: { items: [], files: c.files, dragOperationsMask: 1 },
         });
         return { ok: true };

@@ -21,6 +21,7 @@
  */
 import { t } from "../../../shared/strings/index.js";
 import { type Command, registerCommand } from "../../commands/registry.js";
+import { importCommand } from "../../import-files.js";
 import type { Text } from "../../look/kit/text.js";
 import { NOTCH_ZOOM } from "../../look/kit/viewport-math.js";
 import { getProjectSelection, setProjectSelection } from "../../selection.js";
@@ -127,7 +128,7 @@ export function registerTimelineCommands(): () => void {
       { repeat: true },
     ),
   ];
-  const offAdd = registerAddCommands();
+  const offAdd = registerAddCommands(importCommand());
   const offs = [
     ...defs,
     magnet(),

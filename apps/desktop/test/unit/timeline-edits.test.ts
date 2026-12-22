@@ -661,6 +661,19 @@ describe("incremental rebuild", () => {
     expect(next.clips.get("a")).toBe(prev.clips.get("a"));
   });
 
+  it("names a sound's clip anew when only its asset's file changed", () => {
+    const at = (path: string) => ({
+      ...timelineDoc(),
+      assets: [{ id: "snd", type: "audio", path }],
+    });
+    const before = at("assets/audio/old.wav");
+    const after = { ...before, assets: at("assets/audio/new.wav").assets };
+    const prev = buildTimeline(before);
+    const next = updateTimeline(prev, before, after);
+    expect([prev, next].map((m) => m.clips.get("s")?.name)).toEqual(["old.wav", "new.wav"]);
+    expect(next).toEqual(buildTimeline(after));
+  });
+
   it("gives what a full build gives, after any sequence of edits (property)", () => {
     const r = rng(1403);
     type Tracks = Record<string, unknown>[];

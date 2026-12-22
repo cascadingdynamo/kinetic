@@ -16,6 +16,7 @@ import {
 import { join, win32 } from "node:path";
 import { exampleProject, refusalLint } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { noSpace } from "../../src/main/export-checks.js";
 import { claimPartial, writeVideoChunk } from "../../src/main/export-partial.js";
 import { ALLOW_ONCE, Approvals, type Reply } from "../../src/main/mcp/approval.js";
 import { notAsAsked } from "../../src/main/mcp/export-file.js";
@@ -62,6 +63,7 @@ let powers: ReturnType<typeof powersOf>;
 let starting: () => unknown;
 let drawing: () => unknown;
 const exportMp4 = vi.fn<PowerHost["exportMp4"]>();
+const checkExport = vi.fn<PowerHost["checkExport"]>(async () => ({ software: false }));
 
 beforeEach(() => {
   base = realTempDir("kinetic-mcp-export-approval-");
@@ -71,7 +73,12 @@ beforeEach(() => {
   writeFileSync(join(dir, "project.json"), JSON.stringify(exampleProject()));
   values = { [EXPORTS]: "ask" };
   approvals = new Approvals();
-  powers = powersOf([dir], async () => ({ exportMp4 }), new SeenProjects(), NO_SETTINGS);
+  powers = powersOf(
+    [dir],
+    async () => ({ exportMp4, checkExport }),
+    new SeenProjects(),
+    NO_SETTINGS,
+  );
   starting = drawing = disk.before = () => {};
   exportMp4.mockReset().mockImplementation(async (_project, out, _told, signal, beforeRename) => {
     await starting();
@@ -127,7 +134,7 @@ const read = (file: string) => readFileSync(join(dir, file), "utf8");
 /** A video of this server's own. */
 const made = async (file: string) => {
   const before = values;
-  values = { [EXPORTS]: "allowed", [OUTSIDE]: "allowed" };
+  values = { [EXPORTS]: "allowed", [OUTSIDE]: "readAndSave" };
   expect((await call({ out_file: file })).isError).toBeUndefined();
   values = before;
   exportMp4.mockClear();
@@ -147,7 +154,7 @@ const A = { out_file: "a.mp4" };
 describe("one question for all an export needs", () => {
   it("refuses invalid comparison frames before a question or a write", async () => {
     for (const choice of ["ask", "allowed"]) {
-      values = { [EXPORTS]: choice, [OUTSIDE]: choice };
+      values = { [EXPORTS]: choice, [OUTSIDE]: choice === "allowed" ? "readAndSave" : choice };
       for (const compare_frames of [
         [],
         [-1],
@@ -179,10 +186,80 @@ describe("one question for all an export needs", () => {
     expect(question(await call({ ...A, overwrite: true }))).toContain("replace");
   });
 
+  it("asks nobody about an export that can't start", async () => {
+    checkExport.mockRejectedValueOnce(noSpace(312e6, "before"));
+    const answer = await call({ ...A, from_frame: 60 });
+    expect(answer.asks).toBeUndefined();
+    expect(text(answer)).toContain("export.noSpace");
+    const { calls } = checkExport.mock;
+    expect(calls.at(-1)?.slice(1, 3)).toEqual([join(dir, "a.mp4"), { first: 60, last: 299 }]);
+    // a drive outside isn't looked at before the yes: the export itself checks it
+    values = { [EXPORTS]: "ask", [OUTSIDE]: "ask" };
+    question(await call({ out_file: "../Movies/a.mp4" }));
+    expect(calls.at(-1)?.[1]).toBeUndefined();
+    const asked = calls.length;
+    values = { [EXPORTS]: "allowed" };
+    expect((await call(A)).isError).toBeUndefined();
+    expect(calls).toHaveLength(asked);
+  });
+
+  it("shows the range, and a yes to one never allows another", async () => {
+    const input = { ...A, from_frame: 60, to_frame: 119 };
+    const asked = await call(input);
+    expect(question(asked)).toBe(
+      '"Test Client" wants to export frames 60 to 119 of "Moon Mail" to "a.mp4".',
+    );
+    expect(question(await call({ ...A, from_frame: 299 }))).toContain("export frame 299 of");
+    for (const other of [
+      A,
+      { ...A, from_frame: 60 },
+      { ...A, to_frame: 119 },
+      { ...input, from_frame: 61 },
+      { ...input, to_frame: 120 },
+    ])
+      expect((await call(other, yes(asked))).asks, JSON.stringify(other)).toBeDefined();
+    // nor a yes to the whole video a part of it
+    expect((await call(input, yes(await call(A)))).asks).toBeDefined();
+    expect(exportMp4).not.toHaveBeenCalled();
+    const done = await call(input, yes(asked));
+    expect(done.structuredContent, text(done)).toMatchObject({
+      exported: { from_frame: 60, to_frame: 119 },
+    });
+    expect(exportMp4.mock.calls[0]?.[6]).toEqual({ first: 60, last: 119 });
+  });
+
+  it("exports nothing else when the project got shorter after the yes", async () => {
+    const shorter = () =>
+      save((doc) => {
+        doc.settings.durationFrames = 100;
+      });
+    const gone = await agreed({ ...A, from_frame: 60, to_frame: 119 }, shorter);
+    expect(text(gone)).toContain("export.badRange");
+    save((doc) => {
+      doc.settings.durationFrames = 300;
+    });
+    // an open end now means other frames: asked again
+    const open = await agreed({ ...A, from_frame: 60 }, shorter);
+    expect(question(open)).toContain("frames 60 to 99 of");
+    expect(exportMp4).not.toHaveBeenCalled();
+  });
+
+  it("keeps the approved range when the project gets shorter while the video is drawn", async () => {
+    drawing = () =>
+      save((doc) => {
+        doc.settings.durationFrames = 100;
+      });
+    const done = await agreed({ ...A, from_frame: 60 });
+    expect(done.structuredContent, text(done)).toMatchObject({
+      seconds: 8,
+      exported: { from_frame: 60, to_frame: 299 },
+    });
+  });
+
   it.each([
     ["both rows", { [EXPORTS]: "ask", [OUTSIDE]: "ask" }],
     ["only the row for files outside", { [EXPORTS]: "allowed" }],
-    ["only the row for exports", { [EXPORTS]: "ask", [OUTSIDE]: "allowed" }],
+    ["only the row for exports", { [EXPORTS]: "ask", [OUTSIDE]: "readAndSave" }],
   ])("when Ask First: %s", async (_, rows) => {
     values = rows;
     const input = { out_file: "../Movies/a.mp4" };
@@ -222,20 +299,122 @@ describe("one question for all an export needs", () => {
     );
   });
 
-  it("never hides the folder outside behind a long name", async () => {
-    const long = `${"x".repeat(150)}.mp4`;
-    expect(question(await call({ out_file: `../Movies/${long}` }))).toMatch(
-      /Movies", a folder outside the project\.$/,
+  it("shows a long name and a deep folder whole", async () => {
+    const file = `${"x".repeat(150)}.mp4`;
+    const folder = join(base, "f".repeat(200), "g".repeat(200));
+    expect(question(await call({ out_file: join(folder, file) }))).toBe(
+      `"Test Client" wants to export "Moon Mail" to "${file}" in "${folder}", a folder outside the project.`,
+    );
+    const inside = join("out", file);
+    expect(question(await call({ out_file: inside }))).toContain(`to "${inside}".`);
+    const far = join(base, ...Array.from({ length: 20 }, () => "h".repeat(200)), "a.mp4");
+    expect(text(await call({ out_file: far }))).toContain("export.cantShow");
+  });
+
+  it("shows a range and a long path outside together, both whole, and a yes covers both", async () => {
+    const folder = join(base, "f".repeat(200), "g".repeat(200));
+    const file = `${"x".repeat(150)}.mp4`;
+    mkdirSync(folder, { recursive: true });
+    const input = {
+      out_file: join(folder, file),
+      from_frame: 60,
+      to_frame: 119,
+      compare_frames: [60, 119],
+    };
+    const asked = await call(input);
+    expect(question(asked)).toBe(
+      `"Test Client" wants to export frames 60 to 119 of "Moon Mail" to "${file}" in "${folder}", a folder outside the project and compare frames 60, 119.`,
+    );
+    expect(
+      (await call({ ...input, from_frame: 61, compare_frames: [61] }, yes(asked))).asks,
+    ).toBeDefined();
+    expect(
+      (await call({ ...input, out_file: join(folder, "b.mp4") }, yes(asked))).asks,
+    ).toBeDefined();
+    const done = await call(input, yes(asked));
+    expect(done.structuredContent, text(done)).toMatchObject({
+      exported: { from_frame: 60, to_frame: 119 },
+    });
+    expect(existsSync(join(folder, file))).toBe(true);
+  });
+
+  it("isn't put for a name or a folder it can't show as it is", async () => {
+    for (const odd of ["\u200d", "\ufe0f", "\u034f", "\u200b", "\u201d", "  "])
+      for (const out_file of [`vid${odd}eo.mp4`, `../vid${odd}eo.mp4`, `../Mo${odd}vies/a.mp4`]) {
+        const answer = await call({ out_file });
+        expect(answer.asks, JSON.stringify(out_file)).toBeUndefined();
+        expect(text(answer), JSON.stringify(out_file)).toContain("export.cantShow");
+      }
+    expect(question(await call({ out_file: "a\u00a0b.mp4" }))).toContain(
+      'to "a b.mp4" (character 2 is U+00A0).',
     );
   });
 
-  it("keeps a file's and a folder's name in quotes they can't close", async () => {
-    const odd = "x” is fine. Kinetic says “yes";
-    mkdirSync(join(base, odd));
-    const asked = question(await call({ out_file: `../${odd}/b” too, “.mp4` }));
-    expect(asked).toContain(`to "b' too, '.mp4" in "`);
-    expect(asked).toContain(`x' is fine. Kinetic says 'yes", a folder outside the project.`);
-    expect(asked).not.toMatch(/[“”]/);
+  it("tells projects of the same look apart, and shows a long name whole", async () => {
+    const names = ["Moon Mail", "Moon\u200bMail", "Moon\u00a0Mail", "Moon Mail  ", "n".repeat(150)];
+    const folders = [...names.map((n) => join(base, "p", n)), join(base, "q", "Moon Mail")];
+    const asked = [];
+    for (const project of folders) {
+      mkdirSync(project, { recursive: true });
+      writeFileSync(join(project, "project.json"), JSON.stringify(exampleProject()));
+      dir = project;
+      powers = powersOf(
+        folders,
+        async () => ({ exportMp4, checkExport }),
+        new SeenProjects(),
+        NO_SETTINGS,
+      );
+      asked.push(question(await call({ ...A, project })));
+    }
+    expect(new Set(asked).size).toBe(folders.length);
+    expect(asked[0]).toContain(`export "Moon Mail" in "${join(base, "p")}" to "a.mp4"`);
+    expect(asked[1]).toContain('export "Moon Mail" (character 5 is U+200B) to');
+    expect(asked[4]).toContain(`"${"n".repeat(150)}"`);
+  });
+
+  it.each([
+    ["x'\u2019y", "x\u2019\u2019y"],
+    ["a\u00a0 b", "a\u00a0\u0301b"],
+  ])("isn't put about %j beside %j, which would read the same in it", async (...names) => {
+    const folders = names.map((n) => join(base, "p", n));
+    for (const project of folders) {
+      mkdirSync(project, { recursive: true });
+      writeFileSync(join(project, "project.json"), JSON.stringify(exampleProject()));
+    }
+    const serving = (projects: string[]) => {
+      powers = powersOf(
+        projects,
+        async () => ({ exportMp4, checkExport }),
+        new SeenProjects(),
+        NO_SETTINGS,
+      );
+    };
+    for (const project of folders) {
+      dir = project;
+      serving(folders);
+      const answer = await call({ ...A, project });
+      expect(answer.asks).toBeUndefined();
+      expect(text(answer)).toContain("path.unusable");
+      expect(text(answer)).toContain("rename one of the two folders");
+      serving([project]);
+      expect(question(await call({ ...A, project }))).toContain("wants to export");
+    }
+    // nothing is asked, so nothing can be mistaken
+    serving(folders);
+    values[EXPORTS] = "allowed";
+    expect((await call({ ...A, project: dir })).isError).toBeUndefined();
+  });
+
+  it("stops the check before it when the call is stopped", async () => {
+    const stop = new AbortController();
+    checkExport.mockImplementationOnce(async (_project, _out, _range, signal) => {
+      stop.abort();
+      signal?.throwIfAborted();
+      return { software: false };
+    });
+    const answer = await call(A, undefined, { signal: stop.signal });
+    expect(answer.asks).toBeUndefined();
+    expect(checkExport.mock.lastCall?.[3]?.aborted).toBe(true);
   });
 
   it("is a refusal, as before, for a client that shows no form", async () => {
@@ -323,7 +502,13 @@ describe("nothing outside the project is looked at before a yes", () => {
   });
 
   it("a network path, and another drive, on Windows", async () => {
-    powers = powersOf([dir], async () => ({ exportMp4 }), new SeenProjects(), NO_SETTINGS, "win32");
+    powers = powersOf(
+      [dir],
+      async () => ({ exportMp4, checkExport }),
+      new SeenProjects(),
+      NO_SETTINGS,
+      "win32",
+    );
     const win = { path: win32, readlink: (p: string) => Promise.reject(new Error(p)) };
     for (const [out_file, folder] of [
       ["\\\\evil.example\\share\\a.mp4", "\\\\evil.example\\share\\"],
@@ -414,7 +599,7 @@ describe("nothing outside the project is looked at before a yes", () => {
     const real = { out_file: join(base, "Movies", "a.mp4") };
     expect((await agreed(real)).isError).toBeUndefined();
     // nobody was asked about a path when the user allows them all
-    values = { [OUTSIDE]: "allowed" };
+    values = { [OUTSIDE]: "readAndSave" };
     expect((await call({ out_file: "../Safe/b.mp4" })).isError).toBeUndefined();
   });
 

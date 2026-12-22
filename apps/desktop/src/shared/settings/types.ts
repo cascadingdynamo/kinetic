@@ -105,6 +105,12 @@ export interface NumberSetting extends SettingBase {
 export interface EnumSetting extends SettingBase {
   kind: EnumKind;
   default: string;
+  /**
+   * Stored values from an older Kinetic whose meaning has changed, each with the option it counts
+   * as now. The new meaning gets a value of its own, so what is stored says by itself which
+   * meaning was chosen.
+   */
+  replaced?: Readonly<Record<string, string>>;
   check?: Check<string>;
 }
 export interface StringSetting extends SettingBase {

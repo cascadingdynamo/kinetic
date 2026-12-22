@@ -1,3 +1,4 @@
+import { agentSettings } from "./agent-settings.js";
 import { appSettings } from "./app-settings.js";
 import { checkTitles } from "./check-titles.js";
 import { checksView } from "./checks-view.js";
@@ -12,6 +13,7 @@ import { errorsAndWrites } from "./errors-and-writes.js";
 import { history } from "./history.js";
 import { historyConflict } from "./history-conflict.js";
 import { historyRewind } from "./history-rewind.js";
+import { importing } from "./import.js";
 import { inspector } from "./inspector.js";
 import { kit } from "./kit.js";
 import { layout } from "./layout.js";
@@ -41,6 +43,7 @@ import { zoneEditor } from "./zone-editor.js";
  */
 export const areas = {
   "app-settings": appSettings,
+  "agent-settings": agentSettings,
   "settings-dialog": settingsDialog,
   "video-settings": videoSettings,
   "errors-and-writes": errorsAndWrites,
@@ -70,6 +73,7 @@ export const areas = {
   history: history,
   timeline: timeline,
   "timeline-add": timelineAdd,
+  import: importing,
   "timeline-clips": timelineClips,
   "timeline-keys": timelineKeys,
   "history-conflict": historyConflict,
@@ -84,6 +88,7 @@ export const areas = {
  */
 export const en = {
   ...appSettings,
+  ...agentSettings,
   ...settingsDialog,
   ...videoSettings,
   ...errorsAndWrites,
@@ -113,6 +118,7 @@ export const en = {
   ...history,
   ...timeline,
   ...timelineAdd,
+  ...importing,
   ...timelineClips,
   ...timelineKeys,
   ...historyConflict,

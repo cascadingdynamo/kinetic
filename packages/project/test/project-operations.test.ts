@@ -294,6 +294,18 @@ describeOperation(removeAsset, {
       problem: /"pic" is used by clip "c2"/,
     },
     {
+      name: "a sound many clips use, naming the first five",
+      doc: () => {
+        const d = doc();
+        const audio = (d.tracks as Obj[]).find((t) => t.kind === "audio") as Obj;
+        const [first] = audio.clips as Obj[];
+        audio.clips = [1, 2, 3, 4, 5, 6, 7].map((n) => ({ ...first, id: `s${n}` }));
+        return d;
+      },
+      payload: { asset: "snd" },
+      problem: /used by 7 clips: "s1", "s2", "s3", "s4", "s5" and 2 more\. Change or remove them/,
+    },
+    {
       name: "an image a project component's prop may use, without a component table",
       doc,
       components: null,

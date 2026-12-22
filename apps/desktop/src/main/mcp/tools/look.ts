@@ -289,7 +289,7 @@ function framesOf(
     return {
       ...(range as Refusal),
       code: "look.badRange",
-      fix: say`Give \`from_frame\` and \`to_frame\` inside it, or leave both out to see the whole video.`,
+      fix: say`Give \`from_frame\` and \`to_frame\` inside the video, or leave both out to see the whole video.`,
     };
   }
   const { first, last } = range;
@@ -1060,9 +1060,14 @@ const badCrop = (crop: Box, { width, height }: Pick<Box, "width" | "height">): R
         field: "crop",
       };
 
-/** Why a comparison has no full size, and which export would have it ("" when none would). */
-export function noFullSize({ why, again }: NoFullPairs): { why: Sentence; again: Sentence } {
-  const list = say`\`compare_frames\` [${joined(again.map(keyName), ", ")}]`;
+/** Why a comparison has no full size, and which export would have it ("" when none would). `range`:
+    the one exported, if not the whole project. */
+export function noFullSize(
+  { why, again }: NoFullPairs,
+  range: ExportComparison["range"],
+): { why: Sentence; again: Sentence } {
+  const part = range ? say`\`from_frame\` ${range.first}, \`to_frame\` ${range.last} and ` : say``;
+  const list = say`${part}\`compare_frames\` [${joined(again.map(keyName), ", ")}]`;
   const same = say`export again with ${list}`;
   switch (why) {
     case "large":
@@ -1087,13 +1092,13 @@ export function noFullSize({ why, again }: NoFullPairs): { why: Sentence; again:
 
 /** The part `crop` of an export's frame pairs, each of its pixels one pixel of the picture. */
 async function croppedPairs(
-  { frames, fps, full, loaded }: ExportComparison,
+  { frames, fps, full, range, loaded }: ExportComparison,
   crop: Box,
   wanted: readonly number[] = frames,
   { renderer, signal }: Pick<ToolContext, "renderer" | "signal">,
 ): Promise<{ png: Uint8Array; shown: number[]; note: Sentence } | Refused> {
   if ("why" in full) {
-    const { why, again } = noFullSize(full);
+    const { why, again } = noFullSize(full, range);
     return {
       code: "look.noFullSize",
       message: say`This comparison isn't kept at full size, so it can only be shown whole: ${why}.`,
@@ -1109,7 +1114,7 @@ async function croppedPairs(
       code: "look.badFrame",
       message: say`This comparison has no frame ${none}: give only frames it has, ${joined(frames.map(keyName), ", ")}.`,
       field: "frames",
-      fix: say`Give frames of this comparison, or export again with the ones you need in \`compare_frames\`.`,
+      fix: say`Give frames of this comparison, or export again with the ones you need in \`compare_frames\`${range ? " and in the range" : ""}.`,
     };
   const shown = frames.filter((f) => wanted.includes(f));
   const { scale, ...picture } = stripOf(

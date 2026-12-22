@@ -88,6 +88,7 @@ describe("the Add menu", () => {
       "Gradient",
       "BarChart",
       "TitleSlam",
+      "Import Files…",
       "Visual Track",
       "Audio Track",
     ]);
