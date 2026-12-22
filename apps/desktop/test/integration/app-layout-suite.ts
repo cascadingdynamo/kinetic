@@ -853,11 +853,12 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
 
     it("a disabled menu item takes focus and the arrows reach it; Enter on it does nothing", async () => {
       const a = await start();
+      // Inspector is alone in its group, so there are no others to close
       await a.ui(
-        `document.querySelector('[data-dock] .k-tab[data-panel="checks"]').closest('.dv-tab').focus()`,
+        `document.querySelector('[data-dock] .k-tab[data-panel="inspector"]').closest('.dv-tab').focus()`,
       );
       press(a, "F10", ["shift"]);
-      await until(a, `!!document.querySelector('[role=menu][aria-label="Live Checks Tab"]')`);
+      await until(a, `!!document.querySelector('[role=menu][aria-label="Inspector Tab"]')`);
       const open = await a.ui(`${L}.openPanels().sort().join()`);
       await focusByKeys(a, "Close Others");
       expect(await a.ui("document.activeElement.getAttribute('aria-disabled')")).toBe("true");
@@ -1012,10 +1013,10 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
       const full = (await a.ui(groupRect("timeline"))) as Rect;
       await a.ui(`${L}.openMoveChooser("timeline")`);
       await until(a, `!!document.querySelector('[role=menu][aria-label="Move Timeline"]')`);
-      await chooseByKeys(a, "Next to Live Checks…");
+      await chooseByKeys(a, "Next to Live Checks and Assets…");
       await until(
         a,
-        `!!document.querySelector('[role=menu][aria-label="Move Timeline Next to Live Checks"]')`,
+        `!!document.querySelector('[role=menu][aria-label="Move Timeline Next to Live Checks and Assets"]')`,
       );
       const [choice] = await menuLabels(a);
       // only the shown tab changes: not a layout change, so the chooser stays open
@@ -1076,10 +1077,16 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
       press(a, "Enter");
       await until(a, `!!document.querySelector('[role=menu][aria-label="Move Timeline"]')`);
       expect(await menuLabels(a)).toEqual(
-        expect.arrayContaining(["Next to Preview…", "Next to Live Checks…", "Next to Inspector…"]),
+        expect.arrayContaining([
+          "Next to Preview…",
+          "Next to Live Checks and Assets…",
+          "Next to Inspector…",
+        ]),
       );
-      expect(await menuLabels(a)).toEqual(expect.arrayContaining(["Tab with Live Checks…"]));
-      await clickMenuItem(a, "Tab with Live Checks…");
+      expect(await menuLabels(a)).toEqual(
+        expect.arrayContaining(["Tab with Live Checks and Assets…"]),
+      );
+      await clickMenuItem(a, "Tab with Live Checks and Assets…");
       await until(
         a,
         `!!document.querySelector('[role=menu][aria-label*="a Tab with Live Checks"]')`,
@@ -1381,7 +1388,7 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
       const stamps = (await a.ui(
         `Object.values(${L}.serialize().panels).map(p => [p.id, p.minimumWidth, p.minimumHeight])`,
       )) as [string, number, number][];
-      expect(stamps.length).toBe(5);
+      expect(stamps.length).toBe(6); // the Edit layout's five and Wide
       for (const [, w, h] of stamps) expect([typeof w, typeof h]).toEqual(["number", "number"]);
       expect(stamps.find(([id]) => id === "t.min")?.[1]).toBeGreaterThanOrEqual(240);
       expect(await dragDivider(a, "t.min", "left", width - 10)).toBeGreaterThanOrEqual(

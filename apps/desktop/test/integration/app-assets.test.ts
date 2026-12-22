@@ -169,7 +169,7 @@ describe("the Assets panel", () => {
   it("dragged onto a lane it lands where the outline shows; a lane of another kind refuses it", {
     timeout: room(1),
   }, async () => {
-    const a = await open();
+    const a = await open(FILES, [picture("a", "photo", 0)]);
     const boxes = `JSON.stringify([...document.querySelectorAll('${PANEL} [data-asset], ${TL} .k-tl-head')]
       .map((x) => { const r = x.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; }))`;
     const before = await a.ui(boxes);
@@ -183,7 +183,7 @@ describe("the Assets panel", () => {
     a.release(await onLane(a, "sound"));
     await a.waitFor(`!${REFUSED}`);
     await a.settle();
-    expect(await a.ui(`${CLIPS}.length`)).toBe(0);
+    expect(await a.ui(`${CLIPS}.length`)).toBe(1);
 
     // Esc over the right lane: nothing either
     const to = await onLane(a, "main");
@@ -194,7 +194,7 @@ describe("the Assets panel", () => {
     await a.waitFor(`!(${GHOST})`);
     a.release(to);
     await a.settle();
-    expect(await a.ui(`${CLIPS}.length`)).toBe(0);
+    expect(await a.ui(`${CLIPS}.length`)).toBe(1);
 
     a.press(await centre(a, button("photo")));
     a.moveHeld(to, { steps: 5 });
@@ -202,15 +202,40 @@ describe("the Assets panel", () => {
     const left = `document.querySelector('${TL} .k-tl-ghost').getBoundingClientRect().left`;
     const shown = (await a.ui(left)) as number;
     a.release(to);
-    await a.waitFor(`${CLIPS}.length === 1`, wait);
-    await a.waitFor(`!!document.querySelector('${TL} [data-clip]')`);
+    await a.waitFor(`${CLIPS}.length === 2`, wait);
+    const clip = `document.querySelector('${TL} [data-clip]:not([data-clip="a"])')`;
+    await a.waitFor(`!!${clip}`);
     expect(await a.ui(GHOST)).toBe(false);
-    expect(await a.ui(`${DOC}.tracks.find((x) => x.id === "main").clips.length`)).toBe(1);
-    const landed = (await a.ui(
-      `document.querySelector('${TL} [data-clip]').getBoundingClientRect().left`,
-    )) as number;
+    expect(await a.ui(`${DOC}.tracks.find((x) => x.id === "main").clips.length`)).toBe(2);
+    const landed = (await a.ui(`${clip}.getBoundingClientRect().left`)) as number;
     expect(Math.abs(landed - shown)).toBeLessThanOrEqual(2);
     await a.whenSettled();
+  });
+
+  it("the first clip lands at its outline's frame, and the lanes then fit it whole", {
+    timeout: room(1),
+  }, async () => {
+    const a = await open();
+    const to = await onLane(a, "main");
+    a.press(await centre(a, button("photo")));
+    a.moveHeld(to, { steps: 5 });
+    await a.waitFor(GHOST);
+    /** Left and right edge from the lanes' start, in frames by the box's own width (150 frames). */
+    const frames = (js: string) =>
+      a.ui(`(() => { const r = ${js}.getBoundingClientRect();
+        const lanes = document.querySelector('${TL} .k-tl-lanes').getBoundingClientRect();
+        return { from: ((r.left - lanes.left) / r.width) * 150, past: r.right - lanes.right }; })()`) as Promise<{
+        from: number;
+        past: number;
+      }>;
+    const shown = await frames(`document.querySelector('${TL} .k-tl-ghost')`);
+    a.release(to);
+    await a.waitFor(`${CLIPS}.length === 1`, wait);
+    await a.whenSettled();
+    const landed = await frames(`document.querySelector('${TL} [data-clip]')`);
+    expect(Math.abs(landed.from - shown.from)).toBeLessThan(1);
+    expect(await a.ui(`${CLIPS}[0].from`)).toBe(Math.round(shown.from));
+    expect(landed.past).toBeLessThan(0);
   });
 
   const remove = (id: string) => `${row(id)}.querySelector(".k-assets-remove button")`;
