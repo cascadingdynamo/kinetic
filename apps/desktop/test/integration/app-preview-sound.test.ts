@@ -203,7 +203,8 @@ describe("sound in the Preview", () => {
     async () => {
       const a = await open([MUSIC, OTHERS], { slow: true });
       if (MINUTES) await a.ui(`${STORE}.setLoop(true)`);
-      await a.ui(`${STORE}.play()`);
+      // what is measured begins with Play
+      await a.ui(`window.heard.forget(), ${STORE}.play(), 0`);
       await blocks(a, PLAY_MS / 100, PLAY_MS + 60_000);
       const times = (await a.ui("window.heard.times()")) as { back: number; drift: number };
       await a.ui(`${STORE}.pause()`);
@@ -289,9 +290,5 @@ describe("sound in the Preview", () => {
   it("the output joins and cuts blocks at the exact sample, however often", async () => {
     const a = await open([MUSIC]);
     expect(await a.ui("window.heard.drag()")).toBeLessThan(1e-6);
-    console.info(
-      "devices:",
-      await a.ui("navigator.mediaDevices.enumerateDevices().then((d) => d.map((x) => x.kind))"),
-    );
   });
 });

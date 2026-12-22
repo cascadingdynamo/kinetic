@@ -89,7 +89,7 @@ At 1× the Preview plays the engine's one mix ([ADR 0020](../decisions/0020-one-
 - **A lost output:** when the heard time stands still for 0.25 s, the computer's clock leads from the frame reached, and the current output is opened, again every 2 seconds until something is heard. The sound joins in step, also on an output that stood still for a moment only.
 - **No output at all** is a warning in Live Checks (`no-sound-output`): no device when Play wakes the output, or one that nothing is heard from for 2 seconds. It goes when one is heard.
 - **The output** (`apps/desktop/src/ui/preview/sound/output.ts`) is the only file that knows Web Audio, and has the one place after the mix to silence it. It rests a second after the last sound. Test apps open it without a device.
-- **Sounds that can't be played** are in Live Checks (`apps/desktop/src/shared/sound-words.ts`), checked when the project opens and as they play: gone, unreadable, changed, broken from a second on, or without an answer for 5 seconds. They are asked for again at the next Play.
+- **Sounds that can't be played** are in Live Checks (`apps/desktop/src/shared/sound-words.ts`), checked when the project opens (muted ones too, and those solo leaves out) and as they play: gone, unreadable, changed, broken from a second on, or without an answer for 5 seconds. They are asked for again at the next Play.
 - **Mixing takes time on the page:** 3 ms for each 0.1 s with 8 sounds at once, 38 ms with 76 at 44.1 kHz (an Apple Mac at a load average of 6). A block that is mixed too late begins later, in step. Very many at high rates are too slow to play.
 
 ## The watchdog

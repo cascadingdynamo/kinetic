@@ -91,6 +91,8 @@ export class SoundPlayer {
   private readonly failures = new Map<string, SoundFailure>();
   /** Sounds not asked for again before the next anchor. */
   private readonly given = new Set<string>();
+  /** Sounds looked at once already, whether or not they are heard. */
+  private readonly checked = new Set<string>();
   private inTurn = takeTurns(2);
 
   private run: Played | null = null;
@@ -136,6 +138,7 @@ export class SoundPlayer {
     this.facts.clear();
     this.failures.clear();
     this.given.clear();
+    this.checked.clear();
     this.inTurn = takeTurns(2);
   }
 
@@ -147,9 +150,12 @@ export class SoundPlayer {
     for (const name of this.failures.keys())
       if (!names.has(name)) gone = this.failures.delete(name) || gone;
     if (gone) this.report();
-    for (const name of new Set(sounding.items.map((i) => sounding.sources[i.asset])))
-      if (name !== undefined && !this.facts.has(name) && !this.given.has(name))
+    // the ones not heard now too (muted, or by solo): an export may need them
+    for (const name of names)
+      if (!this.checked.has(name)) {
+        this.checked.add(name);
         void this.inTurn(() => this.factsOf(name));
+      }
     if (!this.run || this.ending) {
       this.stop();
       return;

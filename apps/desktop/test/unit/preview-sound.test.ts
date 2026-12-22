@@ -644,6 +644,23 @@ describe("the player", () => {
     }
   });
 
+  it("a sound nobody hears now is checked too, once: an export may need it", async () => {
+    const asked: string[] = [];
+    player.setFiles({
+      ...FILES,
+      facts: async (name) => {
+        asked.push(name);
+        throw new SoundError("unreadable", name);
+      },
+    });
+    const quiet = soundingOf([ONE[0] as Track, { ...(TWO[1] as Track), muted: true }]);
+    player.setSound(quiet, null);
+    player.setSound(quiet, null);
+    await run(50);
+    expect(asked).toEqual(["file-a", "file-b"]);
+    expect([...(reports.at(-1)?.keys() ?? [])]).toEqual(["file-a", "file-b"]);
+  });
+
   it("another project, or none: the files of the last one are let go", () => {
     const close = [vi.fn(), vi.fn()];
     const files = (n: 0 | 1) => ({ ...FILES, close: close[n] as () => void });
