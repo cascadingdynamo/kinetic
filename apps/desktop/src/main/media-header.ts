@@ -41,6 +41,8 @@ const unreadableSound: MediaProblem = {
   code: "import.unreadableSound",
   why: say`Kinetic can't read this kind of sound. Save it as one of these: ${soundNames}.`,
 };
+/** The largest HEIC photo given to the system's converter, which holds it decoded. */
+const MOST_PIXELS = 2 ** 28;
 const { minRate, maxRate, channels } = SOUND_LIMITS;
 /** Sounds of a kind it can read, but not made so. */
 const ODD_SOUNDS = {
@@ -56,7 +58,19 @@ const ODD_SOUNDS = {
 const PROBLEMS = {
   heic: {
     code: "import.heic",
-    why: say`This computer can't read HEIC photos. Save it as JPEG, then import that.`,
+    why: say`Kinetic can read HEIC photos only on a Mac. Save it as JPEG, then import that.`,
+  },
+  heicPart: {
+    code: "import.heicFailed",
+    why: say`It holds several pictures, and its main one isn't the first. Save that one as JPEG, then import that.`,
+  },
+  heicTurned: {
+    code: "import.heicFailed",
+    why: say`Kinetic can't turn a HEIC picture that has transparency. Save it as PNG, then import that.`,
+  },
+  heicLarge: {
+    code: "import.tooLarge",
+    why: say`HEIC photos can have at most ${Math.floor(MOST_PIXELS / 1e6)} megapixels. Save it smaller, then import that.`,
   },
   svg: {
     code: "import.svg",
@@ -80,7 +94,7 @@ const PROBLEMS = {
   },
 } satisfies Record<string, MediaProblem>;
 
-/** The longest list of items of an AVIF picture held in memory. */
+/** The longest list of items of an AVIF or HEIC picture held in memory. */
 const MOST_ITEMS = 1024 * 1024;
 
 type Size = Omit<PictureFacts, "kind">;
@@ -239,7 +253,12 @@ function* boxes(b: Buffer, from: number, to: number) {
   }
 }
 
-async function avif(h: Header, moving: boolean): Promise<Size> {
+const ALPHA = [":auxiliary:alpha", "urn:mpeg:hevc:2015:auxid:1\0"];
+
+/** The main picture of an AVIF or HEIC file. `upright`: it is stored the way it is shown.
+    `pictures`: the ids of those a viewer can show, in their order, without the previews, tiles and
+    depth maps that belong to one. */
+async function heif(h: Header) {
   let at = 0;
   let meta: Buffer | undefined;
   while (!meta) {
@@ -255,12 +274,36 @@ async function avif(h: Header, moving: boolean): Promise<Size> {
   }
   const b = meta;
   let main = 0;
-  let transparency = false;
   const properties: { type: string; at: number; end: number }[] = [];
   const uses = new Map<number, number[]>();
+  const listed: number[] = [];
+  const parts = new Set<number>();
+  const links: { type: string; from: number; to: number[] }[] = [];
   for (const box of boxes(b, 12, b.length)) {
     if (box.type === "pitm")
       main = b[box.at] === 0 ? b.readUInt16BE(box.at + 4) : b.readUInt32BE(box.at + 4);
+    if (box.type === "iinf")
+      for (const { type, at: from, end } of boxes(b, box.at + (b[box.at] === 0 ? 6 : 8), box.end)) {
+        const wide = b[from] === 3 ? 2 : 0;
+        const hidden = (b.readUInt8(from + 3) & 1) === 1;
+        const kind = b.toString("latin1", from + 8 + wide, Math.min(from + 12 + wide, end));
+        if (type === "infe" && !hidden && !["Exif", "mime", "uri ", "tmap"].includes(kind))
+          listed.push(b.readUIntBE(from + 4, 2 + wide));
+      }
+    if (box.type === "iref") {
+      const wide = b[box.at] === 0 ? 2 : 4;
+      for (const { type, at: from, end } of boxes(b, box.at + 4, box.end)) {
+        // a preview or a map names its picture; a picture made of others names those
+        const id = b.readUIntBE(from, wide);
+        if (type === "thmb" || type === "auxl") parts.add(id);
+        const last = from + wide + 2 + b.readUInt16BE(from + wide) * wide;
+        if (last > end) throw new Damaged();
+        const to: number[] = [];
+        for (let p = from + wide + 2; p < last; p += wide) to.push(b.readUIntBE(p, wide));
+        if (type === "dimg") for (const part of to) parts.add(part);
+        links.push({ type, from: id, to });
+      }
+    }
     if (box.type !== "iprp") continue;
     for (const part of boxes(b, box.at, box.end)) {
       if (part.type === "ipco") properties.push(...boxes(b, part.at, part.end));
@@ -283,22 +326,45 @@ async function avif(h: Header, moving: boolean): Promise<Size> {
   }
   let size: { width: number; height: number } | undefined;
   let turned = false;
-  for (const { type, at: from, end } of properties)
-    if (type === "auxC" && b.toString("latin1", from + 4, end).includes(":auxiliary:alpha"))
-      transparency = true;
+  let upright = true;
+  // each read once, however many pictures claim it
+  const alphas = properties.map(({ type, at: from, end }) => {
+    const text = type === "auxC" ? b.toString("latin1", from + 4, end) : "";
+    return ALPHA.some((name) => text.includes(name));
+  });
+  const isAlpha = (id: number) => (uses.get(id) ?? []).some((n) => alphas[n - 1]);
+  // the main picture, and the tiles it is made of: transparency can belong to either
+  const shown = new Set([main]);
+  for (const { type, from, to } of links)
+    if (type === "dimg" && from === main) for (const id of to) shown.add(id);
+  const transparency = links.some(
+    ({ type, from, to }) => type === "auxl" && to.some((id) => shown.has(id)) && isAlpha(from),
+  );
   for (const n of uses.get(main) ?? []) {
     const property = properties[n - 1];
     if (property?.type === "ispe")
       size = { width: b.readUInt32BE(property.at + 4), height: b.readUInt32BE(property.at + 8) };
-    if (property?.type === "irot") turned = (b.readUInt8(property.at) & 1) === 1;
+    if (property?.type === "irot") {
+      const quarters = b.readUInt8(property.at) & 3;
+      turned = quarters % 2 === 1;
+      if (quarters > 0) upright = false;
+    }
+    if (property?.type === "imir") upright = false;
   }
   if (!size) throw new Damaged();
   return {
     width: turned ? size.height : size.width,
     height: turned ? size.width : size.height,
     transparency,
-    moving,
+    upright,
+    main,
+    pictures: listed.filter((id) => id === main || !parts.has(id)),
   };
+}
+
+async function avif(h: Header, moving: boolean): Promise<Size> {
+  const { width, height, transparency } = await heif(h);
+  return { width, height, transparency, moving };
 }
 
 /** A sound one of the readers knows, with its length. */
@@ -370,8 +436,35 @@ export async function mediaFacts(
   signal?: AbortSignal,
 ): Promise<MediaFacts | MediaProblem> {
   if (size === 0) return { code: "import.empty", why: say`The file is empty.` };
+  return orDamaged(look(file, size, signal));
+}
+
+/** What the HEIC photo in the open file should look like once converted, or why the system's
+    converter would get it wrong. For a file that `mediaFacts` refuses as `import.heic`. */
+export async function heicFacts(
+  file: OpenFile,
+  size: number,
+  signal?: AbortSignal,
+): Promise<Size | MediaProblem> {
+  return orDamaged(
+    (async () => {
+      const h = new Header(file, size, signal);
+      const sequence = ["msf1", "hevc", "hevx"].includes((await h.bytes(8, 4)).toString("latin1"));
+      const { width, height, transparency, upright, main, pictures } = await heif(h);
+      if (width < 1 || height < 1 || !pictures.includes(main)) throw new Damaged();
+      if (width * height > MOST_PIXELS) return PROBLEMS.heicLarge;
+      // the converter takes the first picture, whichever is the main one
+      if (pictures[0] !== main) return PROBLEMS.heicPart;
+      // a PNG tells how it is turned in a note that not every reader follows
+      if (transparency && !upright) return PROBLEMS.heicTurned;
+      return { width, height, transparency, moving: sequence || pictures.length > 1 };
+    })(),
+  );
+}
+
+async function orDamaged<T>(work: Promise<T>): Promise<T | MediaProblem> {
   try {
-    return await look(file, size, signal);
+    return await work;
   } catch (e) {
     if (isDamaged(e)) return damaged;
     throw e;

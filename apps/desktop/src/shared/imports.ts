@@ -48,9 +48,11 @@ export interface ImportWrite {
   files: ImportedAsset[];
 }
 
-/** One import under way. `total` is 0 until it is known; both are bytes. */
+/** One import under way. `total` is 0 until it is known; both are bytes, but files while it
+    converts photos (`step`), which comes before the copying. */
 export interface ShownJob {
   id: number;
   done: number;
   total: number;
+  step?: "converting";
 }

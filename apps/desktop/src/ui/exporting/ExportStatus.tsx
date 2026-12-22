@@ -17,7 +17,7 @@ import {
   openExport,
   subscribeExport,
 } from "../export-job.js";
-import { cancelImports, importPercent } from "../import-files.js";
+import { cancelImports, importWords } from "../import-files.js";
 import { AlertIcon, CheckIcon, ErrorIcon, ExportIcon } from "../look/icons.js";
 import { Badge } from "../look/kit/Badge.js";
 import { Button } from "../look/kit/Button.js";
@@ -64,7 +64,7 @@ export function ExportStatus({ run, jobs }: { run: ShownRun; jobs: readonly Show
     >
       {jobs.length > 0 && (
         <Line
-          name={t("import.percent", { percent: importPercent(jobs) })}
+          name={importWords(jobs).how}
           end={
             <Button size="row" onClick={() => cancelImports(jobs)}>
               {t("import.stop")}
@@ -100,12 +100,14 @@ function Place({
     if (e.detail < 2) openExport(!open);
   };
   const same = { fill: true, expanded: open, onClick };
-  if (jobs.length > 0)
+  if (jobs.length > 0) {
+    const { what, how } = importWords(jobs);
     return (
-      <StatusItem {...same} tooltip={t("import.progress")}>
-        {t("import.percent", { percent: importPercent(jobs) })}
+      <StatusItem {...same} tooltip={what}>
+        {how}
       </StatusItem>
     );
+  }
   if (run.state !== "running")
     return (
       // the export's icon first: the mark alone would read as Live Checks'

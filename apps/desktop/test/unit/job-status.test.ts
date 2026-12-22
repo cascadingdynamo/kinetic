@@ -72,6 +72,13 @@ it("says how far all of them are together, also before a size is known", () => {
   expect(html()).toContain('aria-label="Cancel Import"');
 });
 
+it("says when photos are converted, which is counted in photos and not in bytes", () => {
+  jobs = [{ ...job(1, 1, 4), step: "converting" }, job(2, 0, 9000)];
+  expect(html()).toContain("Converting 25%");
+  expect(html()).toContain("Converting HEIC photos");
+  expect(html()).not.toContain("Importing");
+});
+
 it("cancels every one of them", () => {
   const cancel = vi.fn();
   vi.stubGlobal("window", { kinetic: { imports: { cancel } } });
@@ -206,5 +213,15 @@ describe("an export", () => {
     expect(words).toContain("teaser.mp4");
     expect(words).toContain("Cancel Export");
     expect(html()).not.toContain('aria-label="Exporting teaser.mp4: 42%"');
+  });
+
+  it("says beside an import that photos are converted, in its place and in the popover", () => {
+    jobs = [{ ...job(1, 1, 4), step: "converting" }, job(2, 0, 9000)];
+    const words = shown(running(85));
+    expect(words.match(/Converting 25%/g)).toHaveLength(2);
+    expect(words).toContain("Converting 25%|Cancel Import|");
+    expect(words).toContain("Cancel Export");
+    expect(words).toContain("Converting HEIC photos");
+    expect(words).not.toContain("Importing");
   });
 });

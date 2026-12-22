@@ -286,11 +286,17 @@ export function subscribeJobs(fn: () => void): () => void {
   return () => listeners.delete(fn);
 }
 
-/** How far all of them are together. */
-export function importPercent(list: readonly ShownJob[]): number {
-  const total = list.reduce((sum, j) => sum + j.total, 0);
-  const done = list.reduce((sum, j) => sum + j.done, 0);
-  return total > 0 ? Math.floor((done / total) * 100) : 0;
+/** What all of them do now, and how far they are together. */
+export function importWords(list: readonly ShownJob[]) {
+  // photos and bytes don't add up: while some job converts, only those count
+  const converting = list.filter((j) => j.step === "converting");
+  const counted = converting.length > 0 ? converting : list;
+  const total = counted.reduce((sum, j) => sum + j.total, 0);
+  const done = counted.reduce((sum, j) => sum + j.done, 0);
+  const percent = total > 0 ? Math.floor((done / total) * 100) : 0;
+  return converting.length > 0
+    ? { what: t("import.converting"), how: t("import.convertingPercent", { percent }) }
+    : { what: t("import.progress"), how: t("import.percent", { percent }) };
 }
 export function cancelImports(list: readonly ShownJob[]): void {
   for (const j of list) void window.kinetic.imports.cancel(j.id);
