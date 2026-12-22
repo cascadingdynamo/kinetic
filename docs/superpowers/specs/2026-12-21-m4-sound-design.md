@@ -102,6 +102,8 @@ So replacing the library is no obstacle, because all of Kinetic's source is publ
 3. The encoder as a file of its own beside the app's code (`mediabunny-aac-encoder.worker.js`, about 0.9 MB), so it can be replaced.
 4. A release check that the source corresponds to the distributed binary (task 6).
 
+Built so: the archive is 21 MB and leaves out only media for Mediabunny's tests and website. How each point is checked: [packaging](../../guide/packaging.md#the-sound-encoders-source).
+
 Patents are a separate matter: [FFmpeg says](https://ffmpeg.org/legal.html) it can't tell whether any apply.
 
 ## What agents and the command line get
@@ -210,7 +212,7 @@ Output, scheduling, the clock, solo, edits, loop, range, end, lost output. Unrea
 ### Task 6: Sound in the export
 Encoder choice, the add-on as its own file with notices and source, mixing per frame, unreadable sounds, and `sound` in both answers from what was mixed. Removes the #480 warning in the same pull request, because it would be false from then on. Includes the export test under [Staying in step](#staying-in-step). Needs 1, 2, 3 and 4.
 
-The licence duty ships in the same pull request, automated in the existing release workflow: every release that contains the add-on carries the source archive and the licensing materials. A release check refuses to publish if either is missing, if the packaged encoder isn't byte for byte the one from the pinned add-on version, or if the archive isn't the source that version was built from (FFmpeg at its recorded commit, `bridge.c`, the build steps). Whether building that source again gives the same bytes hasn't been tried; if it does, the check does that.
+The licence duty ships in the same pull request, automated in the existing release workflow: every release that contains the add-on carries the source archive and the licensing materials. A release check refuses to publish if either is missing, if the packaged encoder isn't byte for byte the one from the pinned add-on version, or if the archive isn't the source that version was built from (FFmpeg at its recorded commit, `bridge.c`, the build steps). Whether building that source again gives the same bytes hasn't been tried, as it needs Emscripten; the check compares checksums instead.
 **Risk:** High. It changes the encoder and the finished file, and brings a licence duty.
 
 ### Task 7: Read the sound back

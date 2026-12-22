@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 // @ts-expect-error -- plain .mjs script without type declarations
 import * as evidence from "../package/release-evidence.mjs";
 
@@ -12,6 +12,7 @@ const run = evidence.run as (
   args: string[],
   env: Env,
   gh: (...args: string[]) => string,
+  checkArchive?: (file: string) => void,
 ) => Promise<void>;
 const sha = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
 const asset = (name: string, data: Buffer | string) => ({
@@ -25,6 +26,7 @@ const tag = "v1.2.3";
 const win = "Kinetic-1.2.3-windows-x64-setup.exe";
 const linux = ["Kinetic-1.2.3-linux-x64.AppImage", "kinetic_1.2.3_amd64.deb"];
 const dmg = "Kinetic-1.2.3-mac-arm64.dmg";
+const source = "Kinetic-1.2.3-aac-encoder-source.tar.gz";
 const dirs: string[] = [];
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -53,7 +55,9 @@ function fixture(build = "primary", afterUpload?: (files: ReturnType<typeof asse
     prerelease: false,
     tag_name: tag,
     target_commitish: commit,
-    assets: [win, ...linux, "latest.yml", "latest-linux.yml"].map((name) => asset(name, name)),
+    assets: [win, ...linux, "latest.yml", "latest-linux.yml", ...(mac ? [] : [source])].map(
+      (name) => asset(name, name),
+    ),
   };
   if (!mac) env.RELEASE_ID = String(release.id);
   const ref = { ref: `refs/tags/${tag}`, object: { type: "commit", sha: commit } };
@@ -69,6 +73,10 @@ function fixture(build = "primary", afterUpload?: (files: ReturnType<typeof asse
         case `repos/owner/repo/releases/tags/${tag}`:
           if (mac) return JSON.stringify(release);
       }
+    }
+    if (args.join(" ") === `release download ${tag} --dir ${dir} --pattern ${source}`) {
+      writeFileSync(join(dir, source), source);
+      return "";
     }
     if (args[0] === "release" && args[1] === "upload" && args[2] === tag) {
       for (const file of args.slice(3)) {
@@ -111,7 +119,14 @@ function fixture(build = "primary", afterUpload?: (files: ReturnType<typeof asse
         env[job.replaceAll(/[-.]/g, "").toUpperCase()] = await observe(job, folder(job, linux));
     }
   };
-  const stage = (step: string) => run([step, build], env, gh);
+  // the archive's own check: aac-source.test.ts
+  const checkArchive = vi.fn((file: string) => {
+    if (readFileSync(file, "utf8") !== source) throw new Error("not the source");
+  });
+  const stage = (step: string) => {
+    if (step === "prepare") rmSync(join(dir, source), { force: true });
+    return run([step, build], env, gh, checkArchive);
+  };
   const bundle = () => {
     const manifest = output("manifest");
     const subject = [{ name: basename(manifest), digest: { sha256: sha(readFileSync(manifest)) } }];
@@ -119,7 +134,21 @@ function fixture(build = "primary", afterUpload?: (files: ReturnType<typeof asse
     writeFileSync(join(dir, "bundle"), JSON.stringify({ dsseEnvelope: { payload } }));
     return manifest;
   };
-  return { dir, env, release, refs, ref, uploads, folder, observe, measure, stage, bundle, output };
+  return {
+    dir,
+    env,
+    release,
+    refs,
+    ref,
+    uploads,
+    folder,
+    observe,
+    measure,
+    stage,
+    bundle,
+    output,
+    checkArchive,
+  };
 }
 
 it("publishes only the measured primary manifest and the action's matching bundle", async () => {
@@ -135,6 +164,31 @@ it("publishes only the measured primary manifest and the action's matching bundl
   });
   await f.stage("finish");
   expect(f.uploads).toEqual(["Kinetic-release.json", "Kinetic-release.sigstore.json"]);
+});
+
+it("publishes nothing without the sound encoder's source, or with another", async () => {
+  const f = fixture();
+  await f.measure();
+  const at = f.release.assets.findIndex((a) => a.name === source);
+  const [real] = f.release.assets.splice(at, 1);
+  await expect(f.stage("prepare")).rejects.toThrow(`Missing asset: ${source}`);
+  // GitHub holds other bytes than those checked
+  f.release.assets.push(asset(source, "another"));
+  await expect(f.stage("prepare")).rejects.toThrow("Unexpected release asset");
+  f.release.assets.splice(-1, 1, real as ReturnType<typeof asset>);
+  f.checkArchive.mockImplementationOnce(() => {
+    throw new Error("not the source");
+  });
+  await expect(f.stage("prepare")).rejects.toThrow("not the source");
+  expect(() => f.output("manifest")).toThrow();
+  await f.stage("prepare");
+  f.bundle();
+  // gone or replaced after the check
+  f.release.assets.pop();
+  await expect(f.stage("finish")).rejects.toThrow(`Missing asset: ${source}`);
+  f.release.assets.push(asset(source, "another"));
+  await expect(f.stage("finish")).rejects.toThrow("Unexpected release asset");
+  expect(f.uploads).toEqual([]);
 });
 
 it("refuses a different download before smoke, including numbered dry builds", async () => {
@@ -186,7 +240,13 @@ it("measures both sides of a dry Mac smoke without allowing release evidence", a
 });
 
 it("checks the final uploaded files before the workflow can publish", async () => {
-  for (const name of [win, "Kinetic-release.json", "Kinetic-release.sigstore.json", "extra.exe"]) {
+  for (const name of [
+    win,
+    source,
+    "Kinetic-release.json",
+    "Kinetic-release.sigstore.json",
+    "extra.exe",
+  ]) {
     const f = fixture("primary", (files) => {
       if (!files.some((a) => a.name === "Kinetic-release.sigstore.json")) return;
       const replaced = files.find((a) => a.name === name);
