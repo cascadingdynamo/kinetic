@@ -7,6 +7,7 @@ import { isRefusal } from "@kinetic/project";
 import { z } from "zod";
 import { MAX_ANSWER, sizeOf } from "../budgets.js";
 import { cutSentence } from "../quote.js";
+import { systemPath } from "../system-path.js";
 import { defineTool, type Imported } from "../tool.js";
 
 const MAX_FILES = 20;
@@ -76,7 +77,8 @@ const output = z.strictObject({
 
 type Asset = z.output<typeof output>["assets"][number];
 
-function assetOf(f: Imported["files"][number]): Asset {
+/** An asset as an answer tells it, `kinetic import --json` too. */
+export function assetOf(f: Imported["files"][number]): Asset {
   const facts = (): Partial<Asset> => {
     if (f.kind === "font") return {};
     if (f.kind === "audio")
@@ -106,7 +108,7 @@ function answerOf({ files, refused, saved, draft }: Imported): z.output<typeof o
   const all = {
     assets: files.map(assetOf),
     refused: refused.map(({ file, refusal }) => {
-      const { code, message, fix } = refusal as typeof refusal & { fix?: string };
+      const { code, message, fix } = refusal;
       // this one ends in the path to give next, which must be whole
       const said = code === "import.otherPlace" ? message : cutSentence(message, 300);
       return { file, code, message: said, ...(fix ? { fix } : {}) };
@@ -116,7 +118,7 @@ function answerOf({ files, refused, saved, draft }: Imported): z.output<typeof o
   const note = !isNew
     ? `Nothing was added: ${draft ? "this request's draft" : "the project"} has these files already.`
     : draft
-      ? "The files are in the project's folder, but their assets are only in this request's draft. Call find with this request_id before you edit, and use the read_id it gives. Tell the user the draft waits for their review in Kinetic: Edit > Review Agent Drafts."
+      ? "The files are in the project's folder, but their assets are in this request's draft, not in the project. Call find with this request_id before you edit, and use the read_id it gives. Tell the user it waits for their review in Kinetic: Edit > Review Agent Drafts."
       : undefined;
   const out: z.output<typeof output> = {
     saved,
@@ -147,7 +149,7 @@ export const importTool = defineTool({
       const dir = await context.project(project);
       if (typeof dir !== "string") return false;
       for (const file of files)
-        if (!file.includes("\0") && (await context.isOutside(dir, file))) return true;
+        if (!file.includes("\0") && (await context.isOutside(dir, systemPath(file)))) return true;
       return false;
     },
   },

@@ -70,6 +70,7 @@ import {
   parseArgs,
   usageText,
 } from "./cli-commands.js";
+import { importJson, importText, runImport } from "./cli-import.js";
 import { runSettings } from "./cli-settings.js";
 import { readDraftView, readViewOf } from "./draft-view.js";
 import { CannotWriteError } from "./export-partial.js";
@@ -137,6 +138,24 @@ const STOP_EXIT: Record<StopSignal, number> = {
   SIGTERM: EXIT.terminated,
   SIGHUP: EXIT.hangup,
 };
+
+/** Aborts at the first stop signal, until `end`. `by`: the signal that came. */
+function untilStopped() {
+  const ac = new AbortController();
+  const stop = { signal: ac.signal, by: undefined as StopSignal | undefined, end: () => {} };
+  const handlers = STOP_SIGNALS.map((sig) => {
+    const on = () => {
+      stop.by ??= sig;
+      ac.abort();
+    };
+    process.on(sig, on);
+    return [sig, on] as const;
+  });
+  stop.end = () => {
+    for (const [sig, on] of handlers) process.off(sig, on);
+  };
+  return stop;
+}
 
 function exitFor(problems: Problem[], clipErrors: ClipError[] = []): number {
   return hasErrors(problems) || clipErrors.length > 0 ? EXIT.problems : EXIT.ok;
@@ -670,16 +689,7 @@ class Cli {
     const started = Date.now();
     // Ctrl+C, a kill or a closed terminal (SIGHUP; on Windows, closing the console window)
     // stops the export: exportMp4 then removes <out>.partial (only if it is still its own).
-    const ac = new AbortController();
-    let stoppedBy: StopSignal | undefined;
-    const handlers = STOP_SIGNALS.map((sig) => {
-      const on = () => {
-        stoppedBy ??= sig;
-        ac.abort();
-      };
-      process.on(sig, on);
-      return [sig, on] as const;
-    });
+    const stop = untilStopped();
     let r: { problems: Problem[]; clipErrors: ClipError[] };
     try {
       r = await (await this.renderHost()).exportMp4(
@@ -689,23 +699,23 @@ class Cli {
           if (o.json) void outJson({ type: "progress", done, total });
           else if (tty) process.stdout.write(`\rRendering ${done}/${total}`);
         },
-        ac.signal,
+        stop.signal,
       );
     } catch (e) {
       if (tty) await out(say``);
-      if (stoppedBy && e instanceof Error && e.name === "AbortError") {
-        const message = say`export stopped by ${stoppedBy}; no file was written`;
+      if (stop.by && e instanceof Error && e.name === "AbortError") {
+        const message = say`export stopped by ${stop.by}; no file was written`;
         if (o.json) {
           await outJson({ type: "error", ok: false, problems: [], clipErrors: [], error: message });
         } else await err(message);
-        return STOP_EXIT[stoppedBy];
+        return STOP_EXIT[stop.by];
       }
       if (e instanceof RenderBlockedError) return this.blocked(e.problems, o, { type: "error" });
       if (e instanceof NothingToExportError || e instanceof CannotWriteError)
         throw new CommandError(e.said);
       throw e;
     } finally {
-      for (const [sig, on] of handlers) process.off(sig, on);
+      stop.end();
     }
     if (tty) await out(say``);
     const renderSeconds = Math.round((Date.now() - started) / 100) / 10;
@@ -805,6 +815,64 @@ class Cli {
     return EXIT.ok;
   }
 
+  async import(pos: Record<string, string>, files: string[], o: Options): Promise<number> {
+    const text = (name: string) => (typeof o[name] === "string" ? o[name] : undefined);
+    const [as, request] = [text("as"), text("request")];
+    if (as !== undefined && agentBy(as) === null)
+      throw new UsageError(say`--as must be ${AGENT_NAME_RULE}`);
+    if (request !== undefined && !AGENT_NAME.test(request))
+      throw new UsageError(say`--request must be ${AGENT_NAME_RULE}`);
+    if (request !== undefined && as === undefined) throw new UsageError(say`--request needs --as`);
+    if (o.draft === true && request === undefined)
+      throw new UsageError(say`--draft needs --request`);
+    const tty = !o.json && process.stdout.isTTY === true;
+    let shown = false;
+    const stop = untilStopped();
+    let r: Awaited<ReturnType<typeof runImport>>;
+    try {
+      r = await runImport(
+        userPath(pos.dir as string),
+        files.map((f) => userPath(f)),
+        {
+          ...(as === undefined
+            ? {}
+            : {
+                agent: {
+                  name: as,
+                  ...(request === undefined ? {} : { request }),
+                  draft: o.draft === true,
+                  stored: () => storedUserSettings(app.getPath("userData")),
+                },
+              }),
+          signal: stop.signal,
+          progress: (done, total) => {
+            if (!tty || total === 0) return;
+            shown = true;
+            process.stdout.write(`\rCopying ${Math.floor((done / total) * 100)}%`);
+          },
+        },
+      );
+    } finally {
+      stop.end();
+      if (shown) await out(say``);
+    }
+    if (stop.by) {
+      const added = r.ok && r.files.some((f) => !f.already);
+      const message = say`import stopped by ${stop.by}; ${added ? "the files were already added" : "nothing was added"}`;
+      if (o.json) await outJson({ ...importJson(r), ok: false, stopped: stop.by, error: message });
+      else await err(message);
+      return STOP_EXIT[stop.by];
+    }
+    if (o.json)
+      await outJson(r.ok ? importJson(r) : { ...refusedLine(r.refusal), ...importJson(r) });
+    else {
+      const said = importText(r);
+      if (said.done) await out(said.done);
+      if (said.refused) await err(said.refused);
+    }
+    return r.ok && r.refused.length === 0 ? EXIT.ok : EXIT.problems;
+  }
+
   async apply(pos: Record<string, string>, o: Options): Promise<number> {
     const agent = typeof o.as === "string" ? o.as : DEFAULT_AGENT;
     if (agentBy(agent) === null) throw new UsageError(say`--as must be ${AGENT_NAME_RULE}`);
@@ -857,24 +925,15 @@ class Cli {
     // Ctrl+C, a kill or a closed terminal: never half a write. Before the write starts (also while
     // it waits for another Kinetic's) nothing is written; once it has, it ends (it is one atomic
     // rename, a moment), then the command stops
-    let stoppedBy: StopSignal | undefined;
     // a wait for another Kinetic's write ends at once (`write-lock.ts`), writing nothing
-    const stop = new AbortController();
-    const handlers = STOP_SIGNALS.map((sig) => {
-      const on = () => {
-        stoppedBy ??= sig;
-        stop.abort();
-      };
-      process.on(sig, on);
-      return [sig, on] as const;
-    });
+    const stop = untilStopped();
     let r: ApplyResult | undefined;
     try {
       // the operations see the project's own components' props, as the app's do: from a load in
       // the render worker (none when they don't build: an operation that needs them says so)
       const { loaded } = await this.inspectProject(pos.dir as string);
       const table = this.host.host?.componentTable(loaded.dir) ?? null;
-      if (!stoppedBy)
+      if (!stop.by)
         r = await applyCalls(
           loaded.dir,
           read.calls,
@@ -895,19 +954,19 @@ class Cli {
           throw e;
         });
     } finally {
-      for (const [sig, on] of handlers) process.off(sig, on);
+      stop.end();
     }
-    if (stoppedBy) {
+    if (stop.by) {
       const written = r?.ok === true && r.written;
       const snapshot = r?.ok === true ? (r.snapshot ?? null) : null;
-      const message = say`apply stopped by ${stoppedBy}; ${written ? "the batch was written whole" : "nothing was written"}`;
+      const message = say`apply stopped by ${stop.by}; ${written ? "the batch was written whole" : "nothing was written"}`;
       // a write refused meanwhile says why too
       const refusal = r?.ok === false ? r.refusal : undefined;
       if (o.json)
         await outJson({
           ok: false,
           ...base,
-          stopped: stoppedBy,
+          stopped: stop.by,
           written,
           snapshot,
           ...(refusal ? { refused: refusal } : {}),
@@ -917,7 +976,7 @@ class Cli {
         if (refusal) await err(formatRefusal(refusal, total));
         await err(message);
       }
-      return STOP_EXIT[stoppedBy];
+      return STOP_EXIT[stop.by];
     }
     if (!r) throw new Error("apply: no result");
     if (!r.ok) return refused(r.refusal);
@@ -1127,6 +1186,8 @@ export async function runCli(argv: string[], diag: Diagnostics): Promise<number>
         return await cli.export(pos, o);
       case "apply":
         return await cli.apply(pos, o);
+      case "import":
+        return await cli.import(pos, parsed.rest ?? [], o);
       case "settings":
         return await cli.settings(pos, o);
       case "learn":

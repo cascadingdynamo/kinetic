@@ -111,6 +111,7 @@ const DISK_USERS: Record<string, string> = {
   "bundler/esbuild-wasm-guarded.ts": OWN,
   "bundler/index.ts": OWN,
   "cli-apply.ts": FIXED,
+  "cli-import.ts": "only the project folder's own real path; import-files.ts checks the files",
   "cli.ts": CHECKED,
   "code-files.ts": CHECKED,
   "crash-marker.ts": OWN,

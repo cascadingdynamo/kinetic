@@ -108,9 +108,8 @@ const REFUSALS: Record<string, Record<string, object>> = {
     },
     "setting.oldValueTooLong": { setting_id: "kinetic.preview.playRange", reset: true },
   },
-  // those of import-files.ts, which its callers share: mcp-import.test.ts
+  // those of import-files.ts and agent-import.ts, which the command line shares: mcp-import.test.ts
   import: {
-    "import.badPath": { files: ["a\0b.png"], request_id: "r" },
     "import.none": { files: ["nope.png", "there.mp4"], request_id: "r" },
   },
   // its refusals are the operations' and the server's: mcp-edit.test.ts

@@ -32,6 +32,7 @@ import { clipName } from "../../shared/clip-name.js";
 import { exportFrames, MAX_CELLS } from "../../worker/protocol.js";
 import { storedUserSettings } from "../agent-access.js";
 import { DraftError, draftRefusal, readDraft } from "../agent-drafts.js";
+import { bringIn, namedFiles } from "../agent-import.js";
 import {
   type AgentSettingsOptions,
   checkSetting,
@@ -44,9 +45,9 @@ import {
 import { SETTING_NOT_IN_DRAFT, type WorkMode, workModeOf } from "../agent-work-mode.js";
 import { type ApplyResult, applyCalls, type Planned, readCalls } from "../cli-apply.js";
 import { readDraftView, readViewOf } from "../draft-view.js";
-import { type ImportOptions, importFiles, type RefusedFile } from "../import-files.js";
+import type { RefusedFile } from "../import-files.js";
 import { type LoadedProject, loadProjectFolder } from "../project-folder.js";
-import { type ChangeDocs, writeDocumentOf } from "../project-write.js";
+import type { ChangeDocs } from "../project-write.js";
 import type { RenderHost } from "../render-host.js";
 import { hashOf, revisionOf } from "../revision-of.js";
 import { questionAbout } from "../setting-question.js";
@@ -117,12 +118,6 @@ const NO_REQUEST_ID: Refusal & { fix: Sentence } = {
   fix: say`Give request_id.`,
 };
 
-const BAD_PATH: Refusal & { fix: Sentence } = {
-  code: "import.badPath",
-  message: say`One of \`files\` holds a NUL character: a path must have none.`,
-  field: "files",
-  fix: say`Give its path without that character.`,
-};
 const CANT_SHOW: Refusal & { fix: Sentence } = {
   code: "import.cantShow",
   message: say`Kinetic must ask the user first, and its question can't show the paths of \`files\` exactly: they are too long, or a name has characters it can't show, as some emoji have.`,
@@ -493,21 +488,9 @@ export function powersOf(
       const seenAs = await view(agent, project, request);
       if (isRefusal(seenAs)) return seenAs;
 
-      // told by the text and the links inside the project: before the yes nobody looks at a place
-      // outside it, and no answer says anything about what is there
-      const refused: RefusedFile[] = [];
-      const given: { file: string; full: string; place: string | null }[] = [];
-      for (const [index, file] of files.entries()) {
-        if (file.includes("\0")) {
-          refused.push({ file, index, refusal: BAD_PATH });
-          continue;
-        }
-        const place = await wayOut(project, file).catch(asarRefused("files"));
-        if (isRefusal(place)) refused.push({ file, index, refusal: place });
-        else if (place !== null && !categories.includes("outsideFiles"))
-          refused.push({ file, index, refusal: without ?? outsideRefusal(file, "files") });
-        else given.push({ file, full: path.resolve(project, file), place });
-      }
+      const { given, refused } = await namedFiles(project, files, (file) =>
+        categories.includes("outsideFiles") ? null : (without ?? outsideRefusal(file, "files")),
+      );
       if (given.length === 0) return noneCameIn(refused);
 
       // one for the reading and the write, so that one yes covers both
@@ -525,76 +508,29 @@ export function powersOf(
         return typeof now === "string" ? allowed(action) : now;
       };
 
-      let saved = false;
-      let draft = seenAs.draft?.revision;
-      const operations = createOperationContext();
-      const write: ImportOptions["write"] = async (calls) => {
-        const r = await seen.of(project).adding((check) =>
-          applyCalls(project, calls, operations, {}, signal, {
-            ...own,
-            seen: check,
-            allowed: still,
-          }),
-        );
-        if (!r.ok) return r.refusal;
-        saved = r.written;
-        if (saved) direct.add(directKey(project, own.agent, key.id));
-        return null;
-      };
-      const stage: ImportOptions["write"] = async (calls) => {
-        // the last refusal the settings gave while the draft was saved
-        let no: Refusal | null = null;
-        try {
-          // read again: copying can take long, and the project may have changed meanwhile
-          const now = await readDraft(project, key);
-          const open = await readDraftView(project, key, now?.revision ?? null, operations);
-          const r = await open.stage(calls, {
-            allowed: async () => {
-              no = await still();
-              return no === null;
-            },
-          });
-          if ("problem" in r) return r.refusal;
-          draft = r.revision ?? undefined;
-          return null;
-        } catch (e) {
-          if (!(e instanceof DraftError)) throw e;
-          return (e.code === "denied" && no) || draftRefusal(e.code);
-        }
-      };
-      const r = await importFiles({
-        dir: project,
-        files: given.map((g) => g.full),
-        places: given.map((g) => g.place),
+      const r = await bringIn({
+        project,
+        given,
         signal,
+        still,
         ...(onProgress ? { progress: onProgress } : {}),
-        ...(inDraft
-          ? {
-              write: stage,
-              drafted: async () => {
-                const now = await view(agent, project, request);
-                if (isRefusal(now)) return null;
-                return now.draft ? listOf(writeDocumentOf(now.draft.bytes)?.assets) : undefined;
-              },
-            }
-          : { write }),
+        ...(inDraft ? { draft: { key, revision: seenAs.draft?.revision ?? null } } : {}),
+        write: (calls) =>
+          seen.of(project).adding((check) =>
+            applyCalls(project, calls, createOperationContext(), {}, signal, {
+              ...own,
+              seen: check,
+              allowed: still,
+            }),
+          ),
       });
-      // as the agent named each; two names may lead to one file
-      const named = <T extends { file: string; index: number }>(f: T): T => ({
-        ...f,
-        file: given[f.index]?.file ?? f.file,
-      });
-      refused.push(...r.refused.map(named));
-      if (r.ok)
-        return {
-          files: r.files.map(named),
-          refused,
-          saved,
-          ...(inDraft && draft !== undefined ? { draft } : {}),
-        };
-      // the files' own reasons, or one that stopped them all
-      if (r.refusal.code === "import.none" || r.refused.some((f) => f.refusal === r.refusal))
-        return noneCameIn(refused);
+      refused.push(...r.refused);
+      if (r.ok) {
+        const { files, saved, draft } = r;
+        if (saved) direct.add(directKey(project, own.agent, key.id));
+        return { files, refused, saved, ...(draft ? { draft } : {}) };
+      }
+      if (!r.whole) return noneCameIn(refused);
       return { ...r.refusal, ...(refused.length > 0 ? { wrong: refused.map(whyNot) } : {}) };
     },
     async exporting(dir, outFile, { overwrite = false, onProgress, compareFrames }) {

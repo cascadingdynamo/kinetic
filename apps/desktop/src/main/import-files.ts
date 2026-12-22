@@ -66,7 +66,7 @@ export interface RefusedFile {
   file: string;
   /** Its place among the files named. */
   index: number;
-  refusal: Refusal;
+  refusal: Refusal & { fix?: Sentence };
 }
 
 export type ImportResult =

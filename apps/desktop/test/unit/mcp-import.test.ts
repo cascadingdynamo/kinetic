@@ -24,6 +24,7 @@ import { powersOf, settingsReader } from "../../src/main/mcp/powers.js";
 import { resolveProject } from "../../src/main/mcp/projects.js";
 import { runTool, type ToolAnswer } from "../../src/main/mcp/run-tool.js";
 import { SeenProjects } from "../../src/main/mcp/seen.js";
+import { systemPath } from "../../src/main/mcp/system-path.js";
 import type { Tool } from "../../src/main/mcp/tool.js";
 import { edit } from "../../src/main/mcp/tools/edit.js";
 import { find } from "../../src/main/mcp/tools/find.js";
@@ -328,6 +329,35 @@ describe("the question", () => {
     expect(r.asks?.question.text).toContain("for a draft to review");
     expect(copies()).toEqual([]);
   });
+
+  it("names a Mac's /tmp, /var and /etc by where they lead, by text alone", () => {
+    const mac = (p: string) => systemPath(p, "darwin");
+    expect(["/tmp/a.png", "/var", "/etc/x"].map(mac)).toEqual([
+      "/private/tmp/a.png",
+      "/private/var",
+      "/private/etc/x",
+    ]);
+    for (const p of ["/tmpfile", "/Users/tmp/a", "/private/tmp/a"]) expect(mac(p)).toBe(p);
+    expect(systemPath("/tmp/a.png", "linux")).toBe("/tmp/a.png");
+  });
+
+  it.runIf(process.platform === "darwin")(
+    "asks once about a file given through /var, by its real path",
+    async () => {
+      const real = source("photo.png");
+      const short = real.replace(/^\/private/, "");
+      expect(short).toMatch(/^\/var\//);
+      const asked = await server.call(given(short));
+      expect(asked.asks?.question.text).toContain(`"${real}"`);
+      expect((await server.call(given(short), { asked })).data).toMatchObject({
+        saved: true,
+        assets: [{ from_file: short }],
+      });
+      // the project's own file by the short name is still its own: nothing outside is asked for
+      const mine = join(project, own("own.png", pngFile(4, 4))).replace(/^\/private/, "");
+      expect((await server.call(given(mine))).data.saved).toBe(true);
+    },
+  );
 
   it("a yes is for these files only, once, and a no brings in nothing", async () => {
     const [a, b] = [source("a.png"), source("b.png", pngFile(5, 5))];
@@ -644,7 +674,7 @@ describe("when something goes wrong", () => {
 
   it("every code of the import is one the friction record knows", () => {
     const main = join(import.meta.dirname, "../../src/main");
-    const text = ["import-files.ts", "media-header.ts", "mcp/powers.ts"]
+    const text = ["import-files.ts", "media-header.ts", "mcp/powers.ts", "agent-import.ts"]
       .map((f) => readFileSync(join(main, f), "utf8"))
       .join("\n");
     const codes = [...text.matchAll(/code: "(import\.\w+)"/g)].map((m) => m[1] as string);

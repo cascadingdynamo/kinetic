@@ -99,12 +99,12 @@ const run = (c: CliCommand, ...extra: string[]) =>
     diag,
   );
 
+/** What makes it an agent's run. */
+const asAgent = (c: CliCommand) =>
+  c.access?.some((a) => a.onlyWith === "as") ? ["--as", "Claude"] : [];
+
 describe("a command's access, enforced where it starts", () => {
   const gated = CLI_COMMANDS.filter((c) => c.access);
-  /** What makes it an agent's run. */
-  const asAgent = (c: CliCommand) =>
-    c.access?.some((a) => a.onlyWith === "as") ? ["--as", "Claude"] : [];
-
   it.each(gated)(
     "$name is refused while the user blocks it, before it does anything",
     async (c) => {
@@ -344,7 +344,7 @@ describe("the creator's Prepare Draft default (#401)", () => {
       JSON.stringify({ version: 2, values: { "kinetic.agents.workMode": "draft" } }),
     );
     const before = readdirSync(at.dir);
-    expect(await run(c, "--json")).toBe(1);
+    expect(await run(c, ...asAgent(c), "--json")).toBe(1);
     expect(JSON.parse(printed).refused).toMatchObject({
       code: "workMode.noRequest",
       fix: expect.any(String),
