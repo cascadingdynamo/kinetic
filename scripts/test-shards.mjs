@@ -132,7 +132,7 @@ export function readDurations(file = DURATIONS_FILE) {
 export function guardVerdict(seconds, timeoutMin) {
   const limit = timeoutMin * 60;
   const pct = Math.round((seconds / limit) * 100);
-  const text = `this shard took ${Math.round(seconds)} s, ${pct}% of the ${timeoutMin}-minute job timeout`;
+  const text = `this job took ${Math.round(seconds)} s, ${pct}% of the ${timeoutMin}-minute job timeout`;
   if (seconds > limit * FAIL_AT) {
     return {
       level: "fail",
