@@ -1,6 +1,9 @@
 import { SOUND_RATE } from "./resolve.js";
 
-/** The sample rates of a sound file the mix takes. */
+/**
+ * The sample rates (whole numbers) of a sound file the mix takes: the size of a table follows the
+ * rate. Refuse a file outside them when it is read, with a clear error; here it is only silent.
+ */
 export const MIN_SOURCE_RATE = 8_000;
 export const MAX_SOURCE_RATE = 192_000;
 
@@ -18,8 +21,9 @@ export interface Kernel {
   taps: Float32Array;
 }
 
-// Zero crossings on each side, the window's shape, and where the filter starts to close, as a part
-// of the highest pitch both rates can hold: noise at -100 dB up to 18 kHz.
+// Zero crossings on each side, the window's shape, and where the filter closes, as a part of the
+// highest pitch both rates can hold. Noise and false tones are at -95 dB or lower up to about 82%
+// of the highest pitch the file can hold (18 kHz at 44.1 kHz) and grow quickly above it.
 const ZEROS = 24;
 const BETA = 9;
 const CUTOFF = 0.95;
@@ -66,20 +70,23 @@ function makeKernel(rate: number): Kernel {
   return { up, down: rate / common, width, lead: half - 1, taps };
 }
 
-// shortcut: tables are kept for good, and an odd rate (47,999 Hz) needs a big one (see ADR 0020);
-// keep only the last few if projects with many odd rates turn up
+/** Weights kept over all tables: 64 MB. The largest table has 9.3 million, a common one 15,000. */
+const MAX_KEPT_WEIGHTS = 16_000_000;
+/** The tables made so far, the one used last at the end. */
 const kernels = new Map<number, Kernel>();
 
-/** The kernel for a sound of `rate` samples a second. Throws a RangeError for one it can't take. */
-export function kernelFor(rate: number): Kernel {
-  let kernel = kernels.get(rate);
-  if (kernel === undefined) {
-    if (!Number.isInteger(rate) || rate < MIN_SOURCE_RATE || rate > MAX_SOURCE_RATE)
-      throw new RangeError(
-        `A sound's sample rate must be a whole number from ${MIN_SOURCE_RATE} to ${MAX_SOURCE_RATE}, not ${rate}`,
-      );
-    kernel = makeKernel(rate);
-    kernels.set(rate, kernel);
+/** The kernel for a sound of `rate` samples a second, or undefined for a rate the mix can't take. */
+export function kernelFor(rate: number): Kernel | undefined {
+  if (!Number.isInteger(rate) || rate < MIN_SOURCE_RATE || rate > MAX_SOURCE_RATE) return undefined;
+  const kernel = kernels.get(rate) ?? makeKernel(rate);
+  kernels.delete(rate);
+  kernels.set(rate, kernel);
+  let kept = 0;
+  for (const { taps } of kernels.values()) kept += taps.length;
+  for (const [oldest, { taps }] of kernels) {
+    if (kept <= MAX_KEPT_WEIGHTS) break;
+    kernels.delete(oldest);
+    kept -= taps.length;
   }
   return kernel;
 }

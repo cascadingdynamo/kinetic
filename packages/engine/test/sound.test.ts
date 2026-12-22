@@ -11,6 +11,7 @@ import {
   seededRandom,
   soundNeeds,
 } from "../src/index.js";
+import { kernelFor } from "../src/sound/resample.js";
 
 type Channels = readonly Float32Array[];
 
@@ -253,29 +254,51 @@ describe("mixSound: the same everywhere", () => {
     const after = mixSound(resolveSound(project(fps, split)), readers, 0, LENGTH);
     expect(sameMix(after, before)).toBe(true);
   });
-  it("loops without drift when counted from the unwrapped frame", () => {
-    for (const fps of [7, 11, 13, 29, 59, 144]) {
-      const [lo, frames] = [3, 10];
+  it("loops without drift, and nothing past the loop's end is heard", () => {
+    const [lo, frames] = [3, 10];
+    let longer = 0;
+    let shorter = 0;
+    for (const fps of [7, 11, 13, 24, 29, 59, 144]) {
       const loopStart = sampleAtFrame(lo, fps);
-      const items = one(fps, { duration: lo + frames, asset: "44100" });
-      const once = mixSound(items, readers, loopStart, sampleAtFrame(lo + frames, fps) - loopStart);
-      let played = 0;
-      for (const round of [0, 1, 2, 999, 1000, 99_999]) {
-        // how the Preview plays a round: it starts where its unwrapped frame does, the mix at `lo`
+      const loopEnd = sampleAtFrame(lo + frames, fps);
+      const items = resolveSound(
+        project(fps, [
+          [
+            { duration: lo + frames, asset: "44100", volume: 0.5 },
+            { from: lo + frames, duration: 5, asset: "beyond" },
+          ],
+        ]),
+      );
+      const all = new Map([...readers, ["beyond", sound(48000, [flat(SOUND_RATE * 5, 0.9)])]]);
+      const once = mixSound(items, all, loopStart, loopEnd - loopStart);
+      // what lies one sample further on, and must stay out of the loop
+      expect(mixSound(items, all, loopEnd, 1).left[0]).toBeCloseTo(0.9);
+      for (const round of [...Array(200).keys(), 999, 1000, 99_999]) {
         const from = sampleAtFrame(lo + round * frames, fps);
-        const length = sampleAtFrame(lo + (round + 1) * frames, fps) - from;
         // never more than half a sample from the exact time, after any number of rounds
-        expect(Math.abs(from - ((lo + round * frames) * SOUND_RATE) / fps)).toBeLessThanOrEqual(
-          0.5,
+        const exact = ((lo + round * frames) * SOUND_RATE) / fps;
+        expect(Math.abs(from - exact)).toBeLessThanOrEqual(0.5);
+        const length = sampleAtFrame(lo + (round + 1) * frames, fps) - from;
+        const over = length - once.left.length;
+        expect(Math.abs(over)).toBeLessThanOrEqual(1);
+        if (over > 0) longer++;
+        if (over < 0) shorter++;
+        if (round >= 20 && round < 999) continue; // lengths only: mixing them all is slow
+        // ADR 0020: sample i of a round is the mix's sample min(loopStart + i, loopEnd - 1)
+        const heard = mixSound(items, all, loopStart, Math.min(length, loopEnd - loopStart));
+        const last = mixSound(items, all, loopEnd - 1, 1);
+        const played = [...heard.left, ...(over > 0 ? last.left : [])];
+        expect(played).toHaveLength(length);
+        const expected = wave(
+          length,
+          (n) => once.left[Math.min(n, once.left.length - 1)] as number,
         );
-        expect(Math.abs(length - once.left.length)).toBeLessThanOrEqual(1);
-        const again = mixSound(items, readers, loopStart, length);
-        const n = Math.min(length, once.left.length);
-        expect(same(again.left.subarray(0, n), once.left.subarray(0, n))).toBe(true);
-        played++;
+        expect(same(Float32Array.from(played), expected)).toBe(true);
       }
-      expect(played).toBe(6);
     }
+    // both kinds of round really happened
+    expect(longer).toBeGreaterThan(100);
+    expect(shorter).toBeGreaterThan(100);
   });
 });
 
@@ -353,6 +376,16 @@ describe("mixSound: channels, level and broken samples", () => {
       }
     },
   );
+  it("adds up in double precision: two huge sounds that cancel leave the third", () => {
+    const all = new Map([
+      ["s", sound(48000, [flat(1600, 3.4e38)])],
+      ["minus", sound(48000, [flat(1600, -3.4e38)])],
+      ["third", sound(48000, [flat(1600, 0.25)])],
+    ]);
+    const tracks = [[{ volume: 2 }], [{ volume: 2, asset: "minus" }], [{ asset: "third" }]];
+    const { left, cut } = mixSound(resolveSound(project(30, tracks)), all, 0, 1600);
+    expect([left[0], cut]).toEqual([0.25, 0]);
+  });
   it("survives finite samples that are absurdly large", () => {
     const huge = 3.4e38;
     const readers = only(
@@ -395,7 +428,8 @@ describe("mixSound: resampling", () => {
       total: db(Math.sqrt(2 * all) / 0.5),
     };
   }
-  // the design's figures: -100 dB or lower up to 18 kHz, -89 dB and 1.3 dB quieter at 20 kHz
+  // the design's figures at 44.1 kHz; at any rate -95 dB or lower up to about 82% of the highest
+  // pitch the file can hold (18 kHz of 22.05 kHz), and at 20 kHz of 44.1 kHz -89 dB and 1.3 dB quieter at 20 kHz
   it.each([
     [44100, 1000, 0.01, -100],
     [44100, 10000, 0.01, -100],
@@ -403,8 +437,10 @@ describe("mixSound: resampling", () => {
     [44100, 18000, 0.01, -100],
     [44100, 20000, 1.4, -88],
     [8000, 1000, 0.01, -100],
+    [8000, 3250, 0.01, -95],
     [11025, 3000, 0.01, -100],
     [22050, 5000, 0.01, -100],
+    [22050, 9000, 0.01, -95],
     [32000, 12000, 0.01, -100],
     [47999, 1000, 0.01, -100],
     [88200, 10000, 0.01, -100],
@@ -436,10 +472,27 @@ describe("mixSound: resampling", () => {
       expect(Math.abs(loudest - expected)).toBeLessThanOrEqual(0.5);
     },
   );
-  it.each([0, 7999, 192001, 44100.5, Number.NaN])("refuses a rate of %s", (rate) => {
-    const readers = only(sound(rate, [flat(10, 0)]));
-    expect(() => mixSound(one(30, {}), readers, 0, 10)).toThrow(RangeError);
-    expect(() => soundNeeds(one(30, {}), readers, 0, 10)).toThrow(RangeError);
+  it.each([0, 7999, 192001, 352800, 44100.5, Number.NaN])(
+    "is silent for a sound of rate %s and keeps the rest",
+    (rate) => {
+      const all = new Map([
+        ["s", sound(48000, [flat(SOUND_RATE, 0.25)])],
+        ["bad", sound(rate, [flat(10, 0.5)])],
+      ]);
+      const items = resolveSound(project(30, [[{ duration: 30 }, { asset: "bad", from: 1 }]]));
+      expect(same(mixSound(items, all, 1000, 4800).left, flat(4800, 0.25))).toBe(true);
+      expect(soundNeeds(items, all, 1000, 4800).map((n) => n.item.asset)).toEqual(["s"]);
+      expect(all.get("bad")?.asked).toEqual([]);
+    },
+  );
+  it("keeps tables for later sounds, but not without bound", () => {
+    const common = kernelFor(44100);
+    const big = kernelFor(191999);
+    expect(kernelFor(191999)).toBe(big);
+    expect(kernelFor(44100)).toBe(common);
+    kernelFor(191993); // too big to keep beside the other
+    expect(kernelFor(44100)).toBe(common); // used since, so it stays
+    expect(kernelFor(191999)).not.toBe(big);
   });
 });
 

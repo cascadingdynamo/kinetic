@@ -3,7 +3,10 @@ import type { SoundItem } from "./resolve.js";
 
 /** A decoded sound file, as the caller hands it to the mix. */
 export interface SoundReader {
-  /** Samples a second: a whole number from 8,000 to 192,000. */
+  /**
+   * Samples a second: a whole number from `MIN_SOURCE_RATE` to `MAX_SOURCE_RATE`. A sound of any
+   * other rate is silent, as if it had no reader: refuse such a file when it is read.
+   */
   rate: number;
   /**
    * The samples [from, to) of every channel, at the file's own rate. Shorter arrays mean the sound
@@ -46,7 +49,9 @@ export function soundNeeds(
     const first = Math.max(start, item.start);
     const last = Math.min(start + length, item.end) - 1;
     if (reader === undefined || first > last) continue;
-    const { up, down, width, lead } = kernelFor(reader.rate);
+    const kernel = kernelFor(reader.rate);
+    if (kernel === undefined) continue;
+    const { up, down, width, lead } = kernel;
     const place = (sample: number) => Math.floor(((sample - item.contentStart) * down) / up) - lead;
     needs.push({ item, from: Math.max(0, place(first)), to: place(last) + width });
   }
@@ -68,9 +73,9 @@ export function mixSound(
   const right = new Float64Array(length);
   for (const { item, from, to } of soundNeeds(items, readers, start, length)) {
     const reader = readers.get(item.asset);
+    const kernel = reader && kernelFor(reader.rate);
     const channels = reader?.read(from, to);
-    if (!reader || !channels) continue;
-    const kernel = kernelFor(reader.rate);
+    if (!kernel || !channels) continue;
     const first = Math.max(start, item.start);
     const n = Math.min(start + length, item.end) - first;
     const [l, r] = stereo(channels, from, to, kernel.lead).map((side) =>
