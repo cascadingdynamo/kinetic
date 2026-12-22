@@ -510,6 +510,24 @@ it.each([[], [0, 0], [1], [-1], [0.5], [Number.NaN]].map((frames) => ({ frames }
   },
 );
 
+it.each([
+  [-1, 1],
+  [2, 1],
+  [0, 3],
+  [3, 3],
+  [0.5, 1],
+])("never starts an export of a range the project hasn't got (%d to %d)", async (first, last) => {
+  const out = join(page.profile, "out.mp4");
+  page.run = vi.fn();
+  const range = { first, last };
+  const input = { ...scene, dir: page.profile };
+  await expect(
+    host.exportMp4(input, out, undefined, undefined, undefined, undefined, range),
+  ).rejects.toThrow("range");
+  expect(page.run).not.toHaveBeenCalled();
+  expect(existsSync(`${out}.partial`)).toBe(false);
+});
+
 const paired = layoutOf(2, { width: 16, height: 16 }, 2);
 const drawn = new Uint8Array(paired.width * paired.height * 4);
 function stripBytes() {
@@ -568,6 +586,60 @@ it.each([
     drift: 0,
   });
   expect(readFileSync(out, "utf8")).toBe("video");
+});
+
+it.each([
+  [5, 10],
+  [11, 11],
+  [0, 0],
+  [0, 11],
+])("exports frames %i to %i as a file of exactly that many frames", async (first, last) => {
+  const settings = { ...scene.json.settings, durationFrames: 12 };
+  const input = { ...scene, dir: page.profile, json: { ...scene.json, settings } };
+  const out = join(page.profile, "out.mp4");
+  const total = last - first + 1;
+  const check = vi.spyOn(mp4, "checkMp4").mockResolvedValue();
+  const jobs: HostJob[] = [];
+  const compared = layoutOf(2, { width: 16, height: 16 }, 2);
+  page.run = async (jobId, job) => {
+    jobs.push(job);
+    if (job.type === "compare") {
+      await page.sample(jobId, 0, 5);
+      // the last frame of the file isn't as drawn
+      const decoded = new Uint8Array(total * PRINT_BYTES).fill(90);
+      if (total > 1) decoded.fill(250, (total - 1) * PRINT_BYTES);
+      return page.says({ type: "strip", jobId, png: stripBytes(), prints: decoded });
+    }
+    page.says({ type: "loaded", jobId, components: {}, problems: [] });
+    await page.chunk(jobId, 0, Buffer.from("video"));
+    for (let done = 1; done <= total; done++) page.says({ type: "progress", jobId, done, total });
+    const prints = new Uint8Array(total * PRINT_BYTES).fill(90);
+    const drawn = new Uint8Array(compared.width * compared.height * 4);
+    page.says({ type: "done", jobId, frames: total, clipErrors: [], drawn, prints });
+  };
+  const range = { first, last };
+  const told = vi.fn();
+  const r = await host.exportMp4(input, out, told, undefined, undefined, [last], range);
+  const video = { width: 16, height: 16, fps: 30, total };
+  expect(jobs).toMatchObject([
+    { type: "export", first, video, load: { project: input.json }, pairs: { frames: [last] } },
+    { type: "compare", first, video, pairs: { frames: [last] } },
+  ]);
+  expect(check.mock.calls.every(([, , spec]) => spec.total === total)).toBe(true);
+  expect(told).toHaveBeenLastCalledWith(total, total);
+  // by the project's numbers, as clip errors and the pairs
+  expect(r).toMatchObject({ video, unlikeFrames: total > 1 ? [last] : [] });
+});
+
+it("refuses to compare a frame outside the range", async () => {
+  page.run = vi.fn();
+  const input = { ...scene, dir: page.profile };
+  const out = join(page.profile, "out.mp4");
+  for (const frame of [0, 2])
+    await expect(
+      host.exportMp4(input, out, undefined, undefined, undefined, [frame], { first: 1, last: 1 }),
+    ).rejects.toThrow("within the export");
+  expect(page.run).not.toHaveBeenCalled();
 });
 
 it("decodes only the chosen frames of a video too long to check every frame", async () => {
@@ -1015,6 +1087,19 @@ it("reports the active export frame and discards its partial", async () => {
     /clip "a' b" \("Rect"\) at frame 1/,
     scene,
   );
+});
+
+it("names the project's frame when the page dies in a range", async () => {
+  page.run = (jobId) => {
+    page.says({ type: "loaded", jobId, components: {}, problems: [] });
+    page.says({ type: "slow-draw", jobId, draw });
+    page.gone();
+  };
+  const input = { ...scene, dir: page.profile };
+  const out = join(page.profile, "out.mp4");
+  await expect(
+    host.exportMp4(input, out, undefined, undefined, undefined, undefined, { first: 1, last: 2 }),
+  ).rejects.toThrow(`clip "a' b" ("Rect") at frame 1`);
 });
 
 it("checks for a crash in another process before publishing the completed video", async () => {

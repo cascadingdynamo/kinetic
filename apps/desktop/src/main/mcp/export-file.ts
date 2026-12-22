@@ -15,6 +15,7 @@ import { refuseAsarFile } from "../way-out.js";
 import { exportFileFits, MAX_EXPORT_FILE } from "./budgets.js";
 import { confine } from "./projects.js";
 import { quote } from "./quote.js";
+import { rangeOf } from "./tools/check.js";
 
 type Refused = Refusal & { fix: Sentence };
 
@@ -208,6 +209,21 @@ export const notAsAsked = (given: string, file: string): Refused => ({
   accepted: [file],
   fix: say`Give \`${field}\` as the path listed: Kinetic then asks about that one.`,
 });
+
+/** The frames of `project` to export, null for all of them, or why they aren't a range: the rule and
+    the words of `check`. A project without a frame is refused before (`NOTHING_TO_EXPORT`). */
+export function exportRange(
+  given: Parameters<typeof rangeOf>[0],
+  project: unknown,
+): { first: number; last: number } | null | Refused {
+  const range = rangeOf(given, project);
+  if (!isRefusal(range)) return range;
+  return {
+    ...range,
+    code: "export.badRange",
+    fix: say`Give \`from_frame\` and \`to_frame\` inside it, or leave both out to export the whole project.`,
+  };
+}
 
 export const NOTHING_TO_EXPORT: Refused = {
   code: "export.nothing",

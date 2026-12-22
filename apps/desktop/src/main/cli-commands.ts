@@ -232,9 +232,10 @@ export const CLI_COMMANDS: CliCommand[] = [
   },
   {
     name: "export",
-    usage: "export <dir> --out <file.mp4> [--as <name>] [--json]",
-    summary: "Export the whole project as an MP4 (H.264).",
+    usage: "export <dir> --out <file.mp4> [--from <n>] [--to <n>] [--as <name>] [--json]",
+    summary: "Export the project, or a range of its frames, as an MP4 (H.264).",
     notes: [
+      "With `--from` and `--to` the video holds only those frames, both included, each drawn as in an export of the whole project (only a component that keeps something from frame to frame in its own code can differ, as drawing starts at `--from`). The file starts at its own frame 0, which is the project's frame `--from`; the last line and the JSON fields `fromFrame` and `toFrame` say which frames it holds. Frame numbers in problems and clip errors are the project's. A range outside the project or the wrong way round is refused (exit 1) before anything is rendered, and marks set in the app are never followed.",
       `${NO_SOUND_YET}. An export of a project whose audio clips should sound says how many it left out, as a \`warning:\` line (JSON: \`warnings\`, a list of texts). The video is still made, and a warning alone exits 0, as with validate.`,
       'Shows `Rendering <done>/<total>` while it works when stdout is a terminal. With `--json` it prints one JSON object per line: `{"type":"progress","done","total"}` while rendering, then a final `{"type":"done","ok","problems","clipErrors","warnings","out","seconds","renderSeconds"}` (`seconds` is the video\'s length, `renderSeconds` how long the export took), or `{"type":"error",...}` if no file was written.',
       'Kinetic streams the video to `<out>.partial`, checks it, then renames it. An error loading the project, a component or an asset stops the export. A clip that throws or times out during drawing gets a placeholder in the video. Both cases exit 1. A component disabled after a renderer crash blocks export while the project uses it. Change the component code or ask the user to retry in Live Checks. An `--out` that render-frame refuses is refused before anything is rendered. Ctrl+C (SIGINT), SIGTERM or SIGHUP (a closed terminal or, on Windows, a closed console window) stops the export and removes `<out>.partial`. With `--json` the last line is then `{"type":"error",...}`.',
@@ -253,6 +254,16 @@ export const CLI_COMMANDS: CliCommand[] = [
     options: [
       { name: "out", value: "file.mp4", required: true, description: "Where to write the MP4." },
       {
+        name: "from",
+        value: "n",
+        description: "The first frame to export. Without it: from the start.",
+      },
+      {
+        name: "to",
+        value: "n",
+        description: "The last frame to export, included. Without it: to the end.",
+      },
+      {
         name: "as",
         value: "name",
         description: "The agent exporting: an agent always gives it, a person leaves it out.",
@@ -263,7 +274,7 @@ export const CLI_COMMANDS: CliCommand[] = [
       [EXIT.ok, "written, no errors"],
       [
         EXIT.problems,
-        "the project has errors, a clip failed, the file cannot be written, or the user doesn't let agents export",
+        "the project has errors, a clip failed, the frames aren't a range of it, the file cannot be written, or the user doesn't let agents export",
       ],
       [EXIT.usage, "usage error"],
       [EXIT.crash, "unexpected crash (a crash report was written)"],

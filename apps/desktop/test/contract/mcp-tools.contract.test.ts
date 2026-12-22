@@ -85,6 +85,7 @@ const REFUSALS: Record<string, Record<string, object>> = {
   },
   export: {
     "export.badFrames": { out_file: "draft.mp4", compare_frames: [2, 1] },
+    "export.badRange": { out_file: "draft.mp4", from_frame: 9, to_frame: 3 },
     "export.badName": { out_file: "NUL.mp4" },
     "export.notMp4": { out_file: "a.mov" },
     "export.noFolder": { out_file: "nowhere/a.mp4" },

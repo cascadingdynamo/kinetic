@@ -30,7 +30,7 @@ const CODES = new Set(
   batch.noPayload batch.notCall batch.notJson batch.notList call.stopped check.badRange
   clip.notFound clip.overlap conflict.baseUnknown conflict.changedSince export.badFrames export.badName
   export.blocked export.cannotWrite export.exists export.inUse export.noFolder export.notMp4
-  export.notYours export.nothing find.badRange find.clipsOnly find.cursorElse find.cursorGone
+  export.notYours export.nothing export.badRange find.badRange find.clipsOnly find.cursorElse find.cursorGone
   find.leftOut find.whichClip item.ambiguous item.notFound key.notFound learn.cursorGone
   learn.topicOrQuery learn.unknownTopic learn.unreadable look.badCrop look.badFrame look.badRange
   look.beforeGone look.cantDraw look.cantFollow look.comparisonAlone look.comparisonGone

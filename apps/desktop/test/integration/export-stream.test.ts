@@ -47,6 +47,7 @@ async function exportFixture(
   draw = noise,
   measure = false,
   compare?: number[],
+  range?: { first: number; last: number },
 ) {
   const dir = mkdtempSync(join(root, "frames-"));
   mkdirSync(join(dir, "components"));
@@ -94,6 +95,7 @@ async function exportFixture(
     out,
     measure,
     ...(compare ? { compare } : {}),
+    ...(range ? { range } : {}),
   });
   expect(result, JSON.stringify(result)).toMatchObject({ ok: true, clipErrors: [] });
   return { out, dir, settings, ...result };
@@ -146,12 +148,20 @@ async function readVideo<T>(
   return driver.call<T>({ cmd: "test-video", page: pathToFileURL(page).href });
 }
 
-it("matches the original canvas encoder on every decoded frame", async () => {
-  const fixture = await exportFixture(small);
-  // Build the old path only for this comparison. Both encodings use this machine's codec.
-  const decoded = await readVideo<{ actual: string[]; expected: string[] }>(
-    fixture,
-    `
+it.each([
+  { first: 0, last: 23 },
+  { first: 7, last: 16 },
+  { first: 23, last: 23 },
+])(
+  "matches the original canvas encoder on every decoded frame of $first to $last",
+  async (range) => {
+    const { first, last } = range;
+    const whole = last - first + 1 === small.durationFrames;
+    const fixture = await exportFixture(small, noise, false, undefined, whole ? undefined : range);
+    // Build the old path only for this comparison. Both encodings use this machine's codec.
+    const decoded = await readVideo<{ actual: string[]; expected: string[] }>(
+      fixture,
+      `
    ${noise}
    async function reference(){
      const target=new BufferTarget();
@@ -161,9 +171,9 @@ it("matches the original canvas encoder on every decoded frame", async () => {
      const canvas=new OffscreenCanvas(width,height);
      const ctx=canvas.getContext("2d");
      await output.start();
-     for(let frame=0;frame<durationFrames;frame++){
+     for(let frame=${first};frame<=${last};frame++){
        draw(ctx,{}, {width,height,frame});
-       const sample=new VideoSample(canvas,{timestamp:frame/fps,duration:1/fps});
+       const sample=new VideoSample(canvas,{timestamp:(frame-${first})/fps,duration:1/fps});
        await source.add(sample);
        sample.close();
      }
@@ -177,11 +187,12 @@ it("matches the original canvas encoder on every decoded frame", async () => {
    }
    window.result=(async()=>({expected:await decode(await reference(),hash),actual:await decode(exported,hash)}))();
    `,
-  );
-  expect(decoded.expected).toHaveLength(small.durationFrames);
-  expect(new Set(decoded.expected).size).toBe(small.durationFrames);
-  expect(decoded.actual).toEqual(decoded.expected);
-});
+    );
+    expect(decoded.expected).toHaveLength(last - first + 1);
+    expect(new Set(decoded.expected).size).toBe(last - first + 1);
+    expect(decoded.actual).toEqual(decoded.expected);
+  },
+);
 
 it("matches the frames drawn for look at the start, middle and end of the finished MP4", async () => {
   const colors = ["#c03030", "#30c030", "#3030c0"];

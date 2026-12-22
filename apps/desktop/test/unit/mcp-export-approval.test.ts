@@ -179,6 +179,59 @@ describe("one question for all an export needs", () => {
     expect(question(await call({ ...A, overwrite: true }))).toContain("replace");
   });
 
+  it("shows the range, and a yes to one never allows another", async () => {
+    const input = { ...A, from_frame: 60, to_frame: 119 };
+    const asked = await call(input);
+    expect(question(asked)).toBe(
+      '"Test Client" wants to export frames 60 to 119 of "Moon Mail" to "a.mp4".',
+    );
+    expect(question(await call({ ...A, from_frame: 299 }))).toContain("export frame 299 of");
+    for (const other of [
+      A,
+      { ...A, from_frame: 60 },
+      { ...A, to_frame: 119 },
+      { ...input, from_frame: 61 },
+      { ...input, to_frame: 120 },
+    ])
+      expect((await call(other, yes(asked))).asks, JSON.stringify(other)).toBeDefined();
+    // nor a yes to the whole video a part of it
+    expect((await call(input, yes(await call(A)))).asks).toBeDefined();
+    expect(exportMp4).not.toHaveBeenCalled();
+    const done = await call(input, yes(asked));
+    expect(done.structuredContent, text(done)).toMatchObject({
+      exported: { from_frame: 60, to_frame: 119 },
+    });
+    expect(exportMp4.mock.calls[0]?.[6]).toEqual({ first: 60, last: 119 });
+  });
+
+  it("exports nothing else when the project got shorter after the yes", async () => {
+    const shorter = () =>
+      save((doc) => {
+        doc.settings.durationFrames = 100;
+      });
+    const gone = await agreed({ ...A, from_frame: 60, to_frame: 119 }, shorter);
+    expect(text(gone)).toContain("export.badRange");
+    save((doc) => {
+      doc.settings.durationFrames = 300;
+    });
+    // an open end now means other frames: asked again
+    const open = await agreed({ ...A, from_frame: 60 }, shorter);
+    expect(question(open)).toContain("frames 60 to 99 of");
+    expect(exportMp4).not.toHaveBeenCalled();
+  });
+
+  it("keeps the approved range when the project gets shorter while the video is drawn", async () => {
+    drawing = () =>
+      save((doc) => {
+        doc.settings.durationFrames = 100;
+      });
+    const done = await agreed({ ...A, from_frame: 60 });
+    expect(done.structuredContent, text(done)).toMatchObject({
+      seconds: 8,
+      exported: { from_frame: 60, to_frame: 299 },
+    });
+  });
+
   it.each([
     ["both rows", { [EXPORTS]: "ask", [OUTSIDE]: "ask" }],
     ["only the row for files outside", { [EXPORTS]: "allowed" }],

@@ -57,6 +57,7 @@ import {
   blocked,
   dropOwnSecondName,
   exportFile,
+  exportRange,
   failureOf,
   type Made,
   NOTHING_TO_EXPORT,
@@ -69,6 +70,7 @@ import { asarRefused, outsideRefusal, resolveProject } from "./projects.js";
 import { quote, quotePath } from "./quote.js";
 import type { SeenProjects } from "./seen.js";
 import type { Action, Asked, Drafted, Powers, ReadView, SettingsReader } from "./tool.js";
+import { span } from "./tools/check.js";
 
 export type PowerHost = Pick<RenderHost, "exportMp4">;
 
@@ -437,10 +439,11 @@ export function powersOf(
       if (r.ok && r.written && drafted) direct.add(directKey(project, own.agent, drafted));
       return r;
     },
-    async exporting(dir, outFile, { overwrite = false, onProgress, compareFrames }) {
+    async exporting(dir, outFile, { overwrite = false, onProgress, compareFrames, range }) {
       type Target = { loaded: LoadedProject; file: string; as: "new" | "replace" };
       const paths = platform === "win32" ? path.win32 : path.posix;
       let frames: number[] | undefined;
+      let part: { first: number; last: number } | undefined;
       const lengthOf = ({ json, componentCode: code, problems }: LoadedProject) => {
         // it would only fail after the answer; the render window draws nothing without these either
         const valid = validateProject(json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
@@ -454,7 +457,7 @@ export function powersOf(
       };
       const wanted = (project: string, { loaded, file, as }: Target, outside: boolean) => {
         const { bytes, componentCode: code } = loaded;
-        if (!frames) {
+        if (!frames && !part) {
           const length = lengthOf(loaded);
           if (typeof length !== "number") return length;
         }
@@ -467,8 +470,17 @@ export function powersOf(
           ? ` and compare frame${frames.length === 1 ? "" : "s"} ${frames.join(", ")}`
           : "";
         return {
-          wants: `export ${quote(basename(project))} to ${where}${over}${compare}`,
-          exact: { project, revision: bytes && hashOf(bytes), code, file, as, overwrite, frames },
+          wants: `export ${part ? `${span(part.first, part.last)} of ` : ""}${quote(basename(project))} to ${where}${over}${compare}`,
+          exact: {
+            project,
+            revision: bytes && hashOf(bytes),
+            code,
+            file,
+            as,
+            overwrite,
+            frames,
+            part,
+          },
         };
       };
       // the same one at each look, so that one yes covers the last look too
@@ -489,16 +501,20 @@ export function powersOf(
             message: say`project.json can't be read, so nothing can be exported.`,
             fix: say`Call check: it says what is wrong. Correct project.json, or tell the user. Then export again.`,
           };
-        // The final file check can see a different timeline. Sample only the one being exported.
-        if (compareFrames !== undefined && !frames) {
+        // The final file check can see a different timeline. Choose only from the one being exported.
+        if ((compareFrames && !frames) || (range && !part)) {
           const length = lengthOf(loaded);
           if (typeof length !== "number") return length;
+          const chosen = range ? exportRange(range, json) : null;
+          if (isRefusal(chosen)) return chosen;
+          part = chosen ?? undefined;
+          const { first, last } = part ?? { first: 0, last: length - 1 };
           try {
-            frames = exportFrames(compareFrames, length);
+            if (compareFrames) frames = exportFrames(compareFrames, { first, last });
           } catch {
             return {
               code: "export.badFrames",
-              message: say`Give 1 to ${MAX_CELLS / 2} different frames from 0 to ${length - 1}, in increasing order.`,
+              message: say`Give 1 to ${MAX_CELLS / 2} different frames from ${first} to ${last}${part ? ", the range exported" : ""}, in increasing order.`,
               field: "compare_frames",
               fix: say`Correct \`compare_frames\` or leave it out to export without a comparison.`,
             };
@@ -558,6 +574,7 @@ export function powersOf(
             return first.as === "new" ? "new" : last.as;
           },
           frames,
+          part,
         );
         const { json, bytes } = loaded;
         const { fps = 30 } = (json as { settings?: { fps?: number } }).settings ?? {};
@@ -588,8 +605,9 @@ export function powersOf(
         }
         await noteMade(made, file);
         return {
-          seconds: projectLength(json) / fps,
-          warnings: exportWarnings(json as Parameters<typeof exportWarnings>[0]),
+          seconds: (part ? part.last - part.first + 1 : projectLength(json)) / fps,
+          ...(part ? { range: part } : {}),
+          warnings: exportWarnings(json as Parameters<typeof exportWarnings>[0], part),
           problems: r.problems,
           clipErrors: r.clipErrors,
           ...(r.video ? { video: r.video } : {}),

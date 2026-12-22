@@ -1,0 +1,96 @@
+/** `kinetic export --from --to`: which frames it hands on, what it says about them and what it refuses.
+    The rules of a range: mcp-check.test.ts. */
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { Diagnostics } from "../../src/diagnostics/index.js";
+
+const at = vi.hoisted(() => ({ dir: "" }));
+const exportMp4 = vi.hoisted(() => vi.fn());
+vi.mock("electron", () => ({ app: { getPath: () => at.dir } }));
+vi.mock("../../src/main/render-host.js", () => {
+  class NothingToExportError extends Error {
+    said = "nothing to export";
+  }
+  return {
+    RenderHost: { start: async () => ({ gaveUp: false, close: async () => {}, exportMp4 }) },
+    RenderBlockedError: class extends Error {},
+    NothingToExportError,
+  };
+});
+const { NothingToExportError } = await import("../../src/main/render-host.js");
+const { runCli } = await import("../../src/main/cli.js");
+
+let printed = "";
+beforeEach(() => {
+  at.dir = mkdtempSync(join(tmpdir(), "kinetic-export-range-"));
+  printed = "";
+  exportMp4.mockReset().mockResolvedValue({ problems: [], clipErrors: [] });
+  const keep = (text: unknown, done?: unknown) => {
+    printed += String(text);
+    if (typeof done === "function") done();
+    return true;
+  };
+  vi.spyOn(process.stdout, "write").mockImplementation(keep as typeof process.stdout.write);
+  vi.spyOn(process.stderr, "write").mockImplementation(keep as typeof process.stderr.write);
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  rmSync(at.dir, { recursive: true, force: true });
+});
+
+function run(more: string[], { fps = 24, durationFrames = 48 as number | "fit" } = {}) {
+  printed = "";
+  const settings = { width: 64, height: 64, fps, durationFrames, background: "#000000" };
+  const project = { schemaVersion: 3, settings, assets: [], tracks: [] };
+  writeFileSync(join(at.dir, "project.json"), JSON.stringify(project));
+  const diagnostics = { log: () => {} } as unknown as Diagnostics;
+  return runCli(["export", at.dir, "--out", join(at.dir, "a.mp4"), ...more], diagnostics);
+}
+
+it.each([
+  [["--from", "12", "--to", "23"], 24, 12, 23, 0.5],
+  [["--from", "47"], 24, 47, 47, 1 / 24],
+  [["--to", "0"], 60, 0, 0, 1 / 60],
+  [["--from", "0", "--to", "29"], 60, 0, 29, 0.5],
+])("exports %j at %i fps", async (given, fps, first, last, seconds) => {
+  expect(await run(given, { fps })).toBe(0);
+  expect(exportMp4.mock.calls[0]?.[6]).toEqual({ first, last });
+  const what = first === last ? `frame ${first}` : `frames ${first} to ${last}`;
+  expect(printed).toContain(`${what} of the project: frame 0 of the file is frame ${first}.`);
+  await run([...given, "--json"], { fps });
+  expect(JSON.parse(printed.trim())).toMatchObject({ fromFrame: first, toFrame: last, seconds });
+});
+
+it("says and hands on nothing new without a range", async () => {
+  expect(await run(["--json"])).toBe(0);
+  expect(exportMp4.mock.calls[0]?.[6]).toBeUndefined();
+  const done = JSON.parse(printed.trim());
+  expect(done).toMatchObject({ seconds: 2 });
+  expect(Object.keys(done)).not.toContain("fromFrame");
+});
+
+it.each([
+  [["--from", "9", "--to", "3"], 1, "aren't a range of this project"],
+  [["--from", "48"], 1, "from 0 to 47"],
+  [["--to", "48"], 1, "from 0 to 47"],
+  [["--from", "-1"], 2, "--from must be a whole number"],
+  [["--to", "1.5"], 2, "--to must be a whole number"],
+])("refuses %j before it renders", async (given, code, words) => {
+  expect(await run(given)).toBe(code);
+  expect(printed).toContain(words);
+  expect(printed).not.toContain("from_frame");
+  expect(await run([...given, "--json"])).toBe(code);
+  const told = JSON.parse(printed.trim());
+  expect(told).toMatchObject({ ok: false });
+  if (code === 1) expect(told).toMatchObject({ refused: { code: "export.badRange" } });
+  expect(exportMp4).not.toHaveBeenCalled();
+});
+
+it("says an empty project has nothing to export, not that the range is wrong", async () => {
+  exportMp4.mockRejectedValue(new NothingToExportError());
+  expect(await run(["--from", "5"], { durationFrames: "fit" })).toBe(1);
+  expect(printed).toContain("nothing to export");
+  expect(printed).not.toContain("range");
+});

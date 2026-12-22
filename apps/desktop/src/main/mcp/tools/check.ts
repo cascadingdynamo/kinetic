@@ -362,8 +362,8 @@ const foundOf = (p: Problem, clip: ReturnType<typeof clipOf>): Found => ({
   ...(p.muted ? { reason: cut(p.muted.reason, 300) } : {}),
 });
 
-const span = (first: number, last: number) =>
-  first === last ? `frame ${first}` : `frames ${first} to ${last}`;
+export const span = (first: number, last: number) =>
+  first === last ? say`frame ${first}` : say`frames ${first} to ${last}`;
 
 /** How a warning or suggestion is known again in `json`, the project it is about: by where it is,
     with ids for places in a list (`stablePath`), and from its clip on, so one that moved isn't new.

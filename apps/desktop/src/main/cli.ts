@@ -76,10 +76,12 @@ import { CannotWriteError } from "./export-partial.js";
 import { KeptHost } from "./kept-host.js";
 import { userPath } from "./launch-args.js";
 import { listLocales, localesDirFor } from "./locales.js";
+import { exportRange } from "./mcp/export-file.js";
 import { frictionReport, frictionText } from "./mcp/friction.js";
 import { itemsOf, resolveItem } from "./mcp/items.js";
 import { appNotInstalled, isOutside, ownSetupBlock, resolveProjects } from "./mcp/projects.js";
 import { serveMcp } from "./mcp/server.js";
+import { span } from "./mcp/tools/check.js";
 import { type Lesson, lessonOf } from "./mcp/tools/learn.js";
 import { lookAt, input as lookInput } from "./mcp/tools/look.js";
 import { framesWithValues, NOT_IN_VALUES, valuesAt } from "./mcp/values.js";
@@ -627,13 +629,7 @@ class Cli {
       renderer: () => this.renderHost(),
       signal: new AbortController().signal,
     });
-    if (isRefusal(seen)) {
-      const refusal = sheetRefusal(seen);
-      await (o.json
-        ? outJson(refusedLine(refusal))
-        : err(say`error: ${formatRefusal({ ...refusal, ...NO_CALL }, 0)}`));
-      return EXIT.problems;
-    }
+    if (isRefusal(seen)) return this.refusedByTool(seen, o);
     await writePicture(loaded, outFile, seen.png);
     const { problems, clipErrors, told } = seen;
     const note = sheetText(told.note);
@@ -660,9 +656,14 @@ class Cli {
   async export(pos: Record<string, string>, o: Options): Promise<number> {
     if (typeof o.as === "string" && agentBy(o.as) === null)
       throw new UsageError(say`--as must be ${AGENT_NAME_RULE}`);
+    const [from_frame, to_frame] = ["from", "to"].map((n) => wholeNumbers(o, n, 1)?.[0]);
     const outFile = userPath(o.out as string);
     const loaded = await loadProjectFolder(userPath(pos.dir as string));
-    const settings = structure(loaded)?.settings;
+    const shape = structure(loaded);
+    // a project that can't be exported at all is refused for that, by exportMp4
+    const range =
+      shape && projectLength(shape) ? exportRange({ from_frame, to_frame }, shape) : null;
+    if (isRefusal(range)) return this.refusedByTool(range, o);
     const tty = !o.json && process.stdout.isTTY === true;
     const started = Date.now();
     // Ctrl+C, a kill or a closed terminal (SIGHUP; on Windows, closing the console window)
@@ -687,6 +688,9 @@ class Cli {
           else if (tty) process.stdout.write(`\rRendering ${done}/${total}`);
         },
         ac.signal,
+        undefined,
+        undefined,
+        range ?? undefined,
       );
     } catch (e) {
       if (tty) await out(say``);
@@ -706,9 +710,9 @@ class Cli {
     }
     if (tty) await out(say``);
     const renderSeconds = Math.round((Date.now() - started) / 100) / 10;
-    const shape = structure(loaded);
-    const seconds = settings && shape ? projectLength(shape) / settings.fps : null;
-    const warnings = shape ? exportWarnings(shape) : [];
+    const frames = range ? range.last - range.first + 1 : shape ? projectLength(shape) : 0;
+    const seconds = shape ? frames / shape.settings.fps : null;
+    const warnings = shape ? exportWarnings(shape, range ?? undefined) : [];
     const code = exitFor(r.problems, r.clipErrors);
     if (o.json) {
       await outJson({
@@ -719,12 +723,17 @@ class Cli {
         warnings,
         out: outFile,
         seconds,
+        ...(range ? { fromFrame: range.first, toFrame: range.last } : {}),
         renderSeconds,
       });
     } else {
       await out(
         say`Wrote ${fileNamed(outFile)} (${seconds ?? "?"} s of video) in ${renderSeconds} s`,
       );
+      if (range)
+        await out(
+          say`It holds ${span(range.first, range.last)} of the project: frame 0 of the file is frame ${range.first}.`,
+        );
       for (const w of warnings) await out(say`warning: ${w}`);
       await report(r.problems, r.clipErrors);
     }
@@ -1040,6 +1049,15 @@ class Cli {
   }
 
   /** The project cannot be rendered at all: print its problems, exit 1. */
+  /** Says why a tool refused, in the command line's words. */
+  private async refusedByTool(refused: Refusal & { fix?: Sentence }, o: Options): Promise<number> {
+    const refusal = sheetRefusal(refused);
+    await (o.json
+      ? outJson(refusedLine(refusal))
+      : err(say`error: ${formatRefusal({ ...refusal, ...NO_CALL }, 0)}`));
+    return EXIT.problems;
+  }
+
   private async blocked(
     problems: Problem[],
     o: Options,

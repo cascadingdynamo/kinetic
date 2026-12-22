@@ -519,7 +519,7 @@ it("counts the escaped file name and leaves room for the comparison and omitted 
   const name = "a\u0085\u2028\u2029.mp4";
   const out_file = "".padEnd(MAX_EXPORT_FILE - sizeOf(name), "./") + name;
   expect(sizeOf(out_file)).toBe(MAX_EXPORT_FILE);
-  const saved = await call({ out_file, compare_frames: [0] });
+  const saved = await call({ out_file, compare_frames: [0], to_frame: 299 });
   expect(saved.data).toMatchObject({
     file: out_file,
     comparison_id: expect.any(String),
@@ -565,6 +565,67 @@ it("tells what the saved file holds and which frames aren't as drawn", async () 
   const unchecked = (await call({ out_file: "b.mp4" })).data;
   expect(unchecked).toMatchObject({ video: { frames_unlike_drawn: null } });
   expect(unchecked).not.toHaveProperty("left_out");
+});
+
+it.each([
+  [{ from_frame: 60, to_frame: 119 }, 60, 119, 2],
+  [{ from_frame: 299 }, 299, 299, 0.03],
+  [{ to_frame: 0 }, 0, 0, 0.03],
+  [{ from_frame: 0, to_frame: 299 }, 0, 299, 10],
+])(
+  "exports only the frames of %j and says what the file holds",
+  async (given, first, last, seconds) => {
+    const { data } = await call({ out_file: "a.mp4", ...given });
+    expect(exportMp4.mock.calls[0]?.[6]).toEqual({ first, last });
+    expect(data).toMatchObject({
+      seconds,
+      exported: { from_frame: first, to_frame: last },
+      note: expect.stringContaining(`Frame 0 of the file is frame ${first} of the project`),
+    });
+  },
+);
+
+it("says nothing of a range without one", async () => {
+  const { data } = await call({ out_file: "a.mp4" });
+  expect(exportMp4.mock.calls[0]?.[6]).toBeUndefined();
+  expect(data).toMatchObject({ seconds: 10 });
+  expect(data).not.toHaveProperty("exported");
+  expect(data).not.toHaveProperty("note");
+});
+
+it.each([
+  [{ from_frame: 9, to_frame: 3 }, "export.badRange", "Argument: from_frame"],
+  [{ from_frame: 300 }, "export.badRange", "from 0 to 299"],
+  [{ to_frame: 300 }, "export.badRange", "Argument: to_frame"],
+  [{ from_frame: -1 }, "arguments.badValue", "from_frame"],
+  [{ to_frame: 1.5 }, "arguments.wrongType", "to_frame"],
+  [{ from_frame: 5, to_frame: 9, compare_frames: [4] }, "export.badFrames", "from 5 to 9"],
+  [{ from_frame: 5, to_frame: 9, compare_frames: [5, 10] }, "export.badFrames", "from 5 to 9"],
+])("refuses %j before it renders", async (given, code, words) => {
+  const { text } = await call({ out_file: "a.mp4", ...given });
+  expect(text).toContain(code);
+  expect(text).toContain(words);
+  expect(exportMp4).not.toHaveBeenCalled();
+});
+
+it("says an empty project has nothing to export, not that the range is wrong", async () => {
+  const doc = exampleProject();
+  const settings = { ...(doc.settings as object), durationFrames: "fit" };
+  writeFileSync(join(dir, "project.json"), JSON.stringify({ ...doc, settings, tracks: [] }));
+  for (const given of [{ from_frame: 0 }, { from_frame: 5, to_frame: 9 }])
+    expect((await call({ out_file: "a.mp4", ...given })).text).toContain("export.nothing");
+  expect(exportMp4).not.toHaveBeenCalled();
+});
+
+it("compares by the project's frame numbers in a range", async () => {
+  exportMp4.mockResolvedValue({ comparison: Uint8Array.of(1), problems: [], clipErrors: [] });
+  const given = { from_frame: 60, to_frame: 119, compare_frames: [60, 119] };
+  const { data } = await call({ out_file: "a.mp4", ...given });
+  expect(exportMp4.mock.calls[0]?.[5]).toEqual([60, 119]);
+  expect(data).toMatchObject({
+    comparison_id: expect.any(String),
+    note: expect.stringMatching(/^Frame 0 of the file .*comparison_id/),
+  });
 });
 
 it("warns of the sound it leaves out, and only then", async () => {

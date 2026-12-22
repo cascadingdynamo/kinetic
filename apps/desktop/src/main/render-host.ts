@@ -162,6 +162,8 @@ type Result = Extract<HostReply, { type: "frame" | "checked" | "done" | "inspect
 
 interface ExportStream {
   recovery: string;
+  /** The project's frame that is the file's frame 0. */
+  first: number;
   spec: VideoSpec;
   out: string;
   handle: ClaimedPartial["handle"];
@@ -253,7 +255,8 @@ function fullPairs(
 type OnFull = ReturnType<ReturnType<typeof fullPairs>["keep"]>;
 const TOO_LARGE = "The video is too large to decode every frame";
 
-/** The frames of the file unlike the drawn ones (`unlikeFrames`); null: not checked. */
+/** The frames of the file unlike the drawn ones (`unlikeFrames`), by the project's numbers; null:
+    not checked. */
 interface FrameCheck {
   unlikeFrames: number[] | null;
 }
@@ -296,7 +299,7 @@ type JobFailure = Error | ((pending: Pending) => Error);
 function drawRange(job: HostJob): Pending["draw"] {
   if (job.type === "render") return { frame: job.frame, last: job.frame };
   if (job.type === "check") return { frame: job.first, last: job.last };
-  if (job.type === "export") return { frame: 0, last: job.video.total - 1 };
+  if (job.type === "export") return { frame: job.first, last: job.first + job.video.total - 1 };
   return undefined;
 }
 
@@ -779,7 +782,7 @@ export class RenderHost {
           return;
         }
         p.stream.frames = msg.done;
-        if (p.draw) p.draw.frame = msg.done;
+        if (p.draw) p.draw.frame++;
         this.heartbeat.warm();
         p.onProgress?.(msg.done, msg.total);
         return;
@@ -1103,7 +1106,7 @@ export class RenderHost {
     signal?: AbortSignal,
     onFull?: OnFull,
   ): Promise<Partial<Comparison> & FrameCheck> {
-    const { handle, bytes: size, spec: video } = stream;
+    const { handle, bytes: size, first, spec: video } = stream;
     const { pairs, drawn, prints } = asked;
     let compared: Comparison | undefined;
     let checked: FrameCheck | undefined;
@@ -1136,7 +1139,7 @@ export class RenderHost {
       const { result } = await this.run(
         p,
         load,
-        (jobId) => ({ type: "compare", jobId, every, video, size, ...draws }),
+        (jobId) => ({ type: "compare", jobId, every, first, video, size, ...draws }),
         stop,
         { reader, onFull },
       );
@@ -1150,7 +1153,7 @@ export class RenderHost {
         const decoded = reply.prints;
         const fits = decoded instanceof Uint8Array && decoded.byteLength === prints.byteLength;
         checked = fits
-          ? { unlikeFrames: unlikeFrames(prints, decoded, video.total) }
+          ? { unlikeFrames: unlikeFrames(prints, decoded, video.total).map((f) => first + f) }
           : this.noFrameCheck("The prints of the decoded frames didn't arrive");
         this.diag.log("info", "export frame check", {
           frames: video.total,
@@ -1179,6 +1182,7 @@ export class RenderHost {
     return { ...compared, ...(checked ?? { unlikeFrames: null }) };
   }
 
+  /** Every frame number given and answered is the project's; the file itself starts at 0. */
   async exportMp4(
     p: LoadedProject,
     outPath: string,
@@ -1188,6 +1192,8 @@ export class RenderHost {
         the second `whyNotWrite`: who gives it asks that in it. */
     beforeRename?: ClaimOptions["beforeRename"],
     compare?: readonly number[],
+    /** The frames to export, both included. Left out: all of them. */
+    range?: { first: number; last: number },
   ): Promise<
     {
       problems: Problem[];
@@ -1210,11 +1216,16 @@ export class RenderHost {
       );
     const recovery = recoveryFile(p.dir, p.componentCode ?? "");
     this.checkRecovery(recovery, p.json, true);
-    const total = projectLength(valid.project);
-    if (total === 0) throw new NothingToExportError();
+    const length = projectLength(valid.project);
+    if (length === 0) throw new NothingToExportError();
+    const { first, last } = range ?? { first: 0, last: length - 1 };
+    // who asks for a range has refused a wrong one in its own words
+    if (![first, last].every(Number.isSafeInteger) || first < 0 || first > last || last >= length)
+      throw new Error("Invalid export range");
+    const total = last - first + 1;
     const { width, height, fps } = valid.project.settings;
     const video = { width, height, fps, total };
-    const frames = compare === undefined ? undefined : exportFrames(compare, total);
+    const frames = compare === undefined ? undefined : exportFrames(compare, { first, last });
     const pairs = frames ? { ...layoutOf(2 * frames.length, video, 2), frames } : undefined;
     const full = frames && fullPairs(frames, video, this.fullRoom);
     const out = resolve(outPath);
@@ -1254,6 +1265,7 @@ export class RenderHost {
     }
     const stream: ExportStream = {
       recovery,
+      first,
       spec: video,
       out,
       handle: claimed.handle,
@@ -1271,6 +1283,7 @@ export class RenderHost {
           type: "export",
           jobId,
           load,
+          first,
           video,
           ...limits,
           ...(pairs ? { pairs } : {}),

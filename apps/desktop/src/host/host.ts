@@ -106,7 +106,7 @@ class Run {
   private readonly drawing = new Set<string>();
   private readonly loading = new Set<string | undefined>();
   private phase: Expected = "load";
-  /** A `check`: the first frame not checked yet. */
+  /** The project's frame to draw next, in a `check` or an `export`. */
   private next = 0;
   private ended = false;
 
@@ -118,7 +118,7 @@ class Run {
     this.picture = pictureOf(job.load.project);
     this.files = new Set(job.files);
     if (job.type === "render") this.next = job.frame;
-    if (job.type === "check") this.next = job.first;
+    if (job.type === "check" || job.type === "export") this.next = job.first;
   }
 
   start(): void {
@@ -395,12 +395,12 @@ class Run {
           const { bitmap } = m;
           const draw = (c: OffscreenCanvasRenderingContext2D) =>
             c.drawImage(bitmap, 0, 0, PRINT_CANVAS, PRINT_CANVAS);
-          this.prints.print(draw, this.prints.bytes, this.next * PRINT_BYTES);
+          this.prints.print(draw, this.prints.bytes, (this.next - job.first) * PRINT_BYTES);
         } catch (error) {
           this.printsLost(error);
         }
       }
-      await encoder.addFrame(m.bitmap, this.next);
+      await encoder.addFrame(m.bitmap, this.next - job.first);
     } catch (error) {
       this.encoderFailed(error);
       return;
@@ -409,8 +409,9 @@ class Run {
     }
     if (this.ended) return;
     const total = job.video.total;
-    this.reply({ type: "progress", jobId: job.jobId, done: ++this.next, total });
-    if (this.next < total) {
+    const done = ++this.next - job.first;
+    this.reply({ type: "progress", jobId: job.jobId, done, total });
+    if (done < total) {
       this.draw(job);
       return;
     }
@@ -431,7 +432,7 @@ class Run {
       this.reply({
         type: "done",
         jobId: job.jobId,
-        frames: this.next,
+        frames: done,
         clipErrors: [...this.errors.values()],
         ...(drawn ? { drawn } : {}),
         ...(this.prints ? { prints: this.prints.bytes } : {}),
@@ -602,7 +603,7 @@ async function drawStrip({ width, height, crop, cells }: StripPicture): Promise<
 }
 
 async function compareExport(
-  { jobId, every, pairs, drawn, video, size }: Extract<HostJob, { type: "compare" }>,
+  { jobId, every, pairs, drawn, first, video, size }: Extract<HostJob, { type: "compare" }>,
   signal: AbortSignal,
 ) {
   const ctx = pairs && drawn ? stripContext(pairs) : undefined;
@@ -614,7 +615,9 @@ async function compareExport(
     {
       video,
       size,
-      frames: every ? Array.from({ length: video.total }, (_, i) => i) : (pairs?.frames ?? []),
+      frames: every
+        ? Array.from({ length: video.total }, (_, i) => i)
+        : (pairs?.frames.map((f) => f - first) ?? []),
       signal,
       async read(position, length) {
         const bytes = await api.sample(jobId, position, length);
@@ -622,9 +625,10 @@ async function compareExport(
         return bytes;
       },
     },
-    async (frame, sample) => {
+    async (at, sample) => {
       if (print && prints)
-        print((c) => sample.draw(c, 0, 0, PRINT_CANVAS, PRINT_CANVAS), prints, frame * PRINT_BYTES);
+        print((c) => sample.draw(c, 0, 0, PRINT_CANVAS, PRINT_CANVAS), prints, at * PRINT_BYTES);
+      const frame = first + at;
       const i = pairs ? 2 * pairs.frames.indexOf(frame) : -1;
       if (!ctx || !pairs || i < 0) return;
       const left = pairs.cells[i];

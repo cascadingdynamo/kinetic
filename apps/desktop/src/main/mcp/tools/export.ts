@@ -11,6 +11,7 @@ import { cutSentence, quote } from "../quote.js";
 import { defineTool } from "../tool.js";
 import { noFullSize } from "./look.js";
 
+const frame = z.int().min(0).optional();
 const input = z.strictObject({
   project: z
     .string()
@@ -25,13 +26,17 @@ const input = z.strictObject({
     .boolean()
     .optional()
     .describe("true: replace a video this server made, unless someone changed it since."),
+  from_frame: frame.describe(
+    "Export only from this frame of the project on. Alone: to the project's end.",
+  ),
+  to_frame: frame.describe("The last frame to export, included. Alone: from the start."),
   compare_frames: z
     .array(z.int().min(0))
     .min(1)
     .max(MAX_CELLS / 2)
     .optional()
     .describe(
-      `Compare 1 to ${MAX_CELLS / 2} different frames in increasing order, starting at frame 0 or later.`,
+      `Compare 1 to ${MAX_CELLS / 2} different frames of the project in increasing order, all in the range exported.`,
     ),
 });
 
@@ -41,6 +46,7 @@ const UNLIKE_LISTED = 20;
 const output = z.strictObject({
   file: z.string(),
   seconds: z.number(),
+  exported: z.strictObject({ from_frame: z.int(), to_frame: z.int() }).optional(),
   video: z
     .strictObject({
       bytes: z.int(),
@@ -97,7 +103,8 @@ export const exportTool = defineTool({
     },
   },
   description: [
-    "Makes an MP4 video of the whole project, as it is saved now. It can take minutes.",
+    "Makes an MP4 video of the project as it is saved now: all of it, or only `from_frame` to `to_frame`. It can take minutes.",
+    "- With a range the file starts at its own frame 0; `exported` says which frames of the project it holds. All other frame numbers here are the project's. Marks the user set in the app don't count: give the range.",
     `- ${NO_SOUND_YET}. \`warnings\` says how many audio clips were left out: tell the user.`,
     "- First see with look that it is right, and call check over all its frames: a video with a mistake costs a second export.",
     "- With `compare_frames`, use the returned `comparison_id` in look to see those frames as drawn and as decoded from this MP4, and with its `crop` a part at full size, where compression damage shows. A null id means the video was saved but the comparison is unavailable.",
@@ -111,7 +118,7 @@ export const exportTool = defineTool({
   hints: { readOnly: false, destructive: true },
   example: { out_file: "draft.mp4" },
   evals: ["export-a-draft"],
-  async run({ project, out_file, overwrite, compare_frames }, context) {
+  async run({ project, out_file, overwrite, from_frame, to_frame, compare_frames }, context) {
     const { exporting } = context.can;
     if (!exporting) throw new Error("export was given no power to export");
     const dir = await context.project(project);
@@ -119,15 +126,28 @@ export const exportTool = defineTool({
     const r = await exporting(dir, out_file, {
       ...(overwrite === undefined ? {} : { overwrite }),
       ...(compare_frames ? { compareFrames: compare_frames } : {}),
+      ...(from_frame === undefined && to_frame === undefined
+        ? {}
+        : { range: { from_frame, to_frame } }),
       ...(context.progress ? { onProgress: context.progress } : {}),
     });
     if (isRefusal(r)) return r;
-    const { video: v, unlikeFrames: unlike } = r;
+    const { video: v, unlikeFrames: unlike, range } = r;
     const noFull = r.noFull && noFullSize(r.noFull);
+    const notes = range ? [`Frame 0 of the file is frame ${range.first} of the project.`] : [];
+    if (compare_frames)
+      notes.push(
+        r.comparisonId
+          ? `Call look with comparison_id to see the frame pairs, made smaller to fit. ${noFull ? `They aren't kept at full size, so crop is refused: ${noFull.why}.${noFull.again && ` For crop, ${noFull.again}.`}` : "Add crop to see a part at full size, with any compression damage."} This server keeps only the latest comparison per project and can drop older pictures for space.`
+          : r.compareAgain
+            ? "The video was saved, but its frame comparison is unavailable. Another export with compare_frames may give one."
+            : "The video was saved, but its frame comparison is unavailable. Another export is unlikely to give one.",
+      );
     const advice = r.problems.filter((p) => p.severity === "suggestion" && !p.muted).length;
     return short({
       file: out_file,
       seconds: Math.round(r.seconds * 100) / 100,
+      ...(range ? { exported: { from_frame: range.first, to_frame: range.last } } : {}),
       ...(v
         ? {
             video: {
@@ -145,16 +165,8 @@ export const exportTool = defineTool({
       ...(unlike && unlike.length > UNLIKE_LISTED
         ? { left_out: { frames_unlike_drawn: unlike.length - UNLIKE_LISTED } }
         : {}),
-      ...(compare_frames
-        ? {
-            comparison_id: r.comparisonId ?? null,
-            note: r.comparisonId
-              ? `Call look with comparison_id to see the frame pairs, made smaller to fit. ${noFull ? `They aren't kept at full size, so crop is refused: ${noFull.why}.${noFull.again && ` For crop, ${noFull.again}.`}` : "Add crop to see a part at full size, with any compression damage."} This server keeps only the latest comparison per project and can drop older pictures for space.`
-              : r.compareAgain
-                ? "The video was saved, but its frame comparison is unavailable. Another export with compare_frames may give one."
-                : "The video was saved, but its frame comparison is unavailable. Another export is unlikely to give one.",
-          }
-        : {}),
+      ...(compare_frames ? { comparison_id: r.comparisonId ?? null } : {}),
+      ...(notes.length ? { note: notes.join(" ") } : {}),
       warnings: r.warnings,
       problems: r.problems
         .filter((p) => p.severity !== "suggestion")

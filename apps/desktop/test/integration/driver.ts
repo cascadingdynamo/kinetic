@@ -26,6 +26,7 @@ type Cmd =
       abortAt?: number;
       measure?: boolean;
       compare?: number[];
+      range?: { first: number; last: number };
     }
   | { id: number; cmd: "crash-during-render"; dir: string; frame: number }
   | { id: number; cmd: "hang-host-then-render"; dir: string; frame: number }
@@ -170,6 +171,7 @@ app.whenReady().then(async () => {
             ac.signal,
             undefined,
             c.compare,
+            c.range,
           );
           if (c.measure) sample(memory());
           return {
