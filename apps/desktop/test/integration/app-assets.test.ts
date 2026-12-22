@@ -1,8 +1,9 @@
 /**
  * The Assets panel in the real window (design 2026-12-21, "Assets panel", first version): its
  * rows and their states, an asset put on the Timeline by the keyboard, a double-click and a drag,
- * a lane that refuses it, Remove Asset and what a second click or Delete does there, the empty panel, a list of hundreds, and the rows'
- * pictures: what is drawn for each kind, and how much is decoded for them.
+ * a lane that refuses it, Remove Asset and what a second click or Delete does there, the empty panel, a list of hundreds, the rows'
+ * pictures: what is drawn for each kind, and how much is decoded for them, and a placed picture
+ * exchanged for one of another shape (#438).
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -10,7 +11,14 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { exifTurn, pngFile, wavFile } from "../helpers/media-files.js";
 import { INTEGRATION_TIMEOUT_MS, slowWritesMs } from "../helpers/test-timeouts.js";
-import { type AppHarness, clickOn, INPUT_WAIT_MS, press, typeText } from "./app-harness.js";
+import {
+  type AppHarness,
+  clickOn,
+  INPUT_WAIT_MS,
+  press,
+  stepSelect,
+  typeText,
+} from "./app-harness.js";
 import { timelineProject } from "./timeline-project.js";
 import { STORE, TL, timelineWindows } from "./timeline-window.js";
 
@@ -502,5 +510,66 @@ describe("the rows' pictures", () => {
     await a.settle();
     expect(await a.ui(allDrawn)).toBe(true);
     expect(await decodes()).toBe(second);
+  });
+});
+
+describe("a placed picture, changed as a person would (#438)", () => {
+  it("another picture of another shape shows whole, neither cropped nor stretched", {
+    timeout: room(2),
+  }, async () => {
+    const a = await open(
+      [
+        { id: "tall", type: "image", path: "assets/images/tall.png" },
+        { id: "flat", type: "image", path: "assets/images/flat.jpg" },
+      ],
+      [],
+      { "images/tall.png": pngFile(400, 800), "images/flat.jpg": JPEG },
+    );
+    await a.ui("window.__kineticTest.api.runCommand('window.show.inspector').then(() => 0)");
+    await a.ui(`(${STORE}.setFrame(0), 0)`);
+    /** What the Preview shows at these places, from the middle of the 1080 x 1920 video. */
+    const seen = (places: Point[]) => `(() => {
+      const from = document.querySelector("[data-preview-canvas]");
+      const c = document.createElement("canvas");
+      c.width = from.width; c.height = from.height;
+      const g = c.getContext("2d");
+      g.drawImage(from, 0, 0);
+      const s = c.width / 1080;
+      return ${JSON.stringify(places)}.map(([x, y]) => {
+        const [r, gr, b] = g.getImageData(Math.round((540 + x) * s), Math.round((960 + y) * s), 1, 1).data;
+        return r > 200 ? "red" : b > 200 ? "blue" : r > 80 && gr > 80 ? "grey" : "none";
+      }).join(); })()`;
+    await clickOn(a, { js: button("tall") }, { clickCount: 2 });
+    await a.waitFor(`${CLIPS}[0]?.props.asset === "tall"`, wait);
+    await a.whenSettled();
+    // 400 x 800, as the file
+    const ends: Point[] = [
+      [0, -380],
+      [0, 380],
+      [0, -420],
+    ];
+    await a.waitFor(`${seen(ends)} === "grey,grey,none"`, { label: "the tall picture" });
+
+    const select = `[...document.querySelectorAll('[data-inspector-section="inspector.content"] select')]
+      .find((x) => x.value === "tall" || x.value === "flat")`;
+    await a.waitFor(`!!${select}`);
+    await a.ui(`(${select}.focus(), 0)`);
+    await stepSelect(a, select, "Down");
+    await a.waitFor(`${CLIPS}[0].props.asset === "flat"`, wait);
+    await a.whenSettled();
+    // in the same place, 400 wide, and so 200 tall: both its ends, and nothing above or below
+    // (off its middle, where red and blue mix)
+    const whole: Point[] = [
+      [-180, 0],
+      [180, 0],
+      [-180, -85],
+      [180, 85],
+      [-90, -120],
+      [90, 120],
+    ];
+    await a.waitFor(`${seen(whole)} === "red,blue,red,blue,none,none"`, {
+      label: "the flat picture, whole",
+    });
+    expect(await a.ui(`${STORE}.clipErrors.length`)).toBe(0);
   });
 });
