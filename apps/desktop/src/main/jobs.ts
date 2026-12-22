@@ -1,0 +1,70 @@
+/**
+ * The work that outlives a click (an import, later an export): one list with a name, how far it
+ * is and a way to cancel it. The app's ending cancels every job and waits for its clean-up
+ * (`EndRunSteps.stopJobs`).
+ */
+export interface Job {
+  id: number;
+  name: string;
+  done: number;
+  /** 0 until the job knows. */
+  total: number;
+}
+
+export type JobWork<T> = (
+  signal: AbortSignal,
+  progress: (done: number, total: number) => void,
+) => Promise<T>;
+
+export function createJobs(changed: (jobs: Job[]) => void = () => {}) {
+  const running = new Map<number, { job: Job; cancel: AbortController; ended: Promise<unknown> }>();
+  let last = 0;
+  let stopped = false;
+  const list = () => [...running.values()].map(({ job }) => ({ ...job }));
+
+  return {
+    list,
+    /** Runs `work` as a job until it settles, and gives what it gives. While the app ends, it
+        starts canceled. */
+    async run<T>(name: string, work: JobWork<T>): Promise<T> {
+      const job: Job = { id: ++last, name, done: 0, total: 0 };
+      const cancel = new AbortController();
+      if (stopped) cancel.abort();
+      // a step later, so the job is listed before its work can report progress
+      const result = Promise.resolve().then(() =>
+        work(cancel.signal, (done, total) => {
+          if (!running.has(job.id)) return;
+          Object.assign(job, { done, total });
+          changed(list());
+        }),
+      );
+      running.set(job.id, { job, cancel, ended: result.catch(() => {}) });
+      changed(list());
+      try {
+        return await result;
+      } finally {
+        running.delete(job.id);
+        changed(list());
+      }
+    },
+    cancel(id: number): void {
+      running.get(id)?.cancel.abort();
+    },
+    /** The app ends: cancels every job, and waits at most `boundMs` for their clean-up. */
+    async stop(boundMs: number): Promise<void> {
+      stopped = true;
+      const jobs = [...running.values()];
+      for (const { cancel } of jobs) cancel.abort();
+      let timer: NodeJS.Timeout | undefined;
+      const bound = new Promise<void>((r) => {
+        timer = setTimeout(r, boundMs);
+      });
+      await Promise.race([Promise.all(jobs.map((j) => j.ended)), bound]);
+      clearTimeout(timer);
+    },
+    /** The app runs on after all. What was canceled stays canceled. */
+    resume(): void {
+      stopped = false;
+    },
+  };
+}

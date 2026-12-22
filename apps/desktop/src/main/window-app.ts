@@ -59,6 +59,7 @@ import {
   registerBridgeHandlers,
   systemJsonFileDialogs,
 } from "./ipc.js";
+import { createJobs } from "./jobs.js";
 import { laterLaunches } from "./later-launch.js";
 import { reportedAppVersion, slowIoMs } from "./launch-args.js";
 import { safeZonesDir } from "./library.js";
@@ -661,6 +662,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     // every way the app runs on after an ending began passes here (a restart that failed, a
     // launch that turned it back): the page is told, so it is not ending any more (review I5)
     runOn: () => {
+      jobs.resume();
       host.showAll();
       if (!window.isDestroyed() && !window.webContents.isDestroyed())
         window.webContents.send("app:runsOn");
@@ -672,6 +674,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     duringEnding.runOn();
     later.runOn();
   };
+  // imports, and later exports: whatever outlives a click runs through this list
+  const jobs = createJobs();
   const ending = makeEndRun({
     boundMs: endingBoundMs,
     // a quit's writes wait on with the window hidden (#182); a system quit keeps the shown bound
@@ -691,6 +695,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     }),
     // M3's agent work stops here first; nothing runs yet
     stopAgents: async () => {},
+    stopJobs: (boundMs) => jobs.stop(boundMs),
     // the page saves what it holds (its layout autosave, its unanswered settings writes)
     savePage: (boundMs) =>
       savePage(endingPage(window, ipcMain), {

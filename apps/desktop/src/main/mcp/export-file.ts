@@ -9,6 +9,7 @@ import { lstat, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { named, quoted, type Sentence, say, shortened } from "@kinetic/engine";
 import { isRefusal, type Problem, type Refusal } from "@kinetic/project";
+import { isDeviceName } from "../../shared/file-name.js";
 import { dropSecondName } from "../export-partial.js";
 import { CHECK_OUTPUT_FOLDERS, isAbsent, outputProblem } from "../output-guard.js";
 import { refuseAsarFile } from "../way-out.js";
@@ -45,14 +46,12 @@ export async function dropOwnSecondName(made: Made, file: string): Promise<void>
   if (now && unchanged({ ...was, ctimeNs: now.ctimeNs } as BigIntStats, now)) made.set(file, now);
 }
 
-/** Names that are a device in every folder of Windows, whatever follows the first dot. */
-const DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[0-9¹²³])\s*(\.|$)/i;
 /** Whether Windows would take a part of `path` for another file, a stream or a device. */
 const oddOnWindows = (path: string) =>
   path
     .replace(/^[a-z]:/i, "")
     .split(/[\\/]/)
-    .some((p) => p !== "." && p !== ".." && (/[:]|[. ]$/.test(p) || DEVICE.test(p)));
+    .some((p) => p !== "." && p !== ".." && (/[:]|[. ]$/.test(p) || isDeviceName(p)));
 
 /** Where `path` leads, also when only its folder is there. */
 const realOf = (path: string) =>

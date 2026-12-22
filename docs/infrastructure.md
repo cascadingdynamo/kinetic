@@ -25,7 +25,7 @@ The homes are the owner's provisional placement (2026-12-16): where each step be
 |---|---|---|---|---|---|
 | 1 | [Service boundaries](#1-service-boundaries) | Established, uneven | Incrementally, where needed | S / S | Split a file when a feature has to change it |
 | 2 | [Lifecycle management](#2-lifecycle-management) | Partial | M4–M5 | M / S | Let a running export join the one ending |
-| 3 | [Background jobs](#3-background-jobs-and-resource-ownership) | Planned | M4 | M / S | The small list of running jobs in #440 |
+| 3 | [Background jobs](#3-background-jobs-and-resource-ownership) | Partial | M4 | M / S | The status bar display and the export in the list (#440) |
 | 4 | [Fault isolation and supervision](#4-fault-isolation-and-supervision) | Partial, rest planned | M5 | L / M | The cheap items of #16 |
 | 5 | [Fault injection](#5-fault-injection) | Partial | After the milestones; the first step in M4 | M / M | Failure tests for M4's import and export |
 | 6 | [Structured tracing](#6-structured-tracing) | Partial | M6 | M / S | One request id in the log lines |
@@ -70,7 +70,7 @@ The homes are the owner's provisional placement (2026-12-16): where each step be
 ### 3. Background jobs and resource ownership
 **Today.** Command-line export has progress, cancel and cleanup of partial files (`apps/desktop/src/main/export-partial.ts`). Waveforms, snapshots and Preview frames each manage their own work.
 
-**Planned.** One small shared list of running jobs, with the export as its first user (#440, agreed in #66), editing during an export (#65), a tray icon while work goes on without a window (#184). A queue of exports (#66) has no date.
+**Planned.** The export in the one list of running jobs (`apps/desktop/src/main/jobs.ts`, made for imports; the ending cancels what runs in it) and its display (#440, agreed in #66), editing during an export (#65), a tray icon while work goes on without a window (#184). A queue of exports (#66) has no date.
 
 **Missing.** Nothing beyond the plan. Priorities, retries and shared limits have no user yet.
 
@@ -114,7 +114,7 @@ The app-wide "try to break it" review ran on 2026-12-17. [Its page](research/202
 
 **Planned.** Clear stops for a full disk, a drive pulled out or a file in use during an export (#442).
 
-**Missing.** Exports write outside that seam (with some replaceable steps of their own for tests), and imports don't exist yet. There is no list of which failures are covered.
+**Missing.** Exports write outside that seam (with some replaceable steps of their own for tests), while imports (`apps/desktop/src/main/import-files.ts`) go through it. There is no list of which failures are covered.
 
 **Benefit.** Proof that work survives, where a bug costs the most.
 

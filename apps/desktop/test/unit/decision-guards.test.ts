@@ -40,6 +40,8 @@ const PROJECT_WRITERS: Record<string, string> = {
   "main/safe-zone-files.ts":
     "only replaces an opened set in the Safe Zones library and always exports to a new file",
   "main/staged-file.ts": "checks a temporary file on behalf of the listed replacement callers",
+  "main/import-files.ts":
+    "only reads project.json; copies new files into assets/, and its caller writes the edit",
   "main/cli.ts": "writes a rendered picture; names project.json only in what it prints",
   "main/templates/make-generated.ts": "makes a new project's first project.json",
   "main/templates/make-resource.ts": "makes a new project's first project.json from a template",
@@ -117,6 +119,7 @@ const DISK_USERS: Record<string, string> = {
   "editor.ts": CHECKED,
   "export-partial.ts": GIVEN,
   "gone-screen.ts": OWN,
+  "import-files.ts": CHECKED,
   "ipc.ts": "hands main's file steps to the modules listed here",
   "keyed-file.ts": FIXED,
   "launch-args.ts": "only asks whether a folder the user gave is there",
