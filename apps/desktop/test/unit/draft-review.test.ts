@@ -35,6 +35,7 @@ import { readDraftView, reviewDraft } from "../../src/main/draft-view.js";
 import { applyProjectBatch } from "../../src/main/project-write.js";
 import type { StoredSettings } from "../../src/shared/agent-access.js";
 import type { DraftChoice } from "../../src/shared/bridge.js";
+import { changeName } from "../../src/ui/drafts/change-names.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
 const replays = vi.hoisted(() => vi.fn());
@@ -476,6 +477,24 @@ it("names what each change refers to as the draft had it, also a clip it added o
   expect(names[2]).toMatchObject([{ id, name: "Badge" }]);
   // and the frame rate its frames are at
   expect(steps[0]?.names).toMatchObject({ settings: { fps: 30 } });
+});
+
+it("names a sound's clip by its file, also one the draft adds with its asset", async () => {
+  const asset = { id: "snd", type: "audio", path: "assets/audio/voice.wav" };
+  const track = { id: "sounds", kind: "audio", name: "Sounds" };
+  const clip = { asset: "snd", from: 0, duration: 10 };
+  const revision = await stage(
+    null,
+    { type: "addAsset", payload: { asset } },
+    { type: "addTrack", payload: { track } },
+    { type: "addClip", payload: { track: "sounds", clip } },
+  );
+  const { steps } = await reviewForCreator(dir, key, revision, [], ctx);
+  const { call, names: before } = steps.at(-1) as (typeof steps)[number];
+  const names = { doc: doc(), earlier: [before] };
+  expect(changeName(call, { names, fps: 30, format: "seconds" })).toBe(
+    "Add voice.wav at 0.00s on Sounds",
+  );
 });
 
 it("gives how many clips a track has as the draft had it", async () => {

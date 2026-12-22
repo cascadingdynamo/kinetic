@@ -51,7 +51,7 @@ export interface ClipBox {
   /** Immutable source for schema lookups when the component table changes. */
   readonly source: Readonly<Obj>;
   readonly id: string;
-  /** What its label shows: its own name, else its component's (an audio clip: its asset's id). */
+  /** What its label shows: its own name, else its component's (an audio clip: its file's). */
   readonly name: string;
   /** Its colour label, when it has one from the list (any other value is Live Checks'). */
   readonly label?: ClipLabel;
@@ -219,6 +219,7 @@ function buildTrack(
   index: number,
   clips: Map<string, ClipBox>,
   components: ComponentTable | null,
+  assets: unknown,
 ): TrackBox {
   const hidden: ClipSpan[] = [];
   const edges: Mark[] = [];
@@ -233,7 +234,7 @@ function buildTrack(
       had &&
       had.track === index &&
       !clips.has(had.id) &&
-      had.name === clipName(had.source, components)
+      had.name === clipName(had.source, components, assets)
     ) {
       clips.set(had.id, had);
       read.push(had);
@@ -267,7 +268,7 @@ function buildTrack(
     const box: ClipBox = {
       source: c,
       id: c.id,
-      name: clipName(c, components),
+      name: clipName(c, components, assets),
       ...(labelOf(c.label) ? { label: c.label as ClipLabel } : {}),
       enabled: c.enabled !== false,
       ...(textOf(c.group) ? { group: c.group as string } : {}),
@@ -325,7 +326,8 @@ function buildTrack(
  * changes): one edit rebuilds the tracks it touched, not the project. The result is what
  * `buildTimeline(doc)` gives (a property test). Documents are never changed in place; a track
  * is rebuilt when its index moved, when an earlier track used one of its ids, or when one of
- * its clips was left out for an id an earlier track used. `components` (the project's table)
+ * its clips was left out for an id an earlier track used, and an audio track when the assets
+ * changed (they name its clips). `components` (the project's table)
  * names its clips: when the names it gives change, start again without `prev`.
  */
 export function updateTimeline(
@@ -340,6 +342,8 @@ export function updateTimeline(
   const tracks: TrackBox[] = [];
   const clips = new Map<string, ClipBox>();
   const raw = isObj(doc) && Array.isArray(doc.tracks) ? doc.tracks : [];
+  const assets = isObj(doc) ? doc.assets : undefined;
+  const sameAssets = isObj(prevDoc) && prevDoc.assets === assets;
   for (const [place, t] of raw.entries()) {
     if (!isObj(t) || typeof t.id !== "string" || !Array.isArray(t.clips)) continue;
     if (t.kind !== "visual" && t.kind !== "audio") continue;
@@ -350,6 +354,7 @@ export function updateTimeline(
       reuse &&
       built &&
       reuse.index === index &&
+      (sameAssets || t.kind === "visual") &&
       !built.shadowed &&
       built.read.every((c) => !clips.has(c.id))
     ) {
@@ -357,7 +362,7 @@ export function updateTimeline(
       tracks.push(reuse);
     } else
       tracks.push(
-        buildTrack(t as Parameters<typeof buildTrack>[0], place, index, clips, components),
+        buildTrack(t as Parameters<typeof buildTrack>[0], place, index, clips, components, assets),
       );
   }
   // each track's marks are by frame: merged in track order, as a stable sort of all of them

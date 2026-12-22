@@ -54,3 +54,12 @@ const LOOK_STEPS = 4;
 export function slowWritesMs(writes: number, slowMs: number): number {
   return writes * (PROJECT_WRITE_STEPS + LOOK_STEPS) * slowMs;
 }
+
+/** File steps of importing one file under 1 MB: 35 each measured for one to four files.
+    import-files.test.ts checks this on the real import. */
+export const IMPORT_FILE_STEPS = 40;
+
+/** As `slowWritesMs`, for an import of `files` small files, without the project write after it. */
+export function slowImportMs(files: number, slowMs: number): number {
+  return files * IMPORT_FILE_STEPS * slowMs;
+}

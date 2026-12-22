@@ -465,6 +465,21 @@ describe("what is asked", () => {
       expect(await wants(add)).toBe('add 1 clip ("Text")');
     });
 
+    it("and a sound by its file, as it was before the edit or as the edit brings it in", async () => {
+      const asset = (id: string, path: string) => ({ id, type: "audio", path });
+      const sound = (id: string) => ({ id: `s_${id}`, asset: id, from: 0, duration: 5 });
+      await save((doc) => {
+        doc.assets.push(asset("a1", "assets/audio/voice.wav"));
+        doc.tracks.push({ id: "s", name: "Sounds", kind: "audio", clips: [sound("a1")] });
+      });
+      expect(await wants(label("s_a1"))).toBe('change 1 clip ("voice.wav")');
+      const add = [
+        { type: "addAsset", payload: { asset: asset("a2", "assets/audio/bell.wav") } },
+        { type: "addClip", payload: { track: "s", clip: { ...sound("a2"), from: 9 } } },
+      ];
+      expect(await wants(...add)).toBe('add 1 clip ("bell.wav") and change other things');
+    });
+
     it("and a component by the Timeline's name for it, unless it is the project's own", async () => {
       await named([undefined]);
       await save((doc) => {

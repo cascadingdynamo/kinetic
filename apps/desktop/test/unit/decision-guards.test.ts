@@ -104,6 +104,7 @@ const DISK_USERS: Record<string, string> = {
   "agent-requests.ts": FIXED,
   "agent-settings.ts": FIXED,
   "agent-write.ts": FIXED,
+  "app-import.ts": "hands files to import-files.ts, which asks the check itself",
   "atomic-file.ts": SEAM,
   "bounded-file.ts": SEAM,
   "bundle-components.ts": CHECKED,

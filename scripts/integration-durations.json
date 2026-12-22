@@ -20,6 +20,7 @@
     "app-go-to-frame.test.ts": 411,
     "app-harness.test.ts": 608,
     "app-history.test.ts": 875,
+    "app-import.test.ts": 330,
     "app-inspector-typing.test.ts": 703,
     "app-inspector.test.ts": 1209,
     "app-kit-snapshots.test.ts": 20,

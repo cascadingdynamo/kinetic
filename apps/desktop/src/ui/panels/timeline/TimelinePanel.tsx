@@ -87,6 +87,7 @@ import { useTimeFormat } from "../../settings/time-format.js";
 import { setTrackSolo, useSoloTracks } from "../../solo.js";
 import { useStore } from "../../store.js";
 import { type ClipValue, clipValues } from "../inspector/clip-values.js";
+import { isOnScreen } from "../on-screen.js";
 import { useRangeBrackets } from "../play-range.js";
 import { usePlayheadScrub } from "../playhead-scrub.js";
 import { AddMenu } from "./AddMenu.js";
@@ -98,8 +99,9 @@ import { cueLock, useLockCue } from "./lock-cue.js";
 import { useMagnet } from "./magnet.js";
 import { framesPx, frameUnderX, frameX, lineX } from "./model/frames.js";
 import { hitTest } from "./model/hit-test.js";
+import { askedOutline, type Dragged, dropPlace, refusesAll } from "./model/import-clips.js";
 import { type KeyEdit, keyEditIsCurrent, resolveKeyEdit } from "./model/key-edits.js";
-import { landing, laneRefuses, type PointerPlace } from "./model/landing.js";
+import type { PointerPlace } from "./model/landing.js";
 import { keyX, keyY, layoutLanes } from "./model/lanes.js";
 import { groupOf } from "./model/model.js";
 import { selectionAfterClick } from "./model/select.js";
@@ -402,6 +404,37 @@ function TimelineBody() {
     },
     [focusClip],
   );
+  /** Files dragged over the lanes from outside: where they would go. */
+  const [drag, setDrag] = useState<{ place: PointerPlace; what: Dragged } | null>(null);
+  const dragFiles = useCallback(
+    (at: Point | null, what: Dragged) => {
+      const scroller = body.current;
+      const lanes = scroller?.querySelector(".k-tl-lanes")?.getBoundingClientRect();
+      // a Preview in full screen covers it, and it keeps its boxes
+      const place =
+        at &&
+        scroller &&
+        lanes &&
+        isOnScreen("timeline") &&
+        what.pictures + what.sounds + what.unknown > 0
+          ? dropPlace(at, lanes, scroller.getBoundingClientRect(), layout, view)
+          : null;
+      if (!place) {
+        setDrag(null);
+        return null;
+      }
+      const lane = model.tracks.find((x) => x.id === place.track);
+      setDrag((d) =>
+        d?.place.track === place.track &&
+        d.place.frame === place.frame &&
+        JSON.stringify(d.what) === JSON.stringify(what)
+          ? d
+          : { place, what },
+      );
+      return lane && refusesAll(lane, what) ? "refused" : place;
+    },
+    [layout, model, view],
+  );
   useLayoutEffect(
     () =>
       setTimelineViewport({
@@ -415,8 +448,9 @@ function TimelineBody() {
         addMenu: openAdd,
         reveal,
         focusClip,
+        dragFiles,
       }),
-    [vp.zoomBy, vp.stepBy, fitAll, openMenu, openAdd, reveal, focusClip],
+    [vp.zoomBy, vp.stepBy, fitAll, openMenu, openAdd, reveal, focusClip, dragFiles],
   );
   // Both the saved document and its worker component table may arrive
   // again after a nudge. Keep the user's draft and menu focus if the values
@@ -513,19 +547,18 @@ function TimelineBody() {
 
   // a press selects; a press that moves drags (a move or a trim), written once at release
   const lanesPointer = useLanesPointer({ doc, model, layout, view, frames, fps });
-  // the Add menu at the pointer shows where a clip would go, or the lane that can't take one
-  const asked = add?.place;
+  // the Add menu at the pointer, or files dragged over the lanes, show where a clip would go, or
+  // the lane that can't take one
+  const asked = drag?.place ?? add?.place;
   const askedLane = model.tracks.find((x) => x.id === asked?.track);
   const askedShow = useMemo(() => {
-    if (!asked || !askedLane) return null;
-    if (laneRefuses(askedLane, "visual"))
-      return { ghost: null, snapX: null, refused: askedLane.id };
-    const size = newClipLength(fps);
-    const at = landing(model, { kind: "visual", from: asked.frame, length: size }, asked);
-    const y = layout.lanes.find((l) => l.track === askedLane.id)?.y ?? 0;
-    const ghost = { x: frameX(view, at.from), w: framesPx(view, size), y };
+    if (!asked) return null;
+    const length = newClipLength(fps);
+    const o = askedOutline({ model, layout, place: asked, what: drag?.what, length });
+    if ("refused" in o) return { ghost: null, snapX: null, refused: o.refused };
+    const ghost = { x: frameX(view, o.from), w: framesPx(view, o.length), y: o.y };
     return { ghost, snapX: null, refused: null };
-  }, [asked, askedLane, model, layout, view, fps]);
+  }, [asked, drag, model, layout, view, fps]);
   const show = askedShow ?? lanesPointer.show;
 
   // a change a lock refuses, from anywhere (a key, the Inspector, an extension): its lock flashes
@@ -726,6 +759,9 @@ function NoClips() {
           <span className="k-tl-empty-add">
             <Button onMouseDown={keepFocus} onClick={() => void runCommand("clip.addText")}>
               {t("command.clip.addText")}
+            </Button>
+            <Button onMouseDown={keepFocus} onClick={() => void runCommand("file.import")}>
+              {t("command.file.import")}
             </Button>
           </span>
         }
