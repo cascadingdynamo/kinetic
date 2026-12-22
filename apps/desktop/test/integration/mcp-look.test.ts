@@ -3,7 +3,15 @@
  * cell is the frame `kinetic render-frame` writes, and a component that hangs stops neither this
  * look nor the next one. Which frames and what is said with them: test/unit/mcp-look.test.ts.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PNG } from "pngjs";
@@ -690,11 +698,18 @@ it("a Blank project gets a component and text from what learn says alone", async
     request_id: "first",
   });
   expect(result?.isError, result?.content?.[0]?.text).toBeUndefined();
-  const brought = result?.structuredContent as { assets: { id: string }[] };
+  const brought = result?.structuredContent as { assets: { id: string; path: string }[] };
+  const copied = named(/copy it to `([^`]+)`/);
+  expect(dirname(copied)).toBe(dirname(brought.assets[0]?.path ?? ""));
+  copyFileSync(license, at(copied));
   await change([
     { type: "addTrack", payload: { track: { id: "words", name: "Words", kind: "visual" } } },
     ...(await calls("guide:fonts", { track: "words", asset: brought.assets[0]?.id })),
   ]);
+
+  expect(readFileSync(at("assets", "fonts", "Inter-LICENSE.txt"), "utf8")).toBe(
+    readFileSync(license, "utf8"),
+  );
 
   // the text ends at 89, the component starts at 100
   const checked = await server.call("check", { from_frame: 85, to_frame: 145 });
