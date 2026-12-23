@@ -1,0 +1,46 @@
+/** The parts of `npm run measure:export-smooth` that need no window. */
+import { expect, it } from "vitest";
+// @ts-expect-error plain .mjs script
+import { askedRun } from "../../../../scripts/export-smooth.mjs";
+import { median, percentile, report, type Stretch, verdict } from "../helpers/smooth-report.js";
+
+it("takes a project and a number of rounds, and refuses others", () => {
+  expect(askedRun([])).toEqual({ project: "light", rounds: 6 });
+  expect(askedRun(["--project", "heavy", "--rounds", "2"])).toEqual({
+    project: "heavy",
+    rounds: 2,
+  });
+  for (const wrong of [["--project", "x"], ["--rounds", "0"], ["--rounds", "1.5"], ["--fast"]])
+    expect(() => askedRun(wrong)).toThrow();
+});
+
+it("reads percentiles without changing the numbers", () => {
+  const values = [30, 10, 20];
+  expect([median(values), percentile(values, 0.95), values]).toEqual([20, 30, [30, 10, 20]]);
+  expect(median([])).toBeNaN();
+});
+
+it("calls a difference worse only when the noise doesn't cover it", () => {
+  const without = [17, 17, 18];
+  expect(verdict(without, [17, 19, 18], 25)).toBe("ok");
+  expect(verdict(without, [17, 19, 40], 25)).toBe("ok");
+  expect(verdict(without, [40, 41, 42], 25)).toBe("worse");
+  expect(verdict([17, 17, 45], [40, 41, 42], 25)).toBe("unclear");
+  expect(verdict(without, [18, 18, 18, 40, 41], 25)).toBe("unclear");
+});
+
+it("reports each kind against its limit, and the long frames of all of them", () => {
+  const stretch = (exporting: boolean, gap: number): Stretch => ({
+    ...{ round: 1, kind: "play", exporting, gaps: [16, gap], inputs: [], pictures: [33, 34] },
+    ...{ mainLag: 6, painted: [17], exported: 100, load: 3 },
+  });
+  const text = report([stretch(false, 18), stretch(true, 120)]);
+  expect(text).toContain(
+    "| play | frame p95 | 18.0 (18.0–18.0) | 120.0 (120.0–120.0) | 27.0 | worse |",
+  );
+  expect(text).toContain(
+    "| play | picture p95 | 34.0 (34.0–34.0) | 34.0 (34.0–34.0) | 66.7 | ok |",
+  );
+  expect(text).not.toContain("input p95");
+  expect(text).toContain("With export: 1 frames over 100 ms");
+});
