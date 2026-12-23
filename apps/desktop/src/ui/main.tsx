@@ -40,6 +40,7 @@ import { addTemplates } from "./new-project/test-templates.js";
 import { appendOutput, listOutput } from "./output/log.js";
 import { followPageLanguage } from "./page-language.js";
 import { startPage } from "./page-start.js";
+import { sound } from "./panels/preview/playback.js";
 import { zoneChooserWait } from "./panels/preview/Transport.js";
 import { getPanels, registerPanel } from "./panels/registry.js";
 import { PreviewWorker, watchdogHold } from "./preview/worker-client.js";
@@ -81,6 +82,8 @@ exposeForTests("__kineticPreview", {
   PreviewWorker,
   load: () => useStore.getState().project?.load,
   store: useStore,
+  /** The sound's player: `watch` sees each block that goes to the output, `elapsed` its clock. */
+  sound: sound.player,
   /** Reads the safe zones library again now (as the chooser does when it opens). */
   reloadZoneLibrary: () => loadZoneLibrary(),
   /** The Safe Zones chooser's first-open wait (`firstMs`), for tests that must not race it. */
