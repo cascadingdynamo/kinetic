@@ -167,6 +167,16 @@ export const exporting = {
     slot: "errorFix",
     note: 'Follows "The project isn\'t saved yet."',
   },
+  "export.problem.code": {
+    text: "A code file isn't saved.",
+    slot: "errorWhat",
+    note: "In the Export Video dialog's footer, why the export didn't start: a save of typing in the Code Editor was refused (a read-only folder, or another program changed the file). The next sentence says what to do.",
+  },
+  "export.problem.code.fix": {
+    text: "Save or close it in the Code Editor.",
+    slot: "errorFix",
+    note: "Follows \"A code file isn't saved.\" Code Editor is the window's name: keep the two the same.",
+  },
   "export.problem.folder": {
     text: "The folder isn't there.",
     slot: "errorWhat",
