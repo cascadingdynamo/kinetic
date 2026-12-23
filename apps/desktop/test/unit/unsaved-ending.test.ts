@@ -312,6 +312,29 @@ describe("a running export at the end", () => {
     expect(held.at(-1)).toBe(true);
   });
 
+  it("asks in the main window, which the quit brings forward, whichever window had the focus last", async () => {
+    await exporting();
+    await keepOne();
+    const { setWindowScope, uiWindowKey } = await import("../../src/ui/window-scope.js");
+    const off = setWindowScope({
+      current: () => "code-editor",
+      kindOf: (key) => key,
+      documentOf: () => undefined,
+      drawsUi: () => true,
+      focus: () => {},
+    });
+    const { confirm } = await import("../../src/ui/look/kit/confirm.js");
+    const at: string[] = [];
+    const ask = async () => {
+      at.push(uiWindowKey());
+      return true;
+    };
+    vi.mocked(confirm).mockImplementationOnce(ask).mockImplementationOnce(ask);
+    await ending.closeBlocked();
+    expect(at).toEqual(["main", "main"]);
+    off();
+  });
+
   it("doesn't touch closing the project, and refuses to start with changes unsaved", async () => {
     const job = await exporting();
     expect(await ending.confirmLoseUnsaved("close")).toBe(true);

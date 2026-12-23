@@ -26,7 +26,7 @@ import {
 import { closeHeld } from "../look/kit/close-guard.js";
 import { confirm } from "../look/kit/confirm.js";
 import { useStore } from "../store.js";
-import { MAIN_WINDOW } from "../window-scope.js";
+import { MAIN_WINDOW, runInWindow } from "../window-scope.js";
 import { requestCloseWindow } from "../windows/index.js";
 
 /** Work outside project.json that would be lost on quit. */
@@ -172,12 +172,15 @@ export async function confirmLoseUnsaved(kind: "quit" | "close"): Promise<boolea
   const count = unsavedCount();
   const files = sourceFiles();
   if (count === 0 && files.length === 0) return true;
-  const yes = await confirm({
-    title: kind === "quit" ? t("project.unsaved.quit.title") : t("project.unsaved.close.title"),
-    body: body(count, files),
-    action: kind === "quit" ? t("project.unsaved.quit.action") : t("project.unsaved.close.action"),
-    variant: "danger",
-  });
+  const ask = () =>
+    confirm({
+      title: kind === "quit" ? t("project.unsaved.quit.title") : t("project.unsaved.close.title"),
+      body: body(count, files),
+      action:
+        kind === "quit" ? t("project.unsaved.quit.action") : t("project.unsaved.close.action"),
+      variant: "danger",
+    });
+  const yes = await (kind === "quit" ? runInWindow(MAIN_WINDOW, ask) : ask());
   if (!yes) return false;
   // A switch that fails leaves the same project and drafts open. Its successful
   // replacement resets the editor. Only an actual quit may release its close hold.
@@ -219,7 +222,10 @@ export async function closeBlocked(key: string = MAIN_WINDOW, forQuestion = fals
         for (const src of [...sources]) await src.flush?.();
       })(),
     );
-    if (closeHeld() || showBlockingInput() || !(await confirmStopExport())) return;
+    if (closeHeld() || showBlockingInput()) return;
+    // both questions are the main window's, which main brought forward: another window may still
+    // count as the current one, as its focus can lag or be refused
+    if (!(await runInWindow(MAIN_WINDOW, confirmStopExport))) return;
     stopExport = true;
     if (showBlockingInput() || !(await confirmLoseUnsaved("quit"))) return;
     // main must know before the close comes back: the window's close then quits the app
