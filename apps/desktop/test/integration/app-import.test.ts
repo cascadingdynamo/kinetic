@@ -339,12 +339,15 @@ describe("importing files", () => {
         "Import File",
       );
       const before = converting();
+      const slot = "document.querySelector('.k-job').getBoundingClientRect().width";
+      const idle = await a.ui(slot);
       await a.holdWrites(true, "imports");
       await a.dragFiles("drop", files, beside);
       // held before the converter gets its copy
       await a.waitFor(
         `document.querySelector('[data-job]')?.textContent.includes("Converting 0%")`,
       );
+      expect(await a.ui(slot)).toBe(idle);
       await clickOn(a, "[data-job] button");
       await a.ui("window.kinetic.imports.cancel(-1).then(() => 0)");
       await a.holdWrites(false);

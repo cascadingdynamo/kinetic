@@ -64,6 +64,7 @@ export function commandEntry(c: Command): PaletteEntry {
     ...(source !== undefined ? { source } : {}),
     opens: c.opens === true,
     asks: c.asks !== undefined,
+    ...(c.keywords ? { keywords: c.keywords } : {}),
     ...shortcutIn(c),
     does: () => c.does ?? defaultDoes(c),
     ...(unavailable !== undefined ? { unavailable } : {}),

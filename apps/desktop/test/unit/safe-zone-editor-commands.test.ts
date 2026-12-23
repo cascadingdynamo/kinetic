@@ -13,8 +13,8 @@ import {
 import { session } from "../../src/ui/safe-zones/editor/session.js";
 import { registerZoneEditorOverlay } from "../../src/ui/safe-zones/editor/ZoneEditorOverlay.js";
 import { loadZoneLibrary, resetZoneLibrary } from "../../src/ui/safe-zones/library.js";
-import { registerUnsavedSource, unsavedTotal } from "../../src/ui/shell/unsaved-ending.js";
 import { useStore } from "../../src/ui/store.js";
+import { registerUnsavedSource, unsavedTotal } from "../../src/ui/unsaved-sources.js";
 import { MAIN_WINDOW, runInWindow, setWindowScope } from "../../src/ui/window-scope.js";
 
 const files = () => {
