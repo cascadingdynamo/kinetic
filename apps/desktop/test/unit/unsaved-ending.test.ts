@@ -27,6 +27,7 @@ type History = typeof import("../../src/ui/history.js");
 type Ending = typeof import("../../src/ui/shell/unsaved-ending.js");
 let h: History;
 let ending: Ending;
+let unsaved: typeof import("../../src/ui/unsaved-sources.js");
 let held: boolean[];
 /** The unsaved counts told with each hold. */
 let counts: (number | undefined)[];
@@ -71,6 +72,7 @@ beforeEach(async () => {
   vi.resetModules();
   h = await import("../../src/ui/history.js");
   ending = await import("../../src/ui/shell/unsaved-ending.js");
+  unsaved = await import("../../src/ui/unsaved-sources.js");
   const store = await import("../../src/ui/store.js");
   h.gatePayload(
     {
@@ -288,7 +290,7 @@ describe("a running export at the end", () => {
   it("Stop and Quit alone doesn't give up unsaved typing: its own question does", async () => {
     await exporting();
     const discard = vi.fn(() => () => {});
-    const off = ending.registerUnsavedSource({
+    const off = unsaved.registerUnsavedSource({
       files: () => (discard.mock.calls.length ? [] : ["components/Title.ts"]),
       subscribe: () => () => {},
       discard,
@@ -310,6 +312,29 @@ describe("a running export at the end", () => {
     expect(held.at(-1)).toBe(false);
     for (const fn of resumed) fn();
     expect(held.at(-1)).toBe(true);
+  });
+
+  it("asks in the main window, which the quit brings forward, whichever window had the focus last", async () => {
+    await exporting();
+    await keepOne();
+    const { setWindowScope, uiWindowKey } = await import("../../src/ui/window-scope.js");
+    const off = setWindowScope({
+      current: () => "code-editor",
+      kindOf: (key) => key,
+      documentOf: () => undefined,
+      drawsUi: () => true,
+      focus: () => {},
+    });
+    const { confirm } = await import("../../src/ui/look/kit/confirm.js");
+    const at: string[] = [];
+    const ask = async () => {
+      at.push(uiWindowKey());
+      return true;
+    };
+    vi.mocked(confirm).mockImplementationOnce(ask).mockImplementationOnce(ask);
+    await ending.closeBlocked();
+    expect(at).toEqual(["main", "main"]);
+    off();
   });
 
   it("doesn't touch closing the project, and refuses to start with changes unsaved", async () => {
@@ -400,7 +425,7 @@ describe("invalid input at the end (#286)", () => {
     const focus = vi.fn();
     const corrected = ending.holdEndingInput("settings", focus);
     expect(window.kinetic.window.setCloseHeld).toHaveBeenLastCalledWith(true, 0, false);
-    expect(ending.unsavedTotal()).toBe(0);
+    expect(unsaved.unsavedTotal()).toBe(0);
     await keepOne();
     await ending.closeBlocked();
     expect(focus).toHaveBeenCalledOnce();
@@ -448,7 +473,7 @@ describe("unsaved work in editors joins the one question (review 48B C2)", () =>
   it("holds the main window's close while a source holds a file, and counts it", async () => {
     const off = ending.holdCloseWhileUnsaved();
     const s = source([]);
-    const offSrc = ending.registerUnsavedSource(s.src);
+    const offSrc = unsaved.registerUnsavedSource(s.src);
     expect(held.at(-1)).toBe(false);
     s.set(["components/Title.ts"]);
     expect(held.at(-1)).toBe(true);
@@ -465,7 +490,7 @@ describe("unsaved work in editors joins the one question (review 48B C2)", () =>
   ])("quit names %s without the path and waits for Quit Without Saving", async (file, name) => {
     const off = ending.holdCloseWhileUnsaved();
     const s = source([file]);
-    const offSrc = ending.registerUnsavedSource(s.src);
+    const offSrc = unsaved.registerUnsavedSource(s.src);
     await ending.closeBlocked();
     expect(asked).toHaveLength(1);
     expect(asked[0]).toMatchObject({
@@ -482,11 +507,11 @@ describe("unsaved work in editors joins the one question (review 48B C2)", () =>
   });
 
   it("counts a new Safe Zones set alongside a code file and keeps both on Cancel", async () => {
-    const offCode = ending.registerUnsavedSource(source(["components/Title.ts"]).src);
-    const offZones = ending.registerUnsavedSource(source(["Safe Zones"]).src);
+    const offCode = unsaved.registerUnsavedSource(source(["components/Title.ts"]).src);
+    const offZones = unsaved.registerUnsavedSource(source(["Safe Zones"]).src);
     expect(await ending.confirmLoseUnsaved("quit")).toBe(false);
     expect(asked).toMatchObject([{ body: "You have unsaved changes in 2 places." }]);
-    expect(ending.unsavedTotal()).toBe(2);
+    expect(unsaved.unsavedTotal()).toBe(2);
     offCode();
     offZones();
   });
@@ -497,7 +522,7 @@ describe("unsaved work in editors joins the one question (review 48B C2)", () =>
   ] as const)("with project changes too, one question names both (%s)", async (files, names) => {
     await keepOne();
     const s = source([...files]);
-    const offSrc = ending.registerUnsavedSource(s.src);
+    const offSrc = unsaved.registerUnsavedSource(s.src);
     expect(await ending.confirmLoseUnsaved("close")).toBe(false);
     expect(asked).toHaveLength(1);
     expect(asked[0]).toMatchObject({
@@ -508,7 +533,7 @@ describe("unsaved work in editors joins the one question (review 48B C2)", () =>
   });
 
   it("a quit waits for a project change still on its way, and its question names both", async () => {
-    const offSrc = ending.registerUnsavedSource(source(["components/Title.ts"]).src);
+    const offSrc = unsaved.registerUnsavedSource(source(["components/Title.ts"]).src);
     const refusal = Promise.withResolvers<unknown>();
     vi.mocked(window.kinetic.project.applyBatch).mockReturnValueOnce(refusal.promise as never);
     const change = keepOne();
@@ -528,7 +553,7 @@ describe("unsaved work in editors joins the one question (review 48B C2)", () =>
     await keepOne();
     const s = source(["components/Title.ts"]);
     // the editor's save waits behind the project's write
-    const offSrc = ending.registerUnsavedSource({ ...s.src, flush: h.changesAnswered });
+    const offSrc = unsaved.registerUnsavedSource({ ...s.src, flush: h.changesAnswered });
     vi.useFakeTimers();
     try {
       vi.mocked(window.kinetic.project.applyBatch).mockReturnValueOnce(new Promise(() => {}));
@@ -592,6 +617,65 @@ describe("Code Editor transitions with real tab state (#345)", () => {
       },
     };
   }
+  /** Asks for an export; `start` is main's part of it. */
+  async function exportNow() {
+    const start = vi.fn(async () => ({ ok: true, id: 1 }));
+    Object.assign(window.kinetic, { exports: { start } });
+    const { startExport } = await import("../../src/ui/export-job.js");
+    return { answer: await startExport({ sessionId: 1, name: "a" }), start };
+  }
+  it("an export saves typing first, and starts", async () => {
+    const d = await setup(false);
+    try {
+      d.release.resolve();
+      expect((await exportNow()).answer).toEqual({ ok: true, id: 1 });
+      expect(d.writes).toEqual(["first"]);
+    } finally {
+      d.cleanup();
+    }
+  });
+  it("an export is refused while a code save is, and starts once the disk takes it", async () => {
+    const d = await setup(true);
+    try {
+      d.release.resolve();
+      await d.session.settled();
+      const refused = await exportNow();
+      expect(refused.answer).toMatchObject({ problem: { code: "export.codeNotSaved" } });
+      expect(refused.start).not.toHaveBeenCalled();
+      d.accept();
+      expect((await exportNow()).answer).toEqual({ ok: true, id: 1 });
+      expect(d.writes.at(-1)).toBe("first");
+    } finally {
+      d.cleanup();
+    }
+  });
+  it("an export doesn't wait for work that isn't in the video: old typing kept for Undo, a Safe Zones draft", async () => {
+    const { createEditorSession } = await import("../../src/ui/code-editor/session.js");
+    const { registerEditorSaves } = await import("../../src/ui/code-editor/leaving.js");
+    const file = "components/Title.ts";
+    let applied: Parameters<Parameters<typeof createEditorSession>[0]["onApplied"]>[0] = () => {};
+    const session = createEditorSession({
+      read: async () => ({ file, text: "disk", hash: "h" }),
+      say: vi.fn(),
+      onApplied: (fn) => {
+        applied = fn;
+        return () => {};
+      },
+      apply: async () => expect.unreachable(),
+    });
+    const offs = [
+      registerEditorSaves(session),
+      unsaved.registerUnsavedSource({
+        files: () => ["Safe Zones"],
+        subscribe: () => () => {},
+        discard: () => () => {},
+      }),
+    ];
+    applied({ kind: "write", file, text: "disk", expect: "h" }, "mine");
+    expect(unsaved.unsavedTotal()).toBe(2);
+    expect((await exportNow()).answer).toEqual({ ok: true, id: 1 });
+    for (const off of offs) off();
+  });
   it("holds a user's quit through pending typing and asks once on refusal", async () => {
     const d = await setup(true);
     try {

@@ -26,12 +26,13 @@ it("has words for a code it doesn't know, which point at Output", () => {
   });
 });
 
-it("says of each reason a place is refused what is true, and what helps", () => {
+it("says of each reason what is true, and what helps", () => {
   const said = (code: string) => {
     const { what, fix } = problemWords(`export.${code}`);
     return `${what} ${fix}`;
   };
-  expect(["inUse", "notHere", "cannotCheck"].map(said)).toEqual([
+  expect(["codeNotSaved", "inUse", "notHere", "cannotCheck"].map(said)).toEqual([
+    "A code file isn't saved. Save or close it in the Code Editor.",
     "The project uses this file. Try another name.",
     "Can't save here. Try another name or folder.",
     "Couldn't check the files. See why in Output.",

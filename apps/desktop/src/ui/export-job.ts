@@ -8,13 +8,13 @@ import type { ExportAsk, ExportStart, ExportState } from "../shared/exports.js";
 import { t, userText } from "../shared/strings/index.js";
 import { commandStatesChanged } from "./commands/registry.js";
 import { doneWords, failureWords } from "./exporting/export-words.js";
-import { changesAnsweredInTime, unsavedCount } from "./history.js";
 import { notifyAll } from "./listeners.js";
 import { confirm } from "./look/kit/confirm.js";
 import { keepFocusAcross } from "./look/kit/focus-modality.js";
 import { mainWindow } from "./look/kit/host-window.js";
 import { appendOutput } from "./output/log.js";
 import { useStore } from "./store.js";
+import { unsavedForVideo } from "./unsaved-sources.js";
 
 let current: ExportState | null = null;
 /** The ended export whose result was read: the status bar shows it no more. */
@@ -175,10 +175,12 @@ export function connectExports(): () => void {
   };
 }
 
-/** What `ask` answers once the changes on screen are saved: main draws from the file. */
+/** What `ask` answers once all that main draws from is saved: it reads the files, not the screen. */
 export async function onceSaved<T>(ask: () => Promise<T>) {
-  if ((await changesAnsweredInTime()) && unsavedCount() === 0) return ask();
-  const problem = { code: "export.notSaved", message: t("export.notSaved") };
+  const unsaved = await unsavedForVideo();
+  if (!unsaved) return ask();
+  const code = unsaved === "code" ? "export.codeNotSaved" : "export.notSaved";
+  const problem = { code, message: t("export.notSaved") };
   return { ok: false as const, exists: undefined, problem };
 }
 

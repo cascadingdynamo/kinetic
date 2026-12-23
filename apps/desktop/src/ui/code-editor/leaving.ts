@@ -4,7 +4,7 @@ import { focusModality, type Modality, restoreFocus } from "../look/kit/focus-mo
 import { appendOutput } from "../output/log.js";
 import { isSwitchingProject, onProjectLeaving, subscribeProjectSwitch } from "../project.js";
 import { onEnding } from "../shell/app-ending.js";
-import { registerUnsavedSource } from "../shell/unsaved-ending.js";
+import { registerUnsavedSource } from "../unsaved-sources.js";
 import type { EditorSession } from "./session.js";
 
 export function registerEditorSaves(editor: EditorSession): () => void {
@@ -18,6 +18,7 @@ export function registerEditorSaves(editor: EditorSession): () => void {
   const unsaved = registerUnsavedSource({
     files: editor.unsavedFiles,
     flush,
+    savedForVideo: editor.settled,
     subscribe: editor.subscribe,
     discard: editor.acceptLoss,
   });
