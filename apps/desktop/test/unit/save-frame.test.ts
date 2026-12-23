@@ -8,7 +8,6 @@ vi.mock("../../src/ui/look/kit/confirm.js", () => ({ confirm }));
 const unsaved = vi.hoisted(() => ({ count: 0 }));
 vi.mock("../../src/ui/history.js", async (original) => ({
   ...(await original<typeof import("../../src/ui/history.js")>()),
-  changesAnsweredInTime: async () => true,
   unsavedCount: () => unsaved.count,
 }));
 
@@ -16,6 +15,7 @@ import type { FrameAnswer, FrameCopied } from "../../src/shared/frames.js";
 import { copyFrameCommand, saveFrameCommand } from "../../src/ui/exporting/save-frame.js";
 import { clearOutput, listOutput } from "../../src/ui/output/log.js";
 import { useStore } from "../../src/ui/store.js";
+import { registerUnsavedSource } from "../../src/ui/unsaved-sources.js";
 
 const save = vi.fn<(ask: unknown) => Promise<FrameAnswer>>();
 const replace = vi.fn<(yes: boolean) => Promise<FrameAnswer>>();
@@ -110,6 +110,33 @@ it("doesn't save a picture that would lack changes that aren't saved", async () 
   await command.run();
   expect(save).not.toHaveBeenCalled();
   expect(toasts()).toEqual([["The project isn't saved yet. Try again soon.", "bad"]]);
+});
+
+it("saves typing in the Code Editor first, and makes no picture of the older code when that is refused", async () => {
+  const savedForVideo = vi.fn(async () => false);
+  const none = () => () => {};
+  const off = registerUnsavedSource({
+    files: () => ["components/Title.ts"],
+    savedForVideo,
+    subscribe: none,
+    discard: none,
+  });
+  try {
+    for (const { run } of [command, copyCommand]) {
+      await run();
+      expect(toasts().at(-1)).toEqual([
+        "A code file isn't saved. Save or close it in the Code Editor.",
+        "bad",
+      ]);
+    }
+    expect([save, copy].map((f) => f.mock.calls.length)).toEqual([0, 0]);
+    savedForVideo.mockResolvedValue(true);
+    save.mockResolvedValue(done());
+    await command.run();
+    expect(toasts().at(-1)).toEqual(["Saved a.png", "ok"]);
+  } finally {
+    off();
+  }
 });
 
 it("needs a project with clips", () => {
