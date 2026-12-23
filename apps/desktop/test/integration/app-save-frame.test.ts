@@ -74,6 +74,12 @@ it("saves what render-frame gives, with a change made just before, beside an exp
   timeout: INTEGRATION_TIMEOUT_MS + 2 * FRAMES_WAIT_MS,
 }, async () => {
   const dir = project();
+  const saved = join(dir, "project.json");
+  const doc = JSON.parse(readFileSync(saved, "utf8"));
+  // long enough for the export to outlast the edit's save on a slow disk
+  doc.settings.durationFrames = 18_000;
+  writeFileSync(saved, JSON.stringify(doc));
+  const first = doc.tracks[0].clips[0].id;
   const file = join(folder(), "still.png");
   const a = await openOn(dir, file);
   const id = `${STORE}.project.sessionId`;
@@ -81,15 +87,13 @@ it("saves what render-frame gives, with a change made just before, beside an exp
   await a.ui(
     `${exports}.place(${id}).then(() => ${exports}.start({ sessionId: ${id}, name: "film" })).then(() => 0)`,
   );
-  await a.whenSettled();
-  const first = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")).tracks[0].clips[0].id;
   await a.ui(
     `(${STORE}.setFrame(42), window.__kineticTest.history.applyBatch([{ type: "removeClip", payload: { clip: ${JSON.stringify(first)} } }], { by: "you" }), window.__kineticTest.api.runCommand("file.saveFrame"), 0)`,
   );
   await says(a, "Saved still.png");
   expect(await a.ui(`${exports}.state().then((s) => s.state)`)).toBe("running");
   await a.whenSettled();
-  expect(readFileSync(join(dir, "project.json"), "utf8")).not.toContain(`"${first}"`);
+  expect(readFileSync(saved, "utf8")).not.toContain(`"${first}"`);
   expect(readFileSync(file).equals(await rendered(dir, 42))).toBe(true);
 });
 
