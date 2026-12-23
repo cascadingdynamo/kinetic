@@ -535,10 +535,12 @@ describe("the guides for a first project", () => {
       expect(clips.find((c) => c.id === "title")?.from).toBe(0);
     });
 
-    it("no sound is played or put into a video", () => {
+    it("sound is played in the Preview only, and none is put into a video", () => {
       // the waveform's OfflineAudioContext only reads a file
+      const player = "ui/preview/sound/output.ts";
       const plays = /\bAudioContext\b|\bAudioEncoder\b|addAudioTrack|new Audio\(|<audio\b/;
-      expect(sources(".").filter((s) => plays.test(s.text))).toEqual([]);
+      const found = sources(".").filter((s) => plays.test(s.text));
+      expect(found.map((s) => s.file)).toEqual([player]);
     });
 
     it("no component code in a draft: it holds operations, and none writes a file (#401)", () => {
