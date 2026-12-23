@@ -1,7 +1,7 @@
 // Measures in the real app whether editing stays smooth while a video is exported: playing,
 // scrubbing, dragging a clip and typing a value, by turns with and without an export. Never part
 // of a check: the window test (apps/desktop/test/integration/app-export-smooth.test.ts) skips
-// itself without this script's variable. Hidden windows; about four minutes a project.
+// itself without this script's variable. Hidden windows; about five minutes a project.
 // Usage: npm run measure:export-smooth [-- --project light|heavy] [--rounds 6] [--out <file.json>]
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";

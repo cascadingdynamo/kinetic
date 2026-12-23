@@ -40,9 +40,16 @@ it("reports each kind against its limit, and the long frames of all of them", ()
       inputs: [5],
       pictures: Array(10).fill(34),
     },
-    ...{ mainLag: 6, painted: [17], exported: 100, load: 3 },
+    ...{ mainLag: 6, painted: Array(10).fill(17), exported: 100, load: 3 },
+    sound: exporting ? ["ok", "late", "held"] : ["ok"],
   });
-  const text = report([stretch(false, 18), stretch(true, 120)]);
+  const typed = { ...stretch(true, 18), kind: "type", pictures: [900] };
+  const text = report([
+    stretch(false, 18),
+    stretch(true, 120),
+    { ...typed, exporting: false },
+    typed,
+  ]);
   expect(text).toContain(
     "| play | frame p95 | 18.0 (18.0–18.0) | 120.0 (120.0–120.0) | 27.0 | worse |",
   );
@@ -50,5 +57,12 @@ it("reports each kind against its limit, and the long frames of all of them", ()
     "| play | picture p95 | 34.0 (34.0–34.0) | 34.0 (34.0–34.0) | 66.7 | ok |",
   );
   expect(text).not.toContain("input p95");
-  expect(text).toContain("With export: 10 frames over 100 ms");
+  expect(text).toContain("With export: 10 frames over 100 ms (play, play,");
+  expect(text).toContain("Without export: 0 frames over 100 ms in");
+  // painted only on a change: typing has no such number
+  expect(text).toContain("| play | paint p95 |");
+  expect(text).not.toContain("| type | paint p95 |");
+  expect(text).toContain(
+    "3 blocks of sound, 1 late, 1 after a gap. Longest wait for a new Preview picture while playing or scrubbing: 34.0 ms.",
+  );
 });

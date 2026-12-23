@@ -5,22 +5,26 @@
  *
  * One app, and in every round the same editing with and without an export, the one that goes first
  * by turns, so that the computer's other load falls on both:
- * - whole: playing while a short export starts, draws, is checked and saved;
- * - play, scrub, drag, type: playing, dragging the playhead over the ruler, dragging a clip on the
+ * - whole: playing, with sound, while a short export starts, draws, is checked and saved;
+ * - play, scrub, drag, type: playing with sound, dragging the playhead over the ruler, dragging a clip on the
  *   Timeline, and typing a clip's rotation, each while a long export draws.
  *
  * The window is off-screen. Chromium doesn't throttle it (the test asks), and the frames that
  * really reached main are timed beside the page's own. Its frames come from a 60 Hz timer instead of a
  * screen, and each is copied to main, with and without an export. At the end the page is made slow
  * on purpose, to show that the measurement sees it.
+ *
+ * The sound goes the whole way to an output without a device (test apps have no other), so nothing
+ * is heard. Not measured: how soon a typed value or a dragged clip shows in the Preview.
  */
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { cpus, loadavg } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import type { ExportState } from "../../src/shared/exports.js";
 import { pngFile } from "../helpers/media-files.js";
 import { median, percentile, report, type Stretch } from "../helpers/smooth-report.js";
+import { wavFile } from "../helpers/sound-bytes.js";
 import { clickOn, FRAMES_WAIT_MS, press, typeText } from "./app-harness.js";
 import { numberInput, select } from "./inspector-window.js";
 import { timelineProject } from "./timeline-project.js";
@@ -34,6 +38,8 @@ const heavy = run.project === "heavy";
 const LENGTH = 36_000;
 /** Frames of the short export. */
 const SHORT = heavy ? 120 : 900;
+/** Seconds of sound from the start: longer than any stretch plays. */
+const SOUND_S = 60;
 /** Input events or waits of a stretch, one every STEP_MS. */
 const STEPS = 250;
 const STEP_MS = 16;
@@ -42,7 +48,7 @@ const SESSION = `${STORE}.project.sessionId`;
 
 const { project, openTimeline } = timelineWindows();
 
-/** A 1080p project: moving shapes and words, or with them a slow component and large pictures. */
+/** A 1080p project with sound: moving shapes and words, or with them a slow component and large pictures. */
 function film(): string {
   const move = (clip: string, to: number) => ({
     x: {
@@ -86,15 +92,27 @@ function film(): string {
       ),
     ),
     track("back", clip("back", "Gradient", { from: "#101040", to: "#401010" })),
+    {
+      ...{ id: "track-music", name: "music", kind: "audio" },
+      clips: [{ id: "music", asset: "tone", from: 0, duration: SOUND_S * 30, volume: 0.6 }],
+    },
   ]);
   const dir = project({
     ...doc,
-    assets: pictures.map((id) => ({
-      id: `picture-${id}`,
-      type: "image",
-      path: `assets/${id}.png`,
-    })),
+    assets: [
+      { id: "tone", type: "audio", path: "assets/tone.wav" },
+      ...pictures.map((id) => ({
+        id: `picture-${id}`,
+        type: "image",
+        path: `assets/${id}.png`,
+      })),
+    ],
   });
+  mkdirSync(join(dir, "assets"), { recursive: true });
+  writeFileSync(
+    join(dir, "assets", "tone.wav"),
+    wavFile(48_000 * SOUND_S, { rate: 48_000, channels: 2 }),
+  );
   for (const [i, id] of pictures.entries())
     writeFileSync(
       join(dir, "assets", `${id}.png`),
@@ -117,9 +135,11 @@ export default defineComponent({ name: "Slow", props: {}, draw(ctx, _p, { frame 
 /** The playhead on the clip that is edited, so that the Preview draws each change. */
 const HELD_SHOWN = `(${STORE}.setFrame(12000), 0)`;
 
-/** Notes, in the page, each animation frame, each new picture and when each input was drawn. */
+/** Notes, in the page, each animation frame, each new picture, how long each input waited for the
+    end of the next frame (whether or not its change was in it), and each block of sound. */
 const RECORD = `(() => {
-  const r = (window.__smooth = { gaps: [], inputs: [], pictures: [], waiting: [], slow: 0 });
+  const r = (window.__smooth = { gaps: [], inputs: [], pictures: [], sound: [], waiting: [], slow: 0 });
+  window.__kineticPreview.sound.watch = (b) => r.sound.push(b.held ? "held" : b.late ? "late" : "ok");
   const canvas = document.querySelector("[data-preview-canvas]");
   let last = 0, shown = canvas.dataset.shown, at = 0, n = 0;
   r.note = (e) => r.waiting.push(e.timeStamp);
@@ -148,7 +168,8 @@ const READ = `(() => {
   const r = window.__smooth;
   cancelAnimationFrame(r.raf);
   for (const type of ["pointermove", "keydown"]) window.removeEventListener(type, r.note, true);
-  return { gaps: r.gaps, inputs: r.inputs, pictures: r.pictures };
+  window.__kineticPreview.sound.watch = null;
+  return { gaps: r.gaps, inputs: r.inputs, pictures: r.pictures, sound: r.sound };
 })()`;
 
 it.skipIf(!asked)(
@@ -191,7 +212,7 @@ it.skipIf(!asked)(
       await a.pace();
       await a.ui(`${RECORD}, window.__smooth.slow = ${slow}, 0`);
       await edit();
-      const seen = (await a.ui(READ)) as Pick<Stretch, "gaps" | "inputs" | "pictures">;
+      const seen = (await a.ui(READ)) as Pick<Stretch, "gaps" | "inputs" | "pictures" | "sound">;
       const { mainLag, painted } = await a.pace();
       const seconds = seen.gaps.reduce((n, g) => n + g, 0) / 1000;
       const stretch: Stretch = {
@@ -232,6 +253,7 @@ it.skipIf(!asked)(
       const stretch = await work();
       press(a, "Space");
       await a.waitFor(`!${STORE}.playback.playing`);
+      expect((stretch as Stretch).sound.length, "no sound was played").toBeGreaterThan(10);
       return stretch as Stretch;
     };
     const dragged = async (
@@ -246,6 +268,10 @@ it.skipIf(!asked)(
       );
       return { x, y, stretch };
     };
+    /** The dragged and typed-for clip's rotation, as the project has it. */
+    const rotation = () =>
+      a.ui(`${STORE}.project.load.project.tracks.flatMap((t) => t.clips)
+        .find((c) => c.id === "held").transform?.rotation ?? 0`);
     const ROTATION = numberInput("inspector.transform", "Rotation");
 
     const edits: Record<
@@ -280,6 +306,9 @@ it.skipIf(!asked)(
         await a.waitFor(`!!${ROTATION}`);
         await clickOn(a, { js: ROTATION });
         await a.waitFor(`document.activeElement === ${ROTATION}`);
+        const before = await rotation();
+        // other digits than the stretch before typed, so that the last value is a new one
+        const digits = about.round * 2 + Number(about.exporting);
         const stretch = await measure(about, () =>
           paced((n) => {
             // a key about every 80 ms: two digits, Enter (which saves), and all of it selected again
@@ -287,13 +316,12 @@ it.skipIf(!asked)(
             if (n % 5 !== 0) return;
             if (at % 4 === 0) void a.ui(`(${ROTATION}.focus(), ${ROTATION}.select(), 0)`);
             else if (at % 4 === 3) press(a, "Enter");
-            else typeText(a, String(1 + ((at + about.round) % 9)));
+            else typeText(a, String(1 + ((at + digits) % 9)));
           }),
         );
         press(a, "Escape");
         await a.whenSettled();
-        const doc = JSON.stringify(await a.ui(`${STORE}.project.load.project`));
-        expect(doc).toMatch(/"rotation":[1-9]/);
+        expect(await rotation()).not.toBe(before);
         return stretch;
       },
     };
@@ -325,7 +353,10 @@ it.skipIf(!asked)(
           });
         }
         for (const [kind, edit] of Object.entries(edits)) {
-          all.push(await edit({ round, kind, exporting }));
+          const stretch = await edit({ round, kind, exporting });
+          all.push(stretch);
+          if (exporting)
+            expect(stretch.exported, `${kind}: the export stood still`).toBeGreaterThan(0);
           const s = await state();
           expect(s?.state === "running" && s.done < s.total).toBe(exporting);
         }
