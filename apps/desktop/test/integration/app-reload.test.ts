@@ -146,10 +146,11 @@ describe("hot reload", () => {
 });
 
 /** Draws the picture, then tells through its clip error which load of this code drew it, how many
-    pictures the worker has decoded so far and how wide this one is. */
+    pictures the worker has decoded so far, how wide this one is and how often it was drawn. */
 const COUNTS = `import { defineComponent } from "kinetic";
 const g = globalThis as any;
 g.loads = (g.loads ?? 0) + 1;
+g.draws ??= 0;
 if (g.decodes === undefined) {
   g.decodes = 0;
   const decode = g.createImageBitmap;
@@ -164,7 +165,8 @@ export default defineComponent({
   draw(ctx, _props, _time, h) {
     const picture = h.image("pic");
     ctx.drawImage(picture, 0, 0);
-    throw new Error("load " + g.loads + ", decoded " + g.decodes + ", wide " + picture.width + ";");
+    const told = { load: g.loads, decoded: g.decodes, wide: picture.width, drawn: ++g.draws };
+    throw new Error(Object.entries(told).map((t) => t.join(" ")).join(", ") + ";");
   },
 });
 `;
@@ -278,6 +280,7 @@ describe("pictures over edits", () => {
       await a.waitFor(seen, { timeoutMs: OPEN_WAIT_MS, label: "the picture at first" });
       await a.whenSettled();
       const loads = (await a.ui(told("load"))) as number;
+      const draws = (await a.ui(told("drawn"))) as number;
 
       const pid = await a.gpuPid();
       if (!pid) throw new Error("the app has no GPU process");
@@ -290,7 +293,12 @@ describe("pictures over edits", () => {
         },
         { timeout: OPEN_WAIT_MS },
       );
-      await a.waitFor(seen, { label: "the picture back on screen, with nothing asked for" });
+      // the canvas can still hold the old picture here, so the new draw is counted: its answer
+      // replaces the picture before the count is told
+      await a.waitFor(`${told("drawn")} > ${draws}`, {
+        label: "the frame drawn again, with nothing asked for",
+      });
+      await a.waitFor(seen, { label: "the picture back on screen" });
 
       await a.ui(`${STORE}.setFrame(1)`);
       await a.whenSettled();

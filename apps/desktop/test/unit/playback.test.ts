@@ -517,6 +517,18 @@ describe("preview playback engine", () => {
     }
   });
 
+  it("redraws a frame by itself again after a move away and back", async () => {
+    redrawPreview();
+    await answer();
+    for (const frame of [1, 0]) {
+      st().setFrame(frame);
+      await answer();
+    }
+    redrawPreview();
+    expect(pending.map((p) => p.frame)).toEqual([0]);
+    await answer();
+  });
+
   it("draws an edit of a frame it no longer redraws by itself", async () => {
     redrawPreview();
     await answer();
