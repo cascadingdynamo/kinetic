@@ -106,11 +106,13 @@ describe("waveforms", () => {
         /noise|wave/i.test(t),
       ),
     ).toEqual([]);
-    expect(
-      ((await a.ui("window.__kineticTest.output()")) as string[]).filter((t) =>
-        t.includes("noise"),
-      ),
-    ).toHaveLength(1);
+    // the Timeline says so once, and so does the check of what the Preview can play
+    await a.waitFor(`${STORE}.soundProblems.length > 0`, { label: "the sound's check" });
+    const said = ((await a.ui("window.__kineticTest.output()")) as string[]).filter((t) =>
+      t.includes("noise"),
+    );
+    expect(said.filter((t) => t.includes("The Preview can't play"))).toHaveLength(1);
+    expect(said).toHaveLength(2);
     // the peaks: one cache file under the tone's hash; nothing in project.json or the history
     // The waveform is published only after its cache attempt settles.
     await a.whenSettled();

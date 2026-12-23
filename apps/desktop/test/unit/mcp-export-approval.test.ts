@@ -373,7 +373,7 @@ describe("one question for all an export needs", () => {
   });
 
   it.each([
-    ["x\"'y", 'x"\u2019y'],
+    ["x'\u2019y", "x\u2019\u2019y"],
     ["a\u00a0 b", "a\u00a0\u0301b"],
   ])("isn't put about %j beside %j, which would read the same in it", async (...names) => {
     const folders = names.map((n) => join(base, "p", n));

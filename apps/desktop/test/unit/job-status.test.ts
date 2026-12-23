@@ -50,6 +50,13 @@ it("says how far all of them are together, also before a size is known", () => {
   expect(html()).toContain('aria-label="Cancel Import"');
 });
 
+it("says when photos are converted, which is counted in photos and not in bytes", () => {
+  jobs = [{ ...job(1, 1, 4), step: "converting" }, job(2, 0, 9000)];
+  expect(html()).toContain("Converting 25%");
+  expect(html()).toContain("Converting HEIC photos");
+  expect(html()).not.toContain("Importing");
+});
+
 it("cancels every one of them", () => {
   const cancel = vi.fn();
   vi.stubGlobal("window", { kinetic: { imports: { cancel } } });

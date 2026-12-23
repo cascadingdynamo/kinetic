@@ -70,8 +70,10 @@ function gate() {
 
 let root: string;
 let photo: string;
-/** Held in the test that sets it: the first piece of a copy, or the page's change. */
+/** Held in the test that sets it: the first piece of a copy, the opening snapshot, or the
+    page's change. */
 let holdCopy: (() => Promise<void>) | undefined;
+let holdSnapshot: (() => Promise<void>) | undefined;
 let holdChange: (() => Promise<void>) | undefined;
 /** What the page does when it is asked to add the copies. */
 let onWrite: (w: ImportWrite) => void;
@@ -114,7 +116,7 @@ beforeEach(async () => {
   mkdirSync(home);
   photo = join(root, "photo.png");
   writeFileSync(photo, pngFile(30, 20));
-  holdCopy = holdChange = undefined;
+  holdCopy = holdSnapshot = holdChange = undefined;
   onWrite = () => {};
   const settings = new SettingsService(await SettingsStores.load(home));
   const main = registerBridgeHandlers({
@@ -134,6 +136,10 @@ beforeEach(async () => {
             await holdCopy?.();
           },
         };
+      },
+      async writeNew(path, data) {
+        if (path.includes("snapshots")) await holdSnapshot?.();
+        await REAL_IO.writeNew(path, data);
       },
       async rename(from, to) {
         if (to.endsWith("project.json")) await holdChange?.();
@@ -181,6 +187,48 @@ it.each(["closed", "switched"])(
     await leaving;
 
     expect(asked).not.toHaveBeenCalled();
+    for (const dir of [a, b]) {
+      expect(pictures(dir)).toEqual([]);
+      expect(textOf(dir)).toBe(before);
+    }
+  },
+);
+
+// closing waits for the opening snapshot, and the copy can end during that wait
+it.each(["closed", "switched"])(
+  "a project being %s, its snapshot still under way as the copy ends, isn't asked to add it",
+  async (how) => {
+    const [a, b] = [project("a"), project("b")];
+    const before = textOf(a);
+    const snapshot = gate();
+    holdSnapshot = snapshot.pass;
+    await call("project:open", a);
+    await snapshot.reached;
+    const copying = gate();
+    holdCopy = copying.pass;
+    const asked = vi.fn();
+    onWrite = (w) => {
+      asked();
+      void call("imports:written", w.id, false);
+    };
+    const running = importPhoto();
+    await copying.reached;
+
+    const old = sessionId;
+    const gone = vi.fn();
+    const leaving = (how === "closed" ? call("project:close") : call("project:open", b)).then(gone);
+    await vi.waitFor(async () => {
+      const r = (await call("imports:run", 2, old, "drop")) as ImportAnswer;
+      expect(r).toMatchObject({ problem: { code: "import.closed" } });
+    });
+    copying.open();
+    const answer = await running; // the import ends first: the snapshot is still held
+    expect(gone).not.toHaveBeenCalled();
+    snapshot.open();
+    await leaving;
+
+    expect(asked).not.toHaveBeenCalled();
+    expect(answer).toMatchObject({ ok: false, problem: { code: "import.closed" } });
     for (const dir of [a, b]) {
       expect(pictures(dir)).toEqual([]);
       expect(textOf(dir)).toBe(before);

@@ -11,6 +11,9 @@
  * clock moved more than one step while it was being drawn (`isDropping` on the clock's unwrapped
  * position, so a loop wrap is not a drop; a new anchor such as a seek skips the check).
  *
+ * The clock is what is heard while there is sound at 1x, else the computer's
+ * (`ui/preview/sound/player.ts`).
+ *
  * The worker draws the project as the Timeline's solo leaves it (`soloView`, #55): soloed
  * tracks are this computer's view, so only the Preview has them; an export reads project.json.
  */
@@ -32,12 +35,14 @@ import { layout } from "../../layout/index.js";
 import { notifyAll } from "../../listeners.js";
 import { keepFocusAcross } from "../../look/kit/focus-modality.js";
 import { setPageComponents } from "../../page-components.js";
+import type { Played } from "../../preview/sound/played.js";
+import { createPreviewSound } from "../../preview/sound/preview-sound.js";
 import { isSuperseded, PreviewWorker } from "../../preview/worker-client.js";
 import { subscribeSettings } from "../../settings/registry.js";
 import { soloTracks } from "../../solo.js";
 import { playStartFrame, type StoreState, useStore } from "../../store.js";
 import { activeRange, type PlayRange } from "../play-range.js";
-import { isDropping, nextFrame, rawFrame } from "./clock.js";
+import { isDropping, nextFrame, playedFrames, rawFrame } from "./clock.js";
 import { samePicture } from "./same-picture.js";
 
 /** How long "Dropping frames" stays up after the last late frame, so it doesn't flicker. */
@@ -123,10 +128,14 @@ let failedFrame: number | null = null;
 /** The frame that waits for a file on its way (`lacksAwaited`): the last picture stays meanwhile. */
 let waiting: { view: LoadPayload; frame: number } | null = null;
 let raf = 0;
-/** Where the clock started counting; `gen` changes at every new anchor (play, seek, speed, loop, range). */
-let anchor = { frame: 0, ms: 0, gen: 0, range: null as PlayRange | null };
+/** Where playback started counting; `gen` changes at every new anchor (play, seek, speed, loop, range). */
+let anchor = { frame: 0, gen: 0, range: null as PlayRange | null };
+/** The project's sound, and with it the time since the anchor: `sound.player.elapsed()`. */
+export const sound = createPreviewSound();
 /** The frame the clock itself last set, to tell it apart from a seek while playing. */
 let clockFrame: number | null = null;
+/** Playback pauses because its last frame has come: that frame's sound is still heard. */
+let ending = false;
 let lastDropMs = Number.NEGATIVE_INFINITY;
 let running = false;
 /** Whether entering preview full screen also made the window full screen (undone on exit). */
@@ -191,6 +200,7 @@ export function startPlayback(): () => void {
     running = false;
     cancelAnimationFrame(raf);
     raf = 0;
+    sound.close();
     worker?.dispose();
     worker = undefined;
     loaded = undefined;
@@ -276,18 +286,22 @@ function sync(s: StoreState, prev: StoreState): void {
 
   const p = s.playback;
   const q = prev.playback;
+  // what the picture shows of the project, its solo too, is what sounds
+  sound.sync(s, view?.project, q.playing && p.playing && p.speed === 1 ? played(s) : null);
   if (p.playing) {
     const range = activeRange();
     const changed = range?.in !== anchor.range?.in || range?.out !== anchor.range?.out;
+    const fps = s.project?.fps !== prev.project?.fps;
     const seek = p.frame !== q.frame && p.frame !== clockFrame;
-    if (!q.playing || p.speed !== q.speed || p.loop !== q.loop || changed || seek) {
+    if (!q.playing || p.speed !== q.speed || p.loop !== q.loop || changed || seek || fps) {
       // A new range or loop mode must count from the visible frame, never past wraps.
       // Outside the range, move the anchor itself back inside before counting elapsed time.
       const frame =
         range && (p.frame < range.in || p.frame > range.out)
           ? playStartFrame(p.frame, p.speed > 0 ? 1 : -1, p.loop, range, range.out)
           : p.frame;
-      anchor = { frame, ms: performance.now(), gen: anchor.gen + 1, range };
+      anchor = { frame, gen: anchor.gen + 1, range };
+      sound.player.anchor(p.speed === 1 ? played(s) : null);
       clockFrame = frame;
       if (frame !== p.frame) s.setFrame(frame);
     }
@@ -297,9 +311,25 @@ function sync(s: StoreState, prev: StoreState): void {
     cancelAnimationFrame(raf);
     raf = 0;
     clockFrame = null;
+    if (ending) sound.player.letOut();
+    else sound.player.stop();
     if (p.dropping) store().setDropping(false);
   }
+  // a jump, also while the last frame's sound is still heard
+  else if (!p.playing && p.frame !== q.frame) sound.player.stop();
   pump();
+}
+
+/** What is played from the anchor on, for the sound. */
+function played(s: StoreState): Played | null {
+  if (!s.project) return null;
+  const range = anchor.range ? { from: anchor.range.in, to: anchor.range.out } : undefined;
+  return {
+    frame: anchor.frame,
+    ...playedFrames(s.project.length, range),
+    loop: s.playback.loop,
+    fps: s.project.fps,
+  };
 }
 
 /**
@@ -327,8 +357,8 @@ function clockRaw(): number | null {
   if (!s.playback.playing || !s.project) return null;
   return rawFrame({
     startFrame: anchor.frame,
-    startMs: anchor.ms,
-    nowMs: performance.now(),
+    startMs: 0,
+    nowMs: sound.player.elapsed(),
     fps: s.project.fps,
     speed: s.playback.speed,
   });
@@ -336,14 +366,13 @@ function clockRaw(): number | null {
 
 function tick(): void {
   raf = 0;
-  const now = performance.now();
   const s = store();
   const project = s.project;
   if (!s.playback.playing || !project) return;
   const { frame, ended } = nextFrame({
     startFrame: anchor.frame,
-    startMs: anchor.ms,
-    nowMs: now,
+    startMs: 0,
+    nowMs: sound.player.elapsed(),
     fps: project.fps,
     speed: s.playback.speed,
     duration: project.length,
@@ -356,7 +385,11 @@ function tick(): void {
     clockFrame = frame;
     s.setFrame(frame);
   }
-  if (ended) store().pause();
+  if (ended) {
+    ending = true;
+    store().pause();
+    ending = false;
+  }
 }
 
 function loadWorker(w: PreviewWorker, load: LoadPayload, view: LoadPayload): void {

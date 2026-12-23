@@ -63,8 +63,8 @@ export interface ResolvableProject {
  * clips. (Locked tracks still play: a lock is an editing rule.)
  *
  * The mix (sound/) starts here, through `resolveSound`. Never read `project.tracks` for sound
- * directly, so muted tracks and disabled clips stay silent. Neither the Preview nor an export calls
- * the mix yet (#434, #435): export-sound.ts counts what an export leaves out.
+ * directly, so muted tracks and disabled clips stay silent. An export doesn't call the mix
+ * yet (#435): export-sound.ts counts what it leaves out.
  */
 export function audibleAudioClips(project: {
   tracks: ReadonlyArray<{ kind: string; clips: ReadonlyArray<unknown>; muted?: boolean }>;

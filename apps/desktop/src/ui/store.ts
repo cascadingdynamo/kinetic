@@ -84,6 +84,9 @@ export interface StoreState {
       components, fonts/images that don't decode). Cleared by every payload. Show
       `allProblems(state)`, not either list alone. */
   workerProblems: Problem[];
+  /** Sounds the Preview can't play (`ui/preview/sound/preview-sound.ts`), kept over a reload until
+      it has looked again. */
+  soundProblems: Problem[];
   /** The open project's first full check pass is in: the preview worker answered its first load
       (or failed to), or it is never drawn (a newer Kinetic's). Until then an entry of the muted
       checks that nothing reports is not yet known to be idle. Reset by open and close only, so a
@@ -113,6 +116,7 @@ export interface StoreState {
   showDocument(doc: unknown): void;
   /** The worker's problems for `load`; dropped if `load` is no longer the current project's. */
   setWorkerProblems(load: LoadPayload, problems: Problem[]): void;
+  setSoundProblems(problems: Problem[]): void;
   /** The worker couldn't load `load`: its check pass is over all the same (`checksSettled`). */
   settleChecks(load: LoadPayload): void;
   /** Back to no project open (the user closed it). */
@@ -219,18 +223,27 @@ function heldClips(load: LoadPayload) {
 }
 
 const problemKey = (p: Problem) => JSON.stringify([p.severity, p.code, p.message, p.path]);
-let merged: { problems: Problem[]; worker: Problem[]; all: Problem[] } | undefined;
+let merged:
+  | { problems: Problem[]; worker: Problem[]; sound: Problem[]; all: Problem[] }
+  | undefined;
 
 /**
- * Every problem of the open project: main's, then the worker's, each listed once. Returns the
- * same array while neither list changes, so it is safe as a store selector.
+ * Every problem of the open project: main's, the worker's, then the sounds', each listed once. Returns the
+ * same array while no list changes, so it is safe as a store selector.
  */
-export function allProblems(s: Pick<StoreState, "problems" | "workerProblems">): Problem[] {
-  if (merged?.problems === s.problems && merged.worker === s.workerProblems) return merged.all;
+export function allProblems(
+  s: Pick<StoreState, "problems" | "workerProblems" | "soundProblems">,
+): Problem[] {
+  if (
+    merged?.problems === s.problems &&
+    merged.worker === s.workerProblems &&
+    merged.sound === s.soundProblems
+  )
+    return merged.all;
   let all = s.problems;
-  if (s.workerProblems.length > 0) {
+  if (s.workerProblems.length + s.soundProblems.length > 0) {
     const seen = new Set(s.problems.map(problemKey));
-    const extra = s.workerProblems.filter((p) => {
+    const extra = [...s.workerProblems, ...s.soundProblems].filter((p) => {
       const k = problemKey(p);
       if (seen.has(k)) return false;
       seen.add(k);
@@ -238,7 +251,7 @@ export function allProblems(s: Pick<StoreState, "problems" | "workerProblems">):
     });
     if (extra.length > 0) all = [...s.problems, ...extra];
   }
-  merged = { problems: s.problems, worker: s.workerProblems, all };
+  merged = { problems: s.problems, worker: s.workerProblems, sound: s.soundProblems, all };
   return all;
 }
 
@@ -259,6 +272,7 @@ export const useStore = create<StoreState>()((set, get) => ({
   project: null,
   problems: [],
   workerProblems: [],
+  soundProblems: [],
   checksSettled: false,
   clipErrors: [],
   playback: INITIAL_PLAYBACK,
@@ -287,6 +301,7 @@ export const useStore = create<StoreState>()((set, get) => ({
           waveSources: p.waveSources,
         },
         opens: p.reason === "open" ? s.opens + 1 : s.opens,
+        ...(p.reason === "open" ? { soundProblems: [] } : {}),
         problems: p.problems,
         workerProblems: crashProblems(load.recovery, []),
         clipErrors: withCrashes([], heldClips(load)),
@@ -387,6 +402,10 @@ export const useStore = create<StoreState>()((set, get) => ({
     set({ workerProblems: problems, checksSettled: true });
   },
 
+  setSoundProblems(soundProblems) {
+    if (soundProblems.length + get().soundProblems.length > 0) set({ soundProblems });
+  },
+
   settleChecks(load) {
     if (get().project?.load !== load || get().checksSettled) return;
     set({ checksSettled: true });
@@ -397,6 +416,7 @@ export const useStore = create<StoreState>()((set, get) => ({
       project: null,
       problems: [],
       workerProblems: [],
+      soundProblems: [],
       checksSettled: false,
       clipErrors: [],
       playback: { ...INITIAL_PLAYBACK },
