@@ -224,9 +224,14 @@ function keyOf(el: Element): { body: string | null; key: string; named: boolean 
   };
 }
 
-/** `tag` elements under `root` with `key`. */
+/** Not a twin that is only there to be measured, as the Preview's Export has: that one can't take
+    the focus. What was taken out of the page has no style to ask, so its `data-out` tells. */
+const inSight = (e: Element): boolean =>
+  e.isConnected ? e.checkVisibility({ visibilityProperty: true }) : !e.closest("[data-out]");
+
+/** `tag` elements in sight under `root` with `key`. */
 function lookAlikes(root: ParentNode, tag: string, key: string): Element[] {
-  return [...root.querySelectorAll(tag)].filter((e) => keyOf(e).key === key);
+  return [...root.querySelectorAll(tag)].filter((e) => keyOf(e).key === key && inSight(e));
 }
 
 function markOf(el: Element): Mark | null {

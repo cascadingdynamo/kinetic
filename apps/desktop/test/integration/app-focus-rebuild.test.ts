@@ -49,6 +49,8 @@ const NOW = `(() => { const e = document.activeElement; return { id: __id(e),
   shown: !!e && e !== document.body && e.getClientRects().length > 0 }; })()`;
 type Now = { id: string; open: number; shown: boolean };
 const FULL = "!!document.querySelector('body > .k-preview--full')";
+/** Full Screen Preview's last control has the focus: Export, with its word. */
+const ON_LAST = "document.activeElement.matches('[data-preview-full] [data-export=word] button')";
 
 let a: AppHarness;
 
@@ -77,7 +79,7 @@ describe("a rebuild keeps the keyboard on its control (#78)", () => {
     await a?.quit("cleanup");
   });
 
-  it.each(["playback.toggle", "playback.stepForward", "view.previewFullscreen"])(
+  it.each(["playback.toggle", "playback.stepForward", "playback.loop", "view.previewFullscreen"])(
     "Ctrl+B on and off keeps it on %s",
     async (command) => {
       await tabTo(`[data-command="${command}"]`);
@@ -91,6 +93,33 @@ describe("a rebuild keeps the keyboard on its control (#78)", () => {
       }
     },
   );
+
+  it("Ctrl+B and F take it from Export's icon to its button with the word, and back", async () => {
+    const [width, height] = (await a.ui("[innerWidth, innerHeight]")) as [number, number];
+    const on = (form: string) =>
+      a.ui(`!!document.activeElement.closest('[data-export=${form}]:not([data-out])')`);
+    await a.emulateViewport(1100, height);
+    try {
+      await calm();
+      await tabTo('[data-command="file.export"]');
+      expect(await on("icon")).toBe(true);
+      const toggles: [() => void, () => void][] = [
+        [() => press(a, "b", [MOD]), () => press(a, "b", [MOD])],
+        [() => press(a, "F"), () => press(a, "Escape")],
+      ];
+      for (const [widen, narrow] of toggles) {
+        widen();
+        await calm();
+        expect(await on("word")).toBe(true);
+        narrow();
+        await calm();
+        expect(await on("icon")).toBe(true);
+      }
+    } finally {
+      await a.emulateViewport(width, height);
+      await calm();
+    }
+  });
 
   it("Ctrl+B parks focus in Preview and returns it to the Timeline control", async () => {
     await tabTo("[data-panel-body='timeline']");
@@ -232,9 +261,7 @@ describe("a rebuild keeps the keyboard on its control (#78)", () => {
     expect(await a.ui(viewport)).toBe(true);
     press(a, "Tab", ["shift"]);
     await a.settle();
-    const last = await a.ui(
-      `document.activeElement.matches('[data-preview-full] [data-command="view.previewFullscreen"]')`,
-    );
+    const last = await a.ui(ON_LAST);
     press(a, "Tab");
     await a.settle();
     const first = await a.ui(viewport);
@@ -264,9 +291,7 @@ describe("a rebuild keeps the keyboard on its control (#78)", () => {
     })()`);
     press(a, "Tab", ["shift"]);
     await a.settle();
-    const last = await a.ui(
-      `document.activeElement.matches('[data-preview-full] [data-command="view.previewFullscreen"]')`,
-    );
+    const last = await a.ui(ON_LAST);
     press(a, "Tab");
     await a.settle();
     const first = await now();
@@ -536,12 +561,13 @@ it("Tab reaches the Compact suggestion above Full Screen Preview in both directi
         const e = document.activeElement;
         if (!e.checkVisibility({ visibilityProperty: true }) || e.closest('[inert]')) return 'hidden';
         if (e.closest('.k-toasts')) return e.innerText || e.getAttribute('aria-label');
+        if (e.closest('[data-export]')) return e.innerText;
         return e.closest('[data-preview-full]') ? e.dataset.command ?? 'Preview' : e.tagName;
       })()`);
     };
     const actions = ["Use Compact", "Don't Ask Again", "Close"];
     for (const name of [...actions].reverse()) expect(await step(true)).toBe(name);
-    expect(await step(true)).toBe("view.previewFullscreen");
+    expect(await step(true)).toBe("Export");
     for (const name of actions) expect(await step(false)).toBe(name);
     expect(await step(false)).toBe("Preview");
     expect(await narrow.ui(viewport)).toBe(true);

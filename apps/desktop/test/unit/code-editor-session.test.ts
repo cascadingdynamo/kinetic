@@ -626,7 +626,7 @@ describe("a refused save is tried again before it counts as lost (review 48B I1)
     d.refuseAll("code.readOnly");
     await s.save(T, "a!");
     expect(s.unsavedFiles()).toEqual([T]);
-    // the user chose to quit without it: no longer counted (the ending still tries once more)
+    // the user chose to quit without it: no longer counted, nor written
     s.acceptLoss();
     expect(s.unsavedFiles()).toEqual([]);
     // a new refusal counts again
@@ -1130,15 +1130,44 @@ describe("project exit with typing held only by Undo", () => {
     expect(s.unsavedFiles()).toEqual([]);
   });
 
-  it("respects a discard when its final retry creates a recovery, and restores it if the quit stops", async () => {
-    const { s } = await editor();
+  it("respects a discard in the ending's retry, and keeps the typing again if the quit stops", async () => {
+    const { s, d } = await editor();
     const resume = s.acceptLoss();
     await s.settled();
+    await s.reload();
     expect(s.unsavedFiles()).toEqual([]);
+    expect([d.files[T], s.get().tabs[0]?.text]).toEqual(["outside", "draft"]);
     resume();
+    await s.settled();
     expect(s.unsavedFiles()).toEqual([T]);
     s.reset();
     expect(s.unsavedFiles()).toEqual([]);
+  });
+
+  it("a merge under way when the typing is given up isn't written, until the quit stops", async () => {
+    const d = disk({ [T]: "old" });
+    const merged = Promise.withResolvers<string>();
+    const asked = Promise.withResolvers<void>();
+    const s = createEditorSession({
+      ...d.deps,
+      outside: async () => true,
+      merge: () => {
+        asked.resolve();
+        return merged.promise;
+      },
+    });
+    await s.open(T);
+    s.typed(T, "draft");
+    d.otherProgram(T, "outside");
+    const reload = s.reload();
+    await asked.promise;
+    const resume = s.acceptLoss();
+    merged.resolve("both");
+    await reload;
+    expect(d.files[T]).toBe("outside");
+    resume();
+    await s.settled();
+    expect(d.files[T]).toBe("both");
   });
 
   it("never extends a discard to typing made after confirmation", async () => {

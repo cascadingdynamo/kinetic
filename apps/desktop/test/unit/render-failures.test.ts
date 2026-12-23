@@ -3,6 +3,7 @@
  * With a stand-in for Electron; the real window: integration/render-host.test.ts.
  */
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -20,6 +21,7 @@ import * as partial from "../../src/main/export-partial.js";
 import { FailedCalls } from "../../src/main/failed-calls.js";
 import { layoutOf } from "../../src/main/frame-strip.js";
 import * as space from "../../src/main/free-space.js";
+import { failureOf } from "../../src/main/mcp/export-file.js";
 import * as mp4 from "../../src/main/mp4-check.js";
 import type { LoadedProject } from "../../src/main/project-folder.js";
 import { RenderHost } from "../../src/main/render-host.js";
@@ -1523,6 +1525,31 @@ it("discards the partial if the host dies while writing", async () => {
     page.gone();
   }, /render host process gone/);
 });
+
+// chmod doesn't stop root, and Windows has no such modes
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "tells a picture it can't read from a video it can't save, with the system's error kept",
+  async () => {
+    const logo = join(page.profile, "logo.png");
+    writeFileSync(logo, "picture");
+    chmodSync(logo, 0);
+    const p = forExport();
+    const assets = [{ id: "logo", type: "image", path: "logo.png" }];
+    const shown = {
+      ...p,
+      json: { ...(p.json as object), assets },
+      assetFiles: new Map([["logo", logo]]),
+    };
+    const out = join(page.profile, "out.mp4");
+    const error = await host.exportMp4(shown, out).catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: "EACCES", message: expect.stringContaining(logo) });
+    expect(failureOf(error)).toMatchObject({
+      code: "export.blocked",
+      wrong: [expect.stringMatching(/logo\.png.*permission denied/)],
+    });
+    expect(existsSync(`${out}.partial`)).toBe(false);
+  },
+);
 
 it("names an export's missing folder before the project's, and before both a name ending in .asar", async () => {
   const missing = join(page.profile, "missing", "a.mp4");

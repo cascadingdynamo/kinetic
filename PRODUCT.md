@@ -20,7 +20,7 @@ AI agents are users too. They bring no knowledge of Kinetic, so Kinetic holds th
 
 ## Product Purpose
 
-An open-source, programmable motion graphics editor for people and AI agents. An agent or a person builds a video from components, clips and keyframes; the person can change it by hand in the app. The command line and agents can export the video; export from the app itself is [planned](ROADMAP.md).
+An open-source, programmable motion graphics editor for people and AI agents. An agent or a person builds a video from components, clips and keyframes; the person can change it by hand in the app. People can export the video from the app, and the command line and agents can export it too.
 
 It succeeds when a person can finish a production from creation to export, and an agent can create, inspect and revise one without asking the person for facts Kinetic knows.
 

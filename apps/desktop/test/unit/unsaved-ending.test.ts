@@ -27,6 +27,7 @@ type History = typeof import("../../src/ui/history.js");
 type Ending = typeof import("../../src/ui/shell/unsaved-ending.js");
 let h: History;
 let ending: Ending;
+let unsaved: typeof import("../../src/ui/unsaved-sources.js");
 let held: boolean[];
 /** The unsaved counts told with each hold. */
 let counts: (number | undefined)[];
@@ -41,6 +42,7 @@ beforeEach(async () => {
   closed = 0;
   resumed.clear();
   vi.stubGlobal("window", {
+    addEventListener() {},
     kinetic: {
       app: {
         onRunsOn(fn: () => void) {
@@ -61,13 +63,16 @@ beforeEach(async () => {
           held.push(on);
           counts.push(count);
         }),
+        close: async () => void closed++,
       },
     },
-    close: () => void closed++,
+    // the page's own close would skip main's close event, and with it the quit
+    close: () => expect.unreachable(),
   });
   vi.resetModules();
   h = await import("../../src/ui/history.js");
   ending = await import("../../src/ui/shell/unsaved-ending.js");
+  unsaved = await import("../../src/ui/unsaved-sources.js");
   const store = await import("../../src/ui/store.js");
   h.gatePayload(
     {
@@ -128,7 +133,7 @@ describe("unsaved changes at the end", () => {
       vi.mocked(window.kinetic.project.applyBatch).mockReturnValueOnce(new Promise(() => {}));
       void keepOne();
       const closing = ending.confirmLoseUnsaved("close");
-      await vi.advanceTimersByTimeAsync(ending.ANSWER_WAIT_MS);
+      await vi.advanceTimersByTimeAsync(h.ANSWER_WAIT_MS);
       expect(await closing).toBe(false);
       const { useStore } = await import("../../src/ui/store.js");
       expect(useStore.getState().toasts).toHaveLength(1);
@@ -193,6 +198,154 @@ describe("unsaved changes at the end", () => {
     await ending.closeBlocked("settings");
     expect(asked).toEqual([]);
     expect(closeRequests).toEqual(["settings"]);
+  });
+});
+
+describe("a running export at the end", () => {
+  let tell: (state: string) => void;
+  const EXPORT = {
+    ...{ id: 1, name: "a.mp4", project: "a", step: "drawing", done: 0, total: 9 },
+    ...{
+      warnings: [],
+      notes: [],
+      failedClips: 0,
+      unlikeFrames: null,
+      soundsLeftOut: 0,
+      by: "ending",
+    },
+  };
+  const start = vi.fn(async () => ({ ok: true, id: 1 }));
+  /** The page connected to an export that runs. */
+  async function exporting(before: unknown = null) {
+    let hear = (_: unknown) => {};
+    Object.assign(window.kinetic, {
+      exports: {
+        state: async () => before,
+        onState: (cb: (s: unknown) => void) => {
+          hear = cb;
+          return () => {};
+        },
+        start,
+      },
+    });
+    // no control has the keyboard: nothing to follow when the status bar's export goes
+    vi.stubGlobal("document", { activeElement: null, body: null });
+    tell = (state) => hear({ ...EXPORT, state });
+    const job = await import("../../src/ui/export-job.js");
+    job.connectExports();
+    ending.holdCloseWhileUnsaved();
+    if (!before) tell("running");
+    await vi.waitFor(() => expect(job.exportRunning()).toBe(true));
+    return job;
+  }
+
+  it("holds the close, and quits only on Stop and Quit", async () => {
+    await exporting();
+    expect(held.at(-1)).toBe(true);
+    await ending.closeBlocked();
+    expect(asked).toMatchObject([
+      { title: "Stop the export and quit?", action: "Stop and Quit", cancel: "Keep Exporting" },
+    ]);
+    expect([closed, held.at(-1)]).toEqual([0, true]);
+    answer = true;
+    await ending.closeBlocked();
+    expect([closed, held.at(-1)]).toEqual([1, false]);
+    // the quit was turned back: the next export is asked about again
+    for (const fn of resumed) fn();
+    tell("cancelled");
+    tell("running");
+    expect(held.at(-1)).toBe(true);
+  });
+
+  it("lets go by itself once the export is over", async () => {
+    await exporting();
+    tell("done");
+    expect(held.at(-1)).toBe(false);
+    await ending.closeBlocked();
+    expect([asked.length, closed]).toEqual([0, 1]);
+  });
+
+  it("holds it for a page that was reloaded meanwhile", async () => {
+    await exporting({ ...EXPORT, state: "running" });
+    expect(held.at(-1)).toBe(true);
+  });
+
+  it("asks about unsaved changes too, and either no keeps the export", async () => {
+    await exporting();
+    await keepOne();
+    const { confirm } = await import("../../src/ui/look/kit/confirm.js");
+    vi.mocked(confirm).mockResolvedValueOnce(true);
+    await ending.closeBlocked();
+    expect(
+      vi
+        .mocked(confirm)
+        .mock.calls.slice(-2)
+        .map(([o]) => o.title),
+    ).toEqual(["Stop the export and quit?", "Quit without saving changes?"]);
+    expect([closed, held.at(-1), h.unsavedCount()]).toEqual([0, true, 1]);
+    await h.discardUnsaved();
+    expect(held.at(-1)).toBe(true);
+  });
+
+  it("Stop and Quit alone doesn't give up unsaved typing: its own question does", async () => {
+    await exporting();
+    const discard = vi.fn(() => () => {});
+    const off = unsaved.registerUnsavedSource({
+      files: () => (discard.mock.calls.length ? [] : ["components/Title.ts"]),
+      subscribe: () => () => {},
+      discard,
+    });
+    const { confirm } = await import("../../src/ui/look/kit/confirm.js");
+    vi.mocked(confirm).mockResolvedValueOnce(true);
+    await ending.closeBlocked();
+    expect([closed, discard.mock.calls.length]).toEqual([0, 0]);
+    answer = true;
+    await ending.closeBlocked();
+    expect([closed, discard.mock.calls.length]).toEqual([1, 1]);
+    off();
+  });
+
+  it("holds the close again when the quit is turned back while the export still runs", async () => {
+    await exporting();
+    answer = true;
+    await ending.closeBlocked();
+    expect(held.at(-1)).toBe(false);
+    for (const fn of resumed) fn();
+    expect(held.at(-1)).toBe(true);
+  });
+
+  it("asks in the main window, which the quit brings forward, whichever window had the focus last", async () => {
+    await exporting();
+    await keepOne();
+    const { setWindowScope, uiWindowKey } = await import("../../src/ui/window-scope.js");
+    const off = setWindowScope({
+      current: () => "code-editor",
+      kindOf: (key) => key,
+      documentOf: () => undefined,
+      drawsUi: () => true,
+      focus: () => {},
+    });
+    const { confirm } = await import("../../src/ui/look/kit/confirm.js");
+    const at: string[] = [];
+    const ask = async () => {
+      at.push(uiWindowKey());
+      return true;
+    };
+    vi.mocked(confirm).mockImplementationOnce(ask).mockImplementationOnce(ask);
+    await ending.closeBlocked();
+    expect(at).toEqual(["main", "main"]);
+    off();
+  });
+
+  it("doesn't touch closing the project, and refuses to start with changes unsaved", async () => {
+    const job = await exporting();
+    expect(await ending.confirmLoseUnsaved("close")).toBe(true);
+    const ask = { sessionId: 1, name: "a" };
+    expect(await job.startExport(ask)).toEqual({ ok: true, id: 1 });
+    await keepOne();
+    start.mockClear();
+    expect(await job.startExport(ask)).toMatchObject({ problem: { code: "export.notSaved" } });
+    expect(start).not.toHaveBeenCalled();
   });
 });
 
@@ -272,7 +425,7 @@ describe("invalid input at the end (#286)", () => {
     const focus = vi.fn();
     const corrected = ending.holdEndingInput("settings", focus);
     expect(window.kinetic.window.setCloseHeld).toHaveBeenLastCalledWith(true, 0, false);
-    expect(ending.unsavedTotal()).toBe(0);
+    expect(unsaved.unsavedTotal()).toBe(0);
     await keepOne();
     await ending.closeBlocked();
     expect(focus).toHaveBeenCalledOnce();
@@ -320,7 +473,7 @@ describe("unsaved work in editors joins the one question (review 48B C2)", () =>
   it("holds the main window's close while a source holds a file, and counts it", async () => {
     const off = ending.holdCloseWhileUnsaved();
     const s = source([]);
-    const offSrc = ending.registerUnsavedSource(s.src);
+    const offSrc = unsaved.registerUnsavedSource(s.src);
     expect(held.at(-1)).toBe(false);
     s.set(["components/Title.ts"]);
     expect(held.at(-1)).toBe(true);
@@ -337,7 +490,7 @@ describe("unsaved work in editors joins the one question (review 48B C2)", () =>
   ])("quit names %s without the path and waits for Quit Without Saving", async (file, name) => {
     const off = ending.holdCloseWhileUnsaved();
     const s = source([file]);
-    const offSrc = ending.registerUnsavedSource(s.src);
+    const offSrc = unsaved.registerUnsavedSource(s.src);
     await ending.closeBlocked();
     expect(asked).toHaveLength(1);
     expect(asked[0]).toMatchObject({
@@ -354,11 +507,11 @@ describe("unsaved work in editors joins the one question (review 48B C2)", () =>
   });
 
   it("counts a new Safe Zones set alongside a code file and keeps both on Cancel", async () => {
-    const offCode = ending.registerUnsavedSource(source(["components/Title.ts"]).src);
-    const offZones = ending.registerUnsavedSource(source(["Safe Zones"]).src);
+    const offCode = unsaved.registerUnsavedSource(source(["components/Title.ts"]).src);
+    const offZones = unsaved.registerUnsavedSource(source(["Safe Zones"]).src);
     expect(await ending.confirmLoseUnsaved("quit")).toBe(false);
     expect(asked).toMatchObject([{ body: "You have unsaved changes in 2 places." }]);
-    expect(ending.unsavedTotal()).toBe(2);
+    expect(unsaved.unsavedTotal()).toBe(2);
     offCode();
     offZones();
   });
@@ -369,7 +522,7 @@ describe("unsaved work in editors joins the one question (review 48B C2)", () =>
   ] as const)("with project changes too, one question names both (%s)", async (files, names) => {
     await keepOne();
     const s = source([...files]);
-    const offSrc = ending.registerUnsavedSource(s.src);
+    const offSrc = unsaved.registerUnsavedSource(s.src);
     expect(await ending.confirmLoseUnsaved("close")).toBe(false);
     expect(asked).toHaveLength(1);
     expect(asked[0]).toMatchObject({
@@ -377,6 +530,43 @@ describe("unsaved work in editors joins the one question (review 48B C2)", () =>
       body: `1 change isn't in project.json. You have unsaved changes in ${names}.`,
     });
     offSrc();
+  });
+
+  it("a quit waits for a project change still on its way, and its question names both", async () => {
+    const offSrc = unsaved.registerUnsavedSource(source(["components/Title.ts"]).src);
+    const refusal = Promise.withResolvers<unknown>();
+    vi.mocked(window.kinetic.project.applyBatch).mockReturnValueOnce(refusal.promise as never);
+    const change = keepOne();
+    const closing = ending.closeBlocked();
+    await new Promise((r) => setTimeout(r));
+    expect(asked).toEqual([]);
+    refusal.resolve({ problem: { key: "project.write.diskFull" }, code: "ENOSPC" });
+    await Promise.all([change, closing]);
+    expect(asked).toMatchObject([
+      { body: "1 change isn't in project.json. You have unsaved changes in Title.ts." },
+    ]);
+    expect([closed, h.unsavedCount()]).toEqual([0, 1]);
+    offSrc();
+  });
+
+  it("writes that never answer don't hold a quit for ever: it asks, then quits", async () => {
+    await keepOne();
+    const s = source(["components/Title.ts"]);
+    // the editor's save waits behind the project's write
+    const offSrc = unsaved.registerUnsavedSource({ ...s.src, flush: h.changesAnswered });
+    vi.useFakeTimers();
+    try {
+      vi.mocked(window.kinetic.project.applyBatch).mockReturnValueOnce(new Promise(() => {}));
+      void h.retrySave();
+      answer = true;
+      void ending.closeBlocked();
+      await vi.advanceTimersByTimeAsync(2 * h.ANSWER_WAIT_MS);
+      expect(asked).toHaveLength(1);
+      expect([closed, h.unsavedCount()]).toEqual([1, 0]);
+    } finally {
+      vi.useRealTimers();
+      offSrc();
+    }
   });
 });
 
@@ -387,6 +577,7 @@ describe("Code Editor transitions with real tab state (#345)", () => {
     const release = Promise.withResolvers<void>();
     const start = Promise.withResolvers<void>();
     const writes: string[] = [];
+    let full = refuse;
     const session = createEditorSession({
       read: async (file) => ({ file, text: "old", hash: "h" }),
       say: vi.fn(),
@@ -396,7 +587,7 @@ describe("Code Editor transitions with real tab state (#345)", () => {
         writes.push(change.text);
         start.resolve();
         await release.promise;
-        return refuse
+        return full
           ? { refusal: { code: "code.diskFull", message: say`full` } }
           : {
               undo: { ...change, text: "old" },
@@ -416,12 +607,75 @@ describe("Code Editor transitions with real tab state (#345)", () => {
       file,
       release,
       start,
+      /** The disk takes writes from now on. */
+      accept() {
+        full = false;
+      },
       cleanup() {
         off();
         stop();
       },
     };
   }
+  /** Asks for an export; `start` is main's part of it. */
+  async function exportNow() {
+    const start = vi.fn(async () => ({ ok: true, id: 1 }));
+    Object.assign(window.kinetic, { exports: { start } });
+    const { startExport } = await import("../../src/ui/export-job.js");
+    return { answer: await startExport({ sessionId: 1, name: "a" }), start };
+  }
+  it("an export saves typing first, and starts", async () => {
+    const d = await setup(false);
+    try {
+      d.release.resolve();
+      expect((await exportNow()).answer).toEqual({ ok: true, id: 1 });
+      expect(d.writes).toEqual(["first"]);
+    } finally {
+      d.cleanup();
+    }
+  });
+  it("an export is refused while a code save is, and starts once the disk takes it", async () => {
+    const d = await setup(true);
+    try {
+      d.release.resolve();
+      await d.session.settled();
+      const refused = await exportNow();
+      expect(refused.answer).toMatchObject({ problem: { code: "export.codeNotSaved" } });
+      expect(refused.start).not.toHaveBeenCalled();
+      d.accept();
+      expect((await exportNow()).answer).toEqual({ ok: true, id: 1 });
+      expect(d.writes.at(-1)).toBe("first");
+    } finally {
+      d.cleanup();
+    }
+  });
+  it("an export doesn't wait for work that isn't in the video: old typing kept for Undo, a Safe Zones draft", async () => {
+    const { createEditorSession } = await import("../../src/ui/code-editor/session.js");
+    const { registerEditorSaves } = await import("../../src/ui/code-editor/leaving.js");
+    const file = "components/Title.ts";
+    let applied: Parameters<Parameters<typeof createEditorSession>[0]["onApplied"]>[0] = () => {};
+    const session = createEditorSession({
+      read: async () => ({ file, text: "disk", hash: "h" }),
+      say: vi.fn(),
+      onApplied: (fn) => {
+        applied = fn;
+        return () => {};
+      },
+      apply: async () => expect.unreachable(),
+    });
+    const offs = [
+      registerEditorSaves(session),
+      unsaved.registerUnsavedSource({
+        files: () => ["Safe Zones"],
+        subscribe: () => () => {},
+        discard: () => () => {},
+      }),
+    ];
+    applied({ kind: "write", file, text: "disk", expect: "h" }, "mine");
+    expect(unsaved.unsavedTotal()).toBe(2);
+    expect((await exportNow()).answer).toEqual({ ok: true, id: 1 });
+    for (const off of offs) off();
+  });
   it("holds a user's quit through pending typing and asks once on refusal", async () => {
     const d = await setup(true);
     try {
@@ -444,51 +698,173 @@ describe("Code Editor transitions with real tab state (#345)", () => {
       d.cleanup();
     }
   });
-  it("Quit Without Saving survives a final refused write in main's ending", async () => {
-    const { holdQuitForWrites, makeEndRun } = await import("../../src/main/end-run.js");
+  /** Main's real close hold, quit and ending around this page, as window-app.ts joins them. */
+  async function mainAround() {
+    const endRun = await import("../../src/main/end-run.js");
+    const hold = await import("../../src/main/close-hold.js");
+    const { endingPage, savePage } = await import("../../src/main/page-ending.js");
+    const { onEnding, saveForEnding } = await import("../../src/ui/shell/app-ending.js");
+    onEnding(h.saveUnsavedForEnding);
+    type Listener = (event: { preventDefault(): void }) => void;
+    const on: Record<string, Listener> = {};
+    const answers = new Set<(e: { sender: unknown }, ...args: unknown[]) => void>();
+    const over = Promise.withResolvers<string>();
+    let gone = false;
+    let quitting = false;
+    let saved: boolean | undefined;
+    const wc = {
+      on: vi.fn(),
+      once: vi.fn(),
+      off: vi.fn(),
+      isDestroyed: () => gone,
+      isCrashed: () => false,
+      isLoadingMainFrame: () => false,
+      send(channel: string, ...args: unknown[]) {
+        if (channel === "window:closeBlocked") void ending.closeBlocked(...(args as [string]));
+        if (channel === "app:ending")
+          void saveForEnding().then((ok) => {
+            for (const fn of answers) fn({ sender: wc }, args[0], ok);
+          });
+      },
+    };
+    const win = {
+      webContents: wc,
+      isDestroyed: () => gone,
+      isMinimized: () => false,
+      show: vi.fn(),
+      focus: vi.fn(),
+      on: (event: string, fn: Listener) => {
+        on[event] = fn;
+      },
+    };
+    const fire = (event: string) => {
+      const e = { preventDefault: vi.fn() };
+      on[event]?.(e);
+      return e.preventDefault.mock.calls.length === 0;
+    };
+    const app = {
+      on: (event: string, fn: Listener) => {
+        on[event] = fn;
+      },
+      quit() {
+        if (fire("before-quit") && (gone || fire("close"))) over.resolve("quit");
+      },
+    };
+    endRun.holdQuitForWrites(
+      app,
+      endRun.makeEndRun({
+        boundMs: 10_000,
+        stopAgents: async () => {},
+        savePage: async (boundMs) => {
+          const page = endingPage(win as never, {
+            on: (_channel, fn) => answers.add(fn),
+            off: (_channel, fn) => answers.delete(fn),
+          });
+          saved = await savePage(page, { boundMs, log: () => {} });
+          return saved;
+        },
+        finishWrites: async () => true,
+        flushLog: async () => {},
+        markClean: () => {},
+      }),
+      {
+        closeHeld: () => hold.closeHeld(win as never),
+        lettingGo: () => {
+          quitting = true;
+        },
+        resumed: () => {
+          for (const fn of [...resumed]) fn();
+          over.resolve("runs on");
+        },
+      },
+    );
+    hold.holdWindowClose(win as never, {
+      quitFirst: { quitting: () => quitting, quit: () => app.quit() },
+    });
+    vi.mocked(window.kinetic.window.setCloseHeld).mockImplementation(async (...args) =>
+      hold.setCloseHeld(wc as never, ...args),
+    );
+    window.kinetic.window.close = async () => void fire("close");
+    // the page's own close: no close event, and no page left for the ending
+    window.close = () => {
+      gone = true;
+      app.quit();
+    };
+    return {
+      quit: () => app.quit(),
+      x: () => fire("close"),
+      over: over.promise,
+      saved: () => saved,
+    };
+  }
+
+  it.each(["x", "quit"] as const)(
+    "after Quit Without Saving (%s) the ending writes nothing, though the disk takes it again",
+    async (way) => {
+      const main = await mainAround();
+      const d = await setup(true);
+      try {
+        d.release.resolve();
+        await d.session.settled();
+        await keepOne();
+        const { applyBatch } = window.kinetic.project;
+        const { confirm } = await import("../../src/ui/look/kit/confirm.js");
+        let asks = 0;
+        vi.mocked(confirm).mockImplementationOnce(async () => {
+          asks++;
+          // the disk works again while the question is open
+          d.accept();
+          d.writes.length = 0;
+          vi.mocked(applyBatch).mockClear();
+          return true;
+        });
+        main[way]();
+        expect(await main.over).toBe("quit");
+        expect(d.writes).toEqual([]);
+        // the code view's own blur or pause saves this way too, and so does another program's save
+        await d.session.save(d.file, "first");
+        await d.session.reload();
+        expect(asks).toBe(1);
+        expect(d.writes).toEqual([]);
+        expect(applyBatch).not.toHaveBeenCalled();
+        // text the user gave up is no failed save
+        expect(main.saved()).not.toBe(false);
+      } finally {
+        d.cleanup();
+      }
+    },
+  );
+
+  it("a quit the user didn't answer for (logout) still tries refused typing once more", async () => {
+    const { saveForEnding } = await import("../../src/ui/shell/app-ending.js");
     const d = await setup(true);
     try {
-      const done = Promise.withResolvers<string>();
-      let before: ((event: { preventDefault(): void }) => void) | undefined;
-      const app = {
-        on(_event: "before-quit", handler: (event: { preventDefault(): void }) => void) {
-          before = handler;
-        },
-        quit() {
-          let prevented = false;
-          before?.({
-            preventDefault: () => {
-              prevented = true;
-            },
-          });
-          if (!prevented) done.resolve("quit");
-        },
-      };
-      // The page's retried close becomes app.quit(). Main checks the hold again
-      // after the page tries to save its drafts once more, even on a failed save.
-      window.close = app.quit;
-      holdQuitForWrites(
-        app,
-        makeEndRun({
-          boundMs: 10_000,
-          stopAgents: async () => {},
-          savePage: () => d.session.settled(),
-          finishWrites: async () => true,
-          flushLog: async () => {},
-          markClean: () => {},
-        }),
-        {
-          closeHeld: () => held.at(-1) === true,
-          resumed: () => done.resolve("resumed"),
-        },
-      );
-      answer = true;
       d.release.resolve();
-      await ending.closeBlocked("main", false);
-      expect(await done.promise).toBe("quit");
-      expect(asked).toHaveLength(1);
-      expect(d.writes).toEqual(["first", "first"]);
-      expect(held.at(-1)).toBe(false);
+      await d.session.settled();
+      expect(await saveForEnding()).toBe(false);
+      d.accept();
+      expect(await saveForEnding()).toBe(true);
+      expect(d.writes).toEqual(["first", "first", "first"]);
+    } finally {
+      d.cleanup();
+    }
+  });
+
+  it("forgets the answer when a question stops the quit after it: the typing is saved again", async () => {
+    const d = await setup(true);
+    try {
+      d.release.resolve();
+      answer = true;
+      await ending.closeBlocked();
+      expect(closed).toBe(1);
+      expect(d.session.unsavedFiles()).toEqual([]);
+      d.accept();
+      await d.session.save(d.file, "first");
+      expect(d.writes).toEqual(["first"]);
+      // a question opened before that close reached main, which held it for the question
+      await ending.closeBlocked("main", true);
+      await vi.waitFor(() => expect(d.writes).toEqual(["first", "first"]));
+      expect(d.session.unsavedFiles()).toEqual([]);
     } finally {
       d.cleanup();
     }

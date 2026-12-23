@@ -1230,6 +1230,27 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
 /** Resolves once every change asked for so far has been answered: written, refused or kept. */
 export const changesAnswered = (): Promise<void> => queue.then(() => {});
 
+/** How long a close, a quit or an export waits for changes still on their way: longer than a write
+    waits for another Kinetic's (10 s). Past it a close or an export doesn't happen: it would go
+    without them. A quit goes on: its ending waits for them once more, within its own bound. */
+export const ANSWER_WAIT_MS = 15_000;
+
+/** `changesAnswered`; false when that takes too long. */
+export const changesAnsweredInTime = (): Promise<boolean> => answeredInTime(changesAnswered());
+
+/** Waits for `answers`, `ANSWER_WAIT_MS` at most; false when they take longer. */
+export async function answeredInTime(answers: Promise<unknown>): Promise<boolean> {
+  let bound: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<false>((r) => {
+    bound = setTimeout(() => r(false), ANSWER_WAIT_MS);
+  });
+  try {
+    return await Promise.race([answers.then(() => true), late]);
+  } finally {
+    clearTimeout(bound);
+  }
+}
+
 /** How many changes on screen main couldn't write yet (a disk error): 0 when all are saved. */
 export function unsavedCount(): number {
   return unsaved.length;
@@ -1244,16 +1265,18 @@ export function retrySave(): Promise<boolean> {
 
 /** Drops the unsaved changes (the user chose to quit or close without them): the page shows the
     document as main has it. In its turn, so a Retry already on its way lands first (what it
-    wrote is an entry, never dropped from the screen). */
-export function discardUnsaved(): Promise<void> {
+    wrote is an entry, never dropped from the screen). `now` (a quit) doesn't take its turn: a write
+    that never answers would hold it for ever. */
+export function discardUnsaved(now = false): Promise<void> {
   endGestureFirst();
-  return enqueue(async () => {
+  const drop = async () => {
     undoneKept = [];
     if (unsaved.length === 0) return;
     for (const u of unsaved.splice(0)) settle(u.shown, false);
     forgetCodeWhenSaved();
     changed();
-  });
+  };
+  return now ? drop() : enqueue(drop);
 }
 
 /**

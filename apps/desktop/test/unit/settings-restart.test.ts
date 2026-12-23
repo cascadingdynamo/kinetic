@@ -71,7 +71,7 @@ async function start(
   opts?: { atStart?: "fails"; mainStart?: Partial<Files> },
 ) {
   bridge = fakeBridge(initial, opts);
-  vi.stubGlobal("window", { kinetic: { settings: bridge.settings } });
+  vi.stubGlobal("window", { kinetic: { settings: bridge.settings }, addEventListener() {} });
   vi.resetModules();
   rt = await import("../../src/ui/settings/registry.js");
   await rt.loadSettings();
@@ -288,6 +288,37 @@ describe("restartKinetic", () => {
     expect(focus).toHaveBeenCalledOnce();
     corrected();
     await r.restartKinetic();
+    expect(restart).toHaveBeenCalledOnce();
+  });
+
+  it("doesn't restart while an export runs, and says so", async () => {
+    const restart = vi.fn(async () => {});
+    let hear = (_: unknown) => {};
+    const onState = (cb: typeof hear) => {
+      hear = cb;
+      return () => {};
+    };
+    const exports = { state: async () => null, onState };
+    Object.assign(window.kinetic, { app: { restart }, exports });
+    const { connectExports } = await import("../../src/ui/export-job.js");
+    const { restartKinetic } = await import("../../src/ui/settings/restart.js");
+    connectExports();
+    const of = { id: 1, name: "a.mp4", project: "a" };
+    hear({ ...of, state: "running", step: "drawing", done: 0, total: 9 });
+    await expect(restartKinetic()).resolves.toBe("cancelled");
+    expect(restart).not.toHaveBeenCalled();
+    expect(toasts.splice(0).map(([text]) => text)).toEqual(["Restart once the export is done"]);
+    hear({
+      ...of,
+      state: "done",
+      warnings: [],
+      notes: [],
+      failedClips: 0,
+      unlikeFrames: null,
+      soundsLeftOut: 0,
+    });
+    expect(toasts.splice(0).map(([text]) => text)).toEqual(["Exported a.mp4"]);
+    await restartKinetic();
     expect(restart).toHaveBeenCalledOnce();
   });
 

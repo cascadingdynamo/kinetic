@@ -79,7 +79,7 @@ const EXTENSION_NAME =
 const OPT_OUTS: Record<string, OptOut> = {
   'code/view/markers.ts: new DiagnosticLineNumber(line, messages.join("\\n")).range(doc.line(line).from),':
     CALLER_WORDS,
-  'code-editor/window.ts: throw new Error(`typing in the Code Editor not saved: ${files.join(", ")}`);':
+  'code-editor/leaving.ts: throw new Error(`typing in the Code Editor not saved: ${files.join(", ")}`);':
     "the ending step's failure: English for the diagnostics log, never shown (the ending's windows are hidden); it names the files whose typing a refused save held, as Output does",
   'look/kit/TimelineClip.tsx: const d = cols > 0 ? `M${[...tops, ...bottoms].join("L")}Z` : "";':
     "a waveform's SVG path data, never shown",

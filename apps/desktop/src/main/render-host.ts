@@ -99,7 +99,7 @@ import { newerProjectHeader } from "./project-upgrade.js";
 import { RenderRecovery, recoveryFile, verifiedDraw } from "./render-recovery.js";
 import { RENDER_HOST_ALLOWED, RENDER_HOST_SCHEME, requestScheme } from "./request-filter.js";
 import { registerSchemes } from "./schemes.js";
-import { exportSounds } from "./waveform-files.js";
+import { type ExportSounds, exportSounds } from "./waveform-files.js";
 
 declare const __APP_VERSION__: string | undefined;
 
@@ -284,8 +284,6 @@ interface FrameCheck {
   unlikeFrames: number[] | null;
 }
 
-type ExportSounds = Awaited<ReturnType<typeof exportSounds>>;
-
 interface Pending {
   recovery: string;
   disabled: DisabledClip[];
@@ -450,7 +448,12 @@ export class RenderHost {
       diag,
     );
     host.openWindow();
-    await host.ready;
+    try {
+      await host.ready;
+    } catch (error) {
+      await host.close();
+      throw error;
+    }
     return host;
   }
 
@@ -1341,6 +1344,9 @@ export class RenderHost {
     compare?: readonly number[],
     /** The frames to export, both included. Left out: all of them. */
     range?: { first: number; last: number },
+    /** The project's files as `buildLoadPayload` and `exportSounds` took them before. Left out:
+        taken now. */
+    saved?: { load: LoadPayload; sounds: ExportSounds },
   ): Promise<
     {
       problems: Problem[];
@@ -1408,7 +1414,7 @@ export class RenderHost {
     };
     try {
       if (signal?.aborted) throw abortError();
-      const load = await this.payload(p);
+      const load = saved?.load ?? (await this.payload(p));
       const started = await this.run(
         p,
         load,
@@ -1423,7 +1429,12 @@ export class RenderHost {
           ...(pairs ? { pairs } : {}),
         }),
         signal,
-        { onProgress, stream, sounds: await exportSounds(p), onFull: full?.keep("drawn") },
+        {
+          onProgress,
+          stream,
+          sounds: saved?.sounds ?? (await exportSounds(p)),
+          onFull: full?.keep("drawn"),
+        },
       );
       const r = await started.result;
       if (r.type !== "done") throw new Error("render host sent an unexpected reply");

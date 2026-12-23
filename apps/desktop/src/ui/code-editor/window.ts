@@ -12,10 +12,11 @@
  * - **Typing a save can't keep** joins Task 20's held close (`registerUnsavedSource`): the user's
  *   own quit and leaving the project ask the one "… without saving changes?" question first,
  *   naming the file.
- * - **The ending** (a quit, a restart, a closed main window): one shared step (`onEnding`) hands
- *   over the typing, tries each refused save once more and waits for its saves; what is still
- *   refused fails the step (a restart stops, nothing lost; a quit goes on), named in Output and
- *   the log. The window layer has blurred the editor first, so its pending typing is told.
+ * - **The ending** (a quit, a restart, a closed main window): one shared step (`onEnding`,
+ *   leaving.ts) hands over the typing, tries each refused save once more and waits for its saves;
+ *   what is still refused fails the step (a restart stops, nothing lost; a quit goes on), named in
+ *   Output and the log. After "Quit Without Saving" it leaves that typing alone. The window layer
+ *   has blurred the editor first, so its pending typing is told.
  * - **Another project** (Close Project, Open, New Project): the typing is saved first
  *   (`onProjectLeaving`), then the project's one question asks about what is still refused;
  *   once the project changes, the window closes.
@@ -23,9 +24,7 @@
 import { t, userText } from "../../shared/strings/index.js";
 import { commandStatesChanged } from "../commands/registry.js";
 import { confirm } from "../look/kit/confirm.js";
-import { appendOutput } from "../output/log.js";
 import { onProjectReload } from "../project.js";
-import { onEnding } from "../shell/app-ending.js";
 import { useStore } from "../store.js";
 import { onWindowClosed } from "../window-scope.js";
 import {
@@ -85,20 +84,6 @@ export function registerCodeEditorWindow(): () => void {
   const offClosed = onWindowClosed((key) => {
     if (key === CODE_EDITOR_WINDOW) codeEditor.reset({ keepRecoveries: true });
   });
-  const offEnding = onEnding(async () => {
-    if (await codeEditor.settled()) return;
-    const files = codeEditor
-      .get()
-      .tabs.filter((tab) => tab.dirty)
-      .map((tab) => tab.file);
-    for (const file of files)
-      appendOutput({
-        level: "error",
-        source: "Code",
-        text: `Typing in ${file} not saved: the app ended while its save was refused`,
-      });
-    throw new Error(`typing in the Code Editor not saved: ${files.join(", ")}`);
-  });
   const offLeaving = registerEditorSaves(codeEditor);
   // its files are the open project's: another project (or none) closes it
   const offReload = onProjectReload(() => {
@@ -121,7 +106,6 @@ export function registerCodeEditorWindow(): () => void {
     offProject();
     offReload();
     offLeaving();
-    offEnding();
     offClosed();
     offKind();
   };

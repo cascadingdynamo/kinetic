@@ -365,3 +365,12 @@ it("tells the page of a job's start and end at once, and of its progress now and
   expect(sent.at(-1)?.data).toEqual([]);
   expect(sent.length).toBeLessThan(10);
 });
+
+it("doesn't show an export as an import", () => {
+  const tell = jobsToPage(() => page as never);
+  const running = { id: 1, name: "export", done: 0, total: 100 };
+  tell([running]);
+  expect(sent).toEqual([]);
+  tell([running, { id: 2, name: "import", done: 0, total: 5 }]);
+  expect(sent.map((s) => s.data)).toEqual([[{ id: 2, done: 0, total: 5 }]]);
+});

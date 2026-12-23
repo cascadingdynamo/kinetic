@@ -67,6 +67,11 @@ export const importing = {
     slot: "aria",
     note: "Accessible name and tooltip of the × beside “Importing 42%” in the status bar. Nothing is added then.",
   },
+  "import.stop": {
+    text: "Cancel Import",
+    slot: "button",
+    note: "Beside “Importing 42%” in the small window the status bar opens while a video is exported too. Nothing is added then.",
+  },
   "import.clipsAdded": {
     text: "Added {count, plural, other {# clips}}",
     slot: "status",
