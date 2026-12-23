@@ -201,6 +201,7 @@ const bridge: KineticBridge = {
     save: (ask) => ipcRenderer.invoke("frames:save", ask),
     replace: (yes) => ipcRenderer.invoke("frames:replace", yes),
     show: (id) => ipcRenderer.invoke("frames:show", id),
+    copy: (ask) => ipcRenderer.invoke("frames:copy", ask),
   },
   project: {
     openDialog: (title) => ipcRenderer.invoke("project:openDialog", title),

@@ -1,4 +1,4 @@
-/** Saving the frame on screen as a picture (`window.kinetic.frames`): what the page and main tell
+/** Saving or copying the frame on screen as a picture (`window.kinetic.frames`): what the page and main tell
     each other. Main alone knows and picks the paths (main/app-frame.ts). */
 import type { ExportProblem } from "./exports.js";
 
@@ -7,9 +7,11 @@ export interface FrameAsk {
   frame: number;
   /** The soloed tracks: the picture is what the Preview shows. */
   solo: readonly string[];
-  /** Title of the system's dialog. */
-  title: string;
 }
+
+export type FrameCopied =
+  /** `failedClips`: clips with a red box in their place. */
+  { ok: true; failedClips: number } | { ok: false; problem: ExportProblem };
 
 export type FrameAnswer =
   /** `name`: the picture's file name. `failedClips`: clips with a red box in their place. */

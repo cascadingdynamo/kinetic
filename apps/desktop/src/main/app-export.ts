@@ -246,17 +246,26 @@ const isFolder = (path: string) =>
     () => false,
   );
 
+/** The name the project's last export had, else its own. */
+const nameFor = (dir: string, places: Remembered["exportPlaces"]) =>
+  places?.find((p) => p.project === dir)?.name ?? (basename(dir) || "video");
+
 /** Where the project's last export went, first its own folder, and the name it had. */
 export async function placeOf(state: AppExportHost["state"], dir: string): Promise<ExportPlace> {
-  const before = state.get().exportPlaces?.find((p) => p.project === dir);
+  const { exportPlaces } = state.get();
+  const before = exportPlaces?.find((p) => p.project === dir);
   const folder = before && (await isFolder(before.folder)) ? before.folder : dir;
-  return { folder, name: before?.name ?? (basename(dir) || "video") };
+  return { folder, name: nameFor(dir, exportPlaces) };
 }
-/** The change of the state that notes where `dir`'s last export went. */
+/** The change of the state that notes where `dir`'s last export went. Without a `name` the one it
+    has by then stays. */
 export const wentTo =
-  (dir: string, place: ExportPlace): Change =>
+  (dir: string, folder: string, name?: string): Change =>
   ({ exportPlaces = [] }) => ({
-    exportPlaces: [{ project: dir, ...place }, ...exportPlaces.filter((p) => p.project !== dir)],
+    exportPlaces: [
+      { project: dir, folder, name: name ?? nameFor(dir, exportPlaces) },
+      ...exportPlaces.filter((p) => p.project !== dir),
+    ],
   });
 
 const rangeIn = (range: unknown): { first: number; last: number } | undefined => {
@@ -458,7 +467,7 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
     const by = new AbortController();
     cancel = { id, by };
     void run({ id, by, project, saved, range, out, replacing: there, shape });
-    void remember(wentTo(dir, { folder, name: name.slice(0, -4) }));
+    void remember(wentTo(dir, folder, name.slice(0, -4)));
     return { ok: true, id };
   }
 

@@ -1,8 +1,9 @@
 /**
- * Saving a frame, main's side (`main/app-frame.ts`): the picture is the project's as it was on disk
+ * Saving and copying a frame, main's side (`main/app-frame.ts`): the picture is the project's as it was on disk
  * at the press, drawn while the system's dialog is open, and written to the place picked there. A
  * file is replaced only after a yes to that very file, the system's or the app's; what fails
- * leaves nothing behind. The dialog and the render host are stand-ins; the files are real.
+ * leaves nothing behind. The dialog, the clipboard and the render host are stand-ins; the files are
+ * real.
  */
 import {
   chmodSync,
@@ -18,15 +19,21 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
 const showSaveDialog = vi.hoisted(() => vi.fn());
+const writeClipboard = vi.hoisted(() => vi.fn());
 vi.mock("electron", () => ({
   BrowserWindow: { fromWebContents: () => undefined },
   dialog: { showSaveDialog },
+  // no way to read it: what the person has copied is theirs
+  clipboard: { write: writeClipboard },
+  ClipboardItem: class {
+    constructor(readonly data: Record<string, Blob>) {}
+  },
 }));
 
 import { registerFrameSave } from "../../src/main/app-frame.js";
 import { REAL_IO } from "../../src/main/atomic-file.js";
 import { createJobs } from "../../src/main/jobs.js";
-import type { FrameAnswer, FrameAsk } from "../../src/shared/frames.js";
+import type { FrameAnswer, FrameAsk, FrameCopied } from "../../src/shared/frames.js";
 import type { AppState } from "../../src/shared/state-schema.js";
 import type { LoadPayload } from "../../src/worker/protocol.js";
 
@@ -52,6 +59,8 @@ const save = (o: Partial<FrameAsk> = {}) =>
   call("frames:save", {
     ...{ sessionId: SESSION, frame: 2, solo: [], title: "Save Frame", ...o },
   }) as Promise<FrameAnswer>;
+const copy = (o: Partial<FrameAsk> = {}) =>
+  call("frames:copy", { sessionId: SESSION, frame: 2, solo: [], ...o }) as Promise<FrameCopied>;
 const answer = (yes: boolean) => call("frames:replace", yes) as Promise<FrameAnswer>;
 /** What the person picks in the system's dialog; undefined cancels. */
 const picks = (file: string | undefined, meanwhile: () => unknown = () => {}) =>
@@ -72,10 +81,45 @@ const project = (more: object = {}) =>
       ...more,
     }),
   );
-const code = async (a: Promise<FrameAnswer>) => {
+const code = async (a: Promise<FrameAnswer | FrameCopied>) => {
   const got = await a;
   return "problem" in got ? got.problem.code : got;
 };
+
+const register = (platform: NodeJS.Platform) =>
+  registerFrameSave(
+    {
+      handle: (channel, fn) => handlers.set(channel, fn as never),
+      requireUi: () => {},
+      jobs,
+      folderOf: (id) => (id === SESSION && open ? dir : undefined),
+      writesDone: async () => saved,
+      state: {
+        get: () => state,
+        update: async (change) => {
+          state = { ...state, ...(typeof change === "function" ? change(state) : change) };
+        },
+      },
+      startHost: async () =>
+        ({
+          renderFrame: async (
+            _p: unknown,
+            frame: number,
+            signal: AbortSignal | undefined,
+            _o: unknown,
+            load: LoadPayload,
+          ) => {
+            drawn(frame, load.project);
+            await drawing(signal);
+            return { png: PICTURE, problems: [], clipErrors, bounds: {} };
+          },
+          close: async () => closed(),
+        }) as never,
+      show,
+      log: () => {},
+    },
+    platform,
+  );
 
 beforeEach(() => {
   root = realTempDir("kinetic-app-frame-");
@@ -88,37 +132,8 @@ beforeEach(() => {
   drawing = async () => {};
   handlers = new Map();
   jobs = createJobs();
-  for (const f of [showSaveDialog, drawn, closed, show]) f.mockReset();
-  registerFrameSave({
-    handle: (channel, fn) => handlers.set(channel, fn as never),
-    requireUi: () => {},
-    jobs,
-    folderOf: (id) => (id === SESSION && open ? dir : undefined),
-    writesDone: async () => saved,
-    state: {
-      get: () => state,
-      update: async (change) => {
-        state = { ...state, ...(typeof change === "function" ? change(state) : change) };
-      },
-    },
-    startHost: async () =>
-      ({
-        renderFrame: async (
-          _p: unknown,
-          frame: number,
-          signal: AbortSignal | undefined,
-          _o: unknown,
-          load: LoadPayload,
-        ) => {
-          drawn(frame, load.project);
-          await drawing(signal);
-          return { png: PICTURE, problems: [], clipErrors, bounds: {} };
-        },
-        close: async () => closed(),
-      }) as never,
-    show,
-    log: () => {},
-  });
+  for (const f of [showSaveDialog, writeClipboard, drawn, closed, show]) f.mockReset();
+  register("darwin");
 });
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -154,6 +169,15 @@ it("shares the folder and name of the project's exports", async () => {
   picks(undefined);
   await save();
   expect(suggested()).toBe(join(dir, "teaser frame 2.png"));
+});
+
+it("keeps the name of a video export that started while the dialog was open", async () => {
+  state = { exportPlaces: [{ project: dir, folder: dir, name: "teaser" }] };
+  picks(join(root, "still.png"), () => {
+    state = { exportPlaces: [{ project: dir, folder: dir, name: "trailer" }] };
+  });
+  expect(await save()).toMatchObject({ ok: true });
+  expect(state.exportPlaces).toEqual([{ project: dir, folder: root, name: "trailer" }]);
 });
 
 it("fits the suggested name of a project with a very long one", async () => {
@@ -221,6 +245,19 @@ it("lets the system's question be the only one, and asks itself about a name it 
   expect(files()).toEqual(["a.png"]);
 });
 
+it("asks itself on Linux, whose dialog may add the .png after its question", async () => {
+  register("linux");
+  const file = join(dir, "a.png");
+  writeFileSync(file, "old");
+  picks(file);
+  expect(await save()).toEqual({ ok: false, exists: true, name: "a.png" });
+  expect(showSaveDialog.mock.lastCall?.[0].properties).toEqual(["createDirectory"]);
+  expect(readFileSync(file, "utf8")).toBe("old");
+  // one yes is enough
+  expect(await answer(true)).toMatchObject({ ok: true, name: "a.png" });
+  expect(readFileSync(file)).toEqual(PICTURE);
+});
+
 it("asks again about a file that changed or came since the yes", async () => {
   const file = join(dir, "a.png");
   picks(file);
@@ -255,6 +292,57 @@ it("never writes over a file the project needs", async () => {
   picks(join(dir, "logo.png"));
   expect(await code(save())).toBe("export.inUse");
   expect(readFileSync(join(dir, "logo.png"), "utf8")).toBe("logo");
+});
+
+it("never writes over a file the project came to need while the picture was written", async () => {
+  const file = join(dir, "logo.png");
+  const { writeNew } = REAL_IO;
+  const needed = async (...args: Parameters<typeof writeNew>) => {
+    await writeNew(...args);
+    project({ assets: [{ id: "logo", type: "image", path: "logo.png" }] });
+  };
+  vi.spyOn(REAL_IO, "writeNew").mockImplementationOnce(needed);
+  writeFileSync(file, "logo");
+  picks(file);
+  expect(await code(save())).toBe("export.inUse");
+  expect(readFileSync(file, "utf8")).toBe("logo");
+  // nor takes the name of one that is missing
+  project();
+  rmSync(file);
+  vi.spyOn(REAL_IO, "writeNew").mockImplementationOnce(needed);
+  picks(file);
+  expect(await code(save())).toBe("export.inUse");
+  expect(files()).toEqual([]);
+});
+
+it("lets a write that has begun finish when the app quits, and begins none after", async () => {
+  const begun = Promise.withResolvers<void>();
+  const disk = Promise.withResolvers<void>();
+  const { writeNew } = REAL_IO;
+  vi.spyOn(REAL_IO, "writeNew").mockImplementationOnce(async (...args) => {
+    begun.resolve();
+    await disk.promise;
+    return writeNew(...args);
+  });
+  picks(join(dir, "a.png"));
+  const saving = save();
+  await begun.promise;
+  let ended = false;
+  const quit = jobs.stop(5000).then(() => {
+    ended = true;
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  expect(ended).toBe(false);
+  disk.resolve();
+  await quit;
+  // before anything else is waited for: the app exits now
+  expect(files()).toEqual(["a.png"]);
+  expect(readFileSync(join(dir, "a.png"))).toEqual(PICTURE);
+  expect(await saving).toMatchObject({ ok: true });
+
+  picks(join(dir, "b.png"));
+  expect(await code(save())).toBe("export.failed");
+  expect(files()).toEqual(["a.png"]);
 });
 
 it("refuses before the dialog what can't give a true picture", async () => {
@@ -352,4 +440,59 @@ it("shows only the frame it saved, while it is still that file", async () => {
   writeFileSync(file, "another");
   expect(await call("frames:show", got.id)).toBe("gone");
   expect(show).toHaveBeenCalledTimes(1);
+});
+
+it("copies the same picture, with no dialog and no file", async () => {
+  project({ tracks: ["a", "b"].map((id) => ({ id, name: id, kind: "visual", clips: [] })) });
+  clipErrors = [{ clipId: "c", message: "no" }];
+  expect(await copy({ solo: ["b"] })).toEqual({ ok: true, failedClips: 1 });
+  picks(join(root, "still.png"));
+  await save({ solo: ["b"] });
+  expect(drawn.mock.calls[0]).toEqual(drawn.mock.calls[1]);
+  expect(writeClipboard).toHaveBeenCalledOnce();
+  expect(writeClipboard).toHaveBeenCalledWith([{ data: { "image/png": expect.any(Blob) } }]);
+  const picture: Blob = writeClipboard.mock.lastCall?.[0][0].data["image/png"];
+  expect(picture.type).toBe("image/png");
+  expect(Buffer.from(await picture.arrayBuffer())).toEqual(PICTURE);
+  expect(showSaveDialog).toHaveBeenCalledOnce();
+  expect(files()).toEqual([]);
+});
+
+it("copies the frame of the press, also when the project changes or closes meanwhile", async () => {
+  drawing = async () => {
+    project({ settings: { width: 32, height: 32, fps: 30, durationFrames: 9 } });
+    open = false;
+  };
+  expect(await copy()).toMatchObject({ ok: true });
+  expect(drawn.mock.calls[0]?.[1]).toMatchObject({ settings: { width: 16 } });
+  expect(writeClipboard).toHaveBeenCalledOnce();
+});
+
+it("leaves the clipboard as it is when there is no true picture to copy", async () => {
+  saved = false;
+  expect(await code(copy())).toBe("export.notSaved");
+  saved = true;
+  expect(await code(copy({ sessionId: 1 }))).toBe("export.closed");
+  expect(await code(copy({ frame: 99 }))).toBe("export.failed");
+  drawing = async () => {
+    throw new Error("The window that draws stopped");
+  };
+  expect(await code(copy())).toBe("export.failed");
+  // a quit while it is drawn
+  drawing = (signal) =>
+    new Promise((_, no) => signal?.addEventListener("abort", () => no(signal.reason)));
+  const quit = copy();
+  await vi.waitFor(() => expect(drawn).toHaveBeenCalledTimes(2));
+  await jobs.stop(5000);
+  expect(await quit).toMatchObject({ ok: false });
+  expect(writeClipboard).not.toHaveBeenCalled();
+});
+
+it("says so when the clipboard didn't take the picture, and can go on", async () => {
+  writeClipboard.mockRejectedValueOnce(new Error("The clipboard is in use"));
+  expect(await copy()).toMatchObject({
+    ok: false,
+    problem: { code: "export.failed", message: expect.stringContaining("The clipboard is in use") },
+  });
+  expect(await copy()).toMatchObject({ ok: true });
 });

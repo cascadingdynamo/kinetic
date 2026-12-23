@@ -1,15 +1,16 @@
 /**
- * Saving a frame of the open project as a PNG (`frames:*`, #47). `RenderHost.renderFrame` draws it,
- * as for `kinetic render-frame`, in a render host of its own, from the project as it was on disk at
- * the press; the system's save dialog is open meanwhile. The page never names a path. The project,
- * the place and the file are checked and remembered as for a video (app-export.ts).
+ * Saving a frame of the open project as a PNG, or copying it (`frames:*`, #47).
+ * `RenderHost.renderFrame` draws it, as for `kinetic render-frame`, in a render host of its own,
+ * from the project as it was on disk at the press; the system's save dialog is open meanwhile. The
+ * page never names a path. The project, the place and the file are checked and remembered as for a
+ * video (app-export.ts).
  */
 import type { BigIntStats } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { say } from "@kinetic/engine";
-import { BrowserWindow, dialog, type IpcMainInvokeEvent } from "electron";
+import { BrowserWindow, ClipboardItem, clipboard, dialog, type IpcMainInvokeEvent } from "electron";
 import { fileNameFits, fitFileName } from "../shared/file-name.js";
-import type { FrameAnswer } from "../shared/frames.js";
+import type { FrameAnswer, FrameCopied } from "../shared/frames.js";
 import { soloView } from "../shared/solo.js";
 import type { LoadPayload } from "../worker/protocol.js";
 import {
@@ -59,9 +60,12 @@ interface Picture {
 }
 
 const CANCELED = { ok: false, canceled: true } as const;
-const BUSY = problem("export.failed", say`Another frame is being saved.`);
+const BUSY = problem("export.failed", say`Another frame is being saved or copied.`);
 
-export function registerFrameSave(h: FrameHost): void {
+export function registerFrameSave(
+  h: FrameHost,
+  platform: NodeJS.Platform = process.platform,
+): void {
   let last = 0;
   let busy = false;
   /** The picture whose name is taken, until the page has asked. */
@@ -69,14 +73,14 @@ export function registerFrameSave(h: FrameHost): void {
   /** The picture saved last, as it was then. */
   let made: { id: number; file: string; there: BigIntStats } | undefined;
 
-  const oneAtATime = async (work: () => Promise<FrameAnswer>): Promise<FrameAnswer> => {
+  const oneAtATime = async <T extends FrameAnswer | FrameCopied>(work: () => Promise<T>) => {
     if (busy) return BUSY;
     busy = true;
     try {
       return await work();
     } catch (error) {
-      h.log("A frame couldn't be saved", { error: String(error) });
-      return { ok: false, problem: problemOf(error, undefined, "picture") };
+      h.log("A frame couldn't be saved or copied", { error: String(error) });
+      return { ok: false as const, problem: problemOf(error, undefined, "picture") };
     } finally {
       busy = false;
     }
@@ -84,12 +88,14 @@ export function registerFrameSave(h: FrameHost): void {
 
   h.handle("frames:save", (e, ask) => {
     h.requireUi(e, "frames:save");
-    const { sessionId, frame, solo, title } = (ask ?? {}) as Record<string, unknown>;
-    if (!Number.isSafeInteger(frame) || (frame as number) < 0)
-      throw new Error("frames:save expects a frame");
-    if (!Array.isArray(solo) || !solo.every((id) => typeof id === "string"))
-      throw new Error("frames:save expects the soloed tracks");
-    return oneAtATime(() => save(e, sessionId, frame as number, solo, String(title ?? "")));
+    const asked = askOf(ask);
+    return oneAtATime(() => save(e, asked, String((ask as { title?: unknown }).title ?? "")));
+  });
+
+  h.handle("frames:copy", (e, ask) => {
+    h.requireUi(e, "frames:copy");
+    const asked = askOf(ask);
+    return oneAtATime(() => copy(asked));
   });
 
   h.handle("frames:replace", (e, yes) => {
@@ -109,39 +115,59 @@ export function registerFrameSave(h: FrameHost): void {
     return "ok";
   });
 
-  async function save(
-    e: IpcMainInvokeEvent,
-    sessionId: unknown,
-    frame: number,
-    solo: string[],
-    title: string,
-  ): Promise<FrameAnswer> {
-    waiting = undefined;
+  /** The project as it is at the press, which is what is drawn: from then on it can change or
+      close. */
+  async function take({ sessionId, frame, solo }: ReturnType<typeof askOf>) {
     const dir = h.folderOf(sessionId);
     if (dir === undefined) return CLOSED;
     if (!(await h.writesDone())) return NOT_SAVED;
     if (h.folderOf(sessionId) !== dir) return CLOSED;
-    // from here on the project can change or close: this copy is what is drawn
     const read = await readToDraw(dir);
     if (!read.ok) return read;
     const { project, length } = read;
     if (frame >= length)
       return problem("export.failed", say`The project has no frame ${frame} any more.`);
     const shown = soloView(read.saved.load.project, solo) as LoadPayload["project"];
-    const load = { ...read.saved.load, project: shown };
+    return { ok: true as const, dir, project, load: { ...read.saved.load, project: shown } };
+  }
+  type Taken = Extract<Awaited<ReturnType<typeof take>>, { ok: true }>;
 
-    const place = await placeOf(h.state, dir);
-    const suggested = await freeFile(place.folder, place.name, frame);
-    const cancel = new AbortController();
-    const drawing = h.jobs.run("frame", async (ending) => {
-      const signal = AbortSignal.any([ending, cancel.signal]);
+  const draw = ({ project, load }: Taken, frame: number, canceled?: AbortSignal) =>
+    h.jobs.run("frame", async (ending) => {
+      const signal = canceled ? AbortSignal.any([ending, canceled]) : ending;
       const host = await h.startHost();
       try {
-        return await host.renderFrame(project, frame, signal, undefined, load);
+        const { png, clipErrors } = await host.renderFrame(project, frame, signal, undefined, load);
+        return { png, failedClips: new Set(clipErrors.map((c) => c.clipId)).size };
       } finally {
         await host.close().catch(() => {});
       }
     });
+
+  async function copy(asked: ReturnType<typeof askOf>): Promise<FrameCopied> {
+    const taken = await take(asked);
+    if (!taken.ok) return taken;
+    const { png, failedClips } = await draw(taken, asked.frame);
+    // It replaces what was copied meanwhile too: only reading the clipboard would tell, and what is
+    // in it is the person's. Rejects when the system doesn't take the picture.
+    const picture = new Blob([new Uint8Array(png)], { type: "image/png" });
+    await clipboard.write([new ClipboardItem({ "image/png": picture })]);
+    return { ok: true, failedClips };
+  }
+
+  async function save(
+    e: IpcMainInvokeEvent,
+    asked: ReturnType<typeof askOf>,
+    title: string,
+  ): Promise<FrameAnswer> {
+    waiting = undefined;
+    const taken = await take(asked);
+    if (!taken.ok) return taken;
+    const { dir, project } = taken;
+    const place = await placeOf(h.state, dir);
+    const suggested = await freeFile(place.folder, place.name, asked.frame);
+    const cancel = new AbortController();
+    const drawing = draw(taken, asked.frame, cancel.signal);
     // told once a place is picked
     drawing.catch(() => {});
     const picked = await pick(e, suggested, title).catch((error: unknown) => {
@@ -154,15 +180,15 @@ export function registerFrameSave(h: FrameHost): void {
     }
     const name = outputName(basename(picked), ".png");
     const out = name === null ? undefined : join(dirname(picked), name);
-    // the system has asked about the file it names, and only about that one
-    const yes = out === picked ? await at(out).catch(() => null) : null;
+    // Windows and macOS have asked about the file they name, and only about that one. Linux may add
+    // the ".png" after its question, so its answer is never a yes.
+    const yes = platform !== "linux" && out === picked ? await at(out).catch(() => null) : null;
     if (name === null || out === undefined || !fileNameFits(name)) {
       cancel.abort();
       return name === null ? BAD_NAME : LONG_NAME;
     }
-    const { png, clipErrors } = await drawing;
-    const failedClips = new Set(clipErrors.map((c) => c.clipId)).size;
-    const remember = wentTo(dir, { ...place, folder: dirname(out) });
+    const { png, failedClips } = await drawing;
+    const remember = wentTo(dir, dirname(out));
     return write({ project, out, png, failedClips, yes, remember });
   }
 
@@ -173,16 +199,23 @@ export function registerFrameSave(h: FrameHost): void {
       title,
       defaultPath: suggested,
       filters: [{ name: "PNG", extensions: ["png"] }],
-      // Linux asks before replacing a file only when told to (Windows and macOS always do)
-      properties: ["showOverwriteConfirmation" as const, "createDirectory" as const],
+      // no `showOverwriteConfirmation`: only Linux has it, and there Kinetic asks (`save`)
+      properties: ["createDirectory" as const],
     };
     const win = BrowserWindow.fromWebContents(e.sender);
     const r = await (win ? dialog.showSaveDialog(win, options) : dialog.showSaveDialog(options));
     return r.canceled || !r.filePath ? undefined : r.filePath;
   }
 
+  /** As a job, so that the app's ending waits for a write that has begun, and none begins after. */
+  const write = (picture: Picture) =>
+    h.jobs.run("frame", async (ending) => {
+      ending.throwIfAborted();
+      return putInPlace(picture);
+    });
+
   /** Puts the picture in its place, whole or not at all. */
-  async function write(picture: Picture): Promise<FrameAnswer> {
+  async function putInPlace(picture: Picture): Promise<FrameAnswer> {
     const { out, project, yes } = picture;
     const name = basename(out);
     const ask = async (): Promise<FrameAnswer> => {
@@ -200,6 +233,9 @@ export function registerFrameSave(h: FrameHost): void {
         return there && now && unchanged(there, now) ? ("same" as const) : ("changed" as const);
       };
       await REAL_IO.writeNew(tmp, picture.png);
+      // the project may need that file by now
+      const again = await lookAtPlace(out, project);
+      if (!again.ok) return again;
       if (there) {
         if ((await still()) === "changed") return await ask();
         await renameWithRetry(REAL_IO, tmp, out, still);
@@ -221,6 +257,16 @@ export function registerFrameSave(h: FrameHost): void {
     });
     return { ok: true, id, name, failedClips: picture.failedClips };
   }
+}
+
+/** What the page asks for. */
+function askOf(ask: unknown) {
+  const { sessionId, frame, solo } = (ask ?? {}) as Record<string, unknown>;
+  if (!Number.isSafeInteger(frame) || (frame as number) < 0)
+    throw new Error("a frame to save or copy is a whole number");
+  if (!Array.isArray(solo) || !solo.every((id) => typeof id === "string"))
+    throw new Error("a frame to save or copy needs the soloed tracks");
+  return { sessionId, frame: frame as number, solo: solo as string[] };
 }
 
 /** `<name> frame 12.png` in `folder`, or `<name> frame 12 2.png` and so on while that is taken. */

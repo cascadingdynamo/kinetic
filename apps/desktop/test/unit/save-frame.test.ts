@@ -1,5 +1,6 @@
-/** The page's side of Save Frame as Picture… (`ui/exporting/save-frame.ts`): what it asks main for,
-    the question about a file that is there, and what it says at the end. */
+/** The page's side of Save Frame as Picture… and Copy Frame as Picture
+    (`ui/exporting/save-frame.ts`): what they ask main for, the question about a file that is there,
+    and what they say at the end. */
 import { beforeEach, expect, it, vi } from "vitest";
 
 const confirm = vi.hoisted(() => vi.fn());
@@ -11,23 +12,25 @@ vi.mock("../../src/ui/history.js", async (original) => ({
   unsavedCount: () => unsaved.count,
 }));
 
-import type { FrameAnswer } from "../../src/shared/frames.js";
-import { saveFrameCommand } from "../../src/ui/exporting/save-frame.js";
+import type { FrameAnswer, FrameCopied } from "../../src/shared/frames.js";
+import { copyFrameCommand, saveFrameCommand } from "../../src/ui/exporting/save-frame.js";
 import { clearOutput, listOutput } from "../../src/ui/output/log.js";
 import { useStore } from "../../src/ui/store.js";
 
 const save = vi.fn<(ask: unknown) => Promise<FrameAnswer>>();
 const replace = vi.fn<(yes: boolean) => Promise<FrameAnswer>>();
 const show = vi.fn();
+const copy = vi.fn<(ask: unknown) => Promise<FrameCopied>>();
+const copyCommand = copyFrameCommand();
 const command = saveFrameCommand();
 const toasts = () => useStore.getState().toasts.map((x) => [x.text, x.tone]);
 const done = (failedClips = 0): FrameAnswer => ({ ok: true, id: 3, name: "a.png", failedClips });
 
 beforeEach(() => {
-  for (const f of [save, replace, show, confirm]) f.mockReset();
+  for (const f of [save, replace, show, copy, confirm]) f.mockReset();
   unsaved.count = 0;
   clearOutput();
-  vi.stubGlobal("window", { kinetic: { frames: { save, replace, show } } });
+  vi.stubGlobal("window", { kinetic: { frames: { save, replace, show, copy } } });
   const { playback } = useStore.getState();
   useStore.setState({
     toasts: [],
@@ -43,7 +46,8 @@ it("saves the frame of the press while playback goes on, once at a time", async 
   useStore.getState().setFrame(50);
   await vi.waitFor(() => expect(save).toHaveBeenCalled());
   expect(save.mock.calls[0]?.[0]).toMatchObject({ sessionId: 7, frame: 12, solo: [] });
-  expect(command.unavailable?.()).toBe("Another frame is being saved");
+  expect(command.unavailable?.()).toBe("Another frame is being saved or copied");
+  expect(copyCommand.unavailable?.()).toBe("Another frame is being saved or copied");
   answer.resolve(done());
   await run;
   expect(command.unavailable?.()).toBeUndefined();
@@ -111,4 +115,28 @@ it("doesn't save a picture that would lack changes that aren't saved", async () 
 it("needs a project with clips", () => {
   useStore.setState({ project: { length: 0 } as never });
   expect(command.unavailable?.()).toBe("No clips to export");
+  expect(copyCommand.unavailable?.()).toBe("No clips to export");
+});
+
+it("copies the frame of the press, and says so in one toast", async () => {
+  copy.mockResolvedValueOnce({ ok: true, failedClips: 0 });
+  await copyCommand.run();
+  expect(copy).toHaveBeenCalledWith({ sessionId: 7, frame: 12, solo: [] });
+  expect(toasts()).toEqual([["Frame copied", "ok"]]);
+  copy.mockResolvedValueOnce({ ok: true, failedClips: 1 });
+  await copyCommand.run();
+  expect(toasts()).toEqual([["Frame copied, but 1 clip couldn't be drawn", "warn"]]);
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("says why the frame wasn't copied", async () => {
+  const problem = { code: "export.failed", message: "The clipboard is in use" };
+  copy.mockResolvedValueOnce({ ok: false, problem });
+  await copyCommand.run();
+  expect(toasts()).toEqual([["Couldn't copy the frame. See why in Output.", "bad"]]);
+  expect(listOutput().at(-1)).toMatchObject({ source: "Copy Frame", text: problem.message });
+  unsaved.count = 1;
+  await copyCommand.run();
+  expect(copy).toHaveBeenCalledOnce();
+  expect(toasts().at(-1)).toEqual(["The project isn't saved yet. Try again soon.", "bad"]);
 });

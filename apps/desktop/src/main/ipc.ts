@@ -1520,7 +1520,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     handle,
     requireUi(e, call) {
       requireUi(e, call);
-      if (call === "exports:start" || call === "frames:save") refuseWhileRestarting(call);
+      if (["exports:start", "frames:save", "frames:replace", "frames:copy"].includes(call))
+        refuseWhileRestarting(call);
     },
     page: uiContents,
     jobs,

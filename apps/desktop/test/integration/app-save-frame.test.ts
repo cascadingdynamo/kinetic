@@ -1,12 +1,14 @@
 /**
- * Save Frame as Picture… in the real window (#47): the picture is the one `kinetic render-frame`
+ * Save Frame as Picture… and Copy Frame as Picture in the real window (#47): the picture is the one `kinetic render-frame`
  * makes of that frame, pixel for pixel, also with a change made just before and beside a running
  * export; solo counts, as in the Preview; a file that is there is asked about, and a picture with
  * a clip that failed, or a folder that is gone, is told. The system's save dialog isn't opened here
- * (`pickedFrameFile` answers for it), nor a file manager.
+ * (`pickedFrameFile` answers for it), nor a file manager; on a developer's Mac the clipboard is the
+ * test's (own-clipboard.ts).
  */
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { PNG } from "pngjs";
 import { afterEach, expect, it } from "vitest";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 import { INTEGRATION_TIMEOUT_MS } from "../helpers/test-timeouts.js";
@@ -33,13 +35,14 @@ const QUESTION = `(document.querySelector('dialog[open] .k-dialog-title')?.textC
 const answer = (name: string) =>
   `([...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent.trim() === ${JSON.stringify(name)}).click(), 0)`;
 
-async function openOn(dir: string, pickedFrameFile: string): Promise<AppHarness> {
+async function openOn(dir: string, pickedFrameFile = ""): Promise<AppHarness> {
   const a = await launchApp({ size: [1280, 800], folder: dir, pickedFrameFile });
   apps.push(a);
   await a.waitFor(`!!${STORE}.project`);
   return a;
 }
-const press = (a: AppHarness) => a.ui(`(window.__kineticTest.api.runCommand("file.saveFrame"), 0)`);
+const press = (a: AppHarness, id = "file.saveFrame") =>
+  a.ui(`(window.__kineticTest.api.runCommand(${JSON.stringify(id)}), 0)`);
 const says = (a: AppHarness, text: string) =>
   a.waitFor(`${TOASTS}.includes(${JSON.stringify(text)})`, waits);
 /** What `kinetic render-frame` makes of the project as it is on disk. */
@@ -49,6 +52,14 @@ async function rendered(dir: string, frame: number): Promise<Buffer> {
   const r = await runCli(args, { cwd: dirname(out), env: {} });
   expect(existsSync(out), r.stderr).toBe(true);
   return readFileSync(out);
+}
+/** Gives the project the component that throws. */
+function boom(dir: string) {
+  mkdirSync(join(dir, "components"), { recursive: true });
+  copyFileSync(
+    new URL("../fixtures/problems/components/Boom.ts", import.meta.url),
+    join(dir, "components", "Boom.ts"),
+  );
 }
 const clip = (id: string, color: string, more: object = {}) => ({
   id,
@@ -82,8 +93,8 @@ it("saves what render-frame gives, with a change made just before, beside an exp
   expect(readFileSync(file).equals(await rendered(dir, 42))).toBe(true);
 });
 
-it("saves only the soloed tracks and keeps transparency, as the Preview shows them", {
-  timeout: INTEGRATION_TIMEOUT_MS + FRAMES_WAIT_MS,
+it("saves only the soloed tracks and keeps transparency, also in a copy, as the Preview shows them", {
+  timeout: INTEGRATION_TIMEOUT_MS + 2 * FRAMES_WAIT_MS,
 }, async () => {
   const doc = timelineProject([clip("below", "#ff0000"), clip("above", "#0000ff")]) as {
     settings: object;
@@ -98,12 +109,46 @@ it("saves only the soloed tracks and keeps transparency, as the Preview shows th
   );
   await press(a);
   await says(a, "Saved still.png");
+  await press(a, "file.copyFrame");
+  await says(a, "Frame copied");
   await a.whenSettled();
+  const copied = (await a.clipboardPicture()) ?? Buffer.alloc(0);
+  // the corner is empty, the middle has the rectangle
+  for (const png of [readFileSync(file), copied]) {
+    const { data, width, height } = PNG.sync.read(png);
+    expect([data[3], data[(width * (height / 2) + width / 2) * 4 + 3]]).toEqual([0, 255]);
+  }
   const alone = structuredClone(doc);
   const other = alone.tracks[1];
   if (other) other.hidden = true;
   expect(readFileSync(file).equals(await rendered(project(alone as never), 0))).toBe(true);
   expect(readFileSync(file).equals(await rendered(dir, 0))).toBe(false);
+});
+
+it("copies what render-frame gives, in place of what was copied, and tells of a failed clip", {
+  timeout: INTEGRATION_TIMEOUT_MS + 2 * FRAMES_WAIT_MS,
+}, async () => {
+  const dir = project(timelineProject([clip("t", "#ff0000")]));
+  const a = await openOn(dir);
+  await a.ui(`window.kinetic.clipboard.writeText("before").then(() => 0)`);
+  await press(a, "file.copyFrame");
+  await says(a, "Frame copied");
+  await a.whenSettled();
+  // both at once: on Linux other tests share the clipboard
+  const copied = await a.clipboardPicture();
+  expect(await a.clipboardText()).toBe("");
+  // by its pixels: the system's clipboard may write the PNG anew
+  const [is, wanted] = [copied ?? Buffer.alloc(0), await rendered(dir, 0)].map((png) =>
+    PNG.sync.read(png),
+  );
+  expect([is?.width, is?.height]).toEqual([wanted?.width, wanted?.height]);
+  expect(is && wanted && is.data.equals(wanted.data)).toBe(true);
+
+  const bad = project(timelineProject([clip("t", "#ff0000", { component: "Boom", props: {} })]));
+  boom(bad);
+  const b = await openOn(bad);
+  await press(b, "file.copyFrame");
+  await says(b, "Frame copied, but 1 clip couldn't be drawn");
 });
 
 it("asks before it replaces a file under the name it completed", {
@@ -132,11 +177,7 @@ it("tells of a clip that couldn't be drawn, and of a folder that is gone", {
   timeout: INTEGRATION_TIMEOUT_MS + 2 * FRAMES_WAIT_MS,
 }, async () => {
   const dir = project(timelineProject([clip("t", "#ff0000", { component: "Boom", props: {} })]));
-  mkdirSync(join(dir, "components"), { recursive: true });
-  copyFileSync(
-    new URL("../fixtures/problems/components/Boom.ts", import.meta.url),
-    join(dir, "components", "Boom.ts"),
-  );
+  boom(dir);
   const at = folder();
   const a = await openOn(dir, join(at, "still.png"));
   await press(a);
