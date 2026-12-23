@@ -74,7 +74,11 @@ interface Exported {
     clips: number;
     cut: number;
     broken: object[];
-    heard: { silent: boolean; unlike: { first: number; last: number }[] } | null;
+    heard: {
+      silent: boolean;
+      wronglySilent: boolean;
+      unlike: { first: number; last: number }[];
+    } | null;
   } | null;
   encoderCheck?: { sound?: string; soundAddOn?: boolean; errors: string[] };
   progress: [number, number][];
@@ -83,7 +87,7 @@ interface Exported {
   error?: { message: string };
 }
 /** The file's own sound, read back: it is heard and as mixed. */
-const RIGHT = { silent: false, unlike: [] };
+const RIGHT = { silent: false, wronglySilent: false, unlike: [] };
 const exportIt = async ({ dir }: Made, more: object = {}) => {
   const out = join(dir, "out.mp4");
   return { out, ...(await driver.call<Exported>({ cmd: "export", dir, out, ...more })) };
@@ -344,6 +348,29 @@ it("says that nothing can be heard in a file whose sound is empty", async () => 
   const r = await exportIt(made, { alterSound: "left.fill(0); right.fill(0);" });
   expect(r, JSON.stringify(r)).toMatchObject({
     ok: true,
-    sound: { heard: { silent: true, unlike: [{ first: 0, last: 59 }] } },
+    sound: { heard: { silent: true, wronglySilent: true, unlike: [{ first: 0, last: 59 }] } },
   });
 });
+
+it.each([
+  ["quiet clicks", 0.158, true],
+  ["silence", 0, false],
+])(
+  "tells a silent file of %s from one as silent as its project",
+  async (_, level, wronglySilent) => {
+    // half a millisecond each: the comparison misses them
+    const file = wavFile(2 * SOUND_RATE, { rate: SOUND_RATE });
+    for (let i = 0; i < 2 * SOUND_RATE; i++) {
+      const x = i % 12_000 < 24 ? level * Math.sin((Math.PI * (i % 12_000)) / 24) : 0;
+      file.writeInt16LE(Math.round(x * 32767), 44 + 2 * i);
+    }
+    const made = projectOf(30, 60, { clicks: { file } }, [
+      { asset: "clicks", from: 0, duration: 60 },
+    ]);
+    const r = await exportIt(made, { alterSound: "left.fill(0); right.fill(0);" });
+    expect(r, JSON.stringify(r)).toMatchObject({
+      ok: true,
+      sound: { heard: { silent: true, wronglySilent, unlike: [] } },
+    });
+  },
+);

@@ -81,6 +81,7 @@ it("is the same print whatever the blocks, 2 bytes for each millisecond", () => 
   const { bytes, peak } = printed(sides);
   expect(bytes).toHaveLength(2 * Math.floor(LENGTH / 48));
   expect(printed(sides, 777).bytes).toEqual(bytes);
+  expect([0.0009, 0.0011].map((x) => printed(both(() => x)).silent)).toEqual([true, false]);
   expect(peak).toBe(sides[0].reduce((most, x) => Math.max(most, Math.abs(x)), 0));
 });
 

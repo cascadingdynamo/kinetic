@@ -80,6 +80,8 @@ export type ExportState = { id: number; name: string; project: string } & (
         broken: number;
         /** Nothing in it can be heard. */
         silent: boolean;
+        /** And something in the project's own sound can. */
+        wronglySilent: boolean;
         /** Places where the file's sound isn't what was mixed; null: not compared. */
         unlike: number | null;
       } | null;

@@ -423,8 +423,9 @@ export type HostReply =
       jobId: number;
       frames: number;
       clipErrors: ClipError[];
-      /** What was mixed: `delay` samples of the encoder's own silence come first in the file. */
-      sound?: { delay: number; cut: number; broken: BrokenSound[] };
+      /** What was mixed: `delay` samples of the encoder's own silence come first in the file.
+          `silent`: nothing in the mix is loud enough to be heard. */
+      sound?: { delay: number; cut: number; silent: boolean; broken: BrokenSound[] };
       /** The print of what was mixed (shared/sound-prints.ts). */
       mixed?: Uint8Array;
       drawn?: Uint8Array;

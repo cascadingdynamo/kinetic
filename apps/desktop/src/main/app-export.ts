@@ -549,6 +549,7 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
               cut: r.sound.cut,
               broken: r.sound.broken.length,
               silent: r.sound.heard?.silent ?? false,
+              wronglySilent: r.sound.heard?.wronglySilent ?? false,
               unlike: r.sound.heard?.unlike.length ?? null,
             }
           : null,

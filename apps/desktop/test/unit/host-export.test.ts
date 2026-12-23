@@ -24,6 +24,7 @@ const made = vi.hoisted(() => ({ files: undefined as unknown }));
 const mix = vi.hoisted(() => ({
   bad: undefined as [string, string][] | undefined,
   broken: [] as object[],
+  silent: false,
   closed: 0,
   /** Milliseconds that each of the sounds takes to open and to read. */
   opens: [] as number[],
@@ -37,7 +38,7 @@ vi.mock("../../src/host/export-mix.js", async (original) => {
     ...real,
     ExportMix: class {
       cut = 7;
-      print = { bytes: Uint8Array.of(1, 2) };
+      print = { bytes: Uint8Array.of(1, 2), silent: mix.silent };
       private done = 0;
       constructor(
         readonly sound: { length: number },
@@ -204,27 +205,31 @@ const heard = (times: { opens?: number[]; reads?: number[]; asks?: number } = {}
   return workers.at(-1) as Worker;
 };
 
-it("feeds the sound of each picture right after it, and says what was mixed", async () => {
-  mix.broken = [{ clipId: "a", asset: "s", frame: 2 }];
-  const w = heard();
-  w.loaded();
-  await vi.advanceTimersByTimeAsync(0);
-  expect(encoder.start).toHaveBeenLastCalledWith(video, { samples: 3200, soundAddOn: true });
-  expect(encoder.addSound).not.toHaveBeenCalled();
-  for (const frame of [1, 2]) {
-    w.frame(frame);
+it.each([true, false])(
+  "feeds the sound of each picture right after it, and says what was mixed",
+  async (silent) => {
+    mix.silent = silent;
+    mix.broken = [{ clipId: "a", asset: "s", frame: 2 }];
+    const w = heard();
+    w.loaded();
     await vi.advanceTimersByTimeAsync(0);
-    expect(encoder.addFrame).toHaveBeenCalledTimes(frame);
-    expect(encoder.addSound).toHaveBeenCalledTimes(frame);
-    expect(encoder.addSound.mock.lastCall?.map(([first]) => first)).toEqual([1, 0]);
-  }
-  expect(replies.at(-1)).toMatchObject({
-    type: "done",
-    sound: { delay: 2112, cut: 7, broken: mix.broken },
-    mixed: Uint8Array.of(1, 2),
-  });
-  expect(mix.closed).toBe(1);
-});
+    expect(encoder.start).toHaveBeenLastCalledWith(video, { samples: 3200, soundAddOn: true });
+    expect(encoder.addSound).not.toHaveBeenCalled();
+    for (const frame of [1, 2]) {
+      w.frame(frame);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(encoder.addFrame).toHaveBeenCalledTimes(frame);
+      expect(encoder.addSound).toHaveBeenCalledTimes(frame);
+      expect(encoder.addSound.mock.lastCall?.map(([first]) => first)).toEqual([1, 0]);
+    }
+    expect(replies.at(-1)).toMatchObject({
+      type: "done",
+      sound: { delay: 2112, cut: 7, silent, broken: mix.broken },
+      mixed: Uint8Array.of(1, 2),
+    });
+    expect(mix.closed).toBe(1);
+  },
+);
 
 it("hears a finished file: what is silent, what isn't as mixed, and nothing after a cancel", async () => {
   const samples = 48_000;

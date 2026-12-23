@@ -137,9 +137,11 @@ it.each([
   expect(soundOf(silent)).toBeUndefined();
 });
 
+const AS_MIXED: HeardSound = { silent: false, wronglySilent: false, unlike: [] };
+
 it("says what went into the sound, and names what broke", () => {
   const broken = [{ clipId: "a", asset: "x", frame: 75 }];
-  const sound = { clips: 2, cut: 1, broken, heard: { silent: false, unlike: [] } };
+  const sound = { clips: 2, cut: 1, broken, heard: AS_MIXED };
   expect(soundFacts(sound)).toEqual({ clips: 2, cut_samples: 1, silent: false, unlike_mix: [] });
   expect(soundLine(soundFacts(sound))).toBe(
     "It has the sound of 2 audio clips. 1 sample was too loud and cut off at full level. Read back from the file, nothing unlike the mix was found.",
@@ -160,7 +162,7 @@ it("says what was read back of the sound, and that it wasn't", () => {
     return { ...soundFacts(sound), says: checkWarnings({ sound, ...more }) };
   };
   const wrong = {
-    silent: false,
+    ...AS_MIXED,
     unlike: [
       { first: 30, last: 59 },
       { first: 90, last: 92 },
@@ -174,9 +176,12 @@ it("says what was read back of the sound, and that it wasn't", () => {
     ],
     says: [expect.stringMatching(/isn't what was mixed in 2 places, first at frame 30/)],
   });
-  expect(told({ silent: true, unlike: [] }).says).toEqual([
-    expect.stringContaining("Nothing can be heard"),
-  ]);
+  // agents and the command line hear of a silence in the same words, wrong or as in the project
+  for (const wronglySilent of [true, false])
+    expect(told({ silent: true, wronglySilent, unlike: [] })).toEqual({
+      ...{ clips: 1, cut_samples: 0, silent: true, unlike_mix: [] },
+      says: [expect.stringContaining("Nothing can be heard")],
+    });
   expect(told(null)).toMatchObject({
     silent: null,
     unlike_mix: null,
@@ -184,7 +189,7 @@ it("says what was read back of the sound, and that it wasn't", () => {
   });
   // one warning, and none about the encoder's test once the file itself was heard
   expect(told(null, { soundUnchecked: true }).says).toHaveLength(1);
-  expect(told({ silent: false, unlike: [] }, { soundUnchecked: true }).says).toEqual([]);
+  expect(told(AS_MIXED, { soundUnchecked: true }).says).toEqual([]);
 });
 
 it.each([

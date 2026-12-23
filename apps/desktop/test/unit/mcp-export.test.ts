@@ -538,7 +538,11 @@ it("counts the escaped file name and leaves room for the comparison and omitted 
       clips: most,
       cut: most,
       broken,
-      heard: { silent: true, unlike: last(1000).map((first) => ({ first, last: first })) },
+      heard: {
+        silent: true,
+        wronglySilent: true,
+        unlike: last(1000).map((first) => ({ first, last: first })),
+      },
     },
     // the longest note
     full: { why: "busy", again: last(8) },
@@ -692,7 +696,10 @@ it("says what went into the sound, and names a clip that broke", async () => {
   exportMp4.mockResolvedValue({
     problems: [],
     clipErrors: [],
-    sound: { clips: 2, cut: 5, broken, heard: { silent: false, unlike: [] } },
+    sound: {
+      ...{ clips: 2, cut: 5, broken },
+      heard: { silent: false, wronglySilent: false, unlike: [] },
+    },
   });
   const { data } = await call({ out_file: "b.mp4" });
   expect(data).toMatchObject({

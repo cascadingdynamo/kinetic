@@ -10,7 +10,7 @@ import { type ClipError, quoted, sampleAtFrame, say } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import { PRINT_BYTES, PRINT_CANVAS } from "../shared/frame-prints.js";
 import { SlowDraw } from "../shared/render-recovery.js";
-import { QUIET, SoundPrinter, unlikeMoments } from "../shared/sound-prints.js";
+import { SoundPrinter, unlikeMoments } from "../shared/sound-prints.js";
 import { SoundFiles } from "../shared/sound-reader.js";
 import { exportSoundProblems } from "../shared/sound-words.js";
 import {
@@ -504,7 +504,12 @@ class Run {
         clipErrors: [...this.errors.values()],
         ...(this.mix
           ? {
-              sound: { delay, cut: this.mix.cut, broken: this.mix.brokenOff(job.video.fps) },
+              sound: {
+                delay,
+                cut: this.mix.cut,
+                silent: this.mix.print.silent,
+                broken: this.mix.brokenOff(job.video.fps),
+              },
               mixed: this.mix.print.bytes,
             }
           : {}),
@@ -701,7 +706,7 @@ async function listenTo(
     signal.throwIfAborted();
     rested = performance.now();
   }
-  return { silent: print.peak <= QUIET, unlike };
+  return { silent: print.silent, unlike };
 }
 
 async function compareExport(

@@ -1,6 +1,6 @@
 # M4 sound: hear it in the Preview, get it in the video
 
-**Status:** approved (owner, 2026-12-21), with the conditions under [Decisions](#decisions-owner-2026-12-21). No product code is written yet. Covers group 1 of the [M4 scope](2026-12-16-m4-scope.md): #434 (Preview) and #435 (export). Code references are to `e2caffc1`.
+**Status:** approved (owner, 2026-12-21), with the conditions under [Decisions](#decisions-owner-2026-12-21). Built: the Preview (#434) and the export (#435). Covers group 1 of the [M4 scope](2026-12-16-m4-scope.md): #434 (Preview) and #435 (export). Code references are to `e2caffc1`.
 
 ## In short
 - Kinetic gets **one mixer of its own**, in the engine. The Preview and the export both call it, so what you hear is what you export.

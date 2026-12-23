@@ -168,6 +168,7 @@ export class WebCodecsMp4Encoder implements VideoEncoderBackend {
 
   async cancel(): Promise<void> {
     this.cancelled = true;
+    // Mediabunny closes the add-on only after its running encode: if that hangs, its worker stays busy
     await this.output?.cancel();
   }
 }

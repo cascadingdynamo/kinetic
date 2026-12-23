@@ -55,10 +55,11 @@ export interface MixedInto {
   heard: HeardSound | null;
 }
 
-/** `silent`: nothing in it can be heard. `unlike`: the project's frames, first and last, where it
-    isn't what was mixed. */
+/** `silent`: nothing in it can be heard. `wronglySilent`: and something in the mix can. `unlike`:
+    the project's frames, first and last, where it isn't what was mixed. */
 export interface HeardSound {
   silent: boolean;
+  wronglySilent: boolean;
   unlike: { first: number; last: number }[];
 }
 
@@ -159,13 +160,12 @@ type Checked = {
 /** The `warnings` of an export that was saved: what the checks and its sound add. */
 export const checkWarnings = (r: Checked): Sentence[] => [...madeHow(r), ...soundWrong(r)];
 
-/** Whether the video is silent because its project is. */
-const silentAsMixed = (heard: HeardSound) => heard.silent && heard.unlike.length === 0;
-
 /** How it was made, that its sound wasn't checked, or that it is as silent as the project's: no known
     fault of the video. */
 export const madeHow = (r: Checked): Sentence[] => [
-  ...(r.sound?.heard && silentAsMixed(r.sound.heard) ? heardWarnings(r.sound.heard) : []),
+  ...(r.sound?.heard?.silent && !r.sound.heard.wronglySilent
+    ? heardWarnings({ silent: true, unlike: [] })
+    : []),
   ...(r.space
     ? [
         say`Space was short: the drive had ${mb(r.space.free)} free when the export started. A video like this can take about ${mb(r.space.estimate)}, and ${LEAVES}.`,
@@ -188,7 +188,9 @@ export const madeHow = (r: Checked): Sentence[] => [
 
 /** Where the video's sound isn't the project's. */
 export const soundWrong = (r: Checked): Sentence[] => [
-  ...(r.sound?.heard && !silentAsMixed(r.sound.heard) ? heardWarnings(r.sound.heard) : []),
+  ...(r.sound?.heard
+    ? heardWarnings({ silent: r.sound.heard.wronglySilent, unlike: r.sound.heard.unlike })
+    : []),
   ...(r.sound?.broken ?? []).map(
     ({ clipId, asset, frame }) =>
       say`Audio clip ${quoted(clipId)} is silent in the video from frame ${frame} on: no more of its sound could be read (asset ${quoted(asset)}).`,

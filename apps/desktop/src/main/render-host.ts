@@ -1287,6 +1287,7 @@ export class RenderHost {
     load: LoadPayload,
     { handle, bytes: size, first, spec }: ExportStream,
     { length: samples }: ExportSound,
+    mixSilent: boolean,
     mixed: Uint8Array | undefined,
     signal?: AbortSignal,
   ): Promise<HeardSound | null> {
@@ -1308,13 +1309,15 @@ export class RenderHost {
       const reply = await result;
       if (reply.type !== "heard") throw new Error("render host sent an unexpected reply");
       const { silent, unlike } = reply;
+      const wronglySilent = silent && !mixSilent;
       this.diag.log("info", "export sound check", {
         seconds: Math.round(seconds),
         ms: Date.now() - started,
         silent,
+        wronglySilent,
         unlike: unlike.length,
       });
-      return { silent, unlike: framesAt(unlike, first, spec) };
+      return { silent, wronglySilent, unlike: framesAt(unlike, first, spec) };
     } catch (error) {
       // the video is there: only who cancels or closes stops it
       if (signal?.aborted || this.closed) throw error;
@@ -1574,7 +1577,8 @@ export class RenderHost {
           );
       let heard = null as HeardSound | null;
       const listen = async () => {
-        if (sound) heard = await this.listenTo(p, load, stream, sound, r.mixed, signal);
+        if (sound && r.sound)
+          heard = await this.listenTo(p, load, stream, sound, r.sound.silent, r.mixed, signal);
       };
       const sample = decode
         ? async (length: number) => {
@@ -1602,7 +1606,7 @@ export class RenderHost {
       if (!untouched) {
         const touched = "The video file was touched after its frames were read";
         // faults that were found stay; only a clean result can't be trusted
-        if (heard && !heard.silent && heard.unlike.length === 0) {
+        if (heard && !heard.wronglySilent && heard.unlike.length === 0) {
           this.diag.log("warn", "export sound check unavailable", { error: touched });
           heard = null;
         }

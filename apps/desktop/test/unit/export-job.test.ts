@@ -195,7 +195,7 @@ describe("what is said", () => {
   it.each([
     { failedClips: 1 },
     { unlikeFrames: 2 },
-    { sound: { cut: 0, broken: 1, silent: false, unlike: 0 } },
+    { sound: { cut: 0, broken: 1, silent: false, wronglySilent: false, unlike: 0 } },
   ])("that a video with %o has problems, in the toast or over the open popover", (o) => {
     tell(done(o));
     expect(toasts()).toEqual([["Exported teaser.mp4 with problems", "warn"]]);

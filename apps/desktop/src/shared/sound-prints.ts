@@ -16,7 +16,7 @@ const byteOf = (power: number) =>
   Math.max(0, Math.min(255, Math.round(20 * Math.log10(power + 1e-30) + 240)));
 const LEVELS = Float32Array.from({ length: 256 }, (_, b) => (b ? 10 ** ((b - 240) / 40) : 0));
 /** -60 dB: nothing quieter counts as heard. */
-export const QUIET = 0.001;
+const QUIET = 0.001;
 
 /** Prints `samples` of stereo sound that come in pieces, in order. */
 export class SoundPrinter {
@@ -24,6 +24,10 @@ export class SoundPrinter {
   readonly bytes: Uint8Array;
   /** The loudest sample. */
   peak = 0;
+  /** Nothing in it can be heard. Not from `bytes`: they miss what is short or high. */
+  get silent(): boolean {
+    return this.peak <= QUIET;
+  }
   private at = 0;
   private readonly held = [new Float64Array(SOFTENED), new Float64Array(SOFTENED)];
   private readonly sums = [0, 0];

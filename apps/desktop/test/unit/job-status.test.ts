@@ -98,7 +98,10 @@ describe("an export", () => {
     ...{ warnings: [], notes: [], failedClips: 0, unlikeFrames: 0, sound: null },
     ...o,
   });
-  const sound = (o: object) => ({ cut: 0, broken: 0, silent: false, unlike: 0, ...o });
+  const sound = (o: object) => ({
+    ...{ cut: 0, broken: 0, silent: false, wronglySilent: false, unlike: 0 },
+    ...o,
+  });
   beforeEach(() => {
     jobs = [];
     open = true;
@@ -187,9 +190,13 @@ describe("an export", () => {
   });
 
   it("names a silence that isn't the project's as a problem, not as a fact", () => {
-    const both = shown(done({ sound: sound({ silent: true, unlike: 1 }) }));
-    expect(both).toContain("with problems, 10 s, 7.6 MB|Nothing can be heard in the video|");
-    expect(both).not.toContain("as in the project");
+    // the comparison can miss it: 0 places
+    for (const unlike of [0, 1]) {
+      const both = shown(done({ sound: sound({ silent: true, wronglySilent: true, unlike }) }));
+      expect(both).toContain("with problems, 10 s, 7.6 MB|Nothing can be heard in the video|");
+      expect(both).not.toContain("as in the project");
+      expect(html()).toContain("k-badge--warn");
+    }
   });
 
   it("says nothing of a sound that is as it should be", () => {

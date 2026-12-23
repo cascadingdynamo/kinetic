@@ -111,6 +111,7 @@ it.each([
     const print = new SoundPrinter(sound.length);
     print.add(got.left, got.right);
     expect(mix.print.bytes).toEqual(print.bytes);
+    expect(mix.print.silent).toBe(false);
     // never more than a second of sound waits for its pictures
     expect(got.ahead).toBeLessThanOrEqual(SOUND_RATE);
     expect(mix.brokenOff(fps)).toEqual([]);

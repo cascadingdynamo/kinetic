@@ -102,7 +102,10 @@ it("says what went into the sound, in text and in --json, and warns where a clip
   exportMp4.mockResolvedValue({
     problems: [],
     clipErrors: [],
-    sound: { clips: 3, cut: 12, broken, heard: { silent: false, unlike: [{ first: 5, last: 9 }] } },
+    sound: {
+      ...{ clips: 3, cut: 12, broken },
+      heard: { silent: false, wronglySilent: false, unlike: [{ first: 5, last: 9 }] },
+    },
   });
   expect(await run([])).toBe(0);
   expect(printed).toContain("\nIt has the sound of 3 audio clips. 12 samples were too loud");

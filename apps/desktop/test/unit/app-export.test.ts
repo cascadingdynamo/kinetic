@@ -348,25 +348,43 @@ describe("a first export", () => {
     const video = { fps: 30, first: 0, last: 3, frames: 4, seconds: 1, bytes: 9 };
     const broken = [{ clipId: "a", asset: "x", frame: 2 }];
     const unlike = [{ first: 1, last: 2 }];
+    const HEARD = { silent: false, wronglySilent: false };
+    const LOST = { silent: true, wronglySilent: true };
     const cases = [
       [{ software: true, space: { free: 6e8, estimate: 2e8 } }, [], [/Space/, /graphics/], null],
       [
         { sound: { clips: 1, cut: 7, broken: [], heard: null } },
-        ...[[], [/couldn't be read back/], { cut: 7, broken: 0, silent: false, unlike: null }],
+        ...[[], [/couldn't be read back/], { cut: 7, broken: 0, ...HEARD, unlike: null }],
       ],
       [
         { soundUnchecked: true, sound: { clips: 1, cut: 0, broken: [], heard: null } },
-        ...[[], [/no clear answer/], { cut: 0, broken: 0, silent: false, unlike: null }],
+        ...[[], [/no clear answer/], { cut: 0, broken: 0, ...HEARD, unlike: null }],
       ],
       [
         // as silent as the project: nothing is wrong with the video
-        { sound: { clips: 1, cut: 0, broken: [], heard: { silent: true, unlike: [] } } },
-        ...[[], [/Nothing can be heard/], { cut: 0, broken: 0, silent: true, unlike: 0 }],
+        {
+          sound: {
+            clips: 1,
+            cut: 0,
+            broken: [],
+            heard: { silent: true, wronglySilent: false, unlike: [] },
+          },
+        },
+        ...[
+          [],
+          [/Nothing can be heard/],
+          { cut: 0, broken: 0, silent: true, wronglySilent: false, unlike: 0 },
+        ],
       ],
       [
-        { sound: { clips: 1, cut: 0, broken, heard: { silent: true, unlike } } },
+        // the comparison missed it, but the mix can be heard
+        { sound: { clips: 1, cut: 0, broken: [], heard: { ...LOST, unlike: [] } } },
+        ...[[/Nothing can be heard/], [], { cut: 0, broken: 0, ...LOST, unlike: 0 }],
+      ],
+      [
+        { sound: { clips: 1, cut: 0, broken, heard: { ...LOST, unlike } } },
         [/Nothing can be heard/, /isn't what was mixed/, /silent in the video from frame 2/],
-        ...[[], { cut: 0, broken: 1, silent: true, unlike: 1 }],
+        ...[[], { cut: 0, broken: 1, ...LOST, unlike: 1 }],
       ],
     ] as const;
     for (const [n, [found, warnings, notes, sound]] of cases.entries()) {

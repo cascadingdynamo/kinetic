@@ -89,14 +89,12 @@ const MOST_CUT = 2 * SOUND_RATE * 0.1;
     over each moment was, from the mix, once that isn't enough. */
 const tooLoud = ({ sound, frames, fps }: Done) =>
   sound !== null && sound.cut > Math.min(MOST_CUT, ((2 * SOUND_RATE * frames) / fps) * 0.001);
-/** Silent though it was mixed otherwise. One that is silent as the project is has no fault. */
-const wronglySilent = ({ sound }: Done) => sound?.silent === true && sound.unlike !== 0;
 
 /** Why the finished video isn't all it should be, a line for each reason; none when it is. */
 export const problemLines = (s: Done): UiText<"notice">[] => [
   ...(s.failedClips > 0 ? [t("export.done.clips", { count: s.failedClips })] : []),
   ...(s.unlikeFrames ? [t("export.done.frames", { count: s.unlikeFrames })] : []),
-  ...(wronglySilent(s) ? [t("export.done.silent")] : []),
+  ...(s.sound?.wronglySilent ? [t("export.done.silent")] : []),
   ...(s.sound?.unlike ? [t("export.done.unlike", { count: s.sound.unlike })] : []),
   ...(s.sound?.broken ? [t("export.done.broken", { count: s.sound.broken })] : []),
   ...(tooLoud(s) ? [t("export.done.loud")] : []),
@@ -105,7 +103,7 @@ export const problemLines = (s: Done): UiText<"notice">[] => [
 export const factLines = (s: Done): UiText<"description">[] => [
   ...(s.unlikeFrames === null ? [t("export.done.frames.unchecked")] : []),
   ...(s.sound?.unlike === null ? [t("export.done.sound.unchecked")] : []),
-  ...(s.sound?.silent && !wronglySilent(s) ? [t("export.done.silent.same")] : []),
+  ...(s.sound?.silent && !s.sound.wronglySilent ? [t("export.done.silent.same")] : []),
   ...(s.sound?.cut && !tooLoud(s) ? [t("export.done.cut")] : []),
 ];
 
