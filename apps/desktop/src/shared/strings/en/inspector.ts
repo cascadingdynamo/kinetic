@@ -153,6 +153,11 @@ export const inspector = {
     slot: "status",
     note: "Tooltip of the badge after an Inspector field with a Live Checks finding: {severity} is Error or Warning (translated here), {message} the check's own text. Change the colon or the order if your language needs to.",
   },
+  "inspector.field.addsLine": {
+    text: "Shift+Enter adds a line",
+    slot: "tooltip",
+    note: "Of an Inspector field whose text may have several lines (a Text clip's words): in the tooltip of the field's name, in brackets after the value's description, and read by a screen reader as the field's description.",
+  },
   "inspector.field.stale.agent": {
     text: "{agent} set {value} as you typed. Enter keeps yours. Esc takes {value}",
     slot: "status",

@@ -1,5 +1,6 @@
 /**
- * TextField: one line of text with a label above it, and an optional hint or error below.
+ * TextField: a text, one line or several (`multiline`), with a label above it, and an optional
+ * hint or error below.
  * `labelledBy` names it by an element outside it (a settings row's label): no label or hint of
  * its own then. `reserveError` keeps the error line's height (`--k-field-error-h`) whether or
  * not there is an error, so an error appearing or clearing moves nothing; the line is the error
@@ -19,9 +20,12 @@
  * `multiline` is a text that may hold line breaks (a text area): one line looks as any other field,
  * each line break makes it a line taller, up to four, then it scrolls inside. A long line goes on
  * past the edge, as in a one-line field, so a line in the field is a line of the text. Shift+Enter
- * adds a line; Enter does what it does in every field.
+ * adds a line; Enter does what it does in every field. `multiline="kept"` shows and keeps the line
+ * breaks a text already holds, and Shift+Enter is Enter, as in a one-line field. A field that
+ * becomes a text area, or stops being one, keeps the keyboard.
  */
 import {
+  type ClipboardEvent,
   type KeyboardEvent,
   type ReactNode,
   useId,
@@ -31,6 +35,7 @@ import {
 } from "react";
 import { formatShortcut, isCompositionKey } from "../../commands/keys.js";
 import { ErrorIcon } from "../icons.js";
+import { isFocused } from "./host-window.js";
 import { idList } from "./ids.js";
 import { Kbd } from "./Kbd.js";
 import { MIXED_MARK } from "./mixed.js";
@@ -45,18 +50,17 @@ type ErrorPair = { what: Text<"errorWhat">; fix: Text<"errorFix"> };
 /** What the field is in the page: an input, or a text area when it is `multiline`. */
 export type TextFieldElement = HTMLInputElement | HTMLTextAreaElement;
 
-/** Line breaks other apps put in pasted text that a text area doesn't already turn into "\n". */
+/** Line breaks other apps put in copied text that a text area doesn't already turn into "\n". */
 const OTHER_BREAKS = /[\v\f\u0085\u2028\u2029]/g;
 
-/** The field's text with every line break a "\n", the caret where it was. */
-function withPlainBreaks(el: HTMLTextAreaElement): string {
-  const text = el.value.replace(OTHER_BREAKS, "\n");
-  if (text !== el.value) {
-    const at = el.selectionEnd;
-    el.value = text;
-    el.setSelectionRange(at, at);
-  }
-  return text;
+/** Pastes every line break as "\n". Only what is pasted changes, never the text around it, and as
+    an edit of the browser's own, so Undo in the field takes it back. */
+function pastePlainBreaks(e: ClipboardEvent<HTMLTextAreaElement>): void {
+  const text = e.clipboardData.getData("text/plain");
+  const plain = text.replace(OTHER_BREAKS, "\n");
+  if (plain === text) return;
+  e.preventDefault();
+  e.currentTarget.ownerDocument.execCommand("insertText", false, plain);
 }
 
 export interface TextFieldProps {
@@ -64,8 +68,9 @@ export interface TextFieldProps {
   label: Text<"label" | "aria">;
   value: string;
   onChange: (value: string) => void;
-  /** The text may hold line breaks. Not with `start`, `end`, `prefix`, `search` or `combobox`. */
-  multiline?: boolean;
+  /** The text may hold line breaks; "kept": only those it has, Shift+Enter adds none. Not with
+      `start`, `end`, `prefix`, `search` or `combobox`. */
+  multiline?: boolean | "kept";
   placeholder?: Text<"placeholder">;
   /** Several values (a multi-selection) that differ: an empty box with the mixed mark, never one
       of them; what is typed then sets them all. Pass `value=""`. */
@@ -155,9 +160,18 @@ export function TextField({
 }: TextFieldProps) {
   const id = useId();
   const field = useRef<TextFieldElement>(null);
-  // the element changes with `multiline` (a caption, then a text, in the same Inspector row)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: multiline picks the element
-  useImperativeHandle(inputRef, () => field.current as TextFieldElement, [multiline]);
+  // no dependency list: the element changes with `area` (a caption, then a text, in one row)
+  useImperativeHandle(inputRef, () => field.current as TextFieldElement);
+  // read while the old element is still on the page: the new one takes the keyboard over from it
+  const area = multiline !== false;
+  const focused = isFocused(field.current);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when the element changes
+  useLayoutEffect(() => {
+    const el = field.current;
+    if (!focused || !el) return;
+    el.focus({ preventScroll: true });
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, [area]);
   // where the caret or selection is when the dialog puts the keyboard here (a focus() keeps it)
   // biome-ignore lint/correctness/useExhaustiveDependencies: placed once, when the field mounts
   useLayoutEffect(() => {
@@ -207,21 +221,22 @@ export function TextField({
         e.stopPropagation();
         return;
       }
-      if (e.key !== "Enter" || !onEnter || (multiline && e.shiftKey)) return;
+      if (e.key !== "Enter" || !onEnter || (multiline === true && e.shiftKey)) return;
       // a cancelled keydown sends no keypress: the Enter that commits (and may open a dialog,
       // in the palette) cannot also click what has the focus next
       e.preventDefault();
       onEnter();
     },
   };
-  const input = multiline ? (
+  const input = area ? (
     <textarea
       {...shared}
       ref={field as React.Ref<HTMLTextAreaElement>}
       className="k-input k-input--lines"
       rows={1}
       wrap="off"
-      onChange={(e) => onChange(withPlainBreaks(e.target))}
+      onPaste={pastePlainBreaks}
+      onChange={(e) => onChange(e.target.value)}
       onBlur={(e) => {
         // an input shows its text's start again once left; a text area doesn't by itself
         e.target.scrollLeft = 0;
