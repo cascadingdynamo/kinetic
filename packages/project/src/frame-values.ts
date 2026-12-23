@@ -14,7 +14,9 @@
  *
  * Where a clip's content starts (`from - offset`) and ends (`contentLength` later) are points too,
  * and `offset` and `contentLength` are the distances between them. The pieces of a split clip share
- * both points, so they still draw and play every frame the whole clip does (ADR 0014).
+ * both points, so they still draw and play every frame the whole clip does (ADR 0014), but for one
+ * case: a split puts a key at the cut of a linear number, that key's frame is rounded too, and the
+ * values around it can then differ a little from the whole clip's.
  *
  * A component's or modifier's own props that count frames (#269) are rescaled too, when the prop
  * tables are given: a prop whose metadata unit is "frames" (`p.int({ unit: "frames" })`), its
@@ -307,7 +309,8 @@ export function rescaleFrames(
         const start = value[m.start];
         const n = value[k];
         if (typeof start !== "number" || typeof n !== "number") continue;
-        const skipped = m.kind === "skip" ? n : Number(value[m.skip] ?? 0);
+        const skip = m.kind === "skip" ? n : value[m.skip];
+        const skipped = typeof skip === "number" ? skip : 0;
         const origin = at(start - skipped);
         out[k] =
           m.kind === "skip" ? at(start) - origin : Math.max(1, at(start - skipped + n) - origin);

@@ -256,6 +256,13 @@ describe("a frame rate change and split clips", () => {
     return t && [t.clipFrame, t.clipDuration, t.progress];
   };
 
+  /** Whether a clip's start and end round to one frame. */
+  const collapses = (d: ProjectDoc, by: number) =>
+    list(d, 0).some((c) => {
+      const [start, end] = [c.from, c.from + c.duration].map((f) => Math.floor(f * by + 0.5));
+      return start === end;
+    });
+
   it("the pieces show and play what the whole clip does, at every rate, and undo is exact", () => {
     const rnd = seeded(14);
     const int = (lo: number, hi: number) => lo + Math.floor(rnd() * (hi - lo + 1));
@@ -275,7 +282,10 @@ describe("a frame rate change and split clips", () => {
         }
       }
       const pieces = run(cut, "updateSettings", { fps: to });
-      // a piece that would be 0 frames long: the rate is refused
+      // refused only when a piece would be 0 frames long
+      expect(!pieces, `${fps} to ${to} fps: ${JSON.stringify(list(cut, 0))}`).toBe(
+        collapses(cut, to / fps),
+      );
       if (!pieces) continue;
       const undone = applyOperation(pieces.doc, pieces.inverse, ctx);
       if ("problem" in undone) throw new Error(undone.problem);
@@ -284,6 +294,7 @@ describe("a frame rate change and split clips", () => {
       expect("doc" in redone && JSON.stringify(redone.doc)).toBe(JSON.stringify(pieces.doc));
 
       const back = run(pieces.doc, "updateSettings", { fps });
+      expect(!back, `back from ${to} to ${fps} fps`).toBe(collapses(pieces.doc, fps / to));
       let one = done(whole, "updateSettings", { fps: to }).doc;
       for (const doc of [pieces.doc, back?.doc]) {
         if (!doc) continue;
@@ -314,6 +325,18 @@ describe("a frame rate change and split clips", () => {
       [4, 5, 6, 7, 8].map((f) => shown(d as ProjectDoc, f)?.[0]);
     expect(frames(w)).toEqual([7, 8, 9, 10, 11]);
     expect(frames(h)).toEqual(frames(w));
+  });
+
+  it("a content length stays at least 1 frame", () => {
+    const d = project(60, { from: 0, duration: 40 }, 1);
+    const after = done(d, "updateSettings", { fps: 24 }).doc;
+    expect(clipsOf(after).a).toMatchObject({ from: 0, duration: 16, contentLength: 1 });
+  });
+
+  it.each(["x", {}])("a hand-written offset of %j counts as none and stays", (offset) => {
+    const d = project(30, { from: 10, duration: 20, offset }, 50);
+    const after = done(d, "updateSettings", { fps: 60 }).doc;
+    expect(clipsOf(after).a).toMatchObject({ from: 20, duration: 40, offset, contentLength: 100 });
   });
 
   it("the content's start and end each move by half a frame at most, split or not", () => {
