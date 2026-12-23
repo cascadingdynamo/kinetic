@@ -252,47 +252,56 @@ describe("pictures over edits", () => {
 
   // Chromium decodes a file into ordinary memory, not the GPU's: the kept picture outlasts it. The
   // frame on the canvas doesn't, so the Preview draws it again (gpu-back.ts).
-  it("the Preview draws its frame again once an ended GPU process is back, with the kept picture", {
-    timeout: INTEGRATION_TIMEOUT_MS + slowWritesMs(1, slow),
-  }, async () => {
-    // above Counts, whose error placeholder fills the frame
-    const photo = {
-      id: "p",
-      component: "Image",
-      from: 0,
-      duration: 600,
-      props: { asset: "pic" },
-    };
-    const { a } = await openPicture(png(400, 400), [
-      { id: "photo", name: "Photo", kind: "visual", clips: [photo] },
-    ]);
-    const seen = `${previewPixel(540, 960)}.join() === "0,255,0,255"`;
-    await a.waitFor(seen, { timeoutMs: OPEN_WAIT_MS, label: "the picture at first" });
-    await a.whenSettled();
-    const loads = (await a.ui(told("load"))) as number;
+  // A modifier draws the clip on a canvas of its own, which the ended process takes along too.
+  it.each([
+    ["plain", []],
+    ["with a shadow", [{ type: "Shadow", props: {} }]],
+  ])(
+    "the Preview draws its frame again once an ended GPU process is back, with the kept picture (%s)",
+    {
+      timeout: INTEGRATION_TIMEOUT_MS + slowWritesMs(1, slow),
+    },
+    async (_name, modifiers) => {
+      // above Counts, whose error placeholder fills the frame
+      const photo = {
+        id: "p",
+        component: "Image",
+        from: 0,
+        duration: 600,
+        props: { asset: "pic" },
+        modifiers,
+      };
+      const { a } = await openPicture(png(400, 400), [
+        { id: "photo", name: "Photo", kind: "visual", clips: [photo] },
+      ]);
+      const seen = `${previewPixel(540, 960)}.join() === "0,255,0,255"`;
+      await a.waitFor(seen, { timeoutMs: OPEN_WAIT_MS, label: "the picture at first" });
+      await a.whenSettled();
+      const loads = (await a.ui(told("load"))) as number;
 
-    const pid = await a.gpuPid();
-    if (!pid) throw new Error("the app has no GPU process");
-    process.kill(pid, "SIGKILL");
-    await vi.waitFor(
-      async () => {
-        const now = await a.gpuPid();
-        expect(now).not.toBeNull();
-        expect(now).not.toBe(pid);
-      },
-      { timeout: OPEN_WAIT_MS },
-    );
-    await a.waitFor(seen, { label: "the picture back on screen, with nothing asked for" });
+      const pid = await a.gpuPid();
+      if (!pid) throw new Error("the app has no GPU process");
+      process.kill(pid, "SIGKILL");
+      await vi.waitFor(
+        async () => {
+          const now = await a.gpuPid();
+          expect(now).not.toBeNull();
+          expect(now).not.toBe(pid);
+        },
+        { timeout: OPEN_WAIT_MS },
+      );
+      await a.waitFor(seen, { label: "the picture back on screen, with nothing asked for" });
 
-    await a.ui(`${STORE}.setFrame(1)`);
-    await a.whenSettled();
-    expect(await a.ui(`${previewCanvas}.dataset.shown`)).toBe("1");
-    expect(await a.ui(seen), "the picture in a new frame, before any edit").toBe(true);
-    expect(await a.ui(told("load"))).toBe(loads);
+      await a.ui(`${STORE}.setFrame(1)`);
+      await a.whenSettled();
+      expect(await a.ui(`${previewCanvas}.dataset.shown`)).toBe("1");
+      expect(await a.ui(seen), "the picture in a new frame, before any edit").toBe(true);
+      expect(await a.ui(told("load"))).toBe(loads);
 
-    await edit(a, 1, 0);
-    expect(await a.ui(told("load"))).toBeGreaterThan(loads);
-    expect(await a.ui(told("decoded"))).toBe(1);
-    await a.waitFor(seen, { label: "the picture after an edit" });
-  });
+      await edit(a, 1, 0);
+      expect(await a.ui(told("load"))).toBeGreaterThan(loads);
+      expect(await a.ui(told("decoded"))).toBe(1);
+      await a.waitFor(seen, { label: "the picture after an edit" });
+    },
+  );
 });
