@@ -890,6 +890,10 @@ textarea {
   min-width: 0;
   min-height: var(--k-control-h);
 }
+/* DialogFoot `lines={2}` */
+.k-dialogfoot-said--lines {
+  min-height: calc(2 * var(--k-text-sm) * var(--k-leading));
+}
 .k-dialogfoot-actions {
   display: flex;
   flex: none;

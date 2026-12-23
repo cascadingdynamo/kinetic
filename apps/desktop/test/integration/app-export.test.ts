@@ -234,13 +234,17 @@ describe("the Export Video dialog", () => {
     await a.waitFor(`${QUESTION} === "Export Video"`);
     const cut = `(() => {
       const said = ${DIALOG}.querySelector(".k-dialogfoot-said");
-      said.innerHTML = '<p class="k-notice k-notice--truncate"><span class="k-notice-icon">'
+      const high = said.offsetHeight;
+      // each system has its own font: room for one a good deal wider than this one's
+      said.style.letterSpacing = "0.1em";
+      said.innerHTML = '<p class="k-notice"><span class="k-notice-icon">'
         + '<svg class="k-icon k-icon--sm"></svg></span><span class="k-notice-text"></span></p>';
       const text = said.querySelector(".k-notice-text");
       const out = ${JSON.stringify(reasons)}.filter((words) => {
         text.textContent = words;
-        return text.scrollWidth > text.clientWidth;
+        return said.offsetHeight > high || text.scrollWidth > text.clientWidth;
       });
+      said.style.letterSpacing = "";
       said.replaceChildren();
       return out;
     })()`;
