@@ -6,7 +6,7 @@
   </picture>
 </h1>
 
-Early development: not yet usable as an app. What is done and what comes next: [ROADMAP.md](ROADMAP.md).
+Early development: you can make a short video in the app and export it with its sound, but much is still missing. What is done and what comes next: [ROADMAP.md](ROADMAP.md).
 
 An open-source, programmable motion graphics editor built for humans and AI agents.
 

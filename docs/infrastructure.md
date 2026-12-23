@@ -6,7 +6,7 @@ A place to keep ideas for making wrong behaviour easier to detect, observe, repr
 
 Checked against the code and the open issues on 2026-12-16, at `81319b1b` (after v0.34.1, with the MCP server still being built). Anything on an unmerged branch counts as planned.
 
-Updated the friction report in section 7, agent evaluations in section 16 and release integrity in section 17 on 2026-12-18.
+Updated the friction report in section 7, agent evaluations in section 16 and release integrity in section 17 on 2026-12-18, and sections 2 and 3 for the app's export on 2026-12-22.
 
 ## How to use this page
 - **Designing a milestone:** read the rows with that home. Their smallest steps are approved, so plan them with the features they touch. Anything larger is a candidate, and adding it is the owner's decision.
@@ -24,8 +24,8 @@ The homes are the owner's provisional placement (2026-12-16): where each step be
 | # | Idea | Status | Natural home | Cost | Smallest useful step |
 |---|---|---|---|---|---|
 | 1 | [Service boundaries](#1-service-boundaries) | Established, uneven | Incrementally, where needed | S / S | Split a file when a feature has to change it |
-| 2 | [Lifecycle management](#2-lifecycle-management) | Partial | M4–M5 | M / S | Let a running export join the one ending |
-| 3 | [Background jobs](#3-background-jobs-and-resource-ownership) | Partial | M4 | M / S | The status bar display and the export in the list (#440) |
+| 2 | [Lifecycle management](#2-lifecycle-management) | Partial | M4–M5 | M / S | Done (M4): the app's export joins the one ending |
+| 3 | [Background jobs](#3-background-jobs-and-resource-ownership) | Partial | M4 | M / S | Done (M4): the status bar display and the export in the list |
 | 4 | [Fault isolation and supervision](#4-fault-isolation-and-supervision) | Partial, rest planned | M5 | L / M | The cheap items of #16 |
 | 5 | [Fault injection](#5-fault-injection) | Partial | After the milestones; the first step in M4 | M / M | Failure tests for M4's import and export |
 | 6 | [Structured tracing](#6-structured-tracing) | Partial | M6 | M / S | One request id in the log lines |
@@ -59,7 +59,7 @@ The homes are the owner's provisional placement (2026-12-16): where each step be
 ### 2. Lifecycle management
 **Today.** Ending is the strong half. Every way out runs one sequence with a time limit, except a Windows logoff or shutdown, which saves at once (`apps/desktop/src/main/end-run.ts`; [app shell](guide/app-shell.md#ending-the-app)). Leaving a project goes through one gate. Extensions start after the settings and language load, and a failed one can't stop the window ([ADR 0007](decisions/0007-extension-api.md)).
 
-**Planned.** Stopping agents first (#124), stopping a running export when the app quits (#440), shown, hidden and closed panels (#135), extension work only while something watches it (#136), lazy activation (#138), and closing that waits for the project's backup copy (#283, PR #382).
+**Planned.** Stopping agents first (#124), shown, hidden and closed panels (#135), extension work only while something watches it (#136), lazy activation (#138), and closing that waits for the project's backup copy (#283, PR #382).
 
 **Missing.** Startup has an order but no measured stages: nothing records how long each takes.
 
@@ -68,9 +68,9 @@ The homes are the owner's provisional placement (2026-12-16): where each step be
 **Verdict.** A general stage machine is unnecessary. The stages in use are few and have owners.
 
 ### 3. Background jobs and resource ownership
-**Today.** Command-line export has progress, cancel and cleanup of partial files (`apps/desktop/src/main/export-partial.ts`). Waveforms, snapshots and Preview frames each manage their own work.
+**Today.** Imports and the app's export run in the one list of running jobs (`apps/desktop/src/main/jobs.ts`) with progress and cancel in the status bar, and the ending stops them ([app shell](guide/app-shell.md#exporting-from-the-app)). The project can be edited while it is exported. Command-line export has progress, cancel and cleanup of partial files (`apps/desktop/src/main/export-partial.ts`). Waveforms, snapshots and Preview frames each manage their own work.
 
-**Planned.** The export in the one list of running jobs (`apps/desktop/src/main/jobs.ts`, made for imports; the ending cancels what runs in it) and its display (#440, agreed in #66), editing during an export (#65), a tray icon while work goes on without a window (#184). A queue of exports (#66) has no date.
+**Planned.** A tray icon while work goes on without a window (#184). A queue of exports (#66) has no date.
 
 **Missing.** Nothing beyond the plan. Priorities, retries and shared limits have no user yet.
 
@@ -78,7 +78,7 @@ The homes are the owner's provisional placement (2026-12-16): where each step be
 
 **Build when** a second kind of long job arrives (import, proxies, transcription). Add only what both need. A limit on how many run at once belongs here once two jobs compete for the same machine. Retries belong to the job that knows whether repeating is safe.
 
-**Verdict.** The #440 list in M4 is worth it. A general scheduler is speculative.
+**Verdict.** The one list was worth it. A general scheduler is speculative.
 
 ## Resilience
 

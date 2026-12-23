@@ -391,7 +391,7 @@ export const KINETIC_TOPICS: readonly Topic[] = [
   guide("fonts", "How to get a font into a project, which all text needs.", fontLines),
   guide(
     "limits",
-    "What Kinetic can't do yet (sound, transitions, masks, parents) and what to do instead, WebGL (experimental), seamless loops, and what a draft and Undo leave out.",
+    "What Kinetic can't do yet (sound fades, transitions, masks, parents) and what to do instead, WebGL (experimental), seamless loops, and what a draft and Undo leave out.",
     limitLines,
   ),
   guide("draw-time", "What a component's draw gets as `time`: its frame, progress and size.", () =>
