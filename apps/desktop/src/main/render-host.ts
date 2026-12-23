@@ -1601,13 +1601,14 @@ export class RenderHost {
       const untouched = await claimed.finish(out, signal, verify, sample);
       if (!untouched) {
         const touched = "The video file was touched after its frames were read";
-        // a fault that was found stays one; only a clean result can't be trusted
+        // faults that were found stay; only a clean result can't be trusted
         if (heard && !heard.silent && heard.unlike.length === 0) {
           this.diag.log("warn", "export sound check unavailable", { error: touched });
           heard = null;
         }
         if (compared.comparison) compared = { ...compared, ...this.noComparison(touched, true) };
-        if (compared.unlikeFrames) compared = { ...compared, ...this.noFrameCheck(touched) };
+        if (compared.unlikeFrames?.length === 0)
+          compared = { ...compared, ...this.noFrameCheck(touched) };
       }
       const kept = compared.comparison ? full?.all() : undefined;
       if (kept && "why" in kept)

@@ -809,6 +809,28 @@ it.each(["no prints back", "touched", "decoder error"])(
   },
 );
 
+it("still tells the frames found unlike the drawn ones when the file is touched afterwards", async () => {
+  const total = 12;
+  const settings = { ...scene.json.settings, durationFrames: total };
+  const input = { ...scene, dir: page.profile, json: { ...scene.json, settings } };
+  const out = join(page.profile, "out.mp4");
+  vi.spyOn(mp4, "checkMp4").mockResolvedValue();
+  const prints = new Uint8Array(total * PRINT_BYTES).fill(90);
+  page.run = async (jobId, job) => {
+    if (job.type === "compare") {
+      await page.sample(jobId, 0, 5);
+      const decoded = prints.slice().fill(250, (total - 1) * PRINT_BYTES);
+      utimesSync(`${out}.partial`, 1, 1);
+      return page.says({ type: "strip", jobId, png: null, prints: decoded });
+    }
+    page.says({ type: "loaded", jobId, components: {}, problems: [] });
+    await page.chunk(jobId, 0, Buffer.from("video"));
+    for (let done = 1; done <= total; done++) page.says({ type: "progress", jobId, done, total });
+    page.says({ type: "done", jobId, frames: total, clipErrors: [], prints });
+  };
+  expect((await host.exportMp4(input, out)).unlikeFrames).toEqual([total - 1]);
+});
+
 it("gives only the checked video range to a separate comparison job before the final approval", async () => {
   const out = join(page.profile, "out.mp4");
   const order: string[] = [];
