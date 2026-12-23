@@ -179,8 +179,10 @@ export function connectExports(): () => void {
 export async function onceSaved<T>(ask: () => Promise<T>) {
   const unsaved = await unsavedForVideo();
   if (!unsaved) return ask();
-  const code = unsaved === "code" ? "export.codeNotSaved" : "export.notSaved";
-  const problem = { code, message: t("export.notSaved") };
+  const problem =
+    unsaved === "code"
+      ? { code: "export.codeNotSaved", message: t("export.codeNotSaved") }
+      : { code: "export.notSaved", message: t("export.notSaved") };
   return { ok: false as const, exists: undefined, problem };
 }
 

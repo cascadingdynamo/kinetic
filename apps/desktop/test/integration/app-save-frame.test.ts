@@ -32,6 +32,7 @@ const folder = () => {
 const waits = { timeoutMs: FRAMES_WAIT_MS };
 const TOASTS = "window.__kineticTest.toasts()";
 const QUESTION = `(document.querySelector('dialog[open] .k-dialog-title')?.textContent ?? null)`;
+const TOASTS_SHOWN = "[...document.querySelectorAll('.k-toast-text')].map((x) => x.textContent)";
 const answer = (name: string) =>
   `([...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent.trim() === ${JSON.stringify(name)}).click(), 0)`;
 
@@ -191,4 +192,26 @@ it("tells of a clip that couldn't be drawn, and of a folder that is gone", {
   await press(a);
   await says(a, "The folder isn't there. Choose another folder.");
   expect(existsSync(at)).toBe(false);
+});
+
+it("says it in the window the command was run in", {
+  timeout: INTEGRATION_TIMEOUT_MS + 2 * FRAMES_WAIT_MS,
+}, async () => {
+  const a = await openOn(project(timelineProject([clip("t", "#ff0000")])));
+  // a key of that window, as a hidden window gets no real input on a developer's Mac
+  await a.ui(`window.__kineticTest.commands.registerCommand({
+    id: "test.copyFrame",
+    title: "Copy",
+    category: "View",
+    shortcut: "Ctrl+Alt+T",
+    run: () => window.__kineticTest.api.runCommand("file.copyFrame"),
+  }); true`);
+  await a.ui(`window.__kineticWindows.openBlank("test.one")`);
+  await a.waitFor(`window.__kineticWindows.mounted("test.one")`);
+  const w = a.win("test.one");
+  await w.ui(
+    `window.dispatchEvent(new KeyboardEvent("keydown", { key: "t", code: "KeyT", ctrlKey: true, altKey: true, bubbles: true, cancelable: true }))`,
+  );
+  await w.waitFor(`${TOASTS_SHOWN}.includes("Frame copied")`, waits);
+  expect(await a.ui(TOASTS_SHOWN)).not.toContain("Frame copied");
 });

@@ -1,7 +1,7 @@
 /** The page's side of Save Frame as Picture… and Copy Frame as Picture
     (`ui/exporting/save-frame.ts`): what they ask main for, the question about a file that is there,
     and what they say at the end. */
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const confirm = vi.hoisted(() => vi.fn());
 vi.mock("../../src/ui/look/kit/confirm.js", () => ({ confirm }));
@@ -13,9 +13,17 @@ vi.mock("../../src/ui/history.js", async (original) => ({
 
 import type { FrameAnswer, FrameCopied } from "../../src/shared/frames.js";
 import { copyFrameCommand, saveFrameCommand } from "../../src/ui/exporting/save-frame.js";
+import { ANSWER_WAIT_MS } from "../../src/ui/history.js";
 import { clearOutput, listOutput } from "../../src/ui/output/log.js";
 import { useStore } from "../../src/ui/store.js";
 import { registerUnsavedSource } from "../../src/ui/unsaved-sources.js";
+import {
+  MAIN_WINDOW,
+  runInWindow,
+  setWindowScope,
+  uiWindowKey,
+  windowClosed,
+} from "../../src/ui/window-scope.js";
 
 const save = vi.fn<(ask: unknown) => Promise<FrameAnswer>>();
 const replace = vi.fn<(yes: boolean) => Promise<FrameAnswer>>();
@@ -112,31 +120,140 @@ it("doesn't save a picture that would lack changes that aren't saved", async () 
   expect(toasts()).toEqual([["The project isn't saved yet. Try again soon.", "bad"]]);
 });
 
-it("saves typing in the Code Editor first, and makes no picture of the older code when that is refused", async () => {
-  const savedForVideo = vi.fn(async () => false);
+describe("with a file open in the Code Editor", () => {
+  const savedForVideo = vi.fn<() => Promise<boolean>>();
   const none = () => () => {};
-  const off = registerUnsavedSource({
-    files: () => ["components/Title.ts"],
-    savedForVideo,
-    subscribe: none,
-    discard: none,
+  let off = () => {};
+  beforeEach(() => {
+    savedForVideo.mockReset();
+    off = registerUnsavedSource({
+      files: () => ["components/Title.ts"],
+      savedForVideo,
+      subscribe: none,
+      discard: none,
+    });
   });
-  try {
+  afterEach(() => {
+    off();
+    vi.useRealTimers();
+  });
+  const pictures = () => save.mock.calls.length + copy.mock.calls.length;
+
+  it("saves the typing first, and makes no picture of the older code when that is refused", async () => {
+    savedForVideo.mockResolvedValue(false);
     for (const { run } of [command, copyCommand]) {
       await run();
       expect(toasts().at(-1)).toEqual([
         "A code file isn't saved. Save or close it in the Code Editor.",
         "bad",
       ]);
+      expect(listOutput().at(-1)?.text).toBe(
+        "A code file has changes that aren't saved, so no video or picture was made",
+      );
     }
-    expect([save, copy].map((f) => f.mock.calls.length)).toEqual([0, 0]);
+    expect(pictures()).toBe(0);
     savedForVideo.mockResolvedValue(true);
     save.mockResolvedValue(done());
     await command.run();
     expect(toasts().at(-1)).toEqual(["Saved a.png", "ok"]);
-  } finally {
-    off();
-  }
+  });
+
+  it("makes no picture when that save throws, and can run again", async () => {
+    savedForVideo.mockRejectedValue(new Error("the disk is gone"));
+    for (const [{ run, unavailable }, words] of [
+      [command, "The frame wasn't saved. See why in Output."],
+      [copyCommand, "Couldn't copy the frame. See why in Output."],
+    ] as const) {
+      await run();
+      expect(toasts().at(-1)).toEqual([words, "bad"]);
+      expect(listOutput().at(-1)?.text).toContain("the disk is gone");
+      expect(unavailable?.()).toBeUndefined();
+    }
+    expect(pictures()).toBe(0);
+  });
+
+  it("makes no picture when that save takes too long, and can run again", async () => {
+    vi.useFakeTimers();
+    savedForVideo.mockReturnValue(new Promise(() => {}));
+    for (const { run, unavailable } of [command, copyCommand]) {
+      useStore.setState({ toasts: [] });
+      const ran = run();
+      await vi.advanceTimersByTimeAsync(ANSWER_WAIT_MS - 1);
+      expect(unavailable?.()).toBe("Another frame is being saved or copied");
+      expect(toasts()).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      await ran;
+      expect(toasts()).toEqual([["The project isn't saved yet. Try again soon.", "bad"]]);
+      expect(unavailable?.()).toBeUndefined();
+    }
+    expect(pictures()).toBe(0);
+  });
+});
+
+describe("run from another window", () => {
+  const EDITOR = "code-editor";
+  let open = true;
+  let off = () => {};
+  beforeEach(() => {
+    open = true;
+    // the main window has the focus by the time there is something to say
+    off = setWindowScope({
+      current: () => MAIN_WINDOW,
+      kindOf: (k) => k,
+      documentOf: () => undefined,
+      drawsUi: (k) => k === EDITOR && open,
+      focus: () => {},
+    });
+  });
+  afterEach(() => off());
+  const inEditor = ({ run }: { run(): unknown }) => runInWindow(EDITOR, run);
+  const said = () => useStore.getState().toasts.map((x) => [x.text, x.in]);
+
+  it("says there how it ended, and asks there", async () => {
+    copy.mockResolvedValueOnce({ ok: true, failedClips: 0 });
+    await inEditor(copyCommand);
+    copy.mockResolvedValueOnce({ ok: true, failedClips: 1 });
+    await inEditor(copyCommand);
+    expect(said()).toEqual([["Frame copied, but 1 clip couldn't be drawn", EDITOR]]);
+    copy.mockRejectedValueOnce(new Error("no answer"));
+    await inEditor(copyCommand);
+    expect(said().at(-1)).toEqual(["Couldn't copy the frame. See why in Output.", EDITOR]);
+
+    const asked: string[] = [];
+    confirm.mockImplementation(async () => asked.push(uiWindowKey()) > 0);
+    save.mockResolvedValue({ ok: false, exists: true, name: "a.png" });
+    replace.mockResolvedValueOnce(done());
+    await inEditor(command);
+    expect(asked).toEqual([EDITOR]);
+    expect(said().at(-1)).toEqual(["Saved a.png", EDITOR]);
+    show.mockResolvedValue("gone");
+    const action = useStore.getState().toasts.at(-1)?.actions?.[0];
+    runInWindow(EDITOR, () => action?.run());
+    await vi.waitFor(() => expect(said().at(-1)?.[0]).toMatch(/^The picture was moved/));
+    expect(said().at(-1)?.[1]).toBe(EDITOR);
+    replace.mockResolvedValueOnce(done(2));
+    await inEditor(command);
+    expect(said().at(-1)).toEqual(["Saved a.png, but 2 clips couldn't be drawn", EDITOR]);
+    unsaved.count = 1;
+    await inEditor(command);
+    expect(said().at(-1)).toEqual(["The project isn't saved yet. Try again soon.", EDITOR]);
+  });
+
+  it("says and asks in the main window when that one closed meanwhile", async () => {
+    const asked: string[] = [];
+    confirm.mockImplementation(async () => asked.push(uiWindowKey()) > 0);
+    const answer = Promise.withResolvers<FrameAnswer>();
+    save.mockReturnValue(answer.promise);
+    replace.mockResolvedValueOnce(done());
+    const ran = inEditor(command);
+    await vi.waitFor(() => expect(save).toHaveBeenCalled());
+    open = false;
+    windowClosed(EDITOR);
+    answer.resolve({ ok: false, exists: true, name: "a.png" });
+    await ran;
+    expect(asked).toEqual([MAIN_WINDOW]);
+    expect(said()).toEqual([["Saved a.png", MAIN_WINDOW]]);
+  });
 });
 
 it("needs a project with clips", () => {
