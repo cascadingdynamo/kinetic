@@ -444,6 +444,7 @@ export function KitShowcase({
   const [playing, setPlaying] = useState(false);
   const [loop, setLoop] = useState(true);
   const [name, setName] = useState("hello-short");
+  const [words, setWords] = useState("Two lines,\none text");
   const [fps, setFps] = useState(30);
   const [frame, setFrame] = useState(124);
   const [playhead, setPlayhead] = useState(124);
@@ -582,6 +583,7 @@ export function KitShowcase({
             onChange={() => {}}
             error={u("Add {file} so the editor knows which file to open")}
           />
+          <TextField label={u("Text")} multiline value={words} onChange={setWords} />
         </div>
         <div className="k-kit-row">
           {/* The palette's ask stage: a bare Dialog (no header) holding a TextField with the

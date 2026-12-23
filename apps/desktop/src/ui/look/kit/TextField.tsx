@@ -16,8 +16,19 @@
  * for touch: the keyboard has Enter. `figures` shows the text as a
  * value in figures: monospaced, tabular, at the extra-large text size. An error may be a pair, what is
  * wrong and what to type, said on the one line.
+ * `multiline` is a text that may hold line breaks (a text area): one line looks as any other field,
+ * each line break makes it a line taller, up to four, then it scrolls inside. A long line goes on
+ * past the edge, as in a one-line field, so a line in the field is a line of the text. Shift+Enter
+ * adds a line; Enter does what it does in every field.
  */
-import { type ReactNode, useId, useImperativeHandle, useLayoutEffect, useRef } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useId,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import { formatShortcut, isCompositionKey } from "../../commands/keys.js";
 import { ErrorIcon } from "../icons.js";
 import { idList } from "./ids.js";
@@ -31,11 +42,30 @@ import { useIsCut } from "./use-is-cut.js";
 /** What is wrong and what to type, said together on the field's one error line. */
 type ErrorPair = { what: Text<"errorWhat">; fix: Text<"errorFix"> };
 
+/** What the field is in the page: an input, or a text area when it is `multiline`. */
+export type TextFieldElement = HTMLInputElement | HTMLTextAreaElement;
+
+/** Line breaks other apps put in pasted text that a text area doesn't already turn into "\n". */
+const OTHER_BREAKS = /[\v\f\u0085\u2028\u2029]/g;
+
+/** The field's text with every line break a "\n", the caret where it was. */
+function withPlainBreaks(el: HTMLTextAreaElement): string {
+  const text = el.value.replace(OTHER_BREAKS, "\n");
+  if (text !== el.value) {
+    const at = el.selectionEnd;
+    el.value = text;
+    el.setSelectionRange(at, at);
+  }
+  return text;
+}
+
 export interface TextFieldProps {
-  inputRef?: React.Ref<HTMLInputElement>;
+  inputRef?: React.Ref<TextFieldElement>;
   label: Text<"label" | "aria">;
   value: string;
   onChange: (value: string) => void;
+  /** The text may hold line breaks. Not with `start`, `end`, `prefix`, `search` or `combobox`. */
+  multiline?: boolean;
   placeholder?: Text<"placeholder">;
   /** Several values (a multi-selection) that differ: an empty box with the mixed mark, never one
       of them; what is typed then sets them all. Pass `value=""`. */
@@ -97,6 +127,7 @@ export function TextField({
   label,
   value,
   onChange,
+  multiline = false,
   placeholder,
   mixed = false,
   hint,
@@ -123,8 +154,10 @@ export function TextField({
   select,
 }: TextFieldProps) {
   const id = useId();
-  const field = useRef<HTMLInputElement>(null);
-  useImperativeHandle(inputRef, () => field.current as HTMLInputElement, []);
+  const field = useRef<TextFieldElement>(null);
+  // the element changes with `multiline` (a caption, then a text, in the same Inspector row)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: multiline picks the element
+  useImperativeHandle(inputRef, () => field.current as TextFieldElement, [multiline]);
   // where the caret or selection is when the dialog puts the keyboard here (a focus() keeps it)
   // biome-ignore lint/correctness/useExhaustiveDependencies: placed once, when the field mounts
   useLayoutEffect(() => {
@@ -150,19 +183,57 @@ export function TextField({
       </>
     );
   const note = errorText ?? (own ? hint : undefined);
-  const input = (
+  const shared = {
+    id,
+    "data-autofocus": autoFocus || undefined,
+    spellCheck: false,
+    value,
+    placeholder: mixed ? MIXED_MARK : placeholder,
+    disabled,
+    readOnly,
+    maxLength,
+    "aria-labelledby": labelledBy,
+    "aria-invalid": error ? true : undefined,
+    "aria-describedby": idList(note && `${id}-note`, mixed && mixedNoteId(id), describedBy),
+    onKeyDown: (e: KeyboardEvent) => {
+      // Keep composition keys out of the field's action and its parent menu.
+      // The browser still needs the default action to update the composition.
+      if (isCompositionKey(e.nativeEvent)) {
+        e.stopPropagation();
+        return;
+      }
+      if (e.key === "Escape" && onEscape?.()) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (e.key !== "Enter" || !onEnter || (multiline && e.shiftKey)) return;
+      // a cancelled keydown sends no keypress: the Enter that commits (and may open a dialog,
+      // in the palette) cannot also click what has the focus next
+      e.preventDefault();
+      onEnter();
+    },
+  };
+  const input = multiline ? (
+    <textarea
+      {...shared}
+      ref={field as React.Ref<HTMLTextAreaElement>}
+      className="k-input k-input--lines"
+      rows={1}
+      wrap="off"
+      onChange={(e) => onChange(withPlainBreaks(e.target))}
+      onBlur={(e) => {
+        // an input shows its text's start again once left; a text area doesn't by itself
+        e.target.scrollLeft = 0;
+        onBlur?.();
+      }}
+    />
+  ) : (
     <input
-      ref={field}
-      id={id}
-      data-autofocus={autoFocus || undefined}
+      {...shared}
+      ref={field as React.Ref<HTMLInputElement>}
       className={figures ? "k-input k-input--figures" : "k-input"}
       type="text"
-      spellCheck={false}
-      value={value}
-      placeholder={mixed ? MIXED_MARK : placeholder}
-      disabled={disabled}
-      readOnly={readOnly}
-      maxLength={maxLength}
       data-start={(!framed && start !== undefined) || undefined}
       data-end={framed || end === undefined ? undefined : words ? "text" : true}
       {...(combobox
@@ -176,29 +247,8 @@ export function TextField({
         : search
           ? { role: "searchbox" }
           : {})}
-      aria-labelledby={labelledBy}
-      aria-invalid={error ? true : undefined}
-      aria-describedby={idList(note && `${id}-note`, mixed && mixedNoteId(id), describedBy)}
       onChange={(e) => onChange(e.target.value)}
       onBlur={onBlur}
-      onKeyDown={(e) => {
-        // Keep composition keys out of the field's action and its parent menu.
-        // The browser still needs the default action to update the composition.
-        if (isCompositionKey(e.nativeEvent)) {
-          e.stopPropagation();
-          return;
-        }
-        if (e.key === "Escape" && onEscape?.()) {
-          e.preventDefault();
-          e.stopPropagation();
-          return;
-        }
-        if (e.key !== "Enter" || !onEnter) return;
-        // a cancelled keydown sends no keypress: the Enter that commits (and may open a dialog,
-        // in the palette) cannot also click what has the focus next
-        e.preventDefault();
-        onEnter();
-      }}
     />
   );
   return (

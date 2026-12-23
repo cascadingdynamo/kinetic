@@ -28,6 +28,8 @@ import {
 } from "./inspector-window.js";
 
 const openCopy = inspectorCopies();
+// biome-ignore lint/suspicious/noExplicitAny: a clip as project.json holds it, of any component
+type Json = Record<string, any>;
 const clipOf = (file: string, id: string) => clipIn(readFileSync(file, "utf8"), id);
 
 describe("typing in the Inspector, ended from elsewhere", () => {
@@ -77,8 +79,6 @@ describe("typing in the Inspector, ended from elsewhere", () => {
     a.input({ type: "mouseUp", ...p } as never);
   }
 
-  // biome-ignore lint/suspicious/noExplicitAny: a clip as project.json holds it, of any component
-  type Json = Record<string, any>;
   type TypedCase = {
     name: string;
     field: string;
@@ -408,5 +408,193 @@ describe("typing in the Inspector, ended from elsewhere", () => {
     await a.whenSettled();
     expect(clipOf(file, "cap1").props.text).toBe("Typed");
     expect(clipOf(file, "cap2")).toBeUndefined();
+  });
+});
+
+describe("a text of several lines", () => {
+  /** The outro is the example's Text clip, of two lines; cap1 is a Caption, of one. */
+  const FIELD = `[...document.querySelectorAll('${section("inspector.content")} .k-insp-row--named')].find((r) => r.querySelector(".k-insp-name")?.textContent === "Text")?.querySelector(".k-input")`;
+  const NAME = `document.querySelector('${section("inspector.clip")} .k-insp-row--named .k-input')`;
+  const textOf = (file: string) => clipOf(file, "outro").props.text as string;
+  const entries = (a: AppHarness) => a.ui(`${T}.history.entries().length`);
+  const caretToEnd = (a: AppHarness) =>
+    a.ui(`(${FIELD}.focus(), ${FIELD}.setSelectionRange(1e6, 1e6), 0)`);
+
+  async function openText(change?: (doc: Record<string, unknown>) => void, clips = ["outro"]) {
+    const { a, file } = await openCopy(change);
+    await select(a, clips);
+    await a.waitFor(`!!${FIELD}`, { label: "the field" });
+    await a.whenSettled();
+    return { a, file };
+  }
+
+  it("keeps them when one letter changes; Shift+Enter adds one, Enter writes, one Undo each", async () => {
+    const { a, file } = await openText();
+    const was = textOf(file);
+    expect(was).toContain("\n");
+    await caretToEnd(a);
+    typeText(a, "s");
+    press(a, "Enter");
+    await a.waitFor(`${T}.history.entries().length === 1`, { label: "written" });
+    await a.whenSettled();
+    expect(textOf(file)).toBe(`${was}s`);
+    press(a, "Enter", ["shift"]);
+    typeText(a, "ok");
+    await a.waitFor(`${FIELD}.value === ${JSON.stringify(`${was}s\nok`)}`, { label: "a new line" });
+    expect(await entries(a)).toBe(1);
+    // leaving the field writes it, as in a one-line field
+    press(a, "Tab");
+    await a.waitFor(`${T}.history.entries().length === 2`, { label: "written on leaving" });
+    await a.whenSettled();
+    expect(textOf(file)).toBe(`${was}s\nok`);
+    await a.ui(`${T}.history.undo()`);
+    await a.whenSettled();
+    expect(textOf(file)).toBe(`${was}s`);
+    // Esc drops the lines typed
+    await caretToEnd(a);
+    press(a, "Enter", ["shift"]);
+    await a.waitFor(`${FIELD}.value === ${JSON.stringify(`${was}s\n`)}`, {
+      label: "an empty line",
+    });
+    press(a, "Escape");
+    await a.waitFor(`${FIELD}.value === ${JSON.stringify(`${was}s`)}`, { label: "put back" });
+    press(a, "Tab");
+    await a.whenSettled();
+    expect(textOf(file)).toBe(`${was}s`);
+  });
+
+  it("an input method's Enter neither writes nor adds a line; pasted line breaks are all \\n", async () => {
+    const { a, file } = await openText();
+    const was = textOf(file);
+    await caretToEnd(a);
+    await a.ime({ compose: "か" });
+    await a.waitFor(`${FIELD}.value.endsWith("か")`, { label: "composing" });
+    // true: not cancelled, so the input method still gets it
+    for (const init of [{ isComposing: true }, { keyCode: 229 }])
+      for (const shiftKey of [false, true])
+        expect(
+          await a.ui(`${FIELD}.dispatchEvent(new KeyboardEvent("keydown",
+            ${JSON.stringify({ key: "Enter", bubbles: true, cancelable: true, shiftKey, ...init })}))`),
+        ).toBe(true);
+    await a.settle();
+    expect(await a.ui(`${FIELD}.value`)).toBe(`${was}か`);
+    await a.ime({ commit: "漢" });
+    await a.waitFor(`${FIELD}.value === ${JSON.stringify(`${was}漢`)}`, { label: "composed" });
+    expect(await entries(a)).toBe(0);
+    // what a paste does to the field, without the clipboard
+    await a.ui(`(${FIELD}.setSelectionRange(0, 0),
+      document.execCommand("insertText", false, "a\\r\\nb\\rc\\u2028d\\u2029e"), 0)`);
+    typeText(a, "f");
+    press(a, "Enter");
+    await a.waitFor(`${T}.history.entries().length === 1`, { label: "written" });
+    await a.whenSettled();
+    // the caret stayed after what was pasted
+    expect(textOf(file)).toBe(`a\nb\nc\nd\nef${was}漢`);
+  });
+
+  it.each([
+    { layout: "narrow, the name over the field", width: "" },
+    { layout: "wide, the name beside it", width: "600px" },
+  ])(
+    "looks as a one-line field with one line, grows to four, then scrolls inside: $layout",
+    async ({ width }) => {
+      const { a } = await openText();
+      await a.ui(
+        `(document.querySelector('${PANEL}').style.width = ${JSON.stringify(width)}, ${FIELD}.scrollIntoView({ block: "center" }), 0)`,
+      );
+      const measure = async (lines: number) => {
+        await a.ui(`(${FIELD}.focus(), ${FIELD}.select(), 0)`);
+        for (let i = 0; i < lines; i++) {
+          if (i > 0) press(a, "Enter", ["shift"]);
+          typeText(a, "Ag");
+        }
+        await a.waitFor(
+          `${FIELD}.value === ${JSON.stringify(Array(lines).fill("Ag").join("\n"))}`,
+          {
+            label: `${lines} lines`,
+          },
+        );
+        return (await a.ui(`(() => {
+          const f = ${FIELD};
+          const r = f.getBoundingClientRect();
+          const row = f.closest(".k-insp-row").getBoundingClientRect();
+          const at = (sel) => f.closest(".k-insp-row").querySelector(sel).getBoundingClientRect().top - row.top;
+          return {
+            still: { top: r.top - row.top, left: r.left, width: r.width, inner: f.clientWidth,
+              name: at(".k-insp-name"), badge: at(".k-insp-finding") },
+            height: r.height, scrolls: f.scrollHeight > f.clientHeight, atEnd: f.scrollTop > 0 };
+        })()`)) as {
+          still: Record<string, number>;
+          height: number;
+          scrolls: boolean;
+          atEnd: boolean;
+        };
+      };
+      const one = await measure(1);
+      // the clip's name, a one-line field in the same panel: as tall, its name at the same place
+      expect([one.height, one.still.top, one.still.name]).toEqual(
+        await a.ui(`(() => { const f = ${NAME}; const r = f.getBoundingClientRect();
+          const row = f.closest(".k-insp-row"); const top = row.getBoundingClientRect().top;
+          return [r.height, r.top - top, row.querySelector(".k-insp-name").getBoundingClientRect().top - top]; })()`),
+      );
+      const sizes = [one];
+      for (const n of [2, 3, 4, 5, 9]) sizes.push(await measure(n));
+      // the name, the badge and the text keep their places, also once a scrollbar shows
+      for (const s of sizes) expect.soft(s.still).toEqual(one.still);
+      const grown = sizes.map((s) => s.height - one.height);
+      const line = grown[1] as number;
+      expect(line).toBeGreaterThan(10);
+      grown.forEach((g, i) => {
+        expect.soft(g).toBeCloseTo(Math.min(i, 3) * line, 0);
+      });
+      expect(sizes.map((s) => s.scrolls)).toEqual([false, false, false, false, true, true]);
+      // the line being typed is in view
+      expect(sizes.at(-1)?.atEnd).toBe(true);
+      // a line longer than the field goes on past its edge, and shows its start once left
+      await a.ui(
+        `(${FIELD}.select(), document.execCommand("insertText", false, "word ".repeat(80)), 0)`,
+      );
+      typeText(a, "x");
+      await a.waitFor(`${FIELD}.scrollLeft > 0`, { label: "the caret in view" });
+      expect(await a.ui(`${FIELD}.getBoundingClientRect().height`)).toBe(one.height);
+      press(a, "Tab");
+      await a.waitFor(`document.activeElement !== ${FIELD} && ${FIELD}.scrollLeft === 0`, {
+        label: "its start",
+      });
+      expect((await a.axNode(".k-insp-row--lines textarea"))?.name).toBe("Text");
+    },
+  );
+
+  it("a text added while a one-line caption is shown takes the keyboard", async () => {
+    const { a } = await openText(undefined, ["cap1"]);
+    expect(await a.ui(`${FIELD}.tagName`)).toBe("INPUT");
+    await a.ui(`${T}.api.runCommand("clip.addText").then(() => 0)`);
+    await a.waitFor(`document.activeElement === ${FIELD} && ${FIELD}.tagName === "TEXTAREA"`, {
+      label: "the new text's field",
+    });
+  });
+
+  it("two texts that differ show the mixed mark; lines typed set both", async () => {
+    const second = { id: "outro2", component: "Text", from: 360, duration: 90 };
+    const { a, file } = await openText(
+      (doc) => {
+        (doc.tracks as unknown[]).push({
+          id: "more",
+          name: "More",
+          kind: "visual",
+          clips: [{ ...second, props: { font: "inter", text: "a\nb" } }],
+        });
+      },
+      ["outro", "outro2"],
+    );
+    expect(await a.ui(`[${FIELD}.value, ${FIELD}.placeholder]`)).toEqual(["", "–"]);
+    await a.ui(`(${FIELD}.focus(), 0)`);
+    typeText(a, "x");
+    press(a, "Enter", ["shift"]);
+    typeText(a, "y");
+    press(a, "Enter");
+    await a.waitFor(`${T}.history.entries().length === 1`, { label: "one entry" });
+    await a.whenSettled();
+    expect(["outro", "outro2"].map((id) => clipOf(file, id).props.text)).toEqual(["x\ny", "x\ny"]);
   });
 });

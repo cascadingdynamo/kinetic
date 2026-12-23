@@ -49,7 +49,7 @@ import { IconButton } from "../../look/kit/IconButton.js";
 import { InlineNumber } from "../../look/kit/InlineNumber.js";
 import { Menu } from "../../look/kit/Menu.js";
 import { Select, type SelectOption } from "../../look/kit/Select.js";
-import { TextField } from "../../look/kit/TextField.js";
+import { TextField, type TextFieldElement } from "../../look/kit/TextField.js";
 import { Toggle } from "../../look/kit/Toggle.js";
 import { Tooltip } from "../../look/kit/Tooltip.js";
 import type { Text } from "../../look/kit/text.js";
@@ -391,6 +391,7 @@ export function TextRow({
   name,
   value,
   mixed = false,
+  multiline = false,
   disabled,
   findings,
   callsFor,
@@ -398,6 +399,8 @@ export function TextRow({
 }: {
   name: Text<"label">;
   value: string;
+  /** The text may hold line breaks (the prop's `multiline`): Shift+Enter adds one. */
+  multiline?: boolean;
   /** Several clips with different text: an empty box with the mixed mark; what is typed sets
       them all, and leaving it empty changes nothing. */
   mixed?: boolean;
@@ -409,7 +412,7 @@ export function TextRow({
 }) {
   const id = useId();
   const row = useRef<HTMLDivElement>(null);
-  const input = useRef<HTMLInputElement>(null);
+  const input = useRef<TextFieldElement>(null);
   // a clip just added: its words take the keyboard, and Esc goes back to the clip
   // (only while the row still shows that clip: the selection may change with the focus in here)
   const back = useRef<{ clip: string | undefined; go: () => boolean } | undefined>(undefined);
@@ -444,7 +447,7 @@ export function TextRow({
     drop();
   };
   return (
-    <div ref={row} className={rowClass(true, true)}>
+    <div ref={row} className={`${rowClass(true, true)}${multiline ? " k-insp-row--lines" : ""}`}>
       <NameCell id={id} name={name} />
       <TextField
         inputRef={input}
@@ -452,6 +455,7 @@ export function TextRow({
         labelledBy={id}
         value={draft ?? (mixed ? "" : value)}
         mixed={mixed}
+        multiline={multiline}
         disabled={disabled === true}
         onChange={(v) => {
           if (draft === null) guard.begin();
@@ -825,6 +829,7 @@ export function ValueRows({
         name={name}
         value={String(values[0] ?? "")}
         mixed={shared(values).mixed}
+        multiline={def.multiline === true}
         disabled={locked}
         findings={findings}
         callsFor={calls}
