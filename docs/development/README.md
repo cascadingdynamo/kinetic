@@ -13,4 +13,14 @@ Start with the [shared rules](../../CLAUDE.md) and [roadmap](../../ROADMAP.md). 
 | Change a component, its props or the way a frame draws | [Components](../guide/components.md) and [rendering](../guide/rendering.md) |
 | Change the CLI or what an agent can discover | [Agent experience](../guide/ax.md) |
 
+## How work is planned
+
+Decided by the owner on 2026-12-23. None of it weakens a review or a check.
+
+- **Small pull requests.** Each can be merged on its own and leaves `main` working. A large capability is several of them.
+- **Try it in the app early.** Use a feature in the real app as soon as there is something to use, not only when it is finished.
+- **Try the uncertain parts first, on every system.** When it isn't known whether something works on macOS, Windows and Linux, a small trial there comes before its design is fixed.
+- **One list of what needs a person.** Ears, devices and first-time users go in the milestone's one list, and other work goes on meanwhile. For M4 it is in the [scope](../superpowers/specs/2026-12-16-m4-scope.md#what-needs-a-person).
+- **Decide ordinary engineering questions yourself.** Scope, new dependencies, licence duties, costs and large architectural commitments still go to the owner.
+
 Keep reusable guidance here. Put release progress in the handoff and product decisions in the existing decision records. When a new example earns a folder, give it a short README with the change, a real source link, a failure to try and a check. Link existing tests and generated references so the example follows the implementation. A fresh checkout should be enough to use it.
