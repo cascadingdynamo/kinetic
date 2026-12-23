@@ -17,6 +17,7 @@ it("takes a project and a number of rounds, and refuses others", () => {
 it("reads percentiles without changing the numbers", () => {
   const values = [30, 10, 20];
   expect([median(values), percentile(values, 0.95), values]).toEqual([20, 30, [30, 10, 20]]);
+  expect(median([4, 1, 2, 3])).toBe(2.5);
   expect(median([])).toBeNaN();
 });
 
@@ -31,7 +32,14 @@ it("calls a difference worse only when the noise doesn't cover it", () => {
 
 it("reports each kind against its limit, and the long frames of all of them", () => {
   const stretch = (exporting: boolean, gap: number): Stretch => ({
-    ...{ round: 1, kind: "play", exporting, gaps: [16, gap], inputs: [], pictures: [33, 34] },
+    ...{
+      round: 1,
+      kind: "play",
+      exporting,
+      gaps: Array(10).fill(gap),
+      inputs: [5],
+      pictures: Array(10).fill(34),
+    },
     ...{ mainLag: 6, painted: [17], exported: 100, load: 3 },
   });
   const text = report([stretch(false, 18), stretch(true, 120)]);
@@ -42,5 +50,5 @@ it("reports each kind against its limit, and the long frames of all of them", ()
     "| play | picture p95 | 34.0 (34.0–34.0) | 34.0 (34.0–34.0) | 66.7 | ok |",
   );
   expect(text).not.toContain("input p95");
-  expect(text).toContain("With export: 1 frames over 100 ms");
+  expect(text).toContain("With export: 10 frames over 100 ms");
 });

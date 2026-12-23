@@ -34,6 +34,8 @@ import {
   press,
   typeText,
 } from "./app-harness.js";
+import { startDriver } from "./electron-harness.js";
+import { readVideo } from "./read-video.js";
 import { timelineProject } from "./timeline-project.js";
 import { STORE, timelineWindows } from "./timeline-window.js";
 
@@ -77,27 +79,97 @@ const start = async (a: AppHarness) => {
 const waits = { timeoutMs: FRAMES_WAIT_MS };
 
 describe("exporting from the app", () => {
-  it("makes the whole video beside the open project, which can be changed meanwhile", {
-    timeout: INTEGRATION_TIMEOUT_MS + FRAMES_WAIT_MS,
+  it("makes the video of the project as it was, while edits, seeks and saves go on", {
+    timeout: INTEGRATION_TIMEOUT_MS + 2 * FRAMES_WAIT_MS,
   }, async () => {
-    const dir = film(60);
+    // each frame says its number as a grey on the left, and the project it is of on the right; slow
+    // enough (over 3 s on a fast Mac) that the export is still drawing after the edits
+    const code = (fill: string) => `import { defineComponent, p } from "kinetic";
+export default defineComponent({
+  name: "Marks",
+  props: { color: p.color({ default: "#ffffff" }) },
+  draw(ctx, props, { frame, width, height }) {
+    let n = frame;
+    for (let i = 0; i < 1_500_000; i++) n = Math.sin(n + i);
+    const level = (frame % 25) * 10;
+    ctx.fillStyle = "rgb(" + [level, level, level].join() + ")";
+    ctx.fillRect(0, 0, width / 2, height);
+    ctx.fillStyle = ${fill};
+    ctx.fillRect(width / 2, 0, width / 2, height + Math.abs(n));
+  },
+});`;
+    const total = 150;
+    const settings = { width: 320, height: 180, fps: 30, durationFrames: total };
+    const doc = timelineProject([
+      {
+        id: "t",
+        name: "t",
+        kind: "visual",
+        clips: [
+          { id: "m", component: "Marks", from: 0, duration: total, props: { color: "#c03030" } },
+        ],
+      },
+    ]);
+    const dir = project({
+      ...doc,
+      settings: { ...settings, background: "#000000" },
+    });
+    const component = join(dir, "components", "Marks.ts");
+    writeFileSync(component, code("props.color"));
     const a = await openTimeline(dir);
     expect(await start(a)).toMatchObject({ ok: true });
+    await a.waitFor("window.__export?.done > 0", waits);
+
+    // an edit and its save
     await a.ui(
-      `window.__kineticTest.history.applyBatch([{ type: "removeClip", payload: { clip: "r" } }], { by: "you" }).then(() => 0)`,
+      `window.__kineticTest.history.applyBatch([{ type: "setProp", payload: { clip: "m", path: ["props", "color"], value: "#30c030" } }], { by: "you" }).then(() => 0)`,
     );
-    await a.waitFor(`window.__export?.state !== "running"`, waits);
+    await a.whenSettled();
+    expect(readFileSync(join(dir, "project.json"), "utf8")).toContain("#30c030");
+    // a seek
+    await a.ui(`(${STORE}.setFrame(77), 0)`);
+    await a.waitFor(`document.querySelector("[data-preview-canvas]").dataset.shown === "77"`);
+    // and the component's code, saved by another program
+    const before = await a.ui(`${STORE}.project.load.componentCode`);
+    writeFileSync(component, code('"#3030c0"'));
+    await a.waitFor(`${STORE}.project.load.componentCode !== ${JSON.stringify(before)}`);
+    // all of it landed while the export drew; the slow-disk mode's saves outlast any short video
+    if ((await a.slowIoMs()) === 0)
+      expect(await a.ui("window.__export")).toMatchObject({ state: "running", step: "drawing" });
+
+    await a.waitFor(`window.__export.state !== "running"`, waits);
     const end = (await a.ui("window.__export")) as ExportState;
-    expect(end).toMatchObject({ state: "done", name: "teaser.mp4", frames: 60, failedClips: 0 });
+    expect(end).toMatchObject({ state: "done", name: "teaser.mp4", frames: total, failedClips: 0 });
     if (end.state !== "done") return;
-    const { width, height, fps, frames: total, bytes } = end;
-    const fh = await open(join(dir, "teaser.mp4"));
+    const out = join(dir, "teaser.mp4");
+    const fh = await open(out);
     try {
-      await checkMp4(fh, bytes, { width, height, fps, total });
+      await checkMp4(fh, end.bytes, { width: 320, height: 180, fps: 30, total });
     } finally {
       await fh.close();
     }
-    expect(existsSync(join(dir, "teaser.mp4.partial"))).toBe(false);
+    expect(existsSync(`${out}.partial`)).toBe(false);
+
+    const reader = await startDriver();
+    try {
+      const frames = await readVideo<{ level: number; color: number[] }[]>(
+        reader,
+        { dir: outsideFolder(), out, settings },
+        `const at = (ctx, x) => Array.from(ctx.getImageData(x, height / 2, 1, 1).data.slice(0, 3));
+         window.result = decode(exported, (ctx) => ({ level: at(ctx, width / 4)[0], color: at(ctx, width * 3 / 4) }));`,
+      );
+      expect(frames).toHaveLength(total);
+      // H.264 moves a colour a little
+      const wrong = frames.flatMap(({ level, color }, i) =>
+        Math.abs(level - (i % 25) * 10) < 5 &&
+        [0xc0, 0x30, 0x30].every((v, c) => Math.abs(v - (color[c] ?? Number.NaN)) <= 24)
+          ? []
+          : [{ frame: i, level, color }],
+      );
+      expect(wrong).toEqual([]);
+    } finally {
+      await reader.quit();
+    }
   });
 
   it("asks before a quit stops it, and then leaves nothing", {

@@ -33,9 +33,16 @@ export function percentile(values: readonly number[], p: number): number {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] ?? Number.NaN;
 }
-export const median = (values: readonly number[]) => percentile(values, 0.5);
+export function median(values: readonly number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const [low, high] = [sorted[(sorted.length - 1) >> 1], sorted[sorted.length >> 1]];
+  return ((low ?? Number.NaN) + (high ?? Number.NaN)) / 2;
+}
 
-const p95 = (values: readonly number[]) => percentile(values, 0.95);
+/** Too few say nothing: a drag shows a new picture only where the playhead moves. */
+const FEWEST = 10;
+const p95 = (values: readonly number[]) =>
+  values.length < FEWEST ? Number.NaN : percentile(values, 0.95);
 export const MEASURES = [
   { name: "frame p95", of: (s: Stretch) => p95(s.gaps), floor: 20, times: 1.5 },
   { name: "paint p95", of: (s: Stretch) => p95(s.painted), floor: 20, times: 1.5 },

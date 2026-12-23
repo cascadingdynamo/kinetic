@@ -1,6 +1,6 @@
 # M4: export from the app
 
-**Status:** approved (owner, 2026-12-21), see [Decisions](#decisions-owner-2026-12-21). Tasks 2, 3 and 4 are built. Covers #440, #441, #442, #65, #308 and #47. #64 waits for a signed Mac app.
+**Status:** approved (owner, 2026-12-21), see [Decisions](#decisions-owner-2026-12-21). Tasks 2 to 7 are built. Covers #440, #441, #442, #65, #308 and #47. #64 waits for a signed Mac app.
 
 ## In short
 
@@ -210,6 +210,23 @@ The status bar place, its popup, toasts and Output lines, and a progress bar in 
 ### Task 7: prove editing stays smooth (#65)
 The harness's measurements in the real editor while playing and dragging. Depends on 5 and 6.
 **Risk:** Medium. If it misses, exports must yield to the editor, which changes the render loop.
+
+**Result (2026-12-22): within the limits, on one busy Mac.** `npm run measure:export-smooth`, six rounds with and without an export, 1080 × 1920, Apple M5 Pro with 15 cores. The light project has moving shapes; the heavy one adds a slow component and three 24 MP pictures. Each number is the median of the rounds, with the highest round in brackets.
+
+| Measure (ms) | Light, without | Light, with | Heavy, without | Heavy, with |
+|---|---|---|---|---|
+| Frame p95, playing | 19.4 (19.9) | 20.2 (20.5) | 19.0 (19.8) | 19.3 (20.3) |
+| Frame p95, dragging a clip | 22.3 (27.6) | 23.7 (27.1) | 19.6 (20.2) | 20.8 (25.8) |
+| Input p95, dragging a clip | 31.0 (42.4) | 39.8 (47.6) | 23.2 (24.7) | 23.7 (27.0) |
+| Input p95, typing | 24.0 (32.5) | 30.9 (41.9) | 17.3 (17.8) | 18.2 (23.6) |
+| Preview picture p95, playing | 33.7 (34.0) | 33.8 (34.2) | 67.0 (67.6) | 67.0 (67.3) |
+| Main process lag p99, scrubbing | 9.4 (12.9) | 11.6 (49.4) | 8.4 (12.4) | 10.2 (11.1) |
+| Frames over 100 ms, all editing | 1 in 2.3 min | 1 in 2.4 min | 0 in 2.4 min | 0 in 2.5 min |
+
+- This design's three limits hold for every kind of editing, for the medians and for every single round. The medians for dragging, and for playing the light project, pass the frame limit by its "1.5 times" part, not by 20 ms; dragging the light project is over 20 ms without an export too.
+- The limits for input (50 ms) and the Preview's picture (66.7 ms), each or 1.5 times, were chosen for this measurement, and hold in every round too. The same frame limit was also put on the frames really painted; there the medians hold, and one light scrubbing round is over (38.9 ms, limit 31.7).
+- Not free: dragging in the light project answered later beside an export in five of six rounds (median of the differences 6 ms). One light round came within 1 ms of the lag limit.
+- **Not shown:** that an export costs nothing. The Mac was busy with other work (median load 28.8 without and 22.3 with an export in the light project, 18.3 and 16.4 in the heavy one), which can hide a small cost and raises the "1.5 times" limits. The window was off-screen at 60 Hz. Windows, Linux, a slower computer, sound, the Preview's picture while a clip is dragged, and a long export from start to end weren't measured.
 
 ### Task 8, later: progress on the Dock and taskbar, and a notice (#64)
 Not in M4: it waits until there is a signed Mac app (decision 3). Electron shows it on macOS and Windows, not on Linux. Depends on 4.
