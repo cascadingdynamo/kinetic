@@ -20,18 +20,42 @@ const BLOCK = SOUND_RATE;
     if projects need it (each worker takes 20 to 60 MB, measured in Node). */
 const MOST_PLACES = 64;
 
-/** How many files to keep open for `sound`: all that two blocks in a row need. The one used longest
-    ago closes first, so none that the next block needs does. `SoundFiles` keeps fewer of large ones. */
-export function placesFor({ items, start }: ExportSound): number {
-  let most = MAX_OPEN;
+/** The most, by `count`, that two blocks in a row need of `sound`'s clips. */
+function mostNeeded(
+  { items, start }: ExportSound,
+  count: (needed: ExportSound["items"]) => number,
+): number {
+  let most = 0;
   for (const first of items) {
     // the most are needed where a sound begins in the second of the two
     const block = Math.floor((first.start - start) / BLOCK) - 1;
     const from = start + Math.max(0, block) * BLOCK;
-    const needed = items.filter((i) => i.start < from + 2 * BLOCK && i.end > from);
-    most = Math.max(most, new Set(needed.map((i) => i.asset)).size);
+    most = Math.max(most, count(items.filter((i) => i.start < from + 2 * BLOCK && i.end > from)));
   }
-  return Math.min(most, MOST_PLACES);
+  return most;
+}
+
+/** How many files to keep open for `sound`: all that two blocks in a row need. The one used longest
+    ago closes first, so none that the next block needs does. `SoundFiles` keeps fewer of large ones. */
+export const placesFor = (sound: ExportSound): number =>
+  Math.min(
+    MOST_PLACES,
+    Math.max(
+      MAX_OPEN,
+      mostNeeded(sound, (needed) => new Set(needed.map((i) => i.asset)).size),
+    ),
+  );
+
+/** How many decoded seconds to keep for `sound`, by the same rule: a block of a clip lies in at most
+    3 of its file's, and the next block needs the last of them again. No limit but `SoundFiles`' own
+    where clips play one file at once: one can need later what another had, and to decode it again
+    took up to three times as long. */
+export function secondsFor(sound: ExportSound): number {
+  const { items } = sound;
+  const shared = items.some((a) =>
+    items.some((b) => b !== a && b.asset === a.asset && b.start < a.end && b.end > a.start),
+  );
+  return shared ? Number.POSITIVE_INFINITY : 3 * mostNeeded(sound, (needed) => needed.length);
 }
 
 /** Sounds that stop the export: they can't be opened, or aren't the project's any more. */

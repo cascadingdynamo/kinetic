@@ -36,7 +36,7 @@ import {
 import { type VideoEncoderBackend, WebCodecsMp4Encoder } from "./encoder.js";
 import { checkEncoder } from "./encoder-check.js";
 import { exportSamples, exportSound, printer } from "./export-comparison.js";
-import { BadSoundsError, ExportMix, placesFor } from "./export-mix.js";
+import { BadSoundsError, ExportMix, placesFor, secondsFor } from "./export-mix.js";
 import type { HostApi } from "./host-api.js";
 
 const api = (window as unknown as { hostApi: HostApi }).hostApi;
@@ -409,6 +409,7 @@ class Run {
             (asset, at, length) => this.askSound(asset, at, length),
             undefined,
             placesFor(job.sound),
+            secondsFor(job.sound),
           ),
           () => this.soundGuard(),
         );

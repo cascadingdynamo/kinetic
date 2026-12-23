@@ -288,6 +288,8 @@ export class SoundFiles {
     private readonly ask: AskSound,
     private readonly start: () => SoundWorker = startWorker,
     private readonly places = MAX_OPEN,
+    /** Decoded seconds kept, over all files, where `MAX_DECODED` allows more. */
+    private readonly seconds = Number.POSITIVE_INFINITY,
   ) {}
 
   /** Opens a sound and decodes its first packet: `missing`, `changed` or `unreadable` otherwise. */
@@ -440,7 +442,8 @@ export class SoundFiles {
     }
     this.stretches.set(key, kept);
     for (const [old, { bytes: size }] of this.stretches) {
-      if (this.decoded <= MAX_DECODED || old === key) break;
+      const fits = this.decoded <= MAX_DECODED && this.stretches.size <= this.seconds;
+      if (fits || old === key) break;
       this.stretches.delete(old);
       this.decoded -= size;
     }

@@ -74,6 +74,7 @@ export function soundsOf(
   instead?: AskSound,
   start: () => SoundWorker = soundWorker,
   places?: number,
+  seconds?: number,
 ) {
   const seen = {
     asks: [] as [string, number, number][],
@@ -109,6 +110,7 @@ export function soundsOf(
       return worker;
     },
     places,
+    seconds,
   );
   return { sounds, seen };
 }

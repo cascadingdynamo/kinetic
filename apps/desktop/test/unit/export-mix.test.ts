@@ -2,10 +2,10 @@
     gives its output. The encoded file: integration/export-sound.test.ts. */
 import { mixSound, resolveSound, SOUND_RATE, sampleAtFrame, soundNeeds } from "@kinetic/engine";
 import { afterEach, expect, it, vi } from "vitest";
-import { BadSoundsError, ExportMix, placesFor } from "../../src/host/export-mix.js";
+import { BadSoundsError, ExportMix, placesFor, secondsFor } from "../../src/host/export-mix.js";
 import { SoundPrinter } from "../../src/shared/sound-prints.js";
 import { type AskSound, SoundError, type SoundFiles } from "../../src/shared/sound-reader.js";
-import { pieceOf, soundsOf, wavFile } from "../helpers/sound-bytes.js";
+import { pieceOf, soundsOf, soundWorker, wavFile } from "../helpers/sound-bytes.js";
 
 type Clip = { asset: string; from: number; duration: number; offset?: number; volume?: number };
 const project = (fps: number, clips: Clip[], durationFrames = 10 * fps) => ({
@@ -350,4 +350,57 @@ it("mixes 40 sounds at once without opening one twice", async () => {
   const { sounds, seen } = filesOf(files, undefined, placesFor(sound));
   await exported(new ExportMix(sound, sounds), sound.length, 30);
   expect(seen).toMatchObject({ started: 40, mostWorkers: 40 });
+});
+
+it("keeps the decoded seconds that the next block needs, and hardly any more", async () => {
+  const long = wavFile(8000 * 65);
+  // each from another part of a second, so its 4 s lie in 5
+  const clips = Array.from({ length: 12 }, (_, i) => ({
+    asset: `s${i}`,
+    from: 0,
+    duration: 120,
+    offset: 151 * i + 1,
+    volume: 0.05,
+  }));
+  const sound = soundOf(project(30, clips), 0, 119);
+  const decoded = async (seconds: number) => {
+    let n = 0;
+    const start = () => {
+      const worker = soundWorker();
+      const { postMessage } = worker;
+      worker.postMessage = (m) => {
+        if (m.type === "decode") n++;
+        postMessage(m);
+      };
+      return worker;
+    };
+    const files = Object.fromEntries(clips.map(({ asset }) => [asset, long]));
+    const { sounds } = soundsOf(files, undefined, start, undefined, seconds);
+    open.push(sounds);
+    const { left, right } = await exported(new ExportMix(sound, sounds), sound.length, 30);
+    return { n, sides: [left, right].map((side) => Buffer.from(side.buffer)) };
+  };
+  expect(secondsFor(sound)).toBe(36);
+  const few = await decoded(secondsFor(sound));
+  expect(few.n).toBeLessThanOrEqual(12 * 5);
+  // with less, each block decodes again what the one before it had
+  expect((await decoded(12)).n).toBeGreaterThan(12 * 7);
+  const all = await decoded(Number.POSITIVE_INFINITY);
+  expect(few.sides.map((side, c) => side.equals(all.sides[c] as Buffer))).toEqual([true, true]);
+});
+
+it("counts 3 decoded seconds for each clip that two seconds in a row need", () => {
+  const seconds = (clips: Clip[]) => secondsFor(soundOf(project(30, clips, 9000), 0, 8999));
+  const at = (from: number, n: number) =>
+    Array.from({ length: n }, (_, i) => ({ asset: `s${i}`, from, duration: 30 }));
+  expect(seconds(at(0, 1))).toBe(3);
+  // the parts of a clip that was split count too
+  expect(seconds([...at(0, 5), ...at(30, 4), ...at(300, 8)])).toBe(27);
+});
+
+it("keeps all it may where clips play one file at once: a later one needs what another had", () => {
+  const at = (from: number) => ({ asset: "a", from, duration: 30, offset: from });
+  const seconds = (clips: Clip[]) => secondsFor(soundOf(project(30, clips), 0, 299));
+  expect(seconds([at(0), at(29)])).toBe(Number.POSITIVE_INFINITY);
+  expect(seconds([at(0), at(30)])).toBe(6);
 });
