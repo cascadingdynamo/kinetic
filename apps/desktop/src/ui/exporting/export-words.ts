@@ -103,7 +103,10 @@ export const problemLines = (s: Done): UiText<"notice">[] => [
 export const factLines = (s: Done): UiText<"description">[] => [
   ...(s.unlikeFrames === null ? [t("export.done.frames.unchecked")] : []),
   ...(s.sound?.unlike === null ? [t("export.done.sound.unchecked")] : []),
-  ...(s.sound?.silent && !s.sound.wronglySilent ? [t("export.done.silent.same")] : []),
+  // a sound that broke can be why the mix is silent: that isn't the project's
+  ...(s.sound?.silent && !s.sound.wronglySilent && !s.sound.broken
+    ? [t("export.done.silent.same")]
+    : []),
   ...(s.sound?.cut && !tooLoud(s) ? [t("export.done.cut")] : []),
 ];
 

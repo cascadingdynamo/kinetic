@@ -160,8 +160,8 @@ type Checked = {
 /** The `warnings` of an export that was saved: what the checks and its sound add. */
 export const checkWarnings = (r: Checked): Sentence[] => [...madeHow(r), ...soundWrong(r)];
 
-/** How it was made, that its sound wasn't checked, or that it is as silent as the project's: no known
-    fault of the video. */
+/** How it was made, that its sound wasn't checked, or that it is silent as its mix is: no known fault of
+    the file. A sound that broke, which can be why, is told by `soundWrong`. */
 export const madeHow = (r: Checked): Sentence[] => [
   ...(r.sound?.heard?.silent && !r.sound.heard.wronglySilent
     ? heardWarnings({ silent: true, unlike: [] })

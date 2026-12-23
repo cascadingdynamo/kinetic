@@ -199,6 +199,13 @@ describe("an export", () => {
     }
   });
 
+  it("doesn't blame the project for a silence that a broken sound made", () => {
+    // its only sound can't be read from the first sample on, so the mix is silent too
+    const broken = shown(done({ sound: sound({ silent: true, broken: 1 }) }));
+    expect(broken).toContain("with problems, 10 s, 7.6 MB|1 audio clip goes silent partway");
+    expect(broken).not.toContain("as in the project");
+  });
+
   it("says nothing of a sound that is as it should be", () => {
     expect(shown(done({ sound: sound({}) }))).toContain("|Exported, 10 s, 7.6 MB|Show");
   });
