@@ -217,6 +217,53 @@ describe("the Export Video dialog", () => {
     await a.waitFor(`${DIALOG} === null`);
   });
 
+  // chmod does not stop root, and Windows has no POSIX modes for folders
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "doesn't start while a save in the Code Editor is refused, and does once the disk takes it",
+    { timeout: INTEGRATION_TIMEOUT_MS + FRAMES_WAIT_MS },
+    async () => {
+      const dir = project();
+      const components = join(dir, "components");
+      const a = await openTimeline(dir);
+      await a.ui(
+        `(window.__kineticPreview.store.setState({ selection: { clips: ["title"], keyframes: [] } }), 0)`,
+      );
+      await a.ui(`window.__kineticTest.api.runCommand("code.edit").then(() => 0)`);
+      const view = `document.querySelector("[data-code-editor] .cm-content")?.cmTile?.root?.view`;
+      const editor = a.win("code-editor");
+      await editor.waitFor(`(${view}?.state.doc.length ?? 0) > 0`);
+      await a.whenSettled();
+      try {
+        chmodSync(components, 0o555);
+        // the view's own change, as typing makes it: this window may have no size, so no real keys
+        await editor.ui(`(${view}.dispatch({ changes: { from: 0, insert: "// typed\\n" } }), 0)`);
+        await editor.waitFor(
+          `document.querySelector("[data-code-editor] [data-save]")?.dataset.save === "failed"`,
+          waits,
+        );
+        await a.focusMain();
+        await a.ui(`(window.__kineticTest.api.runCommand("file.export"), 0)`);
+        await a.waitFor(`${QUESTION} === "Export Video"`);
+        await clickOn(a, "[data-export-start]");
+        const said = `${DIALOG}.querySelector("[data-export-said]")`;
+        await a.waitFor(`${said}?.dataset.exportSaid === "export.codeNotSaved"`, waits);
+        expect(await a.ui(`${said}.textContent`)).toBe(
+          "A code file isn't saved. Save or close it in the Code Editor.",
+        );
+        expect(await a.ui(`${EXPORTS}.state()`)).toBeNull();
+      } finally {
+        chmodSync(components, 0o755);
+      }
+      await clickOn(a, "[data-export-start]");
+      await a.waitFor(`${DIALOG} === null`, waits);
+      expect(readFileSync(join(components, "TitleSlam.ts"), "utf8")).toMatch(/^\/\/ typed\n/);
+      const state = (await a.ui(`${EXPORTS}.state()`)) as ExportState;
+      expect(state).toMatchObject({ id: 1 });
+      await a.ui(`${EXPORTS}.cancel(1).then(() => 0)`);
+      await a.waitFor(`${EXPORTS}.state().then((s) => s.state !== "running")`, waits);
+    },
+  );
+
   it("has room in its footer for every reason an export can't start, also at 200%", {
     timeout: INTEGRATION_TIMEOUT_MS,
   }, async () => {

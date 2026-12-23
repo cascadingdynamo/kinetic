@@ -842,16 +842,6 @@ describe.skipIf(!realExtraWindows())("the Code Editor and the ending (Task 48B)"
         ).toBe(true);
         await a.ui(answer("Cancel"));
         await a.waitFor(`${QUESTIONS} === 0`, { label: "Cancel" });
-        // an export would be made from the older code: it doesn't start, and says why
-        await a.focusMain();
-        await start(a, "file.export");
-        await a.waitFor(`${QUESTION} === "Export Video"`, { label: "the export dialog" });
-        press(a, "Enter");
-        await a.waitFor(
-          `!!document.querySelector('dialog[open] [data-export-said="export.codeNotSaved"]')`,
-          fileWait("the export refused"),
-        );
-        await cancel(a, "Export Video");
         // the X on the tab, answered Close Without Saving: the tab goes, the file untouched
         const before = onDisk(proj, TITLE);
         await s.ui(`(${VIEW}.focus(), 0)`);
