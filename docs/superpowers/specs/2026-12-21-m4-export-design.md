@@ -211,22 +211,29 @@ The status bar place, its popup, toasts and Output lines, and a progress bar in 
 The harness's measurements in the real editor while playing and dragging. Depends on 5 and 6.
 **Risk:** Medium. If it misses, exports must yield to the editor, which changes the render loop.
 
-**Result (2026-12-22): within the limits, on one busy Mac.** `npm run measure:export-smooth`, six rounds with and without an export, 1080 × 1920, Apple M5 Pro with 15 cores. The light project has moving shapes; the heavy one adds a slow component and three 24 MP pictures. Each number is the median of the rounds, with the highest round in brackets.
+**Result (2026-12-23, measured on a3ff890e): within the limits, on one Mac.** `npm run measure:export-smooth`, six rounds with and without an export, 1080 × 1920, Apple M5 Pro with 15 cores. The light project has moving shapes; the heavy one adds a slow component and three 24 MP pictures; both have sound, which goes to an output without a device. Each number is the median of the rounds, with the highest round in brackets.
 
 | Measure (ms) | Light, without | Light, with | Heavy, without | Heavy, with |
 |---|---|---|---|---|
-| Frame p95, playing | 19.4 (19.9) | 20.2 (20.5) | 19.0 (19.8) | 19.3 (20.3) |
-| Frame p95, dragging a clip | 22.3 (27.6) | 23.7 (27.1) | 19.6 (20.2) | 20.8 (25.8) |
-| Input p95, dragging a clip | 31.0 (42.4) | 39.8 (47.6) | 23.2 (24.7) | 23.7 (27.0) |
-| Input p95, typing | 24.0 (32.5) | 30.9 (41.9) | 17.3 (17.8) | 18.2 (23.6) |
-| Preview picture p95, playing | 33.7 (34.0) | 33.8 (34.2) | 67.0 (67.6) | 67.0 (67.3) |
-| Main process lag p99, scrubbing | 9.4 (12.9) | 11.6 (49.4) | 8.4 (12.4) | 10.2 (11.1) |
-| Frames over 100 ms, all editing | 1 in 2.3 min | 1 in 2.4 min | 0 in 2.4 min | 0 in 2.5 min |
+| Frame p95, playing | 19.1 (19.5) | 19.0 (19.6) | 18.5 (18.8) | 18.8 (19.0) |
+| Frame p95, dragging a clip | 18.5 (24.2) | 21.0 (24.3) | 19.7 (21.5) | 19.2 (21.2) |
+| Input p95, dragging a clip | 25.8 (35.0) | 29.7 (37.2) | 21.7 (22.5) | 22.7 (23.2) |
+| Input p95, typing | 21.7 (31.6) | 23.1 (25.0) | 18.0 (19.2) | 17.3 (18.3) |
+| Preview picture p95, playing | 34.0 (34.2) | 33.9 (34.1) | 51.8 (66.7) | 52.5 (66.7) |
+| Main process lag p99, scrubbing | 7.7 (11.7) | 9.1 (9.9) | 6.8 (7.0) | 6.7 (8.6) |
+| Frames over 100 ms, all editing | 0 in 2.2 min | 0 in 2.3 min | 0 in 2.3 min | 0 in 2.4 min |
+| Load, median (range) | 14.0 (4.8 to 18.2) | 14.6 (4.6 to 24.6) | 4.7 (2.9 to 8.1) | 4.2 (2.9 to 8.0) |
 
-- This design's three limits hold for every kind of editing, for the medians and for every single round. The medians for dragging, and for playing the light project, pass the frame limit by its "1.5 times" part, not by 20 ms; dragging the light project is over 20 ms without an export too.
-- The limits for input (50 ms) and the Preview's picture (66.7 ms), each or 1.5 times, were chosen for this measurement, and hold in every round too. The same frame limit was also put on the frames really painted; there the medians hold, and one light scrubbing round is over (38.9 ms, limit 31.7).
-- Not free: dragging in the light project answered later beside an export in five of six rounds (median of the differences 6 ms). One light round came within 1 ms of the lag limit.
-- **Not shown:** that an export costs nothing. The Mac was busy with other work (median load 28.8 without and 22.3 with an export in the light project, 18.3 and 16.4 in the heavy one), which can hide a small cost and raises the "1.5 times" limits. The window was off-screen at 60 Hz. Windows, Linux, a slower computer, sound, the Preview's picture while a clip is dragged, and a long export from start to end weren't measured.
+- **This design's three limits hold.** Slow frames and main process lag (at most 13.7 ms beside an export) hold in every round of every kind of editing. The only median over 20 ms is dragging in the light project (21.0), which passes by the "1.5 times". "One frame over 100 ms a minute" is checked over all editing together: a kind of editing lasts about half a minute in all, too short for a rate. No such frame came, in any kind.
+- **The export kept drawing meanwhile,** in every stretch: 229 to 246 frames a second in the light project, 18 to 20 in the heavy one.
+- **Sound:** no block came late or after a gap, with or without an export.
+- **Limits chosen for this measurement,** as the design names none: input p95 50 ms and Preview picture p95 66.7 ms, or 1.5 times. They hold in every round; a few heavy ones, with and without an export, are just over 66.7 ms (up to 67.3) and pass by the "1.5 times". The frame limit was also put on the frames really painted, only for playing, as nothing is painted without a change: one light round is over (37.6 ms, limit 32.8).
+- **"Input" is the time to the end of the page's next frame,** not until the change is visible. How soon a typed value or a dragged clip shows in the Preview isn't measured.
+- **Not free:** dragging answered later beside an export in all six rounds, by 3.4 ms in the light project and 0.8 ms in the heavy one (medians of the differences). While scrubbing the heavy project the Preview's picture p95 went from 51.8 to 66.3 ms.
+- **Longest wait for a new Preview picture** while playing or scrubbing: about half a second, in every scrubbing round, with and without an export. The first measurement (2026-12-22, before the Preview had sound) had one of 1.1 s, in a light scrubbing round beside an export. It didn't come again; its cause is unknown.
+- **Other load:** the light project ran on a busy Mac (see the table), which can hide a small cost and raises the "1.5 times" limits. The window was off-screen at 60 Hz.
+
+**Not tried by a person yet:** playing with sound during a long export; dragging, trimming and typing by feel; quick scrubbing; the first seconds after Export and the check at the end; a 120 Hz screen; a laptop on battery; an ordinary computer with 4 to 8 cores; Windows; Linux.
 
 ### Task 8, later: progress on the Dock and taskbar, and a notice (#64)
 Not in M4: it waits until there is a signed Mac app (decision 3). Electron shows it on macOS and Windows, not on Linux. Depends on 4.
