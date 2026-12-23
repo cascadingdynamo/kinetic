@@ -216,7 +216,7 @@ Not in M4: it waits until there is a signed Mac app (decision 3). Electron shows
 **Risk:** Low. Display only.
 
 ### Task 9: save a frame (#47)
-Reuses the frame rendering the CLI has. Depends on nothing.
+Reuses the frame rendering the CLI has. Depends on nothing. **Built** as Save Frame as Picture… ([how it works](../../guide/app-shell.md#saving-a-frame)); copying the frame to the clipboard isn't.
 **Risk:** Low. One small file through the existing output guard.
 
 ## Decisions (owner, 2026-12-21)

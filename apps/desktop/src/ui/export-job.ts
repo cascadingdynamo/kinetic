@@ -175,18 +175,26 @@ export function connectExports(): () => void {
   };
 }
 
-/** Asks for an export, once the changes on screen are saved: the video is made from the file. */
-export async function startExport(ask: ExportAsk): Promise<ExportStart> {
-  if (!(await changesAnsweredInTime()) || unsavedCount() > 0)
-    return {
-      ok: false,
-      problem: {
-        code: "export.notSaved",
-        message: t("export.notSaved"),
-      },
-    };
-  return window.kinetic.exports.start(ask);
+/** What `ask` answers once the changes on screen are saved: main draws from the file. */
+export async function onceSaved<T>(ask: () => Promise<T>) {
+  if ((await changesAnsweredInTime()) && unsavedCount() === 0) return ask();
+  const problem = { code: "export.notSaved", message: t("export.notSaved") };
+  return { ok: false as const, exists: undefined, problem };
 }
+
+/** Asks for an export. */
+export const startExport = (ask: ExportAsk): Promise<ExportStart> =>
+  onceSaved(() => window.kinetic.exports.start(ask));
+
+/** Whether the file `name` that is there may be replaced. */
+export const confirmReplace = (name: string): Promise<boolean> =>
+  confirm({
+    title: t("export.replace.title", { name }),
+    body: t("export.replace.body"),
+    action: t("export.replace.action"),
+    cancel: t("export.cancel"),
+    variant: "danger",
+  });
 
 /** True when the app may quit: no export runs, or the user lets it be stopped. */
 export async function confirmStopExport(): Promise<boolean> {

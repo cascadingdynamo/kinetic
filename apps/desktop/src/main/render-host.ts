@@ -1076,19 +1076,21 @@ export class RenderHost {
   }
 
   /** Stopped by `signal`, it rejects with an AbortError whose `stopped` names the clips that froze
-      until then: they stay disabled, so a next try gets past them. */
+      until then: they stay disabled, so a next try gets past them. `saved`: what to draw, read
+      from `p` before; left out, it is read now. */
   async renderFrame(
     p: LoadedProject,
     frame: number,
     signal?: AbortSignal,
     o?: JobOptions,
+    saved?: LoadPayload,
   ): Promise<{
     png: Uint8Array;
     problems: Problem[];
     clipErrors: ClipError[];
     bounds: ClipBoundsMap;
   }> {
-    const load = await this.payload(p);
+    const load = saved ?? (await this.payload(p));
     const { result, problems } = await this.run(
       p,
       load,

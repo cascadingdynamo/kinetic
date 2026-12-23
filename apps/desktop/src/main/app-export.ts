@@ -57,7 +57,7 @@ const MOST_NAMES = 100;
 /** How often the project is read when its files change meanwhile. */
 const MOST_READS = 3;
 
-export type ExportRenderer = Pick<RenderHost, "exportMp4" | "close">;
+export type ExportRenderer = Pick<RenderHost, "exportMp4" | "renderFrame" | "close">;
 type Remembered = Pick<AppState, "exporting" | "exportPlaces">;
 /** A change of it, or what makes one from the state as it is once earlier changes are saved. */
 type Change = Remembered | ((now: Remembered) => Remembered);
@@ -88,40 +88,46 @@ export interface AppExportHost {
   testHooks?: boolean | undefined;
 }
 
-const problem = (code: string, message: string): ExportStart => ({
+type Refused = { ok: false; exists?: undefined; problem: ExportProblem };
+export const problem = (code: string, message: string): Refused => ({
   ok: false,
   problem: { code, message },
 });
 const RUNNING = problem("export.running", say`An export is running. Only one can run at a time.`);
-const CLOSED = problem("export.closed", say`The project was closed. Nothing was exported.`);
+export const CLOSED = problem("export.closed", say`The project was closed. Nothing was exported.`);
 const NO_PLACE = problem("export.noPlace", say`No folder was chosen for this export.`);
-const NOT_SAVED = problem(
+export const NOT_SAVED = problem(
   "export.notSaved",
-  say`The last changes to the project are still being saved, so the video would lack them. Nothing was exported.`,
+  say`The last changes to the project are still being saved, so the export would lack them. Nothing was exported.`,
 );
 const CHANGING = problem(
   "export.failed",
   say`The project's files kept changing while they were read. Nothing was exported.`,
 );
-const BAD_NAME = problem(
+export const BAD_NAME = problem(
   "export.badName",
-  say`The video can't have this name: it is empty, starts with a dot, or holds something that file names can't.`,
+  say`The file can't have this name: it is empty, starts with a dot, or holds something that file names can't.`,
 );
-const LONG_NAME = problem("export.nameTooLong", say`The video's name is too long.`);
-const NO_FOLDER = problem("export.noFolder", say`The folder for the video isn't there.`);
-const FOLDER_THERE = problem("export.folderThere", say`A folder has the video's name.`);
+export const LONG_NAME = problem("export.nameTooLong", say`The file's name is too long.`);
+const NO_FOLDER = problem("export.noFolder", say`The folder for the file isn't there.`);
+const FOLDER_THERE = problem("export.folderThere", say`A folder has the file's name.`);
 
-/** The file name for what the user typed, or null when no file can have it. */
-export function videoName(typed: string, platform = process.platform): string | null {
-  const stem = typed
-    .trim()
-    .replace(/\.mp4$/i, "")
-    .trimEnd();
+/** The file name with `ending` for what the user typed, or null when no file can have it. */
+export function outputName(
+  typed: string,
+  ending: ".mp4" | ".png",
+  platform = process.platform,
+): string | null {
+  const name = typed.trim();
+  const has = name.toLowerCase().endsWith(ending);
+  const stem = (has ? name.slice(0, -ending.length) : name).trimEnd();
   const odd = platform === "win32" && (/[<>:"|?*]/.test(stem) || isDeviceName(stem));
   // biome-ignore lint/suspicious/noControlCharactersInRegex: these are what a name can't hold
   if (stem === "" || odd || /^\.|[\\/\u0000-\u001f]/.test(stem)) return null;
-  return `${stem}.mp4`;
+  return `${stem}${ending}`;
 }
+export const videoName = (typed: string, platform = process.platform) =>
+  outputName(typed, ".mp4", platform);
 
 /** With what is wrong in the project, which a refusal gives apart. */
 const told = ({
@@ -133,7 +139,7 @@ const told = ({
   // the agents' word for it
   message: [renamed(message, { out_file: "the video" }), ...wrong].join(" "),
 });
-/** `message` without the folder of the video `out`, since agents can read Output. */
+/** `message` without the folder of the file `out`, since agents can read Output. */
 function withoutFolder(message: string, out: string): string {
   const folder = dirname(out);
   // as it is, and as a sentence quotes it
@@ -141,8 +147,8 @@ function withoutFolder(message: string, out: string): string {
     message = message.replaceAll(at.endsWith(sep) ? at : at + sep, "").replaceAll(at, basename(at));
   return message;
 }
-/** `out`: the video's path. */
-const problemOf = (error: unknown, out?: string): ExportProblem => {
+/** `out`: the path of the file, which is `what`. */
+export const problemOf = (error: unknown, out?: string, what = "video"): ExportProblem => {
   if (error instanceof CannotWriteError) {
     const message = out === undefined ? error.message : withoutFolder(error.message, out);
     return { code: error.taken ? "export.nameTaken" : "export.cannotWrite", message };
@@ -152,7 +158,7 @@ const problemOf = (error: unknown, out?: string): ExportProblem => {
     const { code } = error as NodeJS.ErrnoException;
     return {
       code: known.code,
-      message: `The video couldn't be written${code ? ` (${code})` : ""}.`,
+      message: `The ${what} couldn't be written${code ? ` (${code})` : ""}.`,
     };
   }
   if (known) return told(known);
@@ -160,14 +166,14 @@ const problemOf = (error: unknown, out?: string): ExportProblem => {
 };
 
 /** What is at `path`, a link itself and not what it leads to; null when nothing is. */
-const at = (path: string) =>
+export const at = (path: string) =>
   lstat(path, { bigint: true }).catch((e: unknown) => {
     if (isAbsent(e)) return null;
     throw e;
   });
-/** Whether `b` is still the video `a`. Not by its changed time: a player notes on the file that it
-    was opened. */
-const sameVideo = (a: BigIntStats, b: BigIntStats) =>
+/** Whether `b` is still the exported file `a`. Not by its changed time: a player notes on the file
+    that it was opened. */
+export const sameVideo = (a: BigIntStats, b: BigIntStats) =>
   (["dev", "ino", "size", "mtimeNs", "birthtimeNs"] as const).every((k) => a[k] === b[k]);
 
 async function copyOf(project: Awaited<ReturnType<typeof loadProjectFolder>>) {
@@ -198,11 +204,60 @@ async function readProject(dir: string) {
   return null;
 }
 
+/** The project in `dir` as an export draws it, one version of it, or why it can't be drawn. */
+export async function readToDraw(dir: string) {
+  const read = await readProject(dir);
+  if (!read) return CHANGING;
+  const { project, saved } = read;
+  const { project: shape, problems } =
+    project.json === null
+      ? { project: null, problems: [] }
+      : validateProject(project.json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
+  const wrong = [...project.problems, ...(shape ? [] : problems)].find(
+    (p) => p.severity === "error",
+  );
+  if (!saved || !shape || wrong) {
+    const why = blocked(wrong?.message ?? say`Its files have errors.`);
+    return { ok: false as const, problem: told(why) };
+  }
+  const length = projectLength(shape);
+  if (length === 0) return problem(NOTHING_TO_EXPORT.code, NOTHING_TO_EXPORT.message);
+  return { ok: true as const, project, saved, shape, length };
+}
+
+/** What is at `out` now, or why no export may be written there. */
+export async function lookAtPlace(
+  out: string,
+  project: Awaited<ReturnType<typeof loadProjectFolder>>,
+) {
+  if (!(await isFolder(dirname(out)))) return NO_FOLDER;
+  const no = await outputRefusal(out, project);
+  if (no) {
+    const other = no.retry ? "export.cannotCheck" : "export.notHere";
+    return problem(no.used ? "export.inUse" : other, withoutFolder(no.why, out));
+  }
+  const there = await at(out);
+  return there?.isDirectory() ? FOLDER_THERE : { ok: true as const, there };
+}
+
 const isFolder = (path: string) =>
   stat(path).then(
     (s) => s.isDirectory(),
     () => false,
   );
+
+/** Where the project's last export went, first its own folder, and the name it had. */
+export async function placeOf(state: AppExportHost["state"], dir: string): Promise<ExportPlace> {
+  const before = state.get().exportPlaces?.find((p) => p.project === dir);
+  const folder = before && (await isFolder(before.folder)) ? before.folder : dir;
+  return { folder, name: before?.name ?? (basename(dir) || "video") };
+}
+/** The change of the state that notes where `dir`'s last export went. */
+export const wentTo =
+  (dir: string, place: ExportPlace): Change =>
+  ({ exportPlaces = [] }) => ({
+    exportPlaces: [{ project: dir, ...place }, ...exportPlaces.filter((p) => p.project !== dir)],
+  });
 
 const rangeIn = (range: unknown): { first: number; last: number } | undefined => {
   if (range === undefined) return undefined;
@@ -283,10 +338,9 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
     h.requireUi(e, "exports:place");
     const dir = h.folderOf(sessionId);
     if (dir === undefined) return null;
-    const before = h.state.get().exportPlaces?.find((p) => p.project === dir);
-    const folder = before && (await isFolder(before.folder)) ? before.folder : dir;
-    shown = { sessionId, folder };
-    return { folder, name: before?.name ?? (basename(dir) || "video") };
+    const place = await placeOf(h.state, dir);
+    shown = { sessionId, folder: place.folder };
+    return place;
   });
 
   h.handle("exports:chooseFolder", async (e, sessionId, title): Promise<string | null> => {
@@ -379,34 +433,18 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
     if (h.folderOf(sessionId) !== dir) return CLOSED;
 
     // from here on the project can change: this copy is what is exported
-    const read = await readProject(dir);
-    if (!read) return CHANGING;
-    const { project, saved } = read;
-    const { project: shape, problems } =
-      project.json === null
-        ? { project: null, problems: [] }
-        : validateProject(project.json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
-    const wrong = [...project.problems, ...(shape ? [] : problems)].find(
-      (p) => p.severity === "error",
-    );
-    if (!saved || !shape || wrong)
-      return { ok: false, problem: told(blocked(wrong?.message ?? say`Its files have errors.`)) };
-    const length = projectLength(shape);
-    if (length === 0) return problem(NOTHING_TO_EXPORT.code, NOTHING_TO_EXPORT.message);
+    const read = await readToDraw(dir);
+    if (!read.ok) return read;
+    const { project, saved, shape, length } = read;
     const { first, last: end } = wanted ?? { first: 0, last: length - 1 };
     const refused = exportRange({ from_frame: first, to_frame: end }, project.json);
     if (isRefusal(refused)) return problem(refused.code, refused.message);
     const range = { first, last: end };
 
-    if (!(await isFolder(folder))) return NO_FOLDER;
     const out = join(folder, name);
-    const no = await outputRefusal(out, project);
-    if (no) {
-      const other = no.retry ? "export.cannotCheck" : "export.notHere";
-      return problem(no.used ? "export.inUse" : other, withoutFolder(no.why, out));
-    }
-    const there = await at(out);
-    if (there?.isDirectory()) return FOLDER_THERE;
+    const look = await lookAtPlace(out, project);
+    if (!look.ok) return look;
+    const { there } = look;
     const yes = replace && asked?.file === out && there && unchanged(asked.there, there);
     if (there && !yes) {
       asked = { file: out, there };
@@ -416,12 +454,11 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
     const { width, height, fps } = shape.settings;
     await checkSpace(out, { width, height, fps, total: range.last - range.first + 1 });
 
-    const places = (h.state.get().exportPlaces ?? []).filter((p) => p.project !== dir);
     const id = ++last;
     const by = new AbortController();
     cancel = { id, by };
     void run({ id, by, project, saved, range, out, replacing: there, shape });
-    void remember({ exportPlaces: [{ project: dir, folder, name: name.slice(0, -4) }, ...places] });
+    void remember(wentTo(dir, { folder, name: name.slice(0, -4) }));
     return { ok: true, id };
   }
 

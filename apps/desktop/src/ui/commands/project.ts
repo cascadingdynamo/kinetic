@@ -7,6 +7,7 @@
 import { MAX_RECENT } from "../../shared/recent-projects.js";
 import { t, userText } from "../../shared/strings/index.js";
 import { exportCommand } from "../exporting/export-command.js";
+import { saveFrameCommand } from "../exporting/save-frame.js";
 import { retrySave, unsavedCount } from "../history.js";
 import { registerCommandFamily } from "../palette/commands-provider.js";
 import {
@@ -68,6 +69,7 @@ export function registerProjectCommands(): () => void {
       run: () => setOverlay("snapshots", { in: MAIN_WINDOW }),
     },
     exportCommand(),
+    saveFrameCommand(),
     {
       id: "file.close",
       get title() {

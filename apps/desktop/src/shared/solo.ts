@@ -2,10 +2,11 @@
  * Solo (#55): what the Preview shows and plays while tracks are soloed. Solo is this computer's
  * view of one project (the project-local setting `kinetic.timeline.solo`, in
  * `.kinetic/prefs.json`): never in project.json, never an undo entry, never in an export, which
- * reads project.json alone. Each kind solos on its own: while any visual track is soloed, only
- * the soloed visual tracks draw; while any audio track is soloed, only the soloed audio tracks
- * play. A soloed track that is hidden or muted stays hidden or muted: if it is the only soloed
- * track of its kind, the Preview draws (or plays) no track of that kind at all, as Premiere does.
+ * reads project.json alone. A frame saved from the app is what the Preview shows, so solo counts
+ * there. Each kind solos on its own: while any visual track is soloed, only the soloed visual
+ * tracks draw; while any audio track is soloed, only the soloed audio tracks play. A soloed track
+ * that is hidden or muted stays hidden or muted: if it is the only soloed track of its kind, the
+ * Preview draws (or plays) no track of that kind at all, as Premiere does.
  * The reason is never left unsaid: each silenced track's header names the solo (`silencedBy`),
  * and the status bar's solo badge counts the soloed tracks (`soloedTracks`).
  *

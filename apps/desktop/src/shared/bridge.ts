@@ -25,6 +25,7 @@ import type {
   ExportStart,
   ExportState,
 } from "./exports.js";
+import type { FrameAnswer, FrameAsk } from "./frames.js";
 import type { ImportAnswer, ImportSource, ImportWrite, ShownJob } from "./imports.js";
 import type { MachineFacts } from "./machine-facts.js";
 import type { Notice } from "./notices.js";
@@ -575,6 +576,18 @@ export interface KineticBridge {
     state(): Promise<ExportState | null>;
     /** Each change of it; progress a few times a second. */
     onState(cb: (state: ExportState) => void): () => void;
+  };
+  /** Saving a frame of the open project as a PNG (main/app-frame.ts). One at a time. */
+  frames: {
+    /** Draws the frame of the project as it is on disk while the system's save dialog asks for its
+        place. The page asks through `saveFrame` (ui/exporting/save-frame.ts), which waits for its
+        own changes. */
+    save(ask: FrameAsk): Promise<FrameAnswer>;
+    /** The user's answer to `exists`. It holds for that very file: one that changed since is asked
+        about again. */
+    replace(yes: boolean): Promise<FrameAnswer>;
+    /** Shows the picture saved last in its folder, while it is still that one. */
+    show(id: number): Promise<"ok" | "gone">;
   };
   project: {
     /** Shows the folder picker; the chosen folder, or null when cancelled. */
