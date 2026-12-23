@@ -257,7 +257,7 @@ describe("pictures over edits", () => {
   // A modifier draws the clip on a canvas of its own, which the ended process takes along too.
   it.each([
     ["plain", []],
-    ["with a shadow", [{ type: "Shadow", props: {} }]],
+    ["with a shadow", [{ id: "m", type: "Shadow", props: {} }]],
   ])(
     "the Preview draws its frame again once an ended GPU process is back, with the kept picture (%s)",
     {
