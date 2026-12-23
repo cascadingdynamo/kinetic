@@ -241,17 +241,18 @@ it("makes a video without a sound track when nothing is heard", async () => {
 it.each([
   { fps: 1, seconds: 1800 },
   { fps: 60, seconds: 60 },
-])("keeps the last beat of $seconds s at $fps fps in place, in steady memory", async (o) => {
+])("keeps the last beat of $seconds s at $fps fps in place, adding under 350 MB", async (o) => {
   const { fps, seconds } = o;
   const made = projectOf(fps, seconds * fps, { beat: beats(seconds, 8000) }, [
     { asset: "beat", from: 0, duration: seconds * fps, volume: 1.4 },
   ]);
-  const r = await exportIt(made, { measure: true });
+  const r = await exportIt(made, { measure: "held" });
   expect(r, JSON.stringify(r).slice(0, 2000)).toMatchObject({
     ok: true,
     sound: { clips: 1, heard: RIGHT },
   });
-  // half an hour of this sound decoded takes 690 MB
+  // Half an hour of this sound decoded takes 690 MB. Garbage isn't counted: how much of it lies
+  // there depends on when the collector comes, not on what the export keeps.
   expect(r.peak - r.initial).toBeLessThan(350 * 1024 * 1024);
   await expectAsMixed(made, r.out, 0, [SOUND_RATE, (seconds - 1) * SOUND_RATE]);
 });

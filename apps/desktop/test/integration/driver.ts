@@ -3,7 +3,9 @@
  * Drives a real RenderHost and answers JSON commands from the test over Node IPC.
  */
 import "./no-dock.js";
+import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
+import { promisify } from "node:util";
 import type { ClipError } from "@kinetic/engine";
 import { app, BrowserWindow } from "electron";
 import { loadProjectFolder } from "../../src/main/project-folder.js";
@@ -28,7 +30,9 @@ type Cmd =
       dir: string;
       out: string;
       abortAt?: number;
-      measure?: boolean;
+      /** Looks at the memory in use several times a second; "held": after collecting the page's
+          garbage each time, so what is left is what the export keeps. */
+      measure?: boolean | "held";
       compare?: number[];
       range?: { first: number; last: number };
     }
@@ -46,6 +50,25 @@ type Cmd =
   | { id: number; cmd: "hold-cold-host-then-render"; dir: string; frame: number; holdMs: number }
   | { id: number; cmd: "component-table"; dir: string }
   | { id: number; cmd: "quit" };
+
+/**
+ * The memory the main and the page process use now, in bytes. On Linux and Windows that is
+ * Electron's `workingSetSize` (VmRSS and WorkingSetSize). On macOS that also counts pages given
+ * back long ago, so there it is the footprint, Activity Monitor's "Memory". Electron tells that
+ * of the main process alone (`process.getProcessMemoryInfo`), so macOS's own tool is asked.
+ */
+async function memoryInUse(): Promise<number> {
+  const used = app.getAppMetrics().filter((m) => m.type === "Browser" || m.type === "Tab");
+  if (process.platform !== "darwin")
+    return used.reduce((b, m) => b + m.memory.workingSetSize * 1024, 0);
+  const { stdout } = await promisify(execFile)("/usr/bin/footprint", [
+    ...used.flatMap((m) => ["-p", String(m.pid)]),
+    ...["--noCategories", "-f", "bytes"],
+  ]);
+  const each = [...stdout.matchAll(/phys_footprint: (\d+) B/g)].map((m) => Number(m[1]));
+  if (each.length !== used.length) throw new Error(`footprint said: ${stdout}`);
+  return each.reduce((a, b) => a + b, 0);
+}
 
 const send = (m: unknown) => process.send?.(m);
 reportDriverStart(send);
@@ -154,19 +177,32 @@ app.whenReady().then(async () => {
       case "export": {
         encoderCheck = undefined;
         const progress: [number, number][] = [];
-        const memory = () =>
-          app
-            .getAppMetrics()
-            .filter((m) => m.type === "Browser" || m.type === "Tab")
-            .reduce((b, m) => b + m.memory.workingSetSize * 1024, 0);
-        const initial = c.measure ? memory() : 0;
+        const page = BrowserWindow.getAllWindows()[0]?.webContents;
+        if (c.measure === "held") page?.debugger.attach();
+        const memory = async () => {
+          if (c.measure === "held") await page?.debugger.sendCommand("HeapProfiler.collectGarbage");
+          return memoryInUse();
+        };
+        const initial = c.measure ? await memory() : 0;
         let peak = initial;
         const samples: number[] = [];
-        const sample = (current: number) => {
+        const sample = async () => {
+          const current = await memory();
           peak = Math.max(current, peak);
           const i = Math.floor(progress.length / 150);
           samples[i] = Math.max(samples[i] ?? 0, current - initial);
         };
+        // on a timer: reading the sound back tells no progress, and is measured too
+        let sampling: Promise<void> | undefined;
+        const timer = setInterval(() => {
+          if (c.measure && !sampling) {
+            sampling = sample().then(() => {
+              sampling = undefined;
+            });
+            // one that fails stays, and is thrown where the export's end waits for it
+            sampling.catch(() => {});
+          }
+        }, 50);
         let firstWrite = 0;
         const ac = new AbortController();
         // as where the computer has no encoder for sound
@@ -194,7 +230,6 @@ app.whenReady().then(async () => {
               if (c.measure) {
                 if (!firstWrite && statSync(`${c.out}.partial`).size > 1024 * 1024)
                   firstWrite = done;
-                sample(memory());
               }
               if (c.abortAt !== undefined && done === c.abortAt) ac.abort();
             },
@@ -203,7 +238,8 @@ app.whenReady().then(async () => {
             c.compare,
             c.range,
           );
-          if (c.measure) sample(memory());
+          await sampling;
+          if (c.measure) await sample();
           return {
             ok: true,
             progress,
@@ -215,6 +251,8 @@ app.whenReady().then(async () => {
         } catch (e) {
           return { ok: false, progress, error: errInfo(e) };
         } finally {
+          clearInterval(timer);
+          if (c.measure === "held") page?.debugger.detach();
           if (c.withoutSoundEncoder) await inPage("window.AudioEncoder = window.ownEncoder");
           if (c.alterSound) await inPage("Float32Array.prototype.set = window.ownSet");
         }
