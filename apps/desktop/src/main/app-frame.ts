@@ -178,7 +178,10 @@ export function registerFrameSave(
       cancel.abort();
       return CANCELED;
     }
-    const name = outputName(basename(picked), ".png");
+    const typed = basename(picked);
+    const valid = outputName(typed, ".png");
+    // "A.PNG" stays as it is: it is the file the system asked about
+    const name = valid?.toLowerCase() === typed.toLowerCase() ? typed : valid;
     const out = name === null ? undefined : join(dirname(picked), name);
     // Windows and macOS have asked about the file they name, and only about that one. Linux may add
     // the ".png" after its question, so its answer is never a yes.

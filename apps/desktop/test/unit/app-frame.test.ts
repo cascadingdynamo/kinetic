@@ -258,6 +258,25 @@ it("asks itself on Linux, whose dialog may add the .png after its question", asy
   expect(readFileSync(file)).toEqual(PICTURE);
 });
 
+it("replaces the very file that was picked when its ending is in capitals, asking no more than for another", async () => {
+  const file = join(dir, "A.PNG");
+  writeFileSync(file, "old");
+  picks(file);
+  expect(await save()).toMatchObject({ ok: true, name: "A.PNG" });
+  expect(readFileSync(file)).toEqual(PICTURE);
+  // by the listing: a disk that ignores case finds the file under either name
+  expect(files()).toEqual(["A.PNG"]);
+
+  register("linux");
+  writeFileSync(file, "old");
+  picks(file);
+  expect(await save()).toEqual({ ok: false, exists: true, name: "A.PNG" });
+  expect(readFileSync(file, "utf8")).toBe("old");
+  expect(await answer(true)).toMatchObject({ ok: true, name: "A.PNG" });
+  expect(readFileSync(file)).toEqual(PICTURE);
+  expect(files()).toEqual(["A.PNG"]);
+});
+
 it("asks again about a file that changed or came since the yes", async () => {
   const file = join(dir, "a.png");
   picks(file);

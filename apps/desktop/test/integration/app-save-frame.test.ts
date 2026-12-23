@@ -117,10 +117,11 @@ it("saves only the soloed tracks and keeps transparency, also in a copy, as the 
   await says(a, "Frame copied");
   await a.whenSettled();
   const copied = (await a.clipboardPicture()) ?? Buffer.alloc(0);
-  // the corner is empty, the middle has the rectangle
+  // the corner is empty, the middle has the soloed rectangle, not the one above it
   for (const png of [readFileSync(file), copied]) {
     const { data, width, height } = PNG.sync.read(png);
-    expect([data[3], data[(width * (height / 2) + width / 2) * 4 + 3]]).toEqual([0, 255]);
+    const middle = (width * (height / 2) + width / 2) * 4;
+    expect([data[3], ...data.subarray(middle, middle + 4)]).toEqual([0, 255, 0, 0, 255]);
   }
   const alone = structuredClone(doc);
   const other = alone.tracks[1];
