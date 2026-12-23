@@ -10,8 +10,11 @@
  * none overlap. A clip whose start and end round to one frame, or two keys of one value that round
  * to one frame, refuse the change: the refusal names a rate that surely works, the old rate over
  * the shortest clip or key gap (at that rate each is 1 frame or more, and so at every rate above).
- * A length counted from 0 (a clip's content length, a set project length) is rounded as a point
- * and kept at least 1 frame.
+ * A length counted from 0 (a set project length) is rounded as a point and kept at least 1 frame.
+ *
+ * Where a clip's content starts (`from - offset`) and ends (`contentLength` later) are points too,
+ * and `offset` and `contentLength` are the distances between them. The pieces of a split clip share
+ * both points, so they still draw and play every frame the whole clip does (ADR 0014).
  *
  * A component's or modifier's own props that count frames (#269) are rescaled too, when the prop
  * tables are given: a prop whose metadata unit is "frames" (`p.int({ unit: "frames" })`), its
@@ -300,6 +303,16 @@ export function rescaleFrames(
     for (const [k, v] of Object.entries(shape)) {
       if (!(k in value)) continue;
       const m = markOf(v);
+      if (m?.kind === "skip" || m?.kind === "content") {
+        const start = value[m.start];
+        const n = value[k];
+        if (typeof start !== "number" || typeof n !== "number") continue;
+        const skipped = m.kind === "skip" ? n : Number(value[m.skip] ?? 0);
+        const origin = at(start - skipped);
+        out[k] =
+          m.kind === "skip" ? at(start) - origin : Math.max(1, at(start - skipped + n) - origin);
+        continue;
+      }
       if (m?.kind === "span") {
         const start = value[m.start];
         const len = value[k];
