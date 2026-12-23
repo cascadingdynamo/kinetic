@@ -70,6 +70,7 @@ import {
   waitingDrafts,
 } from "./agent-drafts.js";
 import { type AppExportHost, type ExportRenderer, registerAppExport } from "./app-export.js";
+import { registerFrameSave } from "./app-frame.js";
 import { registerAppImport } from "./app-import.js";
 import { type FileIo, REAL_IO } from "./atomic-file.js";
 import { setCloseHeld } from "./close-hold.js";
@@ -1499,7 +1500,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     projectWrites = run.catch(() => {});
     return run;
   });
-  // ---- importing files (app-import.ts), exporting (app-export.ts) ----
+  // ---- importing files (app-import.ts), exporting (app-export.ts, app-frame.ts) ----
   const jobs = services.jobs ?? createJobs();
   const imports = registerAppImport({
     handle,
@@ -1515,11 +1516,12 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     io: services.io,
     testHooks: services.testHooks,
   });
-  registerAppExport({
+  const exporting: AppExportHost = {
     handle,
     requireUi(e, call) {
       requireUi(e, call);
-      if (call === "exports:start") refuseWhileRestarting(call);
+      if (["exports:start", "frames:save", "frames:replace", "frames:copy"].includes(call))
+        refuseWhileRestarting(call);
     },
     page: uiContents,
     jobs,
@@ -1527,7 +1529,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     writesDone: () => inTime(writesDone()),
     state: services.settings.state,
     startHost: async () => {
-      if (!services.exportHost) throw new Error("exports:start needs services.exportHost");
+      if (!services.exportHost) throw new Error("an export needs services.exportHost");
       return services.exportHost();
     },
     keepAwake: services.keepAwake ?? (() => () => {}),
@@ -1535,7 +1537,9 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     play: services.videoFiles?.play ?? ((file) => shell.openPath(file)),
     log: (message, data) => services.diagnostics?.log("warn", message, data),
     testHooks: services.testHooks,
-  });
+  };
+  registerAppExport(exporting);
+  registerFrameSave(exporting);
   // ---- agents' drafts (#401) ----
   // Listed, reviewed and discarded for the creator; accepting one is project:applyBatch with
   // `draft`, so it is one History entry. A draft Kinetic can't use answers its refusal.

@@ -16,11 +16,10 @@ import { formatShortcut } from "../commands/keys.js";
 import { registerOverlay } from "../commands/overlay-registry.js";
 import { setOverlay } from "../commands/overlays.js";
 import { getCommands, shortcutIn } from "../commands/registry.js";
-import { startExport } from "../export-job.js";
+import { confirmReplace, startExport } from "../export-job.js";
 import { AlertIcon, ErrorIcon } from "../look/icons.js";
 import { Button } from "../look/kit/Button.js";
 import { holdClose } from "../look/kit/close-guard.js";
-import { confirm } from "../look/kit/confirm.js";
 import { Dialog } from "../look/kit/Dialog.js";
 import { DialogFoot } from "../look/kit/DialogFoot.js";
 import { Fieldset } from "../look/kit/Fieldset.js";
@@ -136,14 +135,7 @@ export function ExportDialog({ open }: { open: boolean }) {
       let answer = await startExport(ask);
       // asked again when the file changed since the yes
       while (!answer.ok && answer.exists) {
-        const yes = await confirm({
-          title: t("export.replace.title", { name: answer.name }),
-          body: t("export.replace.body"),
-          action: t("export.replace.action"),
-          cancel: t("export.cancel"),
-          variant: "danger",
-        });
-        if (!yes) return;
+        if (!(await confirmReplace(answer.name))) return;
         answer = await startExport({ ...ask, replace: true });
       }
       release();

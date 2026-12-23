@@ -332,6 +332,11 @@ export const exporting = {
     slot: "console",
     note: "Warning after an export that was saved, in Output, a terminal and an AI agent's answer. Found by decoding the finished file: sound is missing, late, on the wrong side or at the wrong level. {count} is how many stretches of the video, {frame} the project's frame where the first one starts.",
   },
+  "export.codeNotSaved": {
+    text: "A code file has changes that aren't saved, so no video or picture was made",
+    slot: "console",
+    note: "Why an export, or saving or copying a frame as a picture, didn't start: typing in the Code Editor couldn't be saved, and both are made from the saved files.",
+  },
   "export.quit.title": {
     text: "Stop the export and quit?",
     slot: "confirm",

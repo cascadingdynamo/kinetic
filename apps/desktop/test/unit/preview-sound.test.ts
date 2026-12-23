@@ -105,6 +105,26 @@ const waves = new Map(
   ]),
 );
 
+/** The first sample of `side` that is neither `one`'s nor `other`'s, or -1. A plain loop: a test
+    compares millions, and a callback for each took a third of its time. */
+const firstOff = (side: Float32Array, one: Float32Array, other = one) => {
+  for (let i = 0; i < side.length; i++) if (side[i] !== one[i] && side[i] !== other[i]) return i;
+  return -1;
+};
+
+/** All that waits for a promise goes on, as far as it comes without a timer. */
+const settled = () => new Promise<void>((go) => process.nextTick(go));
+/**
+ * The timers go on by `ms`. Not `advanceTimersByTimeAsync`: that waits for the event loop several
+ * times, thousands of times a test, and a busy computer makes each wait long. As this never lets
+ * the event loop turn, a test that takes too long also ends before the next one starts.
+ */
+const passTime = async (ms: number) => {
+  await settled();
+  vi.advanceTimersByTime(ms);
+  await settled();
+};
+
 type Clip = { asset: string; from: number; duration: number; volume?: number };
 type Track = { muted?: boolean; clips: Clip[] };
 const soundingOf = (tracks: Track[], fps = 30, length = 300) => ({
@@ -222,7 +242,7 @@ describe("the player", () => {
     const seen: number[] = [];
     for (let t = 0; t < ms; t += every) {
       now += every;
-      await vi.advanceTimersByTimeAsync(every);
+      await passTime(every);
       seen.push(player.elapsed());
     }
     return seen;
@@ -243,8 +263,7 @@ describe("the player", () => {
   const expectAsMeant = () => {
     for (const o of outputs) {
       const line = o.line();
-      for (const c of [0, 1] as const)
-        expect(line[c].findIndex((x, i) => x !== o.meant[c][i])).toBe(-1);
+      for (const c of [0, 1] as const) expect(firstOff(line[c], o.meant[c])).toBe(-1);
     }
   };
   /** The blocks follow each other without a gap or a step. */
@@ -511,7 +530,7 @@ describe("the player", () => {
     none.anchor(from(0));
     for (let t = 0; t < 5000; t += 5) {
       now += 5;
-      await vi.advanceTimersByTimeAsync(5);
+      await passTime(5);
       none.elapsed();
     }
     expect(none.elapsed()).toBe(4750);
@@ -721,12 +740,19 @@ describe("the player", () => {
       player.watch = (b) => {
         given.push({ b, edition: edits.length - 1, output: outputs.at(-1) });
         const parts = partsAt(played, b.pos, b.mix.left.length);
-        const mixes = [sounding.items, sounding.items.filter((i) => i.asset === "a")].map((items) =>
-          parts.flatMap((p) => [...mixOf(items, p.start, p.length).left]),
-        );
+        const mixed = (items: typeof sounding.items) => {
+          const left = new Float32Array(b.mix.left.length).fill(Number.NaN);
+          let done = 0;
+          for (const p of parts) {
+            left.set(mixOf(items, p.start, p.length).left, done);
+            done += p.length;
+          }
+          return left;
+        };
+        const all = mixed(sounding.items);
         // where a loop begins anew, the sound may have answered for one of the two places only
-        const [all = [], alone = []] = mixes;
-        const at = b.mix.left.findIndex((x, i) => x !== all[i] && !(b.late && x === alone[i]));
+        const alone = b.late ? mixed(sounding.items.filter((i) => i.asset === "a")) : all;
+        const at = firstOff(b.mix.left, all, alone);
         if (at >= 0) wrong.push(b.pos + at);
       };
       player.setSound(sounding, null);
@@ -736,7 +762,7 @@ describe("the player", () => {
       for (let t = 0; t < 4000; t += 5) {
         now += 5;
         if (late > 0) late -= 5;
-        await vi.advanceTimersByTimeAsync(late > 0 ? 0 : 5);
+        await passTime(late > 0 ? 0 : 5);
         if (late <= 0 && ++ticks % 5 === 0 && random(3) === 0) late = 5 + random(13) * 5;
         if (t === 2500 && round % 3 === 1) come();
         const elapsed = player.elapsed();

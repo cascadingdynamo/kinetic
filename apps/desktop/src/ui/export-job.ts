@@ -175,19 +175,30 @@ export function connectExports(): () => void {
   };
 }
 
-/** Asks for an export, once the changes on screen are saved: the video is made from the files. */
-export async function startExport(ask: ExportAsk): Promise<ExportStart> {
+/** What `ask` answers once all that main draws from is saved: it reads the files, not the screen. */
+export async function onceSaved<T>(ask: () => Promise<T>) {
   const unsaved = await unsavedForVideo();
-  if (unsaved)
-    return {
-      ok: false,
-      problem: {
-        code: unsaved === "code" ? "export.codeNotSaved" : "export.notSaved",
-        message: t("export.notSaved"),
-      },
-    };
-  return window.kinetic.exports.start(ask);
+  if (!unsaved) return ask();
+  const problem =
+    unsaved === "code"
+      ? { code: "export.codeNotSaved", message: t("export.codeNotSaved") }
+      : { code: "export.notSaved", message: t("export.notSaved") };
+  return { ok: false as const, exists: undefined, problem };
 }
+
+/** Asks for an export. */
+export const startExport = (ask: ExportAsk): Promise<ExportStart> =>
+  onceSaved(() => window.kinetic.exports.start(ask));
+
+/** Whether the file `name` that is there may be replaced. */
+export const confirmReplace = (name: string): Promise<boolean> =>
+  confirm({
+    title: t("export.replace.title", { name }),
+    body: t("export.replace.body"),
+    action: t("export.replace.action"),
+    cancel: t("export.cancel"),
+    variant: "danger",
+  });
 
 /** True when the app may quit: no export runs, or the user lets it be stopped. */
 export async function confirmStopExport(): Promise<boolean> {
