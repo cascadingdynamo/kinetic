@@ -9,8 +9,8 @@ import { Dialog } from "../../look/kit/Dialog.js";
 import { DialogFoot } from "../../look/kit/DialogFoot.js";
 import { Notice, type NoticeError } from "../../look/kit/Notice.js";
 import { Select } from "../../look/kit/Select.js";
-import { registerUnsavedSource } from "../../shell/unsaved-ending.js";
 import { useStore } from "../../store.js";
+import { registerUnsavedSource } from "../../unsaved-sources.js";
 import { videoSizeOf } from "../../video-size.js";
 import { loadZoneLibrary } from "../library.js";
 import {

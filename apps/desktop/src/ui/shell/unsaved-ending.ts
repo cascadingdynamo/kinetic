@@ -12,7 +12,7 @@
  * then stops it. Closing the project doesn't touch it.
  *
  * Code Editor files and Safe Zones drafts join the same count and question
- * through `registerUnsavedSource`.
+ * through `registerUnsavedSource` (unsaved-sources.ts).
  */
 import { t, userText } from "../../shared/strings/index.js";
 import { confirmStopExport, exportRunning, subscribeExport } from "../export-job.js";
@@ -26,22 +26,17 @@ import {
 import { closeHeld } from "../look/kit/close-guard.js";
 import { confirm } from "../look/kit/confirm.js";
 import { useStore } from "../store.js";
+import {
+  sourceFiles,
+  sourcesChanged,
+  subscribeSources,
+  type UnsavedSource,
+  unsavedSources,
+  unsavedTotal,
+} from "../unsaved-sources.js";
 import { MAIN_WINDOW, runInWindow } from "../window-scope.js";
 import { requestCloseWindow } from "../windows/index.js";
 
-/** Work outside project.json that would be lost on quit. */
-export interface UnsavedSource {
-  /** One name per unsaved file or draft. A new draft can use its editor's name. */
-  files(): readonly string[];
-  /** Finish pending saves before deciding whether the quit needs a question. */
-  flush?(): Promise<void>;
-  subscribe(fn: () => void): () => void;
-  /** Release the hold for this quit, and write none of it from now on. Return how to take both back
-      if the app runs on. */
-  discard(): () => void;
-}
-
-const sources = new Set<UnsavedSource>();
 // A launch can turn back a quit even after the page's final save. Restore
 // the draft holds before main asks the page to open the parked folder.
 const restoreHolds = new Map<UnsavedSource, () => void>();
@@ -49,36 +44,10 @@ const restoreHolds = new Map<UnsavedSource, () => void>();
 let stopExport = false;
 function quitCancelled(): void {
   stopExport = false;
-  for (const restore of restoreHolds.values()) restore();
+  for (const [src, restore] of restoreHolds) if (unsavedSources.has(src)) restore();
   restoreHolds.clear();
   void report();
 }
-
-const sourceListeners = new Set<() => void>();
-const sourcesChanged = () => {
-  for (const fn of [...sourceListeners]) fn();
-};
-const sourceSubs = new Map<UnsavedSource, () => void>();
-
-/** Adds a source of unsaved changes to the held close and its question; returns its removal. */
-export function registerUnsavedSource(src: UnsavedSource): () => void {
-  sources.add(src);
-  sourceSubs.set(src, src.subscribe(sourcesChanged));
-  sourcesChanged();
-  return () => {
-    sources.delete(src);
-    restoreHolds.delete(src);
-    sourceSubs.get(src)?.();
-    sourceSubs.delete(src);
-    sourcesChanged();
-  };
-}
-
-/** The files the sources hold unsaved, in order. */
-const sourceFiles = (): string[] => [...sources].flatMap((src) => [...src.files()]);
-
-/** Everything unsaved: the project's changes and each source's files. */
-export const unsavedTotal = (): number => unsavedCount() + sourceFiles().length;
 
 // Text the field cannot save yet holds a user's exit without adding to the unsaved file count.
 const blockingInputs = new Map<() => void, string>();
@@ -140,11 +109,7 @@ export function holdCloseWhileUnsaved(): () => void {
   const offResume = window.kinetic.app.onRunsOn(quitCancelled);
   const offHistory = subscribeHistory(() => void report());
   const offExport = subscribeExport(() => void report());
-  const offSources = (() => {
-    const fn = () => void report();
-    sourceListeners.add(fn);
-    return () => sourceListeners.delete(fn);
-  })();
+  const offSources = subscribeSources(() => void report());
   return () => {
     offResume();
     offHistory();
@@ -185,7 +150,7 @@ export async function confirmLoseUnsaved(kind: "quit" | "close"): Promise<boolea
   // A switch that fails leaves the same project and drafts open. Its successful
   // replacement resets the editor. Only an actual quit may release its close hold.
   if (kind === "quit") {
-    for (const src of [...sources]) {
+    for (const src of [...unsavedSources]) {
       if (!restoreHolds.has(src)) restoreHolds.set(src, src.discard());
     }
   }
@@ -219,7 +184,7 @@ export async function closeBlocked(key: string = MAIN_WINDOW, forQuestion = fals
     // bounded: a save that never answers can't hold the quit for ever (its file is asked about)
     await answeredInTime(
       (async () => {
-        for (const src of [...sources]) await src.flush?.();
+        for (const src of [...unsavedSources]) await src.flush?.();
       })(),
     );
     if (closeHeld() || showBlockingInput()) return;

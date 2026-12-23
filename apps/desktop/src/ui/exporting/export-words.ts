@@ -21,6 +21,8 @@ export function problemWords(code: string, missing?: number): NoticeError {
       return { what: t("export.problem.running"), fix: t("export.problem.running.fix") };
     case "export.notSaved":
       return { what: t("export.problem.unsaved"), fix: t("export.problem.unsaved.fix") };
+    case "export.codeNotSaved":
+      return { what: t("export.problem.code"), fix: t("export.problem.code.fix") };
     case "export.noPlace":
     case "export.noFolder":
       return { what: t("export.problem.folder"), fix: t("export.problem.folder.fix") };
