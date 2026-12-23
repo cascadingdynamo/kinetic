@@ -18,6 +18,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -1080,14 +1081,28 @@ export default defineComponent({ name: "dot-${word}", props: {}, draw() {} });`;
     expect(files(videos)).toEqual(["teaser.mp4"]);
   });
 
-  it("takes the unfinished video along when its folder is moved: that export fails", async () => {
-    await place();
-    const moved = join(root, "Moved");
-    drawn = () => renameSync(dir, moved);
-    expect(await exported()).toMatchObject({ state: "failed" });
-    expect(files(moved).filter((f) => f.endsWith(".mp4"))).toEqual([]);
-    expect(existsSync(dir)).toBe(false);
-  });
+  // Windows refuses to move a folder that holds an open file, as the unfinished video is
+  it.skipIf(process.platform === "win32")(
+    "takes the unfinished video along when its folder is moved: that export fails",
+    async () => {
+      await place();
+      const moved = join(root, "Moved");
+      drawn = () => renameSync(dir, moved);
+      expect(await exported()).toMatchObject({ state: "failed" });
+      expect(files(moved).filter((f) => f.endsWith(".mp4"))).toEqual([]);
+      expect(existsSync(dir)).toBe(false);
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "can't be moved while the video is written into it, which is then saved",
+    async () => {
+      await place();
+      drawn = () => expect(() => renameSync(dir, join(root, "Moved"))).toThrow("EPERM");
+      expect(await exported()).toMatchObject({ state: "done" });
+      expect(files()).toEqual(["teaser.mp4"]);
+    },
+  );
 });
 
 describe("after a crash", () => {
@@ -1218,12 +1233,14 @@ describe("after a crash", () => {
   });
 
   it("keeps the note of an export whose drive went away while it ran", async () => {
+    // a junction: Windows takes one away under an open file, as it does a drive, but moves no folder
     const videos = join(root, "Videos");
-    mkdirSync(videos);
+    mkdirSync(join(root, "Drive"));
+    symlinkSync(join(root, "Drive"), videos, "junction");
     await place();
     showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [videos] });
     await call("exports:chooseFolder", SESSION, "Choose");
-    drawn = () => renameSync(videos, join(root, "Unplugged"));
+    drawn = () => unlinkSync(videos);
     expect(await exported()).toMatchObject({ state: "failed" });
     expect(noted()).toMatchObject([{ out: join(videos, "teaser.mp4"), pid: process.pid }]);
   });

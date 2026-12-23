@@ -110,6 +110,10 @@ describe("the ending's hidden window", () => {
           `window.__kineticTest.history.applyBatch([{ type: "setProjectPref", payload: { id: "test.ending.n", value: 7 } }], { by: "you" }).then(() => 0)`,
         );
         expect(await a.ui("window.__kineticTest.history.unsavedCount()")).toBe(1);
+        // the editor had the focus last, as on Linux, where its window is a real one: the question
+        // is the main window's all the same
+        await editor.ui("(window.dispatchEvent(new Event('focus')), 0)");
+        expect(await a.ui("window.__kineticWindows.current()")).toBe("code-editor");
         expect(await a.closeWindow()).toBe(true);
         await a.waitFor(ASKING, { label: "the quit asks" });
       } finally {

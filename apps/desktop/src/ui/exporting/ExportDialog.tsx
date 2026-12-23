@@ -200,7 +200,7 @@ export function ExportDialog({ open }: { open: boolean }) {
         <DialogFoot
           said={
             refused ? (
-              <Notice tone="bad" icon={<ErrorIcon />} text={refused} live={false} truncate cutTip />
+              <Notice tone="bad" icon={<ErrorIcon />} text={refused} live={false} />
             ) : (
               room && (
                 <Notice
@@ -208,12 +208,11 @@ export function ExportDialog({ open }: { open: boolean }) {
                   icon={<AlertIcon />}
                   text={t("export.space.short")}
                   live={false}
-                  truncate
-                  cutTip
                 />
               )
             )
           }
+          lines={2}
           saidProps={{ "data-export-said": problem?.code }}
         >
           <Button onClick={close} aria-disabled={off}>

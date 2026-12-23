@@ -8,13 +8,13 @@ import type { ExportAsk, ExportStart, ExportState } from "../shared/exports.js";
 import { t, userText } from "../shared/strings/index.js";
 import { commandStatesChanged } from "./commands/registry.js";
 import { doneWords, failureWords } from "./exporting/export-words.js";
-import { changesAnsweredInTime, unsavedCount } from "./history.js";
 import { notifyAll } from "./listeners.js";
 import { confirm } from "./look/kit/confirm.js";
 import { keepFocusAcross } from "./look/kit/focus-modality.js";
 import { mainWindow } from "./look/kit/host-window.js";
 import { appendOutput } from "./output/log.js";
 import { useStore } from "./store.js";
+import { unsavedForVideo } from "./unsaved-sources.js";
 
 let current: ExportState | null = null;
 /** The ended export whose result was read: the status bar shows it no more. */
@@ -175,13 +175,14 @@ export function connectExports(): () => void {
   };
 }
 
-/** Asks for an export, once the changes on screen are saved: the video is made from the file. */
+/** Asks for an export, once the changes on screen are saved: the video is made from the files. */
 export async function startExport(ask: ExportAsk): Promise<ExportStart> {
-  if (!(await changesAnsweredInTime()) || unsavedCount() > 0)
+  const unsaved = await unsavedForVideo();
+  if (unsaved)
     return {
       ok: false,
       problem: {
-        code: "export.notSaved",
+        code: unsaved === "code" ? "export.codeNotSaved" : "export.notSaved",
         message: t("export.notSaved"),
       },
     };

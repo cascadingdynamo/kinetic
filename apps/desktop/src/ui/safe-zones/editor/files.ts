@@ -2,7 +2,7 @@ import { type ZoneSet, zoneText } from "@kinetic/project";
 import type { SafeZoneResult, SafeZoneSource } from "../../../shared/safe-zone-files.js";
 import { t, type UiText, userText } from "../../../shared/strings/index.js";
 import type { NoticeProps } from "../../look/kit/Notice.js";
-import type { UnsavedSource } from "../../shell/unsaved-ending.js";
+import type { UnsavedSource } from "../../unsaved-sources.js";
 import { loadZoneLibrary, zoneSetFile, zoneSets } from "../library.js";
 import { copyName } from "./draft.js";
 import type { EditorHost } from "./session.js";
