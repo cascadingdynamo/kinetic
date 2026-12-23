@@ -10,7 +10,10 @@ class SystemClipboard {
   readText = vi.fn();
   writeText = vi.fn();
   has = vi.fn();
-  read() {
+  read = vi.fn();
+  write = vi.fn();
+  /** One that Electron may have some day. */
+  readMore() {
     throw new Error("the system's clipboard was read");
   }
 }
@@ -30,7 +33,7 @@ let keydown: (e: unknown) => void;
 
 function setup() {
   const system = new SystemClipboard();
-  const calls = [system.readText, system.writeText, system.has];
+  const calls = [system.readText, system.writeText, system.has, system.read, system.write];
   const native = vi.fn();
   const page = {
     executeJavaScript: async (js: string) => new Function(`return ${js}`)(),
@@ -96,6 +99,24 @@ it("Copy, Cut and Paste in a field use the test's clipboard, never the system's"
   untouched();
 });
 
+it("holds a picture or a text, as what was copied last, never in the system's", async () => {
+  const { clipboard, untouched } = setup();
+  const png = new Blob(["a picture"], { type: "image/png" });
+  const item = { types: ["image/png"], getType: async () => png };
+  await clipboard.writeText("before");
+  await clipboard.write([item]);
+  expect(await clipboard.read()).toEqual([item]);
+  expect(await clipboard.has("image/png")).toBe(true);
+  expect(await clipboard.has("text/plain")).toBe(false);
+  expect(await clipboard.readText()).toBe("");
+  await clipboard.writeText("after");
+  expect(await clipboard.has("image/png")).toBe(false);
+  expect(await clipboard.read()).toEqual([]);
+  expect(await clipboard.readText()).toBe("after");
+  await expect(clipboard.write([{ types: ["text/html"] }])).rejects.toThrow("image/png");
+  untouched();
+});
+
 it("nothing selected, or a password, leaves the clipboard as it was", async () => {
   const { clipboard, page } = setup();
   await clipboard.writeText("before");
@@ -125,7 +146,7 @@ it("the page's own handlers come first, as with the code editor's", async () => 
 
 it("refuses every other way to the system's clipboard", async () => {
   const { clipboard, page } = setup();
-  expect(() => clipboard.read()).toThrow("clipboard.read is refused");
+  expect(() => clipboard.readMore()).toThrow("clipboard.readMore is refused");
   expect(() => page.copyImageAt()).toThrow("copyImageAt is refused");
   expect(page.on).toHaveBeenCalledWith("dom-ready", expect.any(Function));
 

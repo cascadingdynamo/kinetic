@@ -47,6 +47,7 @@
     "app-restart.test.ts": 289,
     "app-safe-zones.test.ts": 661,
     "app-sandbox.test.ts": 51,
+    "app-save-frame.test.ts": 140,
     "app-scrub-setting.test.ts": 60,
     "app-settings-cli.test.ts": 63,
     "app-settings-window.test.ts": 850,

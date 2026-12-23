@@ -495,6 +495,8 @@ export interface AppHarness {
   >;
   /** The clipboard's text: the system's, on a developer's Mac the test's (own-clipboard.ts). */
   clipboardText(): Promise<string>;
+  /** The clipboard's picture as PNG, null when it holds none. */
+  clipboardPicture(): Promise<Buffer | null>;
   /** Runs a text field's edit command in the window as the native Edit menu does (macOS:
       `editKey`). */
   editCommand(what: EditCommand): Promise<boolean>;
@@ -647,6 +649,8 @@ export async function launchApp(o: {
   /** What Choose… in the Export Video dialog gets from the folder dialog; "" cancels (test hooks
       only). */
   pickedExportFolder?: string;
+  /** The file Save Frame as Picture… gets from the save dialog; "" cancels (test hooks only). */
+  pickedFrameFile?: string;
   /** What every update check answers (a `CheckResult`) instead of asking GitHub (test hooks
       only). */
   updateCheck?: unknown;
@@ -697,6 +701,7 @@ export async function launchApp(o: {
       ...(o.pickedExportFolder !== undefined
         ? { KINETIC_TEST_EXPORT_FOLDER: o.pickedExportFolder }
         : {}),
+      ...(o.pickedFrameFile !== undefined ? { KINETIC_TEST_FRAME_FILE: o.pickedFrameFile } : {}),
       ...(o.settingsFile ? { KINETIC_TEST_SETTINGS_FILE: o.settingsFile } : {}),
       ...(o.updateCheck ? { KINETIC_TEST_UPDATE_CHECK: JSON.stringify(o.updateCheck) } : {}),
       ...(o.updateFile ? { KINETIC_TEST_UPDATE_FILE: o.updateFile } : {}),
@@ -814,6 +819,12 @@ export async function launchApp(o: {
     folders: () => order.readOther(() => driver.call<string[]>({ cmd: "folders" })),
     restarts: () => order.readOther(() => driver.call({ cmd: "restarts" })),
     clipboardText: () => order.readOther(() => driver.call<string>({ cmd: "clipboard" })),
+    clipboardPicture: async () => {
+      const png = await order.readOther(() =>
+        driver.call<string | null>({ cmd: "clipboardPicture" }),
+      );
+      return png === null ? null : Buffer.from(png, "base64");
+    },
     editCommand: (what) =>
       order.readOther(() => driver.call<boolean>({ cmd: "editCommand", what })),
     title: () => order.readOther(() => driver.call<string>({ cmd: "title" })),

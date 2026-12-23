@@ -62,6 +62,7 @@ type Cmd =
   | { id: number; cmd: "zoom" }
   | { id: number; cmd: "minimumSize" }
   | { id: number; cmd: "clipboard" }
+  | { id: number; cmd: "clipboardPicture" }
   | { id: number; cmd: "editCommand"; what: EditCommand }
   | { id: number; cmd: "nativeMenu" }
   | { id: number; cmd: "toFront" }
@@ -982,6 +983,11 @@ startWindowApp({
         return errors;
       case "clipboard":
         return clipboard.readText();
+      case "clipboardPicture": {
+        const item = (await clipboard.read()).find((i) => i.types.includes("image/png"));
+        const png = await (await item?.getType("image/png"))?.arrayBuffer();
+        return png ? Buffer.from(png).toString("base64") : null;
+      }
       case "editCommand":
         // what the native Edit menu's role runs (app-menu.ts)
         await app.window.webContents[c.what](); // a promise with the test's own clipboard

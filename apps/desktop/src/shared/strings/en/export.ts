@@ -312,6 +312,11 @@ export const exporting = {
     slot: "console",
     note: "Why an export didn't start: changes on screen couldn't be saved yet, and the video is made from the saved project.",
   },
+  "export.codeNotSaved": {
+    text: "A code file has changes that aren't saved, so no video or picture was made",
+    slot: "console",
+    note: "Why an export, or saving or copying a frame as a picture, didn't start: typing in the Code Editor couldn't be saved, and both are made from the saved files.",
+  },
   "export.quit.title": {
     text: "Stop the export and quit?",
     slot: "confirm",

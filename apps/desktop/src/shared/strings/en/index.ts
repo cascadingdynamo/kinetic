@@ -26,6 +26,7 @@ import { palette } from "./palette.js";
 import { preview } from "./preview.js";
 import { recentProjects } from "./recent-projects.js";
 import { safeZones } from "./safe-zones.js";
+import { savingFrame } from "./save-frame.js";
 import { settingsDialog } from "./settings-dialog.js";
 import { snapshots } from "./snapshots.js";
 import { startCrash } from "./start-crash.js";
@@ -77,6 +78,7 @@ export const areas = {
   "timeline-add": timelineAdd,
   export: exporting,
   "export-status": exportStatus,
+  "save-frame": savingFrame,
   import: importing,
   "timeline-clips": timelineClips,
   "timeline-keys": timelineKeys,
@@ -124,6 +126,7 @@ export const en = {
   ...timelineAdd,
   ...exporting,
   ...exportStatus,
+  ...savingFrame,
   ...importing,
   ...timelineClips,
   ...timelineKeys,
