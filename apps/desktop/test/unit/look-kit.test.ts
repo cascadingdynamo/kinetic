@@ -912,6 +912,7 @@ const NAME_OPT_OUTS: Record<string, OptOut> = {
     "names the project check list",
   'panels/Checks.tsx: aria-label={t("checks.group", { group: userText(g.title) })}':
     "names a clip check list",
+  'panels/assets/AssetsPanel.tsx: aria-label={t("assets.list")}': "names the Assets tree",
   'panels/history/HistoryPanel.tsx: <div className="k-history-bar" role="toolbar" aria-label={t("history.toolbar")}>':
     "names the History toolbar",
   'panels/history/HistoryPanel.tsx: <ul className="k-history-list" role="tree" aria-label={t("history.list")}>':
@@ -1720,6 +1721,8 @@ const RESTYLE_OPT_OUTS: Record<string, OptOut> = {
   "panels/checks.css: .k-check-row":
     "RowButton has no look of its own by design: the caller lays out the row it wraps",
   "shell/shell.css: .k-start-recent-item":
+    "RowButton has no look of its own by design: the caller lays out the row it wraps",
+  "panels/assets/assets.css: .k-assets-cells":
     "RowButton has no look of its own by design: the caller lays out the row it wraps",
   "panels/checks.css: .k-check-row--press":
     "RowButton has no look of its own by design: the caller lays out the row it wraps",

@@ -166,11 +166,11 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
       return start(dir);
     };
 
-    it("Edit preset at large size shows Live Checks, Preview, Inspector, Timeline", async () => {
+    it("Edit preset at large size shows Live Checks with Assets behind it, Preview, Inspector, Timeline", async () => {
       const a = await start();
       // panel contents render a moment after their tabs
       await until(a, "!!document.querySelector('[data-panel-body=timeline]')");
-      expect(await a.ui(OPEN)).toEqual(["checks", "inspector", "preview", "timeline"]);
+      expect(await a.ui(OPEN)).toEqual(["assets", "checks", "inspector", "preview", "timeline"]);
       const [pr, pv, ins, tl] = (await Promise.all(
         ["checks", "preview", "inspector", "timeline"].map((id) => a.ui(groupRect(id))),
       )) as Rect[];
@@ -193,7 +193,7 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
         `window.kinetic.state.get().then(s => !!s.layout && !s.layout.panels.inspector)`,
       );
       const b = await relaunch(a);
-      expect(await b.ui(OPEN)).toEqual(["checks", "preview", "timeline"]);
+      expect(await b.ui(OPEN)).toEqual(["assets", "checks", "preview", "timeline"]);
     });
 
     it.each([
@@ -210,7 +210,7 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
         apps.splice(apps.indexOf(a), 1);
         await end(a);
         const b = await start(dir);
-        expect(await b.ui(OPEN)).toEqual(["checks", "preview", "timeline"]);
+        expect(await b.ui(OPEN)).toEqual(["assets", "checks", "preview", "timeline"]);
       },
     );
 
@@ -221,7 +221,7 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
         JSON.stringify({ version: 1, layout: { grid: { root: { type: "branch", data: [] } } } }),
       );
       const a = await start(dir);
-      expect(await a.ui(OPEN)).toEqual(["checks", "inspector", "preview", "timeline"]);
+      expect(await a.ui(OPEN)).toEqual(["assets", "checks", "inspector", "preview", "timeline"]);
       await until(a, `${RAISED}.some((t) => t.includes("Couldn't read the saved layout"))`);
     });
 
@@ -360,8 +360,9 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
 
     it("Delete on a focused tab closes it; focus goes to the tab its group now shows", async () => {
       const a = await start();
-      // Compact stacks Live Checks and Inspector in one group
+      // Compact stacks Live Checks, Assets and Inspector in one group
       expect(await a.ui(`${L}.applyPreset('Compact')`)).toBe(true);
+      await a.ui(`${L}.closePanel("assets")`);
       await a.settle();
       const stack = (await a.ui(
         `[...document.querySelector('.k-tab[data-panel="checks"]').closest('.dv-groupview').querySelectorAll('.k-tab')].map(t => t.dataset.panel)`,
@@ -596,6 +597,9 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
 
     it("tab menu: Live Checks → Next to Preview lists each place once, narrowest first; a choice lands where planned (2 px)", async () => {
       const a = await start();
+      // Live Checks alone in its column, so left of Preview is where it already is
+      await a.ui(`${L}.closePanel("assets")`);
+      await a.settle();
       await a.ui(
         "window.__hov = []; window.__kineticLayout.onDropHover((p, d) => window.__hov.push(d && d.k)); 0",
       );
@@ -849,11 +853,12 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
 
     it("a disabled menu item takes focus and the arrows reach it; Enter on it does nothing", async () => {
       const a = await start();
+      // Inspector is alone in its group, so there are no others to close
       await a.ui(
-        `document.querySelector('[data-dock] .k-tab[data-panel="checks"]').closest('.dv-tab').focus()`,
+        `document.querySelector('[data-dock] .k-tab[data-panel="inspector"]').closest('.dv-tab').focus()`,
       );
       press(a, "F10", ["shift"]);
-      await until(a, `!!document.querySelector('[role=menu][aria-label="Live Checks Tab"]')`);
+      await until(a, `!!document.querySelector('[role=menu][aria-label="Inspector Tab"]')`);
       const open = await a.ui(`${L}.openPanels().sort().join()`);
       await focusByKeys(a, "Close Others");
       expect(await a.ui("document.activeElement.getAttribute('aria-disabled')")).toBe("true");
@@ -1008,10 +1013,10 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
       const full = (await a.ui(groupRect("timeline"))) as Rect;
       await a.ui(`${L}.openMoveChooser("timeline")`);
       await until(a, `!!document.querySelector('[role=menu][aria-label="Move Timeline"]')`);
-      await chooseByKeys(a, "Next to Live Checks…");
+      await chooseByKeys(a, "Next to Live Checks and Assets…");
       await until(
         a,
-        `!!document.querySelector('[role=menu][aria-label="Move Timeline Next to Live Checks"]')`,
+        `!!document.querySelector('[role=menu][aria-label="Move Timeline Next to Live Checks and Assets"]')`,
       );
       const [choice] = await menuLabels(a);
       // only the shown tab changes: not a layout change, so the chooser stays open
@@ -1072,15 +1077,21 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
       press(a, "Enter");
       await until(a, `!!document.querySelector('[role=menu][aria-label="Move Timeline"]')`);
       expect(await menuLabels(a)).toEqual(
-        expect.arrayContaining(["Next to Preview…", "Next to Live Checks…", "Next to Inspector…"]),
+        expect.arrayContaining([
+          "Next to Preview…",
+          "Next to Live Checks and Assets…",
+          "Next to Inspector…",
+        ]),
       );
-      expect(await menuLabels(a)).toEqual(expect.arrayContaining(["Tab with Live Checks…"]));
-      await clickMenuItem(a, "Tab with Live Checks…");
+      expect(await menuLabels(a)).toEqual(
+        expect.arrayContaining(["Tab with Live Checks and Assets…"]),
+      );
+      await clickMenuItem(a, "Tab with Live Checks and Assets…");
       await until(
         a,
         `!!document.querySelector('[role=menu][aria-label*="a Tab with Live Checks"]')`,
       );
-      expect(await menuLabels(a)).toEqual(["First Tab", "After Live Checks"]);
+      expect(await menuLabels(a)).toEqual(["First Tab", "After Live Checks", "After Assets"]);
     });
 
     it("closing the last tab of a group leaves no empty group in the dock", async () => {
@@ -1262,10 +1273,10 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
 
       const b = await relaunch(a);
       await b.ui(`${L}.reset()`);
-      expect(await b.ui(OPEN)).toEqual(["checks", "inspector", "preview", "timeline"]);
+      expect(await b.ui(OPEN)).toEqual(["assets", "checks", "inspector", "preview", "timeline"]);
       await chooseMenuItem(b, "Layout", "“Mine” Layout");
       await until(b, `!${L}.openPanels().includes("inspector")`);
-      expect(await b.ui(OPEN)).toEqual(["checks", "preview", "timeline"]);
+      expect(await b.ui(OPEN)).toEqual(["assets", "checks", "preview", "timeline"]);
       expect(await presets(b)).toHaveLength(1);
     });
 
@@ -1377,7 +1388,7 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
       const stamps = (await a.ui(
         `Object.values(${L}.serialize().panels).map(p => [p.id, p.minimumWidth, p.minimumHeight])`,
       )) as [string, number, number][];
-      expect(stamps.length).toBe(5);
+      expect(stamps.length).toBe(6); // the Edit layout's five and Wide
       for (const [, w, h] of stamps) expect([typeof w, typeof h]).toEqual(["number", "number"]);
       expect(stamps.find(([id]) => id === "t.min")?.[1]).toBeGreaterThanOrEqual(240);
       expect(await dragDivider(a, "t.min", "left", width - 10)).toBeGreaterThanOrEqual(
@@ -1577,7 +1588,7 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
 
       it("is false for a background tab, true again once its tab is shown", async () => {
         const a = await start();
-        expect(await a.ui(`${L}.applyPreset('Compact')`)).toBe(true); // checks + inspector stacked
+        expect(await a.ui(`${L}.applyPreset('Compact')`)).toBe(true); // checks, assets + inspector stacked
         await a.whenSettled();
         expect(await a.ui(onScreen("checks"))).toBe(true);
         expect(await a.ui(onScreen("inspector"))).toBe(false);

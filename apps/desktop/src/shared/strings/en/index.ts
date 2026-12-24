@@ -1,5 +1,6 @@
 import { agentSettings } from "./agent-settings.js";
 import { appSettings } from "./app-settings.js";
+import { assets } from "./assets.js";
 import { checkTitles } from "./check-titles.js";
 import { checksView } from "./checks-view.js";
 import { code } from "./code.js";
@@ -80,6 +81,7 @@ export const areas = {
   "export-status": exportStatus,
   "save-frame": savingFrame,
   import: importing,
+  assets,
   "timeline-clips": timelineClips,
   "timeline-keys": timelineKeys,
   "history-conflict": historyConflict,
@@ -128,6 +130,7 @@ export const en = {
   ...exportStatus,
   ...savingFrame,
   ...importing,
+  ...assets,
   ...timelineClips,
   ...timelineKeys,
   ...historyConflict,

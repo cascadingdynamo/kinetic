@@ -584,6 +584,36 @@ export function KeepOnTopIcon({ size }: IconProps) {
   );
 }
 
+/** A picture: a frame with a sun over a hill. */
+export function ImageIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <rect x="2" y="3" width="12" height="10" rx="1" />
+      <circle cx="5.5" cy="6.25" r="1" />
+      <path d="m2.5 12 3.5-3 2 1.75L11 7.5l3 3" />
+    </Svg>
+  );
+}
+
+/** A sound file: a short waveform. */
+export function SoundIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M2.5 7v2M5.25 4.5v7M8 2.5v11M10.75 5v6M13.5 7v2" />
+    </Svg>
+  );
+}
+
+/** A font: a capital A with its serifs. */
+export function FontIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="m3.5 13 4.5-10.5L12.5 13M5.25 9.25h5.5" />
+      <path d="M2.25 13h2.5M11.25 13h2.5" />
+    </Svg>
+  );
+}
+
 /** Edit: a pencil. */
 export function EditIcon({ size }: IconProps) {
   return (

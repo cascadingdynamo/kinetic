@@ -99,6 +99,7 @@ describe("loadProjectFolder", () => {
     const r = await loadProjectFolder(fx("missing-asset"));
     const pr = r.problems.find((x) => x.code === "missing-asset-file");
     expect(pr?.severity).toBe("error");
+    expect(pr?.asset).toBe("logo");
     expect(pr?.message).toContain("logo");
     expect(r.assetFiles.has("logo")).toBe(false);
   });
@@ -111,6 +112,7 @@ describe("loadProjectFolder", () => {
     for (const e of escapes) {
       expect(e.severity).toBe("error");
       expect(e.message).toContain("asset path must stay inside the project folder");
+      expect(e.asset).toEqual(expect.any(String));
     }
     expect(r.assetFiles.size).toBe(0);
   });
