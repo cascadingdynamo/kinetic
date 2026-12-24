@@ -255,6 +255,30 @@ describe("what comes in", () => {
     expect(assets()).toEqual([]);
   });
 
+  it("gives an asset whose file is missing another one, as guide:import says", async () => {
+    allowOutside();
+    const beach = { id: "beach", type: "image", path: "beach.png" };
+    const doc = { ...JSON.parse(projectText()), assets: [beach] };
+    writeFileSync(join(project, "project.json"), JSON.stringify(doc));
+    const read = await server.call({}, { tool: find });
+    const r = await server.call(given(source("photo.png")));
+    const { id, path } = r.data.assets[0] as { id: string; path: string };
+    const edited = await server.call(
+      {
+        read_id: read.data.read_id,
+        request_id: "r1",
+        calls: [
+          { type: "setAssetPath", payload: { asset: "beach", path } },
+          { type: "removeAsset", payload: { asset: id } },
+        ],
+      },
+      { tool: edit },
+    );
+    expect(edited.data.saved, edited.text).toBe(true);
+    expect(assets()).toEqual([{ ...beach, path }]);
+    expect(copies()).toEqual(["photo.png"]);
+  });
+
   it("fits the budget with the most files and long names, and so does its refusal", async () => {
     allowOutside();
     const long = (i: number) => `${String(i).padStart(3, "0")}${"n".repeat(200)}`;

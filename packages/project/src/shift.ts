@@ -210,6 +210,7 @@ export const REBASE: Readonly<Record<string, Rule>> = {
   setModifierEnabled: "frameless",
   addAsset: "frameless",
   removeAsset: "frameless",
+  setAssetPath: "frameless",
   restoreAsset: "frameless",
   muteCheck: "frameless",
   unmuteCheck: "frameless",

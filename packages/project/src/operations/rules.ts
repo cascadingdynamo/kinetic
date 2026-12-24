@@ -50,7 +50,8 @@ export function trackLockProblem(before: ProjectDoc, after: ProjectDoc): Refusal
  * Why `after` holds an asset path that is new or changed since `before` (an asset added, or one
  * whose path differs from the same id's path before) and is not a safe relative path, or null. A
  * path the file already held is left alone: an edit elsewhere never refuses over it. The refusal
- * names `asset.path`: only addAsset (its `asset`) makes a new path among the public operations.
+ * names the payload member that gave it: addAsset's `asset.path`, or setAssetPath's `path` for an
+ * asset that is there.
  */
 export function assetPathsProblem(before: ProjectDoc, after: ProjectDoc): Refusal | null {
   if (!Array.isArray(after.assets)) return null;
@@ -61,7 +62,12 @@ export function assetPathsProblem(before: ProjectDoc, after: ProjectDoc): Refusa
     if (!isObj(a) || typeof a.path !== "string") continue;
     if (had.has(a.id) && had.get(a.id) === a.path) continue;
     const problem = assetPathProblem(a.path);
-    if (problem !== null) return { code: "asset.badPath", message: problem, field: "asset.path" };
+    if (problem !== null)
+      return {
+        code: "asset.badPath",
+        message: problem,
+        field: had.has(a.id) ? "path" : "asset.path",
+      };
   }
   return null;
 }
@@ -121,8 +127,8 @@ export function outsideClipsResultProblem(
 
 /**
  * The check for a change to members of `targets` (`restoreMembers`, the undo of the meta
- * operations): clips and modifiers are checked as a clip change of those clips; tracks, the
- * settings and the project (its muted checks) as a change outside the clips.
+ * operations): clips and modifiers are checked as a clip change of those clips; tracks, assets,
+ * the settings and the project (its muted checks) as a change outside the clips.
  */
 export function membersResultProblem(
   before: ProjectDoc,

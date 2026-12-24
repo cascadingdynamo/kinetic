@@ -9,13 +9,15 @@
  * - `created`: the ones it made, so an agent learns the ids Kinetic made up.
  * - `verify`: how to check it (`Verify`), from the operations' `about.verify` and the change's
  *   scope (`touchedScope`): an operation's kind is the most it can need; the scope lowers it (a
- *   rename under setClipMeta's "frames" draws nothing) and names the frames.
+ *   rename under setClipMeta's "frames" draws nothing) and names the frames. An asset's new file
+ *   shows in the clips that use it.
  * - `warnings`: validation warnings the change added (not those that were there).
  */
 
 import { quoted, type Sentence, say } from "@kinetic/engine";
 import { type FrameRange, touchedScope } from "./frame-ranges.js";
 import { registryOf } from "./operations/clips.js";
+import { clipsByAsset } from "./operations/clips-by-asset.js";
 import type { OperationContext } from "./operations/context.js";
 import { getOperation } from "./operations/registry.js";
 import type { OperationCall, ProjectDoc, VerifyKind } from "./operations/types.js";
@@ -159,13 +161,22 @@ export function changeResult(
     .filter((x) => !nowById.has(x.id) || byClip.get(x.clip)?.some((t) => touches(x, t)))
     .map((x) => name(nowById.get(x.id) ?? x));
   const created = now.filter((x) => !wasIds.has(x.id)).map(name);
+  const relinked = new Set(
+    values.flatMap((t) =>
+      !("file" in t) && t.path[0] === "assets" && t.path[2] === "path" ? t.path[1] : [],
+    ),
+  );
+  const users = relinked.size === 0 ? [] : [...clipsByAsset(after, ctx)];
+  const showing = users.flatMap(([asset, clips]) =>
+    relinked.has(asset) ? clips.map((clip) => ({ clip, path: ["props"] })) : [],
+  );
   const had = new Set(touched.length === 0 ? [] : warningsOf(before, ctx));
   const warnings = touched.length === 0 ? [] : warningsOf(after, ctx).filter((w) => !had.has(w));
   return {
     applied: calls.length,
     changed,
     created,
-    verify: verifyOf(before, after, calls, values),
+    verify: verifyOf(before, after, calls, [...values, ...showing]),
     warnings,
   };
 }

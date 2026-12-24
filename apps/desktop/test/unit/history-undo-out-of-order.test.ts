@@ -51,7 +51,8 @@ const clip = (id: string, from: number, more: object = {}) => ({
 const DOC = {
   schemaVersion: 3,
   settings: { width: 100, height: 100, fps: 30, durationFrames: 300, background: "#000000" },
-  assets: [],
+  // written by hand: the rule for a new path refuses it (#206)
+  assets: [{ id: "pic", note: "mine", path: "/media/p.png", type: "image" }],
   tracks: [
     {
       id: "t1",
@@ -475,6 +476,64 @@ describe("undo out of order through the history (#78)", () => {
     expect(decline).toHaveBeenCalledOnce();
     expect(file).toBe(both);
     expect(writes).toBe(2);
+  });
+
+  describe("an asset's file (setAssetPath)", () => {
+    const relink = (path: string) => call("setAssetPath", { asset: "pic", path });
+
+    it("Undo puts a hand-written path back beside your later change, and Redo the new one", async () => {
+      const first = file;
+      const yours = [
+        call("setClipMeta", { clip: "c2", name: "Yours" }),
+        call("addAsset", { asset: { id: "new", type: "image", path: "new.png" }, index: 0 }),
+      ];
+      const alone = applyBatchToText(first, yours, createOperationContext(BUILTIN_COMPONENTS));
+      if ("problem" in alone) throw new Error(alone.problem);
+      await run("agent:bot", [relink("p.png")]);
+      await run("you", yours);
+      const both = file;
+      expect(JSON.parse(file).assets[1].path).toBe("p.png");
+      await undo("others");
+      expect(file).toBe(alone.text);
+      await h.redo("others");
+      await h.changesAnswered();
+      expect(file).toBe(both);
+      await undo("others");
+      await undo("you");
+      expect(file).toBe(first);
+      expect(writes).toBe(6);
+      expect(asked).toBe(0);
+    });
+
+    it.each([
+      ["you gave it another file", relink("yours.png")],
+      ["you removed it", call("removeAsset", { asset: "pic" })],
+    ])("Undo asks first, and Redo is refused, when %s since", async (_, yours) => {
+      const first = file;
+      await run("agent:bot", [relink("p.png")]);
+      await run("you", [yours]);
+      const both = file;
+      const decline = vi.fn(async () => false);
+      h.setConflictChooser(decline);
+      await undo("others");
+      expect(decline).toHaveBeenCalledOnce();
+      expect(file).toBe(both);
+      await undo("you");
+      await undo("others");
+      expect(file).toBe(first);
+      await run("you", [yours]);
+      const theirs = file;
+      await h.redo("others");
+      await h.changesAnswered();
+      expect(store.useStore.getState().toasts.map((t) => t.tone)).toEqual(["bad"]);
+      expect(file).toBe(theirs);
+    });
+
+    it("the path it has already is no change: nothing written, nothing to undo", async () => {
+      expect(await h.applyBatch([relink("/media/p.png")], { by: "you" })).toBe(true);
+      expect(writes).toBe(0);
+      expect(h.historyEntries()).toHaveLength(0);
+    });
   });
 
   it("your and the agent's track removals undone in the other order: the layers as they were (P2)", async () => {

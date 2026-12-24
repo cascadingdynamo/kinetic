@@ -566,8 +566,34 @@ describeOperation(restoreMembers, {
         ],
       },
     },
+    {
+      name: "puts an asset's path back, also one the rule for a new path refuses (#206)",
+      doc,
+      payload: {
+        restore: [
+          {
+            target: { asset: "pic" },
+            members: [{ name: "path", value: "/home/me/p.png", index: 1 }],
+          },
+        ],
+      },
+      check: (after) =>
+        expect((after.assets as Obj[])[1]).toEqual({
+          id: "pic",
+          path: "/home/me/p.png",
+          type: "image",
+        }),
+    },
   ],
   refuses: [
+    {
+      name: "an unknown asset",
+      doc,
+      payload: {
+        restore: [{ target: { asset: "zz" }, members: [{ name: "path", value: "z", index: 2 }] }],
+      },
+      problem: /asset "zz"/,
+    },
     {
       name: "a member the target doesn't take",
       doc,

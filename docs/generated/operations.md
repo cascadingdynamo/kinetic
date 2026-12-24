@@ -757,6 +757,31 @@ Refused, for example, when:
 - a clip uses the asset: `{"asset":"music"}` gives `Asset "music" is used by clip "song". Change or remove that clip first.`
 - there is no such asset: `{"asset":"nope"}` gives `There is no asset "nope". Assets: "logo", "music", "inter", "heading".`
 
+## setAssetPath
+
+Changes which file an asset stands for: every clip that uses the asset shows or plays the new file. No file is moved or copied. Undo puts the old path back.
+
+When to use it: To give an asset its file back when it is missing, moved or renamed, or to replace the file for every clip at once. The new file must be in the project folder already (`guide:import` says how to bring one in). To change the asset of one clip use setProp or setAudioClip.
+
+To check the result (verify `frames`): Render the frames of the clips that use the asset. A sound isn't in the frames: read the project back.
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `asset` | text | yes | The id of the asset. |
+| `path` | text | yes | Its new file, relative to the project folder with "/" between folders. A file of the asset's own type (image, font or audio). |
+
+Example:
+
+```json
+{"type":"setAssetPath","payload":{"asset":"logo","path":"images/logo-2.png"}}
+```
+
+Refused, for example, when:
+
+- there is no such asset: `{"asset":"nope","path":"images/logo-2.png"}` gives `There is no asset "nope". Assets: "logo", "music", "inter", "heading".`
+- the path is not relative to the project folder: `{"asset":"logo","path":"/home/me/logo-2.png"}` gives `The asset path "/home/me/logo-2.png" must be relative to the project folder, like "images/logo.png"`
+- two assets have the id (here a second "logo"): `{"asset":"logo","path":"images/logo-2.png"}` gives `2 assets have the id "logo". Give each its own id in project.json first.`
+
 ## updateSettings
 
 Changes the project's size, frame rate, length or background. A new frame rate keeps the timing: every clip (a locked track's too), offset, key, the length and each component or modifier prop whose unit is frames are rescaled to whole frames (each start and end rounded half up, so no clips overlap). Undo puts the old settings and frames back.

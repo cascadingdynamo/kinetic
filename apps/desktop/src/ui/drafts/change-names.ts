@@ -292,6 +292,11 @@ const PARTS: Record<string, Parts> = {
     const name = knownAsset(src.names, String(p.asset));
     return one(name !== undefined && t("drafts.change.remove", { name }));
   },
+  setAssetPath: (p, src) => {
+    const value = knownAsset(src.names, String(p.asset));
+    const to = str(p.path);
+    return one(value !== undefined && !!to && t("drafts.change.setting", { value, to }));
+  },
   addModifier: (p, src) => {
     const clip = knownClip(src.names, str(p.clip));
     const added = isObj(p.modifier) ? p.modifier : {};

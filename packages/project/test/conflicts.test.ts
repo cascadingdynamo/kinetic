@@ -254,6 +254,49 @@ describe("a component or a modifier's type changed since the read (#432)", () =>
   });
 });
 
+describe("an asset's file changed since the read (setAssetPath)", () => {
+  const base = exampleProject();
+  const relink = (asset: string, path: string): OperationCall => ({
+    type: "setAssetPath",
+    payload: { asset, path },
+  });
+  const theirs = run(base, [relink("inter", "fonts/theirs.ttf")]);
+  /** The refusal of `mine`, decided from `base`, now that others gave "inter" another file. */
+  const refused = (mine: OperationCall) =>
+    conflictRefusal(changedSince(base, theirs), touchedValues(theirs, run(theirs, [mine])), theirs);
+
+  it("refuses another path for it, and to remove it: both were decided from the old file", () => {
+    const refusal = refused(relink("inter", "fonts/mine.ttf"));
+    expect(refusal).toMatchObject({
+      code: "conflict.changedSince",
+      conflicts: [{ path: ["assets", "inter", "path"], now: "fonts/theirs.ttf" }],
+    });
+    if (refusal) expect(refusalLint(refusal, [])).toEqual({ hard: [], defaults: [] });
+    expect(refused({ type: "removeAsset", payload: { asset: "inter" } })?.code).toBe(
+      "conflict.changedSince",
+    );
+  });
+
+  it("lets a change of another asset, and of a clip, through", () => {
+    expect(refused(relink("logo", "images/mine.png"))).toBeNull();
+    expect(
+      refused({
+        type: "setProp",
+        payload: { clip: "title", path: ["props", "font"], value: "inter" },
+      }),
+    ).toBeNull();
+  });
+
+  it("meets an asset that was removed since: there is none to change", () => {
+    const now = run(base, [{ type: "removeAsset", payload: { asset: "inter" } }]);
+    const r = applyBatch(now, [relink("inter", "fonts/mine.ttf")], testContext());
+    expect("refusal" in r && r.refusal).toMatchObject({
+      code: "asset.notFound",
+      accepted: ["logo", "music", "heading"],
+    });
+  });
+});
+
 describe("followMoves", () => {
   it("whole-clip move is followed", () => {
     const base = exampleProject();

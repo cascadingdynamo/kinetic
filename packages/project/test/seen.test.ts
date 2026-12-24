@@ -63,6 +63,10 @@ describe("a chain that has been shown nothing", () => {
       { type: "setTrackMeta", payload: { track: "u", name: "V" } },
       [{ path: ["tracks", "u", "name"], now: "U" }],
     ],
+    [
+      { type: "setAssetPath", payload: { asset: "s", path: "n.png" } },
+      [{ path: ["assets", "s", "path"], now: "s.png" }],
+    ],
     [{ type: "reorderTracks", payload: { order: ["u", "t"] } }, [{ path: ["tracks", "#order"] }]],
   ])("has seen no value of what is there: %j", (call, conflicts) => {
     expect(meets([call as OperationCall])).toEqual(conflicts);

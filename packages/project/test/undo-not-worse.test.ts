@@ -121,6 +121,17 @@ function removedNeighbour(
   });
 }
 
+/** Whether main made another document only because it rounded a clip's offset and content length
+    each on its own at a new frame rate (before 1dcd91a2): then its undo is another one too. */
+const roundedOtherwise = (batch: OperationCall[], theirs: ProjectDoc, mine: ProjectDoc) => {
+  const rest = (doc: ProjectDoc) =>
+    JSON.stringify(doc, (k, v) => (k === "offset" || k === "contentLength" ? undefined : v));
+  return (
+    batch.some((c) => c.type === "updateSettings" && "fps" in (c.payload as object)) &&
+    rest(theirs) === rest(mine)
+  );
+};
+
 /** The later change: half the time one that adds or takes out an item next to others, which a
     put-back's place depends on. */
 const NEXT_TO = new Set(["removeClip", "removeModifier", "addModifier", "removeTrack", "addTrack"]);
@@ -192,7 +203,8 @@ describe("a batch's undo is never worse than main's", () => {
         if (tA.length === 0) continue;
         const M = main.applyBatch(d, mainBatch, testContext());
         if ("problem" in M || firstDifference(M.doc, A.doc) !== null) {
-          bad.push({ seed, batch, at: "apply" });
+          if ("problem" in M || !roundedOtherwise(batch, M.doc, A.doc))
+            bad.push({ seed, batch, at: "apply" });
           continue;
         }
         const mainUndo = M.inverse;

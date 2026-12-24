@@ -41,8 +41,8 @@ export interface Operation<P> {
   internal?: boolean;
   about?: OperationAbout<P>;
   outsideChange?: boolean;
-  /** Only for an internal undo that puts assets back exactly as the file held them
-      (restoreAsset, #206): the asset path rule doesn't apply. A public one is refused. */
+  /** Only for an internal undo that puts assets, or their paths, back exactly as the file held them
+      (restoreAsset, restoreMembers, #206): the asset path rule doesn't apply. A public one is refused. */
   putsBackAssets?: boolean;
   /** Only for a frame rate change and its undo (updateSettings, restoreTiming): when the frame
       rate changes, the track lock rule doesn't apply. The rescale keeps every clip at the same

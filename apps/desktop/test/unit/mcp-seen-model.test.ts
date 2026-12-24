@@ -316,6 +316,11 @@ function anyCall(r: Random, doc: Any): Call {
       }),
     () => call("addAsset", { asset: { id: `a${n}`, type: "image", path: `a${n}.png` } }),
     () => call("removeAsset", { asset: r.of(doc.assets as { id: string }[])?.id ?? "none" }),
+    () =>
+      call("setAssetPath", {
+        asset: r.of(doc.assets as { id: string }[])?.id ?? "none",
+        path: `p${r.int(4)}.png`,
+      }),
   ])();
 }
 

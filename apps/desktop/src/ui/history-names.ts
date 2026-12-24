@@ -270,6 +270,7 @@ const OP_NAMES: Record<
       ? t("history.op.animate", { value })
       : t("history.op.stopAnimating", { value });
   },
+  setAssetPath: () => t("history.op.setAssetPath"),
   setClipGroup: () => t("history.op.setClipGroup"),
   setClipMeta: () => t("history.op.setClipMeta"),
   setKeyframe: (calls, src) => {

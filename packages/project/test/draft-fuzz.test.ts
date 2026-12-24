@@ -138,6 +138,7 @@ function anyCall(doc: Doc, rnd: () => number, n: number): OperationCall | null {
     setModifierEnabled: () => (mod ? { clip, modifier: mod, enabled: false } : null),
     addAsset: () => ({ asset: { type: "image", path: `x${n}.png` } }),
     removeAsset: () => ({ asset: pick(doc.assets).id }),
+    setAssetPath: () => ({ asset: pick(doc.assets).id, path: `y${n}.png` }),
     updateSettings: () =>
       pick([
         { width: 1080 },
@@ -249,6 +250,10 @@ function unlike(seen: [Doc, Doc], written: [Doc, Doc]): string[] {
     ];
     if (clipsOf(a).size === clipsOf(b).size) same("what a check looks at", looked(b), looked(y));
   }
+
+  const assetIn = (d: Doc, id: string) => d.assets.find((s) => s.id === id);
+  for (const s of b.assets)
+    if (!sameDocument(assetIn(a, s.id), s)) same(`asset ${s.id}`, s, assetIn(y, s.id));
 
   const [wasSeen, isSeen, was, is] = [clipsOf(a), clipsOf(b), clipsOf(x), clipsOf(y)];
   // the same clips came and went

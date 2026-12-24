@@ -31,6 +31,7 @@ const RESTORABLE: Record<TargetKind, readonly string[]> = {
   clip: ["name", "label", "enabled", "group", "modifiers", "volume", "asset"],
   modifier: ["enabled"],
   track: ["name", "locked", "hidden", "muted"],
+  asset: ["path"],
   settings: ["width", "height", "fps", "durationFrames", "background"],
   project: ["checks"],
 };
@@ -39,20 +40,23 @@ const KIND_NAME: Record<TargetKind, Sentence> = {
   clip: say`a clip`,
   modifier: say`a modifier`,
   track: say`a track`,
+  asset: say`an asset`,
   settings: say`the settings`,
   project: say`the project`,
 };
 
 /**
- * Internal (the undo of setClipMeta, setClipGroup, setTrackMeta, setModifierEnabled,
+ * Internal (the undo of setClipMeta, setClipGroup, setTrackMeta, setModifierEnabled, setAssetPath,
  * updateSettings, muteCheck, unmuteCheck, and of adding or removing a clip's only modifier):
  * puts members of objects back exactly as they were, at their places, or takes them out. Each
- * kind of object takes only its own members (`RESTORABLE`). The inverse puts back what it
- * replaced.
+ * kind of object takes only its own members (`RESTORABLE`). An asset's path goes back as the file
+ * held it, also one the shared rule refuses for a new one (`putsBackAssets`, #206). The inverse
+ * puts back what it replaced.
  */
 export const restoreMembers: Operation<RestoreMembersPayload> = {
   type: "restoreMembers",
   internal: true,
+  putsBackAssets: true,
   schema: z.object({
     restore: z.array(
       z.object({

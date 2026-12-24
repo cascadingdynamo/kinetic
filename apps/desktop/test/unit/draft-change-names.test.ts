@@ -87,6 +87,12 @@ describe("a change's name", () => {
     ["setTrackMeta", { track: "main", locked: false }, "Turn Lock Track Off on Main"],
     ["addAsset", { asset: { type: "image", path: "images/a.png" } }, "Add images/a.png"],
     ["removeAsset", { asset: "logo" }, "Remove images/logo.png"],
+    [
+      "setAssetPath",
+      { asset: "logo", path: "images/logo-2.png" },
+      "Change images/logo.png to images/logo-2.png",
+    ],
+    ["setAssetPath", { asset: "a_9", path: "a.png" }, "Change Asset File"],
     ["addModifier", { clip, modifier: { type: "Glow" } }, "Add Glow to Text"],
     [
       "addModifier",
@@ -415,6 +421,10 @@ const CHANGES: Record<string, { call: object; members: Members } | string> = {
     members: { asset: to({ type: "image", path: "b.png" }), index: PLACE },
   },
   removeAsset: { call: { asset: "inter" }, members: { asset: to("logo") } },
+  setAssetPath: {
+    call: { asset: "logo", path: "images/a.png" },
+    members: { asset: to("inter"), path: to("images/b.png") },
+  },
   updateSettings: {
     call: { width: 640 },
     members: {

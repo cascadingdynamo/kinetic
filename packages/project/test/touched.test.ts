@@ -315,6 +315,7 @@ describe("undoReach: what undo calls put back whole (Task 18 fix round 1)", () =
               { target: { clip: "X" }, members: [{ name: "name", index: 0 }] },
               { target: { clip: "X", modifier: "m" }, members: [{ name: "enabled", index: 0 }] },
               { target: { track: "t1" }, members: [{ name: "locked", index: 0 }] },
+              { target: { asset: "logo" }, members: [{ name: "path", index: 0 }] },
               { target: "settings", members: [{ name: "fps", index: 0 }] },
               { target: "project", members: [{ name: "checks", index: 0 }] },
             ],
@@ -325,6 +326,7 @@ describe("undoReach: what undo calls put back whole (Task 18 fix round 1)", () =
       { clip: "X", path: ["name"] },
       { clip: "X", path: ["modifiers", "m", "enabled"] },
       { path: ["tracks", "t1", "locked"] },
+      { path: ["assets", "logo", "path"] },
       { path: ["settings", "fps"] },
       { path: ["checks"] },
     ]);

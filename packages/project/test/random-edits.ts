@@ -87,7 +87,7 @@ export function randomCall(doc: ProjectDoc, rnd: () => number, n: number): Opera
   /** Now and then an extra member holding an own "__proto__" key, as JSON.parse makes it. */
   const odd = (): Obj =>
     rnd() < 0.3 ? { x: JSON.parse(`{"__proto__": {"a": ${rnd() < 0.5 ? "-0" : "1"}}}`) } : {};
-  switch (int(0, 20)) {
+  switch (int(0, 21)) {
     case 0:
       return one ? { type: "moveClip", payload: { clip: one.c.id, from: int(0, 300) } } : null;
     case 1: {
@@ -212,6 +212,12 @@ export function randomCall(doc: ProjectDoc, rnd: () => number, n: number): Opera
       return two.length > 0
         ? { type: "moveClips", payload: { clips: [...new Set(two)], by: int(-40, 40) } }
         : null;
+    }
+    case 20: {
+      // now and then the path an asset has already, its own or another's
+      const a = pick(assets);
+      const path = rnd() < 0.3 ? pick(assets)?.path : `img/y${n}.png`;
+      return a ? { type: "setAssetPath", payload: { asset: a.id, path } } : null;
     }
     default: {
       const t = pick(tracks);

@@ -10,7 +10,8 @@
  *   else of a visual track (hidden): its clips' frames. The tracks' order: the frames where clips
  *   of two tracks that changed places overlap, as far as both are drawn.
  * - Settings (size, frame rate, length, background), the whole document: the project.
- * - Audio clips, assets, code files and members Kinetic doesn't draw from: a read back.
+ * - Audio clips, assets, code files and members Kinetic doesn't draw from: a read back
+ *   (`changeResult` adds the clips that use an asset whose file changed).
  * - Prefs and muted checks: nothing.
  *
  * Ranges are inclusive (`to` is the last frame), merged where they touch, and kept inside the

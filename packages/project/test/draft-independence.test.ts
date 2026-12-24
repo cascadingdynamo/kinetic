@@ -50,6 +50,8 @@ const trim = (clip: string, frame: number, edge = "end") => call("trimClip", { c
 const volume = call("setAudioClip", { clip: "song", volume: 2 });
 const silence = call("setTrackMeta", { track: "audio", muted: true });
 const track = (id: string) => call("addTrack", { track: { id, name: id, kind: "visual" } });
+const relink = (asset: string, path: string) => call("setAssetPath", { asset, path });
+const lose = (asset: string) => call("removeAsset", { asset });
 
 function run(doc: ProjectDoc, ...calls: OperationCall[]) {
   const r = applyBatch(doc, calls, testContext());
@@ -211,6 +213,10 @@ describe("shown to say nothing", () => {
       [text("box")],
       [call("removeClip", { clip: "box" })],
     ],
+    ["one asset's file to another's", [relink("logo", "a.png"), relink("music", "b.mp3")], "first"],
+    ["an asset's file to a text", [relink("logo", "a.png"), text("A")], "first"],
+    ["a trim to the file of the clip's font", [relink("heading", "a.ttf")], [trim("title", 60)]],
+    ["an asset that is gone to another's file", [relink("logo", "a.png")], [lose("inter")]],
   ];
   it.each(cases)("%s", (_, calls, mine) => {
     const r = review(calls, mine === "first" ? { off: [0] } : { mine });
@@ -309,6 +315,24 @@ describe("held back", () => {
       ],
       "first",
     ],
+    [
+      "the file of an asset the first adds",
+      [
+        call("addAsset", { asset: { id: "pic", type: "image", path: "p.png" } }),
+        relink("pic", "q.png"),
+      ],
+      "first",
+    ],
+    ["the file of an asset with another one", [relink("logo", "a.png")], [relink("logo", "b.png")]],
+    ["the file of an asset that is gone", [relink("inter", "a.ttf")], [lose("inter")]],
+    ["taking out an asset with another file", [lose("inter")], [relink("inter", "a.ttf")]],
+    [
+      "a clip for a file the first sets",
+      [relink("logo", "a.png"), rect(200, { component: "Image", props: { asset: "logo" } })],
+      "first",
+    ],
+    ["a muted check of an image with another file", [mute("mark")], [relink("logo", "a.png")]],
+    ["a volume for a sound with another file", [volume], [relink("music", "a.mp3")]],
     [
       "a group the first makes",
       [
@@ -458,13 +482,6 @@ describe("held back", () => {
       expect(r.statuses).toEqual(["skipped", "blocked"]);
       expect(r.doc).toEqual(r.current);
     }
-  });
-
-  it("a muted check for an image whose file was replaced", () => {
-    const byHand = (d: Loose) => {
-      d.assets[0].path = "other.png";
-    };
-    expect(review([mute("mark")], { byHand }).statuses).toEqual(["blocked"]);
   });
 
   it("a clip turned off that came from a hidden layer since, but not from one shown", () => {
@@ -655,6 +672,18 @@ describe("says what holds a change back, and whose doing it is", () => {
       [call("setClipGroup", { clips: ["box"], group: "g" })],
       [call("setClipGroup", { clips: ["bg"], group: "g" })],
       { why: "named", at: at("bg", "group"), ...mine },
+    ],
+    [
+      "an asset's file",
+      [relink("logo", "a.png")],
+      [relink("logo", "b.png")],
+      { why: "written", at: { path: ["assets", "logo", "path"] }, ...mine },
+    ],
+    [
+      "the file of an asset that is gone",
+      [relink("inter", "a.ttf")],
+      [lose("inter")],
+      { why: "refused", at: { path: ["assets", "inter"] }, ...mine },
     ],
     // "The timing changed."
     [

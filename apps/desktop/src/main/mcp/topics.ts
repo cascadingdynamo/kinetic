@@ -309,6 +309,7 @@ const importLines = (): string[] => [
   "For a sound, a track of kind `audio` and a clip with the asset beside its times, not in `props`. Its `duration` is at most `seconds` times the frame rate, rounded down.\n",
   "For a font, `guide:fonts` has the clip, and the license that must go along.\n",
   "3. Call check, then look.\n",
+  "To give an asset another file, because its own is missing or should be replaced: import the new file, then call `setAssetPath` with the old asset's id and the `path` that import gave. In the same edit, `removeAsset` takes out the asset that import made, unless it was `already_there`. Every clip that uses the old asset shows or plays the new file.\n",
   'To take an asset out again: `find` with `kind` "asset" says how many clips use each (`used_by`), and `removeAsset` takes one that none uses. The copied file stays in the folder.',
 ];
 

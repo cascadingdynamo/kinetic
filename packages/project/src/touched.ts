@@ -704,5 +704,6 @@ function memberBase(t: unknown): { clip?: string; path: string[] } | null {
     return { clip: t.clip, path: ["modifiers", t.modifier] };
   if (typeof t.clip === "string") return { clip: t.clip, path: [] };
   if (typeof t.track === "string") return { path: ["tracks", t.track] };
+  if (typeof t.asset === "string") return { path: ["assets", t.asset] };
   return null;
 }
