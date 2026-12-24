@@ -37,6 +37,8 @@ const CLIPS = `${DOC}.tracks.flatMap((x) => x.clips)`;
 const row = (id: string) => `document.querySelector('${PANEL} [data-asset="${id}"]')`;
 const button = (id: string) => `${row(id)}.querySelector("button")`;
 const FOCUSED = `document.activeElement?.closest("[data-asset]")?.dataset.asset`;
+/** The keyboard is on the box around the list, as after its row went. */
+const ON_BOX = `document.activeElement === document.querySelector('${PANEL} .k-assets-box')`;
 /** The row the list's keys act on, marked. */
 const MARKED = `[...document.querySelectorAll('${PANEL} [aria-selected="true"]')]
   .map((b) => b.closest("[data-asset]").dataset.asset).join()`;
@@ -813,17 +815,41 @@ describe("Sort and Filter", () => {
     await clickOn(a, { js: VIEW_ITEM("Add at Playhead") });
     await lands("p3", "p2,p3,p5");
 
-    // with no Timeline to go to, the keyboard is on the search: Enter there adds nothing
+    // with no Timeline to go to, the keyboard stays at the list: Enter there adds nothing, Delete
+    // leaves the new clip, which is selected but not in sight, and the app's keys work
     await a.ui(`(document.querySelector('[aria-label="Close Timeline"]').click(), 0)`);
     await a.waitFor(`!document.querySelector('${TL}')`);
     await a.ui(`(${button("p1")}.focus(), 0)`);
     press(a, "Enter");
     await a.waitFor(`${used} === "p1,p2,p3,p5"`, wait);
-    await a.waitFor(`document.activeElement === document.querySelector('${PANEL} input')`);
-    press(a, "Enter");
+    await a.waitFor(`${ON_BOX} && ${SELECTED} !== ""`);
+    for (const key of ["Enter", "Delete", "Backspace"]) press(a, key);
     await a.settle();
     await a.whenSettled();
     expect(await a.ui(used)).toBe("p1,p2,p3,p5");
+    const playing = `${STORE}.playback.playing`;
+    press(a, "Space");
+    await a.waitFor(playing);
+    press(a, "Space");
+    await a.waitFor(`!${playing}`);
+    press(a, "Z", ["control"]);
+    await a.waitFor(`${used} === "p2,p3,p5"`, wait);
+    await a.whenSettled();
+    press(a, "Z", ["control", "shift"]);
+    await a.waitFor(`${used} === "p1,p2,p3,p5"`, wait);
+    await a.whenSettled();
+    expect(await a.ui(ON_BOX)).toBe(true);
+    // from there the arrows and Tab go to the rows, Shift+Tab to the bar
+    for (const [key, to, mods] of [
+      ["Down", `${FOCUSED} === "p4"`],
+      ["Up", `${FOCUSED} === "p4"`],
+      ["Tab", `${FOCUSED} === "p4"`],
+      ["Tab", `document.activeElement?.ariaLabel?.startsWith("Import")`, ["shift"]],
+    ] as [string, string, ["shift"]?][]) {
+      await a.ui(`(document.querySelector('${PANEL} .k-assets-box').focus(), 0)`);
+      press(a, key, mods);
+      await a.waitFor(to, { label: key });
+    }
 
     // the last unused one
     await a.ui("window.__kineticTest.api.runCommand('window.show.timeline').then(() => 0)");
@@ -833,6 +859,36 @@ describe("Sort and Filter", () => {
     expect(await a.ui(`document.querySelector('${PANEL} .k-empty-title')?.textContent`)).toBe(
       "No unused assets",
     );
+  });
+
+  it("with Unused Only on, Undo again and again brings clips back as their assets leave the list", {
+    timeout: room(4),
+  }, async () => {
+    const a = await open(
+      ["p1", "p2"].map((id) => ({ id, type: "image", path: `assets/images/${id}.png` })),
+      [picture("a", "p1", 0), picture("b", "p2", 40)],
+      { "images/p1.png": pngFile(30, 20), "images/p2.png": pngFile(30, 20, { fill: 1 }) },
+    );
+    for (const id of ["a", "b"]) {
+      const clip = `document.querySelector('${TL} [data-clip="${id}"]')`;
+      await clickOn(a, { js: clip });
+      await a.waitFor(`${SELECTED} === "${id}"`);
+      press(a, "Delete");
+      await a.waitFor(`!${clip}`, wait);
+      await a.whenSettled();
+    }
+    await a.ui("window.__kineticTest.api.runCommand('assets.unusedOnly').then(() => 0)");
+    await clickOn(a, { js: button("p2") });
+    await a.waitFor(`${FOCUSED} === "p2"`);
+    press(a, "Z", ["control"]);
+    await a.waitFor(`${ORDER} === "p1" && ${ON_BOX}`, wait);
+    await a.whenSettled();
+    press(a, "Z", ["control"]);
+    // nothing is left to list, and the keyboard is still there
+    await a.waitFor(`${CLIPS}.length === 2 && ${ORDER} === "" && ${ON_BOX}`, wait);
+    await a.whenSettled();
+    press(a, "Tab");
+    await a.waitFor(`document.activeElement?.textContent === "Show All Assets"`);
   });
 
   it("Unused Only hides what clips use, shows it is on, and offers a way back when nothing is left", {
@@ -898,10 +954,8 @@ describe("Sort and Filter", () => {
     expect(await a.ui(`${field}.value`)).toBe("");
     await a.whenSettled();
     expect(prefs().values ?? {}).not.toHaveProperty(["kinetic.assets.unusedOnly"]);
-    // the button is gone: the keyboard is on the search, not lost
-    expect(await a.ui(`document.activeElement === document.querySelector('${PANEL} input')`)).toBe(
-      true,
-    );
+    // the button is gone: the keyboard is at the list, not lost
+    expect(await a.ui(ON_BOX)).toBe(true);
     expect(await a.ui(`${VIEW}.className.includes("k-iconbtn--on")`)).toBe(false);
   });
 });
@@ -943,6 +997,8 @@ describe("Select Asset's Clips", () => {
     await a.ui(`(${button("photo")}.focus(), ${VIEW}.focus(), 0)`);
     await command();
     await a.waitFor(`${SELECTED} === "a,c"`);
+    // the last of them takes the keyboard a frame or two later
+    await a.waitFor(`document.activeElement?.closest("[data-clip]")?.dataset.clip === "c"`);
 
     // the key is the list's: on the funnel it is that button's, which opens its menu
     await clickOn(a, { js: button("broken") });
@@ -972,12 +1028,17 @@ describe("Select Asset's Clips", () => {
     const run = (id: string) => a.ui(`window.__kineticTest.api.runCommand('${id}').then(() => 0)`);
     for (let i = 0; i < 6; i++) await run("timeline.zoomIn");
     await a.settle();
-    /** How far into the lanes the clip starts, its width, and whether any of it shows. */
+    /** Where in the lanes the clip starts and ends, as drawn, its width, and whether any shows. */
     const at = async (id: string) =>
       (await a.ui(`(() => { const c = document.querySelector('${TL} [data-clip="${id}"]')?.getBoundingClientRect();
         const b = document.querySelector('${TL} .k-tl-lanes').getBoundingClientRect();
-        return c ? { x: c.left - b.left, w: c.width, seen: c.right > b.left && c.left < b.right }
-          : { x: 0, w: 0, seen: false }; })()`)) as { x: number; w: number; seen: boolean };
+        return c ? { x: c.left - b.left, right: c.right - b.left, w: c.width, seen: c.right > b.left && c.left < b.right }
+          : { x: 0, right: 0, w: 0, seen: false }; })()`)) as {
+        x: number;
+        right: number;
+        w: number;
+        seen: boolean;
+      };
     const select = async (asset: string, id: string) => {
       await a.ui(`(${button(asset)}.focus(), 0)`);
       press(a, "Enter", ["shift"]);
@@ -994,6 +1055,15 @@ describe("Select Asset's Clips", () => {
     expect(first.seen).toBe(true);
     // the same zoom
     expect(first.w).toBeCloseTo(later.w, 0);
+    // a sliver at the edge is not in view
+    await a.ui(`(() => { const el = document.querySelector('${TL} .k-tl-lanes');
+      const r = el.getBoundingClientRect();
+      el.dispatchEvent(new WheelEvent("wheel", { deltaX: ${first.right - 2}, bubbles: true,
+        cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
+      return 0; })()`);
+    await a.settle();
+    expect((await at("a")).right).toBeCloseTo(2, 0);
+    expect((await select("photo", "a")).x).toBeGreaterThanOrEqual(0);
 
     // words get the keyboard in the Inspector, and their clip shows all the same
     await a.ui(`(${STORE}.setFrame(290), 0)`);

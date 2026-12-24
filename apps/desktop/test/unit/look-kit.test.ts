@@ -897,6 +897,8 @@ const NAME_OPT_OUTS: Record<string, OptOut> = {
     "the tab panel takes its name from the chosen FileTabs tab",
   "commands/ShortcutList.tsx: <section key={g.category} aria-labelledby={`${headId}-${g.category}`}>":
     "a shortcuts category takes its name from its heading",
+  'panels/assets/AssetsPanel.tsx: aria-label={t("panel.assets.title")}':
+    "names the box around the list, which has the keyboard once the row that had it is gone",
   'layout/api.ts: el.setAttribute("aria-label", def.title);':
     "the dock's focusable panel host takes its name from the panel registry",
   'layout/dockview-adapter.ts: dv.setAttribute("aria-label", n);':

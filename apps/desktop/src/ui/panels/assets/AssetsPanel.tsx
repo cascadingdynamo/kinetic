@@ -304,7 +304,7 @@ export function AssetList({
 
   // The keyboard moves to the tab stop's row after a key moved it, and when the row it was on goes
   // (Remove Asset, an Undo). One that is only hidden (Unused Only, as it got a clip) leaves it to
-  // the panel's bar: on another row, a second Enter would add an asset nobody chose.
+  // the box around the list: on another row, a second Enter would add an asset nobody chose.
   const moved = useRef(false);
   useLayoutEffect(() => {
     if (!list.current?.isConnected) return;
@@ -594,22 +594,17 @@ function Assets() {
   useLayoutEffect(() => {
     if (hidden) setQuery("");
   }, [hidden]);
-  const root = useRef<HTMLDivElement>(null);
-  const search = useRef<HTMLInputElement>(null);
-  /** Where the keyboard goes from the list: the search, or the funnel where that has no room. */
-  const inBar = () =>
-    search.current?.checkVisibility({ visibilityProperty: true })
-      ? search.current
-      : root.current?.querySelector<HTMLElement>("[data-assets-view]");
-  // the last row went, or one was hidden, with the keyboard on it: the bar over the list takes it
+  const box = useRef<HTMLDivElement>(null);
+  const toList = () => box.current?.querySelector<HTMLElement>("[data-asset-stop] button")?.focus();
+  // the last row went, or one was hidden, with the keyboard on it: the box around the list takes
+  // it, which is there without a list too and, unlike the search, leaves the app its keys (Undo)
   const focused = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const el = focused.current;
-    if (!el || el.isConnected || !root.current?.isConnected) return;
+    if (!el || el.isConnected || !box.current?.isConnected) return;
     focused.current = null;
-    const doc = root.current.ownerDocument;
-    const to = inBar();
-    if (to && (!doc.activeElement || doc.activeElement === doc.body)) handOnFocus(el, to);
+    const doc = box.current.ownerDocument;
+    if (!doc.activeElement || doc.activeElement === doc.body) handOnFocus(el, box.current);
   });
   const searching = query.trim() !== "";
   const importing = getCommands().find((c) => c.id === "file.import");
@@ -618,7 +613,7 @@ function Assets() {
       reportFailure({ id: "file.import", title: t("command.file.import") }, e),
     );
   return (
-    <div ref={root} className="k-panel k-assets" data-panel-body="assets">
+    <div className="k-panel k-assets" data-panel-body="assets">
       <div className="k-assets-bar">
         <div className="k-assets-search">
           <SearchField
@@ -626,11 +621,10 @@ function Assets() {
             placeholder={t("assets.search")}
             query={query}
             onQuery={setQuery}
-            inputRef={search}
             onKeyDown={(e) => {
               if (e.key !== "ArrowDown") return;
               e.preventDefault();
-              root.current?.querySelector<HTMLElement>("[data-asset-stop] button")?.focus();
+              toList();
             }}
           />
         </div>
@@ -646,39 +640,57 @@ function Assets() {
         )}
       </div>
       <Announce>{said(shown.length, searching, unusedOnly)}</Announce>
-      {rows.length === 0 ? (
-        <EmptyState
-          title={t("assets.empty")}
-          actions={<Button onClick={runImport}>{t("command.file.import")}</Button>}
-        />
-      ) : shown.length === 0 ? (
-        <EmptyState
-          title={searching ? t("assets.noMatch") : t("assets.unused.none")}
-          actions={
-            found.length > 0 && (
-              <Button
-                onClick={() => {
-                  // this button goes with the filter, so the keyboard moves on first
-                  inBar()?.focus();
-                  setQuery("");
-                  void setUnusedOnly(false);
-                }}
-              >
-                {t("assets.unused.showAll")}
-              </Button>
-            )
+      {/* biome-ignore lint/a11y/useSemanticElements: the list's place, named for it, no form */}
+      <div
+        ref={box}
+        className="k-assets-box"
+        role="group"
+        aria-label={t("panel.assets.title")}
+        tabIndex={-1}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          // meant for a row that went: never the app's own, which would delete the selected clip
+          if (["Enter", "Delete", "Backspace"].includes(e.key)) e.preventDefault();
+          else if (["ArrowDown", "ArrowUp"].includes(eventToShortcut(e.nativeEvent) ?? "")) {
+            e.preventDefault();
+            toList();
           }
-        />
-      ) : (
-        <AssetList
-          rows={shown}
-          all={rows}
-          sort={sort}
-          focused={focused}
-          reveal={hidden ? undefined : fresh[0]?.id}
-          onRevealed={() => setAdded([])}
-        />
-      )}
+        }}
+      >
+        {rows.length === 0 ? (
+          <EmptyState
+            title={t("assets.empty")}
+            actions={<Button onClick={runImport}>{t("command.file.import")}</Button>}
+          />
+        ) : shown.length === 0 ? (
+          <EmptyState
+            title={searching ? t("assets.noMatch") : t("assets.unused.none")}
+            actions={
+              found.length > 0 && (
+                <Button
+                  onClick={() => {
+                    // this button goes with the filter, so the keyboard moves on first
+                    box.current?.focus();
+                    setQuery("");
+                    void setUnusedOnly(false);
+                  }}
+                >
+                  {t("assets.unused.showAll")}
+                </Button>
+              )
+            }
+          />
+        ) : (
+          <AssetList
+            rows={shown}
+            all={rows}
+            sort={sort}
+            focused={focused}
+            reveal={hidden ? undefined : fresh[0]?.id}
+            onRevealed={() => setAdded([])}
+          />
+        )}
+      </div>
     </div>
   );
 }

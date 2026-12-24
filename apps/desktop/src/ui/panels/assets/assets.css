@@ -26,9 +26,16 @@
     visibility: hidden;
   }
 }
-.k-assets-scroll {
+/* The list or what stands in for it; has the keyboard once the row that had it is gone. */
+.k-assets-box {
   flex: 1;
   min-height: 0;
+}
+.k-assets-box:focus-visible {
+  outline-offset: calc(var(--k-focus-offset) * -1); /* inside, or the panel would cut it */
+}
+.k-assets-scroll {
+  height: 100%;
   overflow: auto;
   scrollbar-gutter: stable; /* rows never narrow when the list starts to scroll */
 }

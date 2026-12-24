@@ -380,12 +380,14 @@ function TimelineBody() {
   const nowRef = useRef({ model, view, width: 0 });
   nowRef.current = { model, view, width: vp.size.w };
   const { panBy } = vp;
-  /** Pans until frame `from` is in the middle, unless something up to frame `to` shows already. */
+  /** Pans until frame `from` is in the middle, unless enough of what goes up to frame `to` shows
+      already: all of it, or as much as an edge to take hold of. */
   const panTo = useCallback(
     (from: number, to: number) => {
       const { view, width } = nowRef.current; // no width: a hidden tab
-      const x = frameX(view, from);
-      if (width > 0 && (frameX(view, to) < 0 || x > width)) panBy(width / 2 - x, 0);
+      const [x, end] = [frameX(view, from), frameX(view, to)];
+      const seen = Math.min(end, width) - Math.max(x, 0);
+      if (width > 0 && seen < Math.min(EDGE_PX, end - x)) panBy(width / 2 - x, 0);
     },
     [panBy],
   );
