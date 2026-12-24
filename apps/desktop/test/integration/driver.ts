@@ -3,7 +3,9 @@
  * Drives a real RenderHost and answers JSON commands from the test over Node IPC.
  */
 import "./no-dock.js";
+import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
+import { promisify } from "node:util";
 import type { ClipError } from "@kinetic/engine";
 import { app, BrowserWindow } from "electron";
 import { loadProjectFolder } from "../../src/main/project-folder.js";
@@ -21,10 +23,19 @@ type Cmd =
   | {
       id: number;
       cmd: "export";
+      withoutSoundEncoder?: boolean;
+      /** The computer's own sound encoder can't end fewer than 2,048 samples, as Chromium's on Windows. */
+      windowsSoundEncoder?: boolean;
+      /** The body of a function of (left, right, second), run in the page: changes each second of sound, in place,
+          after it was mixed and before it is encoded. */
+      alterSound?: string;
       dir: string;
       out: string;
       abortAt?: number;
-      measure?: boolean;
+      /** Looks at the memory in use several times a second. "left": also at what is left (`left`)
+          once the page's own garbage is collected. That lowers all looks after it, so only from
+          nine tenths of the frames on. The garbage of main and of the workers still counts. */
+      measure?: boolean | "left";
       compare?: number[];
       range?: { first: number; last: number };
     }
@@ -42,6 +53,26 @@ type Cmd =
   | { id: number; cmd: "hold-cold-host-then-render"; dir: string; frame: number; holdMs: number }
   | { id: number; cmd: "component-table"; dir: string }
   | { id: number; cmd: "quit" };
+
+/**
+ * The memory the main and the page process use now, in bytes. On Linux and Windows that is
+ * Electron's `workingSetSize` (VmRSS and WorkingSetSize). On macOS that also counts pages given
+ * back long ago, so there it is the footprint, Activity Monitor's "Memory". Electron tells a
+ * process only its own (`process.getProcessMemoryInfo`), and a page only in its preload. The one
+ * that ships has no use for that, so macOS's own tool is asked.
+ */
+async function memoryInUse(): Promise<number> {
+  const used = app.getAppMetrics().filter((m) => m.type === "Browser" || m.type === "Tab");
+  if (process.platform !== "darwin")
+    return used.reduce((b, m) => b + m.memory.workingSetSize * 1024, 0);
+  const { stdout } = await promisify(execFile)("/usr/bin/footprint", [
+    ...used.flatMap((m) => ["-p", String(m.pid)]),
+    ...["--noCategories", "-f", "bytes"],
+  ]);
+  const each = [...stdout.matchAll(/phys_footprint: (\d+) B/g)].map((m) => Number(m[1]));
+  if (each.length !== used.length) throw new Error(`footprint said: ${stdout}`);
+  return each.reduce((a, b) => a + b, 0);
+}
 
 const send = (m: unknown) => process.send?.(m);
 reportDriverStart(send);
@@ -150,21 +181,67 @@ app.whenReady().then(async () => {
       case "export": {
         encoderCheck = undefined;
         const progress: [number, number][] = [];
-        const memory = () =>
-          app
-            .getAppMetrics()
-            .filter((m) => m.type === "Browser" || m.type === "Tab")
-            .reduce((b, m) => b + m.memory.workingSetSize * 1024, 0);
-        const initial = c.measure ? memory() : 0;
+        const page = BrowserWindow.getAllWindows()[0]?.webContents;
+        if (c.measure === "left") page?.debugger.attach();
+        const memory = async (collect: boolean) => {
+          if (collect) await page?.debugger.sendCommand("HeapProfiler.collectGarbage");
+          return memoryInUse();
+        };
+        const initial = c.measure ? await memory(c.measure === "left") : 0;
         let peak = initial;
+        let left = 0;
+        /** How many looks came before the first collection. */
+        let looks = 0;
         const samples: number[] = [];
-        const sample = (current: number) => {
+        const sample = async () => {
+          const [done, total] = progress.at(-1) ?? [0, 1];
+          const collect = c.measure === "left" && done >= 0.9 * total;
+          const current = await memory(collect);
           peak = Math.max(current, peak);
+          if (collect) left = Math.max(current, left);
+          else looks++;
           const i = Math.floor(progress.length / 150);
           samples[i] = Math.max(samples[i] ?? 0, current - initial);
         };
+        // on a timer: reading the sound back tells no progress, and is measured too
+        let sampling: Promise<void> | undefined;
+        const timer = setInterval(() => {
+          if (c.measure && !sampling) {
+            sampling = sample().then(() => {
+              sampling = undefined;
+            });
+            // one that fails stays, and is thrown where the export's end waits for it
+            sampling.catch(() => {});
+          }
+        }, 50);
         let firstWrite = 0;
         const ac = new AbortController();
+        // as where the computer has no encoder for sound
+        const inPage = (script: string) =>
+          BrowserWindow.getAllWindows()[0]?.webContents.executeJavaScript(`${script};0`);
+        if (c.withoutSoundEncoder)
+          await inPage("window.ownEncoder = AudioEncoder; window.AudioEncoder = undefined");
+        if (c.windowsSoundEncoder)
+          await inPage(`window.ownEncoder = AudioEncoder;
+            window.AudioEncoder = class extends AudioEncoder {
+              given = 0;
+              encode(data) { this.given += data.numberOfFrames; super.encode(data); }
+              flush() {
+                if (this.given >= 2048) return super.flush();
+                return Promise.reject(new DOMException("Flushing error.", "EncodingError"));
+              }
+            }`);
+        // `soundSource` puts both sides of a second into one array: nothing else does that
+        if (c.alterSound)
+          // in a block: a page's script can't declare the same names a second time
+          await inPage(`{ window.ownSet = Float32Array.prototype.set;
+            let second = 0;
+            const alter = (left, right, second) => { ${c.alterSound} };
+            Float32Array.prototype.set = function (from, at = 0) {
+              window.ownSet.call(this, from, at);
+              if (at > 20000 && at === from.length && this.length === 2 * at)
+                alter(this.subarray(0, at), this.subarray(at), second++);
+            } }`);
         try {
           const r = await host.exportMp4(
             await loadProjectFolder(c.dir),
@@ -174,7 +251,6 @@ app.whenReady().then(async () => {
               if (c.measure) {
                 if (!firstWrite && statSync(`${c.out}.partial`).size > 1024 * 1024)
                   firstWrite = done;
-                sample(memory());
               }
               if (c.abortAt !== undefined && done === c.abortAt) ac.abort();
             },
@@ -183,17 +259,24 @@ app.whenReady().then(async () => {
             c.compare,
             c.range,
           );
-          if (c.measure) sample(memory());
+          await sampling;
+          if (c.measure) await sample();
           return {
             ok: true,
             progress,
             encoderCheck,
             ...r,
             ...(r.comparison ? { comparison: Buffer.from(r.comparison).toString("base64") } : {}),
-            ...(c.measure ? { peak, initial, samples, firstWrite } : {}),
+            ...(c.measure ? { peak, initial, left, looks, samples, firstWrite } : {}),
           };
         } catch (e) {
           return { ok: false, progress, error: errInfo(e) };
+        } finally {
+          clearInterval(timer);
+          if (c.measure === "left") page?.debugger.detach();
+          if (c.withoutSoundEncoder || c.windowsSoundEncoder)
+            await inPage("window.AudioEncoder = window.ownEncoder");
+          if (c.alterSound) await inPage("Float32Array.prototype.set = window.ownSet");
         }
       }
       case "during-export": {

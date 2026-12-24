@@ -1,5 +1,6 @@
 /** Exporting in words: why one didn't start or failed, by its code (main's own message can hold
     words meant for agents), how long a video is, and how large. */
+import { SOUND_RATE } from "@kinetic/engine";
 import { roomToFree } from "../../shared/disk-room.js";
 import type { ExportState } from "../../shared/exports.js";
 import { currentLocale, t, type UiText, userText } from "../../shared/strings/index.js";
@@ -70,6 +71,10 @@ export function failureWords(code: string): NoticeError & { fix: UiText<"errorFi
       return { what: t("export.failed.taken"), fix: t("export.failed.taken.fix") };
     case "export.noEncoder":
       return { what: t("export.failed.encoder"), fix: t("export.failed.encoder.fix") };
+    case "export.noSoundEncoder":
+      return { what: t("export.failed.soundEncoder"), fix: t("export.failed.soundEncoder.fix") };
+    case "export.badSounds":
+      return { what: t("export.failed.sounds"), fix: t("export.failed.sounds.fix") };
     case "export.blocked":
       return { what: t("export.problem.blocked"), fix: t("export.problem.blocked.fix") };
     default:
@@ -78,11 +83,33 @@ export function failureWords(code: string): NoticeError & { fix: UiText<"errorFi
 }
 
 type Done = Extract<ExportState, { state: "done" }>;
+/** 0.1 s of both sides, 9,600 samples: if distortion cuts 1 in 10, that is a full second of it. */
+const MOST_CUT = 2 * SOUND_RATE * 0.1;
+/** Whether so much of the sound was cut off that it may be heard: over 1 in 1,000 samples, or over
+    `MOST_CUT` in a long video. Loud music has a few that nobody hears.
+    shortcut: neither limit was judged by ear, and where the samples are isn't known; needs how far
+    over each moment was, from the mix, once that isn't enough. */
+const tooLoud = ({ sound, frames, fps }: Done) =>
+  sound !== null && sound.cut > Math.min(MOST_CUT, ((2 * SOUND_RATE * frames) / fps) * 0.001);
+
 /** Why the finished video isn't all it should be, a line for each reason; none when it is. */
 export const problemLines = (s: Done): UiText<"notice">[] => [
   ...(s.failedClips > 0 ? [t("export.done.clips", { count: s.failedClips })] : []),
   ...(s.unlikeFrames ? [t("export.done.frames", { count: s.unlikeFrames })] : []),
-  ...(s.soundsLeftOut > 0 ? [t("export.done.sounds", { count: s.soundsLeftOut })] : []),
+  ...(s.sound?.wronglySilent ? [t("export.done.silent")] : []),
+  ...(s.sound?.unlike ? [t("export.done.unlike", { count: s.sound.unlike })] : []),
+  ...(s.sound?.broken ? [t("export.done.broken", { count: s.sound.broken })] : []),
+  ...(tooLoud(s) ? [t("export.done.loud")] : []),
+];
+/** What is worth knowing of it and no problem. */
+export const factLines = (s: Done): UiText<"description">[] => [
+  ...(s.unlikeFrames === null ? [t("export.done.frames.unchecked")] : []),
+  ...(s.sound?.unlike === null ? [t("export.done.sound.unchecked")] : []),
+  // a sound that broke can be why the mix is silent: that isn't the project's
+  ...(s.sound?.silent && !s.sound.wronglySilent && !s.sound.broken
+    ? [t("export.done.silent.same")]
+    : []),
+  ...(s.sound?.cut && !tooLoud(s) ? [t("export.done.cut")] : []),
 ];
 
 /** How a finished export is told, the same in the toast, the status bar and to a screen reader.

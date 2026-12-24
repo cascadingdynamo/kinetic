@@ -33,6 +33,8 @@ export interface LoadedProject {
   componentFiles: string[];
   /** asset id -> absolute path */
   assetFiles: Map<string, string>;
+  /** The sounds whose disk gave nothing within `LoadOptions.limit`: they have no file above. */
+  silentSounds?: Set<string>;
   /** Metadata of the assets accepted by this load, if requested and the load reached that step. */
   assetStamp?: { hash: string; incomplete: boolean };
   problems: Problem[];
@@ -80,6 +82,9 @@ export interface LoadOptions {
   bytes?: Buffer | ProjectError | null;
   /** Compare assets across reads without opening the media. */
   trackAssets?: boolean;
+  /** For an export: the milliseconds after which a disk that gives nothing is waited for no more when
+      assets are looked at. Its sounds are then `silentSounds`, its other assets problems. */
+  limit?: number;
 }
 
 const OUTSIDE = say`project.json must point to a file inside the project folder`;
@@ -280,10 +285,18 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
     (a) => diskOf(place(a), usual),
     false,
     async (a) => void seen.set(a, await look(a)),
+    o.limit,
   );
+  const declared = (parsed.json as { assets?: { type?: unknown }[] } | null)?.assets;
   for (const a of assets) {
     const found = seen.get(a);
-    if (!found) continue;
+    if (!found) {
+      // its disk was given up
+      if (declared?.[a.index]?.type !== "audio")
+        loaded.problems.push(unreadableAsset(a, undefined));
+      else loaded.silentSounds = new Set(loaded.silentSounds).add(a.id);
+      continue;
+    }
     if ("severity" in found) {
       loaded.problems.push(found);
       continue;

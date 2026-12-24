@@ -4,13 +4,14 @@
  * Linux only (it builds them with tar, ar and sh, as the release runner has).
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs script
 import * as verifier from "../package/verify.mjs";
+import { asar, ENCODER, encoder, notices, UI_PRODUCTION } from "./fake-app.js";
 
 interface Expected {
   kind: "release" | "build";
@@ -78,48 +79,9 @@ function put(root: string, rel: string, body: string | Buffer = "x") {
   writeFileSync(p, body);
 }
 
-/** The packaged UI bundle: React's production build (issue #40). */
-const UI_PRODUCTION =
-  "// node_modules/react/cjs/react.production.js\nthrow Error('Minified React error #' + c);\n";
 /** The UI bundle as an unminified dev build ships it: React's development build. */
 const UI_DEVELOPMENT =
   '// node_modules/react-dom/cjs/react-dom-client.development.js\nvar n = "react-stack-top-frame";\n';
-
-/**
- * A minimal asar archive listing `files` (paths with "/"), all empty, plus `contents` (path ->
- * text). dist/ui.js is the production UI unless `contents` says otherwise.
- */
-function asar(files: string[], contents: Record<string, string> = {}): Buffer {
-  const all: Record<string, string> = {
-    "dist/ui.js": UI_PRODUCTION,
-    ...Object.fromEntries(files.map((f) => [f, ""])),
-    ...contents,
-  };
-  const header: { files: Record<string, unknown> } = { files: {} };
-  const data: Buffer[] = [];
-  let offset = 0;
-  for (const [f, body] of Object.entries(all)) {
-    let node = header;
-    const parts = f.split("/");
-    for (const dir of parts.slice(0, -1)) {
-      node.files[dir] ??= { files: {} };
-      node = node.files[dir] as typeof header;
-    }
-    const bytes = Buffer.from(body);
-    node.files[parts.at(-1) as string] = { size: bytes.length, offset: String(offset) };
-    data.push(bytes);
-    offset += bytes.length;
-  }
-  const json = Buffer.from(JSON.stringify(header));
-  const aligned = json.length + ((4 - (json.length % 4)) % 4);
-  const head = Buffer.alloc(16 + aligned);
-  head.writeUInt32LE(4, 0);
-  head.writeUInt32LE(8 + aligned, 4);
-  head.writeUInt32LE(4 + aligned, 8);
-  head.writeUInt32LE(json.length, 12);
-  json.copy(head, 16);
-  return Buffer.concat([head, ...data]);
-}
 
 interface AppTree {
   /** A native esbuild file planted in the unpacked folder (none belongs). */
@@ -131,7 +93,9 @@ interface AppTree {
   extra?: string[];
   asarFiles?: string[];
   /** File contents in the asar (path -> text; default: a production dist/ui.js). */
-  asarContents?: Record<string, string>;
+  asarContents?: Record<string, string | null>;
+  /** Other notices than the repo's. */
+  notices?: string;
   /** Bytes cut off the end of the asar (a truncated archive). */
   asarCut?: number;
   /** Licence files left out of the app folder (default: all four are there). */
@@ -170,7 +134,9 @@ function appTree(root: string, t: AppTree) {
   );
   if (t.native) put(root, `resources/app.asar.unpacked/node_modules/${t.native}`);
   for (const e of t.extra ?? []) put(root, e);
-  for (const l of LICENCES) if (!(t.without ?? []).includes(l)) put(root, l);
+  for (const l of LICENCES)
+    if (!(t.without ?? []).includes(l))
+      put(root, l, l === "THIRD_PARTY_NOTICES.md" ? (t.notices ?? notices) : "x");
   for (const r of RESOURCES) if (!(t.without ?? []).includes(r)) put(root, r);
 }
 
@@ -286,6 +252,23 @@ describe.skipIf(process.platform !== "linux")("verify", () => {
     expect(problems).toEqual([
       "Kinetic-1.2.3-windows-x64-setup.exe: carries the native @esbuild/win32-x64",
       "kinetic_1.2.3_amd64.deb: carries the native esbuild",
+    ]);
+  }, 60_000);
+
+  it("catches another sound encoder, none, and other notices", async () => {
+    const problems = await check(
+      fakeOut({
+        win: { asarContents: { [ENCODER]: `${encoder}\n` } },
+        appImage: { asarContents: { [ENCODER]: null } },
+        deb: { notices: "none" },
+      }),
+    );
+    expect(problems).toEqual([
+      `Kinetic-1.2.3-windows-x64-setup.exe: ${ENCODER} is not the one of @mediabunny/aac-encoder 1.66.5`,
+      `Kinetic-1.2.3-linux-x64.AppImage: app.asar has no ${ENCODER}`,
+      "kinetic_1.2.3_amd64.deb: THIRD_PARTY_NOTICES.md is not the repo's",
+      "kinetic_1.2.3_amd64.deb: THIRD_PARTY_NOTICES.md has no text of Emscripten's LICENSE",
+      "kinetic_1.2.3_amd64.deb: THIRD_PARTY_NOTICES.md has no text of Emscripten's system/lib/libc/musl/COPYRIGHT",
     ]);
   }, 60_000);
 

@@ -468,6 +468,27 @@ window.soundResult = null;
     expect(r.length).toBeGreaterThan(44_100 * 70);
   });
 
+  // the unit tests have Node's ports; Chromium's empty nothing once they notice that nobody is there
+  it("released arrays are empty at once, also after many calls", async () => {
+    const a = await open({ "tone.mp3": FILES["tone.mp3"] }).app;
+    await a.ui(
+      `${await script(`
+import { release } from "../../src/shared/sound-reader.js";
+window.leftOf = (calls) => {
+  let left = 0;
+  for (let i = 0; i < calls; i++) {
+    const pair = [new Float32Array(4800), new Float32Array(4800)];
+    release(pair);
+    left += pair[0].length + pair[1].length;
+  }
+  return left;
+};`)};0`,
+    );
+    expect(await a.ui("window.leftOf(1)")).toBe(0);
+    expect(await a.ui("window.leftOf(20000)")).toBe(0);
+    expect(await a.ui("window.leftOf(1)")).toBe(0);
+  });
+
   it("closing the project ends the workers of its sounds, one in the middle of its work too", async () => {
     const long = wavFile(48_000 * 20, { rate: 48_000, channels: 2 });
     const names = ["1.wav", "2.wav", "3.wav"];

@@ -210,7 +210,7 @@ describe("a running export at the end", () => {
       notes: [],
       failedClips: 0,
       unlikeFrames: null,
-      soundsLeftOut: 0,
+      sound: null,
       by: "ending",
     },
   };

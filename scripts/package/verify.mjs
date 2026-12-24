@@ -9,6 +9,8 @@
 // For each of the Windows installer, the AppImage and the .deb: it exists and is over 50 MB, it
 // unpacks, its app.asar holds dist/main.cjs and what the component bundler needs (BUNDLER_FILES),
 // it carries no native esbuild binary (the bundler is esbuild-wasm, ADR 0019),
+// its sound encoder is byte for byte the pinned version's and its notices are the repo's
+// (aac-source.mjs),
 // no test-*.cjs, .tsbuildinfo or test-run dist claim ships, and its dist/ui.js is not React's
 // development build (REACT_DEV_MARKERS; issue #40). The AppImage's AppRun must turn the sandbox off only
 // when `unshare -Ur true` fails (Decision B). The embedded kinetic.desktop of the AppImage and the
@@ -22,12 +24,14 @@
 // Every tool runs with an argument array, never a shell.
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
-import { mkdir, mkdtemp, open, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMain } from "../is-main.mjs";
+import { packagedProblems } from "./aac-source.mjs";
+import { asarBytes, asarFiles } from "./asar.mjs";
 import { checkVersion, gitVersions } from "./version.mjs";
 
 const MB = 1024 * 1024;
@@ -102,64 +106,6 @@ function walk(root) {
 }
 
 /**
- * An asar archive's header: the JSON tree after 16 bytes, and where file data starts (after the
- * header pickle, whose size is at byte 4).
- */
-async function asarHeader(fh) {
-  const head = Buffer.alloc(16);
-  if ((await fh.read(head, 0, 16, 0)).bytesRead !== 16) throw new Error("app.asar is cut short");
-  const len = head.readUInt32LE(12);
-  const json = Buffer.alloc(len);
-  if ((await fh.read(json, 0, len, 16)).bytesRead !== len) {
-    throw new Error("app.asar's header is cut short");
-  }
-  return { tree: JSON.parse(json.toString("utf8")), dataStart: 8 + head.readUInt32LE(4) };
-}
-
-/** The file paths an asar archive lists. */
-async function asarFiles(file) {
-  const fh = await open(file, "r");
-  try {
-    const { tree } = await asarHeader(fh);
-    const out = [];
-    const visit = (node, prefix) => {
-      for (const [name, child] of Object.entries(node.files ?? {})) {
-        const p = prefix ? `${prefix}/${name}` : name;
-        if (child.files) visit(child, p);
-        else out.push(p);
-      }
-    };
-    visit(tree, "");
-    return out;
-  } finally {
-    await fh.close();
-  }
-}
-
-/**
- * The text of `path` ("/" separated) inside an asar archive, or undefined if it is not packed in
- * it. Throws if the archive ends before the file does (a short read would leave a zero-filled
- * tail, which no check could tell from real text).
- */
-async function asarText(file, path) {
-  const fh = await open(file, "r");
-  try {
-    const { tree, dataStart } = await asarHeader(fh);
-    let node = tree;
-    for (const part of path.split("/")) node = node?.files?.[part];
-    if (!node || node.files || node.unpacked || node.offset === undefined) return undefined;
-    const buf = Buffer.alloc(node.size);
-    const { bytesRead } = await fh.read(buf, 0, node.size, dataStart + Number(node.offset));
-    if (bytesRead !== node.size) {
-      throw new Error(`app.asar is cut short in ${path} (read ${bytesRead} of ${node.size} bytes)`);
-    }
-    return buf.toString("utf8");
-  } finally {
-    await fh.close();
-  }
-}
-
-/**
  * Text only React's development build leaves in the UI bundle: a string from its dev-only stack
  * code, and the module paths esbuild writes as comments (and into the inline source map). The
  * production build has neither (issue #40).
@@ -170,7 +116,7 @@ const REACT_DEV_MARKERS = ["react-stack-top-frame", ".development.js"];
 async function checkUiBundle(file, label) {
   let ui;
   try {
-    ui = await asarText(file, "dist/ui.js");
+    ui = (await asarBytes(file, "dist/ui.js"))?.toString("utf8");
   } catch (e) {
     return [`${label}: ${e instanceof Error ? e.message : String(e)}`];
   }
@@ -242,6 +188,14 @@ async function checkApp(root, label) {
   problems.push(...(await checkUiBundle(join(root, asar), label)));
   problems.push(...missingLicences(files, base, label));
   problems.push(...missingResources(files, base, label));
+  try {
+    const notices = join(root, `${base}THIRD_PARTY_NOTICES.md`);
+    if (existsSync(notices))
+      for (const p of await packagedProblems(join(root, asar), notices))
+        problems.push(`${label}: ${p}`);
+  } catch (e) {
+    problems.push(`${label}: ${e instanceof Error ? e.message : String(e)}`);
+  }
 
   for (const f of BUNDLER_FILES)
     if (!inAsar.includes(f)) problems.push(`${label}: app.asar has no ${f}`);

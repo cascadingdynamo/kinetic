@@ -1,4 +1,8 @@
 // Build-time constants for build.mjs, kept apart so tests can check them without running a build.
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 /**
  * __KINETIC_STRICT_STRINGS__: a strings message with a missing or unusable value throws (true) or
@@ -34,6 +38,42 @@ export const BUNDLER_WORKER = {
     target: "node22",
     sourcemap: "inline",
     logLevel: "warning",
+  },
+};
+
+/**
+ * The sound encoder for computers without one of their own (`@mediabunny/aac-encoder`, FFmpeg's).
+ * The app has it only as `file`, a copy of `worker()` beside the page: the page's policy lets it
+ * run from there, its licence asks that it can be replaced, and the release check compares it
+ * (scripts/package/aac-source.mjs). So `plugin` leaves out the second copy, which the add-on's own
+ * code carries as text, and gives the add-on src/host/aac-add-on.ts as its Mediabunny.
+ */
+export const AAC_ADD_ON = {
+  file: "mediabunny-aac-encoder.worker.js",
+  worker: () =>
+    join(
+      dirname(createRequire(import.meta.url).resolve("@mediabunny/aac-encoder")),
+      AAC_ADD_ON.file,
+    ),
+  plugin: {
+    name: "aac-add-on",
+    setup(b) {
+      const own = /[\\/]@mediabunny[\\/]aac-encoder[\\/]/;
+      b.onResolve({ filter: /^mediabunny$/ }, ({ importer }) =>
+        own.test(importer)
+          ? { path: fileURLToPath(new URL("src/host/aac-add-on.ts", import.meta.url)) }
+          : undefined,
+      );
+      b.onLoad({ filter: /[\\/]mediabunny-aac-encoder\.mjs$/ }, async ({ path }) => {
+        const code = await readFile(path, "utf8");
+        const [start, end] = ["inline_worker_default(`", "`, cache, "];
+        const from = code.indexOf(start) + start.length;
+        const to = code.lastIndexOf(end);
+        if (from < start.length || to < from)
+          throw new Error(`build: the encoder's text was not found in ${path}`);
+        return { contents: code.slice(0, from) + code.slice(to), loader: "js" };
+      });
+    },
   },
 };
 

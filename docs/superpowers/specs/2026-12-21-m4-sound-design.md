@@ -1,6 +1,6 @@
 # M4 sound: hear it in the Preview, get it in the video
 
-**Status:** approved (owner, 2026-12-21), with the conditions under [Decisions](#decisions-owner-2026-12-21). No product code is written yet. Covers group 1 of the [M4 scope](2026-12-16-m4-scope.md): #434 (Preview) and #435 (export). Code references are to `e2caffc1`.
+**Status:** approved (owner, 2026-12-21), with the conditions under [Decisions](#decisions-owner-2026-12-21). Built: the Preview (#434) and the export (#435). Covers group 1 of the [M4 scope](2026-12-16-m4-scope.md): #434 (Preview) and #435 (export). Code references are to `e2caffc1`.
 
 ## In short
 - Kinetic gets **one mixer of its own**, in the engine. The Preview and the export both call it, so what you hear is what you export.
@@ -102,6 +102,8 @@ So replacing the library is no obstacle, because all of Kinetic's source is publ
 3. The encoder as a file of its own beside the app's code (`mediabunny-aac-encoder.worker.js`, about 0.9 MB), so it can be replaced.
 4. A release check that the source corresponds to the distributed binary (task 6).
 
+Built so: the archive is 21 MB and leaves out only what no build uses: Mediabunny's tests (code and media), development pages and website media. How each point is checked: [packaging](../../guide/packaging.md#the-sound-encoders-source).
+
 Patents are a separate matter: [FFmpeg says](https://ffmpeg.org/legal.html) it can't tell whether any apply.
 
 ## What agents and the command line get
@@ -110,11 +112,10 @@ No new option. `kinetic export --json` and the MCP `export` answer with the same
 | Fact | Meaning |
 |---|---|
 | `sound` | `null` when the project has nothing to hear, so the file has no sound track. Replaces today's `sound_track: false` |
-| `sound.tracks`, `sound.seconds` | Read back from the saved file. `tracks` is the file's (1), not the Timeline's |
 | `sound.clips` | How many audio clips went into it |
 | `sound.silent` | From decoding the saved file: true when nothing in it is louder than −60 dBFS; `null` if it couldn't be checked |
 | `sound.cut_samples` | How many samples were too loud and cut off |
-| `sound.unlike_mix` | Moments (0.1 s each) where the file's level isn't the mix's, as `frames_unlike_drawn` does for pictures |
+| `sound.unlike_mix` | The project's frames, as stretches, where the file's sound isn't the mix's, as `frames_unlike_drawn` does for pictures; `null` if it couldn't be checked ([the rule](../../guide/rendering.md#the-sound-is-read-back)) |
 | `warnings` | Names each sound that broke partway: clip, asset, frame |
 
 A sound that can't be opened is a refusal with its problem, as above. The #480 warning goes completely: `packages/engine/src/export-sound.ts` is deleted, the compiler then names every text that used it, and `export-sound.test.ts` is replaced. Loudness, silent ranges and per-clip levels stay in #233 and #14.
@@ -210,11 +211,12 @@ Output, scheduling, the clock, solo, edits, loop, range, end, lost output. Unrea
 ### Task 6: Sound in the export
 Encoder choice, the add-on as its own file with notices and source, mixing per frame, unreadable sounds, and `sound` in both answers from what was mixed. Removes the #480 warning in the same pull request, because it would be false from then on. Includes the export test under [Staying in step](#staying-in-step). Needs 1, 2, 3 and 4.
 
-The licence duty ships in the same pull request, automated in the existing release workflow: every release that contains the add-on carries the source archive and the licensing materials. A release check refuses to publish if either is missing, if the packaged encoder isn't byte for byte the one from the pinned add-on version, or if the archive isn't the source that version was built from (FFmpeg at its recorded commit, `bridge.c`, the build steps). Whether building that source again gives the same bytes hasn't been tried; if it does, the check does that.
+The licence duty ships in the same pull request, automated in the existing release workflow: every release that contains the add-on carries the source archive and the licensing materials. A release check refuses to publish if either is missing, if the packaged encoder isn't byte for byte the one from the pinned add-on version, or if the archive isn't the source that version was built from (FFmpeg at its recorded commit, `bridge.c`, the build steps). Whether building that source again gives the same bytes hasn't been tried, as it needs Emscripten; the check compares checksums instead.
 **Risk:** High. It changes the encoder and the finished file, and brings a licence duty.
 
 ### Task 7: Read the sound back
-The export decodes its own sound once: `silent` and `unlike_mix` come from the file. Within the read limits exports already have. Closes #435. Needs 6.
+The export decodes its own sound once: `silent` and `unlike_mix` come from the file. Within the read limits exports already have, or for a long sound twice the file's size and four reads a second: its packets lie all over the file. Closes #435. Needs 6.
+Built without `sound.tracks` and `sound.seconds`: `checkMp4` already refuses a file without exactly one sound track that covers the video.
 **Risk:** Medium. It only reports, but agents will rely on it.
 
 ### Task 8: The speaker button

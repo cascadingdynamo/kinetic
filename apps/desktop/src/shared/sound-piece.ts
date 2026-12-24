@@ -10,7 +10,8 @@ export const MAX_SOUND_PIECE = 1_048_576;
  * also says which kind of sound it is, which of its sound tracks to play (from 0), and whether an
  * edit list says where in it the sound starts (`edited`).
  * `read`: the file is there but isn't a sound Kinetic can read, or that part can't or may not be
- * read. Null: the project was closed or the job has ended.
+ * read. `slow`, for an export only: its disk gives nothing any more. Null: the project was closed or
+ * the job has ended.
  */
 export type SoundPiece =
   | {
@@ -21,7 +22,7 @@ export type SoundPiece =
       edited?: true;
       bytes: Uint8Array;
     }
-  | { reason: "missing" | "changed" | "read" }
+  | { reason: "missing" | "changed" | "read" | "slow" }
   | null;
 
 /** What the reader (`sound-reader.ts`) and the worker that decodes one file for it

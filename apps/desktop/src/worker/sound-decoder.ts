@@ -104,6 +104,8 @@ async function openSound(ask: Ask) {
         const length = end - start;
         if (!ready) header += length;
         if (Math.max(length, header) > MAX_HEADER) throw new Error("Its header is too large");
+        // most reads are one piece, which came here as our own
+        if (length <= MAX_SOUND_PIECE) return (await ask(start, length)).bytes;
         const out = new Uint8Array(length);
         for (let at = 0; at < length; at += MAX_SOUND_PIECE)
           out.set((await ask(start + at, Math.min(MAX_SOUND_PIECE, length - at))).bytes, at);

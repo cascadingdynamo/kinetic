@@ -15,18 +15,29 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { quoted, say } from "@kinetic/engine";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { estimatedBytes } from "../../src/main/export-checks.js";
+import {
+  checkWarnings,
+  estimatedBytes,
+  madeHow,
+  soundWrong,
+} from "../../src/main/export-checks.js";
 import * as partial from "../../src/main/export-partial.js";
 import { FailedCalls } from "../../src/main/failed-calls.js";
 import { layoutOf } from "../../src/main/frame-strip.js";
 import * as space from "../../src/main/free-space.js";
 import { failureOf } from "../../src/main/mcp/export-file.js";
+import { refusalText } from "../../src/main/mcp/run-tool.js";
+import { exportTool } from "../../src/main/mcp/tools/export.js";
 import * as mp4 from "../../src/main/mp4-check.js";
 import type { LoadedProject } from "../../src/main/project-folder.js";
 import { RenderHost } from "../../src/main/render-host.js";
 import { PreviewRecovery, RenderRecovery, recoveryFile } from "../../src/main/render-recovery.js";
+import * as waves from "../../src/main/waveform-files.js";
 import { PRINT_BYTES } from "../../src/shared/frame-prints.js";
+import { SoundPrinter, unlikeMoments } from "../../src/shared/sound-prints.js";
+import { exportSoundProblems } from "../../src/shared/sound-words.js";
 import { MAX_REPLY_BYTES } from "../../src/shared/worker-messages.js";
 import {
   CHUNK_CHANNEL,
@@ -509,7 +520,7 @@ it("one cause whose message holds a number, a path or a temporary name gets one 
 it("a reply built from shared references fails its job, never walked (#78)", async () => {
   const shared = countedShared(SHARED_LEVELS);
   page.message = "x";
-  page.extra = { problem: { code: "x", message: "y", junk: shared.value } };
+  page.extra = { problems: [{ code: "x", message: "y", junk: shared.value }] };
   const error = await host.renderFrame(project, 0).catch((e: unknown) => e);
   expect(shared.reads()).toBeLessThan(1000);
   expect(error).toMatchObject({ message: "The render worker sent a reply too large to use" });
@@ -803,6 +814,28 @@ it.each(["no prints back", "touched", "decoder error"])(
     expect(readFileSync(out, "utf8")).toBe("video");
   },
 );
+
+it("still tells the frames found unlike the drawn ones when the file is touched afterwards", async () => {
+  const total = 12;
+  const settings = { ...scene.json.settings, durationFrames: total };
+  const input = { ...scene, dir: page.profile, json: { ...scene.json, settings } };
+  const out = join(page.profile, "out.mp4");
+  vi.spyOn(mp4, "checkMp4").mockResolvedValue();
+  const prints = new Uint8Array(total * PRINT_BYTES).fill(90);
+  page.run = async (jobId, job) => {
+    if (job.type === "compare") {
+      await page.sample(jobId, 0, 5);
+      const decoded = prints.slice().fill(250, (total - 1) * PRINT_BYTES);
+      utimesSync(`${out}.partial`, 1, 1);
+      return page.says({ type: "strip", jobId, png: null, prints: decoded });
+    }
+    page.says({ type: "loaded", jobId, components: {}, problems: [] });
+    await page.chunk(jobId, 0, Buffer.from("video"));
+    for (let done = 1; done <= total; done++) page.says({ type: "progress", jobId, done, total });
+    page.says({ type: "done", jobId, frames: total, clipErrors: [], prints });
+  };
+  expect((await host.exportMp4(input, out)).unlikeFrames).toEqual([total - 1]);
+});
 
 it("gives only the checked video range to a separate comparison job before the final approval", async () => {
   const out = join(page.profile, "out.mp4");
@@ -1557,4 +1590,381 @@ it("names an export's missing folder before the project's, and before both a nam
   writeFileSync(join(page.profile, "file.asar"), "a file");
   const through = join(page.profile, "file.asar", "a.mp4");
   await expect(host.exportMp4(project, through)).rejects.toThrow("without “.asar”");
+});
+
+/** `scene` with a sound on all its frames. */
+const sounding = (settings: object = { durationFrames: 1 }) => {
+  const clip = { id: "c", asset: "s", from: 0, duration: 3 };
+  const json = {
+    ...scene.json,
+    settings: { ...scene.json.settings, ...settings },
+    assets: [{ id: "s", type: "audio", path: "s.wav" }],
+    tracks: [{ id: "a", name: "A", kind: "audio", clips: [clip] }],
+  };
+  writeFileSync(join(page.profile, "s.wav"), wavFile(10));
+  return { ...scene, dir: page.profile, json } as unknown as LoadedProject;
+};
+
+it("asks the page for the sound, checks the file for it and says what went into it", async () => {
+  const check = vi.spyOn(mp4, "checkMp4").mockResolvedValue();
+  const out = join(page.profile, "out.mp4");
+  let mixed: object | undefined = { delay: 2112, cut: 3, silent: false, broken: [] };
+  const asked: unknown[] = [];
+  page.run = async (jobId, job) => {
+    if (job.type !== "export") return page.says({ type: "strip", jobId, png: null });
+    asked.push(job.sound, job.soundAddOn);
+    page.says({ type: "loaded", jobId, problems: [], components: {} });
+    await page.chunk(jobId, 0, Buffer.from("video"));
+    page.says({ type: "progress", jobId, done: 1, total: 1 });
+    page.says({
+      type: "done",
+      jobId,
+      frames: 1,
+      clipErrors: [],
+      ...(mixed && { sound: mixed }),
+    } as never);
+  };
+  const r = await host.exportMp4(sounding(), out);
+  expect(asked).toEqual([
+    { start: 0, length: 1600, items: [expect.objectContaining({ clipId: "c", asset: "s" })] },
+    undefined,
+  ]);
+  expect(check.mock.lastCall?.[3]).toMatchObject({ sound: { delay: 2112 } });
+  expect(r.sound).toEqual({ clips: 1, cut: 3, broken: [], heard: null });
+  // the encoder that passed the try makes the file
+  page.encoder = { sound: "works", soundAddOn: true, errors: ["sound: no"] };
+  await host.exportMp4(sounding(), out);
+  expect(asked.at(-1)).toBe(true);
+  page.encoder = undefined;
+  // a page that forgot it is no silent video
+  mixed = undefined;
+  await expect(host.exportMp4(sounding(), out)).rejects.toThrow("unexpected reply");
+});
+
+/** An export whose page answers the read-back of the sound with `listen`. */
+function listeningPage(
+  listen: (job: Extract<HostJob, { type: "listen" }>) => Promise<void>,
+  silent = false,
+) {
+  vi.spyOn(mp4, "checkMp4").mockResolvedValue();
+  page.encoder = { sound: "works" };
+  page.run = async (jobId, job) => {
+    if (job.type === "listen") return listen(job);
+    page.says({ type: "loaded", jobId, problems: [], components: {} });
+    await page.chunk(jobId, 0, Buffer.from("video"));
+    page.says({ type: "progress", jobId, done: 1, total: 1 });
+    const sound = { delay: 0, cut: 0, silent, broken: [] };
+    const mixed = Uint8Array.of(1, 2);
+    page.says({ type: "done", jobId, frames: 1, clipErrors: [], sound, mixed });
+  };
+}
+
+it("reads the saved sound back once, by the project's frames", async () => {
+  const jobs: HostJob[] = [];
+  listeningPage(async (job) => {
+    jobs.push(job);
+    await page.sample(job.jobId, 0, 5);
+    page.says({ type: "heard", jobId: job.jobId, silent: false, unlike: [0] });
+  });
+  const out = join(page.profile, "out.mp4");
+  const range = { first: 2, last: 2 };
+  const none = undefined;
+  const { sound } = await host.exportMp4(sounding({}), out, none, none, none, none, range);
+  expect(sound).toMatchObject({ heard: { silent: false, unlike: [{ first: 2, last: 2 }] } });
+  expect(jobs).toEqual([
+    {
+      type: "listen",
+      jobId: expect.any(Number),
+      size: 5,
+      samples: 1600,
+      mixed: Uint8Array.of(1, 2),
+    },
+  ]);
+  expect(readFileSync(out, "utf8")).toBe("video");
+});
+
+it.each(["decoder error", "no read", "touched", "too slow"])(
+  "saves a video whose sound can't be read back: %s",
+  async (fault) => {
+    const out = join(page.profile, "out.mp4");
+    const late = new AbortController();
+    const limit = vi.spyOn(AbortSignal, "timeout").mockReturnValue(late.signal);
+    listeningPage(async ({ jobId }) => {
+      if (fault !== "no read") await page.sample(jobId, 0, 5);
+      if (fault === "too slow") late.abort();
+      if (fault === "touched") utimesSync(`${out}.partial`, 1, 1);
+      page.says(
+        fault === "decoder error"
+          ? { type: "fatal", jobId, message: "no decoder" }
+          : { type: "heard", jobId, silent: false, unlike: [] },
+      );
+    });
+    const r = await host.exportMp4(sounding(), out);
+    expect(r.sound).toMatchObject({ clips: 1, heard: null });
+    expect(checkWarnings(r)).toEqual([expect.stringContaining("couldn't be read back")]);
+    expect(diagLog).toHaveBeenCalledWith("warn", "export sound check unavailable", {
+      error: fault === "too slow" ? "It took too long" : expect.any(String),
+    });
+    // 50 ms for each second of sound, here 1/30 s
+    expect(limit).toHaveBeenCalledWith(30_002);
+    expect(readFileSync(out, "utf8")).toBe("video");
+  },
+);
+
+/** What the real page finds of `mix` in a file with `file` on both sides. */
+function printsOf(mix: Float32Array, file: Float32Array) {
+  const [mixed, made] = [mix, file].map((side) => {
+    const print = new SoundPrinter(side.length);
+    print.add(side, side);
+    return print;
+  }) as [SoundPrinter, SoundPrinter];
+  const unlike = [...unlikeMoments(mixed.bytes, made.bytes)].flat();
+  return { mixSilent: mixed.silent, found: { silent: made.silent, unlike } };
+}
+const every = (samples: number, f: (i: number) => number) =>
+  Float32Array.from({ length: 48_000 }, (_, i) => f(i % samples));
+const NOTHING = new Float32Array(48_000);
+
+it.each([
+  // each too short or too high for the print, though anyone hears it
+  ["clicks", every(12_000, (i) => (i < 24 ? 0.158 * Math.sin((Math.PI * i) / 24) : 0)), true],
+  [
+    "hi-hats",
+    every(12_000, (i) => (i < 960 ? 0.25 * Math.exp(-i / 150) * Math.sin((Math.PI * i) / 2.4) : 0)),
+    true,
+  ],
+  ["silence", NOTHING, false],
+])("calls a silent video of %s wrong only when the mix isn't silent", async (_, mix, wrong) => {
+  const { mixSilent, found } = printsOf(mix, NOTHING);
+  expect(found).toEqual({ silent: true, unlike: [] });
+  listeningPage(async ({ jobId }) => {
+    await page.sample(jobId, 0, 5);
+    page.says({ type: "heard", jobId, ...found });
+  }, mixSilent);
+  const r = await host.exportMp4(sounding(), join(page.profile, "out.mp4"));
+  const told = [expect.stringContaining("Nothing can be heard")];
+  expect(soundWrong(r)).toEqual(wrong ? told : []);
+  expect(madeHow(r)).toEqual(wrong ? [] : told);
+  expect(r.sound?.heard).toEqual({ silent: true, wronglySilent: wrong, unlike: [] });
+});
+
+it.each([
+  [{ silent: true, unlike: [] }, false, true],
+  [{ silent: false, unlike: [0] }, false, true],
+  // as silent as its project: a clean result
+  [{ silent: true, unlike: [] }, true, false],
+])(
+  "keeps only a fault found in the sound when the file is touched after: %o, silent mix %s",
+  async (found, mixSilent, kept) => {
+    const out = join(page.profile, "out.mp4");
+    listeningPage(async ({ jobId }) => {
+      await page.sample(jobId, 0, 5);
+      utimesSync(`${out}.partial`, 1, 1);
+      page.says({ type: "heard", jobId, ...found });
+    }, mixSilent);
+    const { sound } = await host.exportMp4(sounding(), out);
+    const unlike = found.unlike.map(() => ({ first: 0, last: 0 }));
+    expect(sound).toMatchObject({ heard: kept ? { silent: found.silent, unlike } : null });
+  },
+);
+
+it("lets a long sound take more reads and bytes than a job may, but not without end", async () => {
+  const limits = { ...EXPORT_READS };
+  Object.assign(EXPORT_READS, { bytes: 1, reads: 1 });
+  try {
+    // a second of sound: 4 reads, and twice the file's 5 bytes
+    const project = sounding({ fps: 1, durationFrames: 1 });
+    const heardAfter = async (...lengths: number[]) => {
+      listeningPage(async ({ jobId }) => {
+        for (const length of lengths) await page.sample(jobId, 0, length);
+        page.says({ type: "heard", jobId, silent: false, unlike: [] });
+      });
+      return (await host.exportMp4(project, join(page.profile, "out.mp4"))).sound?.heard;
+    };
+    const heard = { silent: false, wronglySilent: false, unlike: [] };
+    expect(await heardAfter(5, 5)).toEqual(heard);
+    expect(await heardAfter(5, 5, 1)).toBeNull();
+    expect(await heardAfter(1, 1, 1, 1)).toEqual(heard);
+    expect(await heardAfter(1, 1, 1, 1, 1)).toBeNull();
+  } finally {
+    Object.assign(EXPORT_READS, limits);
+  }
+});
+
+it("cancels while the sound is read back, and leaves no file", async () => {
+  const ac = new AbortController();
+  const out = join(page.profile, "out.mp4");
+  listeningPage(async ({ jobId }) => {
+    await page.sample(jobId, 0, 5);
+    ac.abort();
+    page.says({ type: "heard", jobId, silent: false, unlike: [] });
+  });
+  await expect(host.exportMp4(sounding(), out, undefined, ac.signal)).rejects.toMatchObject({
+    name: "AbortError",
+  });
+  expect(existsSync(out)).toBe(false);
+  expect(existsSync(`${out}.partial`)).toBe(false);
+});
+
+it("goes on when the test of the sound gave no answer, and says so", async () => {
+  const out = join(page.profile, "out.mp4");
+  vi.spyOn(mp4, "checkMp4").mockResolvedValue();
+  let addOn: boolean | undefined;
+  // the page can't read this one back
+  let mixed = new Uint8Array(0);
+  page.run = async (jobId, job) => {
+    if (job.type === "listen") {
+      if (job.mixed.length === 0) return page.says({ type: "fatal", jobId, message: "no decoder" });
+      await page.sample(jobId, 0, 5);
+      return page.says({ type: "heard", jobId, silent: false, unlike: [] });
+    }
+    if (job.type !== "export") return page.says({ type: "strip", jobId, png: null });
+    addOn = job.soundAddOn;
+    page.says({ type: "loaded", jobId, problems: [], components: {} });
+    await page.chunk(jobId, 0, Buffer.from("video"));
+    page.says({ type: "progress", jobId, done: 1, total: 1 });
+    const sound = { delay: 0, cut: 0, silent: false, broken: [] };
+    page.says({ type: "done", jobId, frames: 1, clipErrors: [], sound, mixed });
+  };
+  const warned = async () => checkWarnings(await host.exportMp4(sounding(), out));
+  // undefined: the whole test failed, so the sound wasn't tried either
+  for (const sound of ["unclear", undefined] as const) {
+    page.encoder = sound && { sound, errors: ["sound: slow"] };
+    expect(await warned()).toEqual([expect.stringContaining("sound wasn't checked")]);
+    // also when the answer is one kept from a look before
+    await host.checkExport(sounding(), out);
+    expect(await warned()).toHaveLength(1);
+  }
+  // once the file itself was heard, the test says nothing more
+  mixed = Uint8Array.of(1, 2);
+  expect(await warned()).toEqual([]);
+  page.encoder = { sound: "works" };
+  expect(await warned()).toEqual([]);
+  mixed = new Uint8Array(0);
+  // the computer's own said no and Kinetic's gave no answer: Kinetic's makes the file
+  page.encoder = { sound: "unclear", soundAddOn: true, errors: ["sound: no", "sound: slow"] };
+  expect(await warned()).toHaveLength(1);
+  expect(addOn).toBe(true);
+  mixed = Uint8Array.of(1, 2);
+  // the computer's own gave no answer, but Kinetic's passed and makes the file
+  page.encoder = { sound: "works", soundAddOn: true, errors: ["sound: slow"] };
+  expect(await warned()).toEqual([]);
+  expect(addOn).toBe(true);
+});
+
+it("tries the sound though the same video was tried without any", async () => {
+  page.encoder = {};
+  const silent = sounding();
+  (silent.json as { tracks: object[] }).tracks = [];
+  await host.checkExport(silent, undefined);
+  await host.checkExport(silent, undefined);
+  expect(page.tried).toHaveLength(1);
+  page.encoder = { sound: "failed", errors: ["sound: no"] };
+  await expect(host.checkExport(sounding(), undefined)).rejects.toMatchObject({
+    refusal: { code: "export.noSoundEncoder" },
+  });
+  expect(page.tried).toHaveLength(2);
+});
+
+it("tries the sound again for another length of it: some encoders can't end a short one", async () => {
+  page.encoder = { sound: "works" };
+  const before = page.tried.length;
+  await host.checkExport(sounding({ durationFrames: 3 }), undefined);
+  await host.checkExport(sounding({ durationFrames: 3 }), undefined);
+  expect(page.tried).toHaveLength(before + 1);
+  await host.checkExport(sounding(), undefined);
+  expect(page.tried).toHaveLength(before + 2);
+  page.encoder = undefined;
+});
+
+it("refuses an export whose sound this computer can't encode, before a file is made", async () => {
+  page.encoder = { sound: "failed", errors: ["sound: no"] };
+  const out = join(page.profile, "none.mp4");
+  await expect(host.exportMp4(sounding(), out)).rejects.toMatchObject({
+    refusal: { code: "export.noSoundEncoder", message: expect.stringContaining("AAC") },
+  });
+  expect(existsSync(out)).toBe(false);
+  page.encoder = undefined;
+});
+
+it("is stopped while the sounds are looked up, though their disk never answers", async () => {
+  page.encoder = { sound: "works" };
+  const looking = vi.spyOn(waves, "exportSounds").mockReturnValue(new Promise(() => {}));
+  page.run = vi.fn();
+  const stop = new AbortController();
+  const out = join(page.profile, "out.mp4");
+  const running = host.exportMp4(sounding(), out, undefined, stop.signal);
+  running.catch(() => {});
+  await vi.waitFor(() => expect(looking).toHaveBeenCalled());
+  stop.abort();
+  await expect(running).rejects.toMatchObject({ name: "AbortError" });
+  expect(page.run).not.toHaveBeenCalled();
+  expect(existsSync(`${out}.partial`)).toBe(false);
+  page.encoder = undefined;
+});
+
+/** What an agent is told when these sounds stop the export. */
+const stoppedBy = async (sounds: [string, Parameters<typeof exportSoundProblems>[1]][]) => {
+  page.encoder = { sound: "works" };
+  const assets = sounds.map(([id]) => ({ id, path: `assets/${id}.wav` }));
+  const bad = new Map(sounds.flatMap(([, problems]) => [...problems]));
+  const problems = exportSoundProblems(assets, bad, 30);
+  page.run = (jobId) => {
+    page.says({ type: "loaded", jobId, problems: [], components: {} });
+    page.says({ type: "fatal", jobId, message: "no", blocked: true, sounds: true, problems });
+  };
+  const out = join(page.profile, "out.mp4");
+  const error = await host.exportMp4(sounding(), out).catch((e: unknown) => e);
+  page.encoder = undefined;
+  const refusal = failureOf(error);
+  expect.assert(refusal !== null);
+  return refusalText(exportTool as never, refusal);
+};
+
+it("names every sound that stops an export, each with what helps", async () => {
+  const kinds = ["slow", "changed", "missing", "unreadable"] as const;
+  const text = await stoppedBy(kinds.map((kind) => [kind, new Map([[kind, kind]])]));
+  const [, told = ""] = text.split("What is wrong:\n");
+  const lines = told.split("\n");
+  expect(lines).toHaveLength(4);
+  expect(lines[0]).toMatch(/slow\.wav.*30 seconds.*export again/i);
+  expect(lines[1]).toMatch(/changed\.wav.*export again/i);
+  for (const line of lines.slice(2)) expect(line).not.toMatch(/export again/i);
+  expect(lines[2]).toMatch(/missing\.wav.*gone/);
+  expect(lines[3]).toMatch(/unreadable\.wav.*can't be read as a sound/);
+  expect(text).toMatch(/\nFix: .*each sound.*check/);
+  expect(text).not.toContain("Fix what is wrong first");
+});
+
+it("keeps a long list of such sounds, and long names, in the limits, advice included", async () => {
+  const names = Array.from({ length: 300 }, (_, i) => `${i}-${"long".repeat(50)}`);
+  const text = await stoppedBy(names.map((name) => [name, new Map([[name, "slow" as const]])]));
+  expect(text.length).toBeLessThanOrEqual(8000);
+  expect(text).toMatch(/\n- and \d+ more$/);
+  for (const line of text.split("\n- ").slice(1, -1)) expect(line).toMatch(/export again/i);
+});
+
+it("tells an agent of at most 20 such sounds, and how many more there are", async () => {
+  const text = await stoppedBy(
+    Array.from({ length: 30 }, (_, i) => [`${i}`, new Map([[`${i}`, "slow" as const]])]),
+  );
+  expect(text.split("\n- ")).toHaveLength(1 + 20 + 1);
+  expect(text).toMatch(/\n- and 10 more$/);
+});
+
+it("names all that is wrong when a project can't be drawn, as three missing files", async () => {
+  const problems = ["a", "b", "c"].map((name) => ({
+    severity: "error" as const,
+    code: "missing-asset-file" as const,
+    message: say`${quoted(name)} is gone`,
+    path: [],
+  }));
+  const error = await host
+    .exportMp4({ ...forExport(), problems }, join(page.profile, "out.mp4"))
+    .catch((e: unknown) => e);
+  expect(failureOf(error)).toMatchObject({
+    code: "export.blocked",
+    wrong: ['"a" is gone', '"b" is gone', '"c" is gone'],
+    fix: expect.stringContaining("Call check"),
+  });
 });

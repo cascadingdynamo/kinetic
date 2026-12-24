@@ -6,6 +6,7 @@ import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { isMain } from "../is-main.mjs";
+import { checkSource, sourceName } from "./aac-source.mjs";
 import { measurePackages, releaseManifest } from "./release-manifest.mjs";
 import { releaseJobProblem } from "./version.mjs";
 
@@ -99,7 +100,8 @@ function checkBundle(data, manifest) {
     throw new Error("Attestation does not describe this manifest");
 }
 
-export async function run([step, job, dir], env, gh) {
+/** `checkArchive` replaces the check of the sound encoder's source (tests only). */
+export async function run([step, job, dir], env, gh, checkArchive = checkSource) {
   if (step === "observe") return observe(job, dir, env);
   const mac = job === "mac";
   const claim = step === "claim" && mac;
@@ -123,8 +125,16 @@ export async function run([step, job, dir], env, gh) {
   const path = join(env.RUNNER_TEMP, record.name);
   const release = checkedRelease(gh, env, manifest, mac, claim);
   const { assets } = release;
+  // The source of the sound encoder in every package: the draft must hold it (aac-source.mjs).
+  const source = sourceName(manifest.tag.slice(1));
+  const sourcePath = join(env.RUNNER_TEMP, source);
+  const checkedSource = async (found) => {
+    if (!matches(found, file(source, await readFile(sourcePath))))
+      throw new Error(`Missing asset: ${source}`);
+  };
   const allowed = [
     ...manifest.packages.map((p) => p.name),
+    source,
     "latest.yml",
     "latest-linux.yml",
     record.name,
@@ -133,6 +143,11 @@ export async function run([step, job, dir], env, gh) {
     throw new Error("Unexpected asset or existing proof on this release");
   const hasRecord = matches(assets, record);
   if (claim) {
+    // Its Mac app has the encoder too. A release from before it has no script that makes a source.
+    const at = `contents/scripts/package?ref=${manifest.commit}`;
+    const scripts = JSON.parse(gh("api", `repos/${env.GH_REPO}/${at}`));
+    if (scripts.some((s) => s.name === "aac-source.mjs") && !assets.some((a) => a.name === source))
+      throw new Error(`Missing asset: ${source}`);
     // The tagged checkout never runs here. Re-read only the expected DMG from the artifact.
     const downloaded = await measurePackages(join(env.RUNNER_TEMP, "pkg"), identity, "mac");
     if (!isDeepStrictEqual(downloaded, reports[0])) throw new Error("Changed Mac artifact");
@@ -141,11 +156,18 @@ export async function run([step, job, dir], env, gh) {
     return;
   }
   if (step === "prepare") {
+    if (!mac) {
+      if (!assets.some((a) => a.name === source)) throw new Error(`Missing asset: ${source}`);
+      gh("release", "download", manifest.tag, "--dir", env.RUNNER_TEMP, "--pattern", source);
+      await checkedSource(assets);
+      checkArchive(sourcePath);
+    }
     await writeFile(path, data, { flag: "wx" });
     await output(env, "manifest", path);
     return;
   }
 
+  if (!mac) await checkedSource(assets);
   if (!data.equals(await readFile(path))) throw new Error("Manifest changed during attestation");
   const bundle = await readFile(env.BUNDLE);
   checkBundle(bundle, record);
@@ -155,6 +177,7 @@ export async function run([step, job, dir], env, gh) {
   if (!hasRecord) gh("release", "upload", manifest.tag, path);
   gh("release", "upload", manifest.tag, bundlePath);
   const final = checkedRelease(gh, env, manifest, mac, false);
+  if (!mac) await checkedSource(final.assets);
   if (
     (!mac && final.assets.some((a) => a.name !== bundleName && !allowed.includes(a.name))) ||
     !matches(final.assets, record) ||

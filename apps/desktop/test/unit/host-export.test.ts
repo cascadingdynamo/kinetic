@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { layoutOf } from "../../src/main/frame-strip.js";
 import { PRINT_BYTES, PRINT_CANVAS } from "../../src/shared/frame-prints.js";
+import { SoundPrinter } from "../../src/shared/sound-prints.js";
 import type { HostJob, HostReply, ToWorker } from "../../src/worker/protocol.js";
 
 const encoder = vi.hoisted(() => ({
   start: vi.fn(async () => {}),
   addFrame: vi.fn(async () => {}),
-  finish: vi.fn(async () => {}),
+  addSound: vi.fn(async (_left: Float32Array, _right: Float32Array) => {}),
+  finish: vi.fn(async () => ({ delay: 2112 })),
   cancel: vi.fn(async () => {}),
 }));
 vi.mock("../../src/host/encoder.js", () => ({
@@ -17,10 +19,66 @@ vi.mock("../../src/host/encoder.js", () => ({
   },
 }));
 
+const made = vi.hoisted(() => ({ files: undefined as unknown }));
+/** The mix by itself: export-mix.test.ts. */
+const mix = vi.hoisted(() => ({
+  bad: undefined as [string, string][] | undefined,
+  broken: [] as object[],
+  silent: false,
+  closed: 0,
+  /** Milliseconds that each of the sounds takes to open and to read. */
+  opens: [] as number[],
+  reads: [] as number[],
+  /** Set: each sound also asks main for a piece when it opens, and main takes this long. */
+  asks: undefined as number | undefined,
+}));
+vi.mock("../../src/host/export-mix.js", async (original) => {
+  const real = await original<typeof import("../../src/host/export-mix.js")>();
+  return {
+    ...real,
+    ExportMix: class {
+      cut = 7;
+      print = { bytes: Uint8Array.of(1, 2), silent: mix.silent };
+      private done = 0;
+      constructor(
+        readonly sound: { length: number },
+        readonly files: unknown,
+        readonly reading: () => void,
+      ) {
+        made.files = files;
+      }
+      private async take(times: number[]) {
+        for (const ms of times) {
+          this.reading();
+          if (mix.asks !== undefined)
+            await (this.files as { ask(...of: unknown[]): Promise<unknown> }).ask("s", 0, 1);
+          await new Promise((go) => setTimeout(go, ms));
+        }
+      }
+      async open() {
+        await this.take(mix.opens);
+        if (mix.bad) throw new real.BadSoundsError(new Map(mix.bad) as never);
+      }
+      async next(until: number) {
+        if (this.done >= until) return null;
+        await this.take(mix.reads);
+        this.done += 1600;
+        return { left: new Float32Array(1600).fill(1), right: new Float32Array(1600) };
+      }
+      brokenOff = () => mix.broken;
+      close() {
+        mix.closed++;
+      }
+    },
+  };
+});
+
 const exportSamples = vi.hoisted(() => vi.fn());
+const exportSound = vi.hoisted(() => vi.fn());
 vi.mock("../../src/host/export-comparison.js", async (original) => ({
   ...(await original<object>()),
   exportSamples,
+  exportSound,
 }));
 
 class Picture {
@@ -92,6 +150,7 @@ beforeEach(async () => {
         give = cb;
       },
       reply: (m: HostReply) => replies.push(m),
+      sound: () => new Promise((go) => setTimeout(go, mix.asks)),
       diagnostics: vi.fn(),
     },
   });
@@ -112,7 +171,7 @@ it("tries the encoder without a worker, and exports in software when main says s
   give({ type: "export", jobId: 1, load, first: 0, video, software: true, ...limits });
   workers[0]?.loaded();
   await vi.advanceTimersByTimeAsync(0);
-  expect(encoder.start).toHaveBeenLastCalledWith(video, true);
+  expect(encoder.start).toHaveBeenLastCalledWith(video, { software: true });
 });
 
 it("reports malformed dimensions through project validation and finishes inspection", () => {
@@ -130,6 +189,203 @@ it("reports malformed dimensions through project validation and finishes inspect
     }),
   );
   expect(replies.at(-1)).toMatchObject({ type: "inspected" });
+});
+
+const item = { clipId: "a", asset: "s", start: 0, end: 4800, contentStart: 0, volume: 1 };
+const sound = { items: [item], start: 1600, length: 3200 };
+const assets = [
+  { id: "ok", type: "audio", path: "ok.wav" },
+  { id: "s", type: "audio", path: "s.wav" },
+];
+const heard = (times: { opens?: number[]; reads?: number[]; asks?: number } = {}) => {
+  Object.assign(mix, { closed: 0, opens: [], reads: [], asks: undefined, ...times });
+  const loaded = { ...load, project: { ...load.project, assets } };
+  const soundAddOn = true;
+  give({ type: "export", jobId: 1, load: loaded, first: 1, video, sound, soundAddOn, ...limits });
+  return workers.at(-1) as Worker;
+};
+
+it.each([true, false])(
+  "feeds the sound of each picture right after it, and says what was mixed",
+  async (silent) => {
+    mix.silent = silent;
+    mix.broken = [{ clipId: "a", asset: "s", frame: 2 }];
+    const w = heard();
+    w.loaded();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(encoder.start).toHaveBeenLastCalledWith(video, { samples: 3200, soundAddOn: true });
+    expect(encoder.addSound).not.toHaveBeenCalled();
+    for (const frame of [1, 2]) {
+      const given: unknown[] = [];
+      encoder.addSound.mockImplementationOnce(async (...sides) => {
+        await new Promise((go) => setTimeout(go, 100));
+        given.push(...sides.map(([first]) => first));
+      });
+      w.frame(frame);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(encoder.addFrame).toHaveBeenCalledTimes(frame);
+      expect(encoder.addSound).toHaveBeenCalledTimes(frame);
+      expect(given).toEqual([1, 0]);
+      // their memory is given back once the encoder has taken them, not before
+      expect(encoder.addSound.mock.lastCall?.map(({ length }) => length)).toEqual([0, 0]);
+    }
+    expect(replies.at(-1)).toMatchObject({
+      type: "done",
+      sound: { delay: 2112, cut: 7, silent, broken: mix.broken },
+      mixed: Uint8Array.of(1, 2),
+    });
+    expect(mix.closed).toBe(1);
+  },
+);
+
+it("hears a finished file: what is silent, what isn't as mixed, and nothing after a cancel", async () => {
+  const samples = 48_000;
+  const tone = Float32Array.from({ length: samples }, (_, i) => 0.5 * Math.sin(i / 20));
+  const none = new Float32Array(samples);
+  const print = new SoundPrinter(samples);
+  print.add(tone, tone);
+  const listen = async (left: Float32Array, right: Float32Array) => {
+    exportSound.mockImplementation(async (_: object, visit: (...sides: object[]) => void) => {
+      visit(left, right);
+    });
+    give({ type: "listen", jobId: 3, size: 5, samples, mixed: print.bytes });
+    await vi.advanceTimersByTimeAsync(0);
+    return replies.at(-1);
+  };
+  const all = Array.from({ length: 10 }, (_, i) => i);
+  expect(await listen(tone, tone)).toEqual({ type: "heard", jobId: 3, silent: false, unlike: [] });
+  expect(await listen(tone, none)).toMatchObject({ silent: false, unlike: all });
+  expect(await listen(none, none)).toMatchObject({ silent: true, unlike: all });
+  exportSound.mockRejectedValue(new Error("no decoder"));
+  give({ type: "listen", jobId: 4, size: 5, samples, mixed: print.bytes });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(replies.at(-1)).toMatchObject({ type: "fatal", jobId: 4, message: "no decoder" });
+  const before = replies.length;
+  let signal: AbortSignal | undefined;
+  exportSound.mockImplementation(async (o: { signal: AbortSignal }) => {
+    signal = o.signal;
+    await new Promise((_, fail) => o.signal.addEventListener("abort", () => fail(new Error("x"))));
+  });
+  give({ type: "listen", jobId: 5, size: 5, samples, mixed: print.bytes });
+  give({ type: "cancel", jobId: 5 });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(signal?.aborted).toBe(true);
+  expect(replies).toHaveLength(before);
+});
+
+it("stops before the first picture when a sound can't be opened, and names it", async () => {
+  mix.bad = [["s", "unreadable"]];
+  const w = heard();
+  w.loaded();
+  await vi.advanceTimersByTimeAsync(0);
+  mix.bad = undefined;
+  expect(encoder.start).not.toHaveBeenCalled();
+  expect(w.sent.some((m) => m.type === "bitmap")).toBe(false);
+  expect(replies.at(-1)).toMatchObject({
+    type: "fatal",
+    blocked: true,
+    sounds: true,
+    problems: [
+      {
+        severity: "error",
+        code: "unreadable-asset-file",
+        path: ["assets", 1, "path"],
+        message: expect.stringContaining("s.wav"),
+      },
+    ],
+  });
+  expect(mix.closed).toBe(1);
+});
+
+const last = () => replies.filter((r) => r.type !== "heartbeat").at(-1);
+it("limits the wait for each sound alone, not for all of them", async () => {
+  const slow = [900, 900, 900];
+  const w = heard({ opens: slow, reads: slow });
+  w.loaded();
+  await vi.advanceTimersByTimeAsync(2700);
+  for (const frame of [1, 2]) {
+    w.frame(frame);
+    await vi.advanceTimersByTimeAsync(2700);
+  }
+  expect(last()).toMatchObject({ type: "done", frames: 2 });
+});
+
+it("waits for main as long as it takes: main limits each read from the disk", async () => {
+  const w = heard({ opens: [10, 10], reads: [10], asks: 60_000 });
+  w.loaded();
+  await vi.advanceTimersByTimeAsync(120_100);
+  expect(encoder.start).toHaveBeenCalledOnce();
+  for (const frame of [1, 2]) {
+    w.frame(frame);
+    await vi.advanceTimersByTimeAsync(60_100);
+  }
+  expect(last()).toMatchObject({ type: "done", frames: 2 });
+});
+
+it.each([
+  ["opened", { opens: [10, 5000] }],
+  ["opened, once main has answered", { opens: [5000], asks: 3000 }],
+  ["read", { reads: [5000] }],
+])("stops when a sound's worker does nothing while it is %s", async (_, times) => {
+  const w = heard(times);
+  w.loaded();
+  await vi.advanceTimersByTimeAsync(20);
+  if ("reads" in times) w.frame(1);
+  await vi.advanceTimersByTimeAsync("asks" in times ? 3900 : 900);
+  expect(last()?.type).not.toBe("fatal");
+  await vi.advanceTimersByTimeAsync(200);
+  expect(last()).toMatchObject({
+    type: "fatal",
+    message: "rendering made no progress for 1000 ms while reading a sound",
+  });
+  expect(mix.closed).toBe(1);
+});
+
+it("doesn't blame the last sound for an encoder that doesn't start", async () => {
+  const w = heard({ opens: [10], asks: 10 });
+  encoder.start.mockImplementationOnce(() => new Promise(() => {}));
+  w.loaded();
+  await vi.advanceTimersByTimeAsync(1100);
+  expect(last()).toMatchObject({
+    type: "fatal",
+    message: "rendering made no progress for 1000 ms while starting the encoder",
+  });
+});
+
+it("keeps the limit of what comes next when an answer for a sound comes late", async () => {
+  const w = heard({ asks: 500 });
+  w.loaded();
+  await vi.advanceTimersByTimeAsync(0);
+  // read ahead by a sound that nobody waits for any more
+  void (made.files as { ask(...of: unknown[]): Promise<unknown> }).ask("s", 0, 1);
+  await vi.advanceTimersByTimeAsync(1100);
+  expect(last()).toMatchObject({
+    type: "fatal",
+    message: "rendering made no progress for 1000 ms while starting the frame",
+  });
+});
+
+it("doesn't blame a sound for an encoder that hangs", async () => {
+  const w = heard({ reads: [10] });
+  w.loaded();
+  await vi.advanceTimersByTimeAsync(0);
+  encoder.addSound.mockImplementationOnce(() => new Promise(() => {}));
+  w.frame(1);
+  await vi.advanceTimersByTimeAsync(1100);
+  expect(last()).toMatchObject({
+    type: "fatal",
+    message: "rendering made no progress for 1000 ms while encoding the sound",
+  });
+});
+
+it("can be cancelled while a sound is opened", async () => {
+  const w = heard({ opens: [900] });
+  w.loaded();
+  await vi.advanceTimersByTimeAsync(100);
+  give({ type: "cancel", jobId: 1 });
+  expect(mix.closed).toBe(1);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(replies.some((r) => r.type === "fatal" || r.type === "done")).toBe(false);
 });
 
 it("reports the current component file to main while it loads", () => {
@@ -624,7 +880,22 @@ it("closes a bitmap on encoder failure", async () => {
   expect(encoder.cancel).toHaveBeenCalledOnce();
   expect(replies.at(-1)).toMatchObject({
     type: "fatal",
-    message: expect.stringContaining("encoder failed"),
+    message: 'The video file couldn\'t be encoded ("no codec"). Try the export again.',
+  });
+});
+it("doesn't blame the picture's encoder when the file can't be finished", async () => {
+  const w = start();
+  w.loaded();
+  await vi.advanceTimersByTimeAsync(0);
+  w.frame(0);
+  await vi.advanceTimersByTimeAsync(0);
+  // the sound's encoder can fail here too, and nothing says which it was
+  encoder.finish.mockRejectedValueOnce(new Error("Flushing error."));
+  w.frame(1);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(replies.at(-1)).toMatchObject({
+    type: "fatal",
+    message: 'The video file couldn\'t be encoded ("Flushing error."). Try the export again.',
   });
 });
 it("cancels while finalizing without publishing a late reply", async () => {
@@ -636,8 +907,8 @@ it("cancels while finalizing without publishing a late reply", async () => {
   let finish = () => {};
   encoder.finish.mockImplementationOnce(
     () =>
-      new Promise<void>((r) => {
-        finish = r;
+      new Promise<{ delay: number }>((r) => {
+        finish = () => r({ delay: 0 });
       }),
   );
   w.frame(1);

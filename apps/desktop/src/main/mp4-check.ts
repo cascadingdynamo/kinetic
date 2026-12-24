@@ -4,21 +4,25 @@
  * mark stay on disk.
  */
 import type { FileHandle } from "node:fs/promises";
+import {
+  isPlainAac,
+  MAX_SOUND_DELAY,
+  AAC_PACKET as PACKET,
+  soundPackets,
+} from "../shared/export-sound.js";
 import { exportReadBudget, type VideoSpec } from "../worker/protocol.js";
 
 /** The sound a video must hold: AAC-LC in stereo at `RATE`. */
 export interface SoundSpec {
   /**
    * The samples of silence the encoder put first, as measured. The file must skip exactly these.
-   * Known from the encoder's first packet: check that it is a whole number from 0 to 4,096 before
-   * the first frame is drawn, and that the encoder's AAC config is one `checkAac` accepts. Refused
-   * only here, either costs the whole export.
+   * The host page checks it and the encoder's AAC config before the first frame is drawn
+   * (`soundSource`): refused only here, either would cost the whole export.
    */
   delay: number;
 }
 const RATE = 48_000;
-/** Samples in one AAC packet, and the most bytes the standard allows it in stereo. */
-const PACKET = 1024;
+/** The most bytes the standard allows an AAC packet in stereo. */
 const PACKET_BYTES = 1536;
 
 function requireThat(ok: boolean, check: string): asserts ok {
@@ -36,9 +40,10 @@ async function read(file: FileHandle, at: number, length: number): Promise<Buffe
   return b;
 }
 
-/** Only for a checked open export. Keep the handle alive while a canceled read finishes. */
-export function sampleReader(file: FileHandle, size: number) {
-  const charge = exportReadBudget(size);
+/** Only for a checked open export. Keep the handle alive while a canceled read finishes. `seconds`:
+    the length of the sound that is read (`exportReadBudget`). */
+export function sampleReader(file: FileHandle, size: number, seconds?: number) {
+  const charge = exportReadBudget(size, seconds);
   const pending = new Set<Promise<Buffer>>();
   let requested = 0;
   let completed = 0;
@@ -263,10 +268,7 @@ function checkAac(stsd: Buffer): void {
   const es = descriptor(box(children(entry.subarray(28), ["esds"]), "esds", 4).subarray(4), 3);
   const decoder = descriptor(es.subarray(3), 4);
   const config = descriptor(decoder.subarray(13), 5);
-  // AAC-LC, 48 kHz, stereo, 1,024 samples a packet. FFmpeg's encoder adds that the sound has no
-  // extension (SBR). Anything else could hold one, which some decoders search for in every byte.
-  const plain = ["1190", "119056e500"].includes(config.toString("hex"));
-  requireThat(es[2] === 0 && decoder[0] === 0x40 && plain, "sound format");
+  requireThat(es[2] === 0 && decoder[0] === 0x40 && isPlainAac(config), "sound format");
 }
 
 /** Counts the packets. Together they last `length` samples. */
@@ -357,7 +359,7 @@ export async function checkMp4(
   { sound, signal }: { sound?: SoundSpec | undefined; signal?: AbortSignal | undefined } = {},
 ): Promise<void> {
   const delay = sound?.delay ?? 0;
-  requireThat(Number.isInteger(delay) && delay >= 0 && delay <= 4 * PACKET, "sound delay");
+  requireThat(Number.isInteger(delay) && delay >= 0 && delay <= MAX_SOUND_DELAY, "sound delay");
   let pos = 0;
   async function header() {
     signal?.throwIfAborted();
@@ -380,7 +382,7 @@ export async function checkMp4(
   const first = await header();
   requireThat(first.name === "ftyp" && first.length >= 8, "ftyp");
   const movie = await header();
-  const packets = sound ? Math.ceil(((spec.total / spec.fps) * RATE + delay) / PACKET) + 2 : 0;
+  const packets = sound ? soundPackets((spec.total / spec.fps) * RATE, delay) : 0;
   requireThat(
     movie.name === "moov" &&
       movie.length <= Math.min(64 * 1024 * 1024, 65536 + 64 * (spec.total + packets)),
