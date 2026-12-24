@@ -33,6 +33,8 @@ const TIMERS: Record<string, string> = {
   SHOW_JOB_AFTER_MS: "how long an import runs before the status bar shows it",
   HOLD_MS: "how long Play waits for its sounds before the picture goes on",
   LOST_MS: "how long the heard time stands still before the sound output counts as lost",
+  ASSET_HOLD_MS: "how long an asset's own sound waits for its file and the output",
+  END_MS: "how often it is looked whether an asset's own sound has ended",
   PUMP_MS: "how often the sound player looks whether the output needs more",
   REOPEN_MS: "how long a new sound output may be silent before it is opened again",
   REST_MS: "how long after the last sound the output is given back",

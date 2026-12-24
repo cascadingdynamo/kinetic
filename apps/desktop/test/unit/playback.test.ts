@@ -983,6 +983,34 @@ describe("the project's sound", () => {
   });
 });
 
+describe("an asset's own sound", () => {
+  it("and the Preview never play together, and moving the playhead leaves it alone", () => {
+    const cut = vi.spyOn(sound.player, "stop");
+    vi.stubGlobal("window", {
+      kinetic: { project: { publishComponents() {}, soundPiece: async () => null } },
+    });
+    useStore.setState((s) => ({
+      project: s.project && { ...s.project, waveSources: { s: "file-s" }, sessionId: 1 },
+    }));
+    st().shuttle(1);
+    st().shuttle(1);
+    st().playAsset("s");
+    expect(st()).toMatchObject({ playingAsset: "s", playback: { playing: false, speed: 1 } });
+    cut.mockClear();
+    st().setFrame(20);
+    expect(cut).not.toHaveBeenCalled();
+    expect(st().playingAsset).toBe("s");
+    for (const play of [() => st().play(), () => st().shuttle(-1)]) {
+      st().playAsset("s");
+      play();
+      expect(st()).toMatchObject({ playingAsset: null, playback: { playing: true } });
+    }
+    st().playAsset("s");
+    st().closeProject();
+    expect(st().playingAsset).toBeNull();
+  });
+});
+
 describe("a file on its way (an asset an edit just added)", () => {
   const FONT = { id: "a1", type: "font", path: "assets/fonts/f.ttf" };
   const doc = (assets: unknown[]) => ({

@@ -182,14 +182,15 @@ export class SoundPlayer {
     this.output?.mute(muted, this.output.time());
   }
 
-  /** A new anchor: time is 0 again. Null: played without sound. */
-  anchor(played: Played | null): void {
+  /** A new anchor: time is 0 again. Null: played without sound. `hold`: how long it may wait for
+      its sounds and the output (`PlayClock.start`). */
+  anchor(played: Played | null, hold?: number): void {
     this.breakOff();
     this.run = played;
     this.ending = false;
     this.given.clear();
     const sounds = played !== null && this.sounding.items.length > 0;
-    this.clock.start(this.now(), sounds);
+    this.clock.start(this.now(), sounds, hold);
     if (sounds) this.start();
   }
 
@@ -295,14 +296,18 @@ export class SoundPlayer {
     this.tell(this.failures, this.toldMissing);
   }
 
-  /** What isn't heard yet is dropped, with a short fade. */
+  /** What isn't heard yet is dropped, with a short fade; at once while muted, as what comes next
+      may be heard. */
   private breakOff(): void {
     this.reading.abort();
     this.reading = new AbortController();
     this.plans = [];
     this.planned = 0;
     this.stale = false;
-    if (this.output && this.base !== undefined) this.fadeOut(this.output.time() + SOONEST);
+    if (this.output && this.base !== undefined) {
+      if (this.muted) this.cut(this.output.time());
+      else this.fadeOut(this.output.time() + SOONEST);
+    }
     this.base = undefined;
     this.safe = Number.POSITIVE_INFINITY;
     this.held = false;
@@ -534,7 +539,8 @@ export class SoundPlayer {
     );
   }
 
-  private async factsOf(name: string, signal?: AbortSignal): Promise<SoundFacts | undefined> {
+  /** Opens a sound. Undefined when it can't be had, which `tell` hears. */
+  async factsOf(name: string, signal?: AbortSignal): Promise<SoundFacts | undefined> {
     const { files } = this;
     if (!files || this.given.has(name)) return undefined;
     const known = this.facts.get(name);

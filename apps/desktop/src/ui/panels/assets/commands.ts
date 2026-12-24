@@ -1,6 +1,6 @@
 /**
- * The Assets panel's commands: the order of its list, Show Unused Assets Only, and Select Asset's
- * Clips. The panel's own menus are their menu way, so they are in no menu-bar menu.
+ * The Assets panel's commands: the order of its list, Show Unused Assets Only, Play/Stop Sound, and
+ * Select Asset's Clips. The panel's own menus are their menu way, so they are in no menu-bar menu.
  */
 import { clipsByAsset, createOperationContext, type ProjectDoc } from "@kinetic/project";
 import { replaceSelection } from "../../../shared/selection.js";
@@ -19,7 +19,7 @@ import { getValue } from "../../settings/registry.js";
 import { useStore } from "../../store.js";
 import { currentTimelineModel } from "../timeline/use-model.js";
 import { timelineViewport } from "../timeline/viewport-handle.js";
-import type { AssetRow } from "./assets-view.js";
+import { type AssetRow, whyNotPlayable } from "./assets-view.js";
 
 /** Shows only what no clip uses, or everything; a failed save says so. */
 export function setUnusedOnly(on: boolean): Promise<boolean> {
@@ -29,15 +29,17 @@ export function setUnusedOnly(on: boolean): Promise<boolean> {
 }
 const unusedOnly = () => getValue(ASSETS_UNUSED_ONLY_ID) === true;
 
-/** Select Asset's Clips, in the list; a row matches it itself (after a mouse click no panel shortcut
-    runs). */
+/** Select Asset's Clips and Play/Stop Sound, in the list; a row matches them itself (after a mouse
+    click no panel shortcut runs). */
 export const SELECT_CLIPS_KEY = "Shift+Enter";
+export const PLAY_KEY = "P";
 
-type Chosen = Pick<AssetRow, "id" | "uses">;
+type Chosen = Pick<AssetRow, "id" | "uses" | "kind" | "file">;
 let chosen: Chosen | null = null;
 /** The list says which row the keyboard or a click was on last, null without one. */
 export function setChosenAsset(row: Chosen | null): void {
-  if (row?.id === chosen?.id && row?.uses === chosen?.uses) return;
+  const same = (["id", "uses", "kind", "file"] as const).every((k) => row?.[k] === chosen?.[k]);
+  if (same) return;
   chosen = row;
   commandStatesChanged();
 }
@@ -54,6 +56,12 @@ export function selectClipsOf(asset: string): void {
   const model = currentTimelineModel();
   const track = model.tracks[model.clips.get(last)?.track ?? -1];
   if (track) timelineViewport()?.reveal?.(track.id, last);
+}
+
+/** Plays the sound from its start, or stops it while it plays; nothing for one that can't be. */
+export function togglePlaying(row: Pick<AssetRow, "id" | "kind" | "file">): void {
+  const { playingAsset, playAsset } = useStore.getState();
+  if (whyNotPlayable(row) === undefined) playAsset(playingAsset === row.id ? null : row.id);
 }
 
 const sort = (
@@ -115,6 +123,25 @@ export function registerAssetsCommands(): () => void {
       run: async () => void (await setUnusedOnly(!unusedOnly())),
     },
     {
+      id: "assets.play",
+      get title() {
+        return t("command.assets.play");
+      },
+      get does() {
+        return t("command.assets.play.does");
+      },
+      category: "Playback",
+      menu: false,
+      needsProject: true,
+      needsPanel: "assets",
+      panelShortcut: ".k-assets-list",
+      shortcut: PLAY_KEY,
+      unavailable: () => (chosen ? whyNotPlayable(chosen) : t("command.assets.noneChosen")),
+      run: () => {
+        if (chosen) togglePlaying(chosen);
+      },
+    },
+    {
       id: "assets.selectClips",
       get title() {
         return t("command.assets.selectClips");
@@ -129,7 +156,7 @@ export function registerAssetsCommands(): () => void {
       panelShortcut: ".k-assets-list",
       shortcut: SELECT_CLIPS_KEY,
       unavailable: () => {
-        if (!chosen) return t("command.assets.selectClips.none");
+        if (!chosen) return t("command.assets.noneChosen");
         return chosen.uses === 0 ? t("command.assets.selectClips.unused") : undefined;
       },
       run: () => {

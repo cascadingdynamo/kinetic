@@ -117,10 +117,16 @@ window.heard = {
     const wall = last[0] - first[0];
     return { back, drift: last[1] - first[1] - wall, output: given - wall, outputs, behind, ahead };
   },
-  compare: async (played, solo = []) => {
+  // with an asset: that one played by itself, whole
+  compare: async (played, solo = [], asset) => {
     const run = runs.at(-1);
-    const items = resolveSound(soloView(project().load.project, solo));
-    const out = { blocks: run.length, first: run[0].pos, late: 0, wrong: 0, gaps: 0, steps: 0, held: 0, loud: 0 };
+    let items = resolveSound(soloView(project().load.project, solo));
+    if (asset) {
+      const { seconds } = await window.kinetic.project.soundPiece(project().waveSources[asset], 0, 0, project().sessionId);
+      const end = Math.ceil(seconds * 48000);
+      items = [{ clipId: asset, asset, start: 0, end, contentStart: 0, volume: 1 }];
+    }
+    const out = { blocks: run.length, missing: (items[0]?.end ?? 0) - run.reduce((n, b) => n + b.left.length, 0), first: run[0].pos, late: 0, wrong: 0, gaps: 0, steps: 0, held: 0, loud: 0 };
     for (const [i, b] of run.entries()) {
       const before = run[i - 1];
       if (b.held) out.held++;
@@ -386,6 +392,35 @@ describe("sound in the Preview", () => {
     expect(await a.ui("window.heard.times().back")).toBe(0);
     // still muted
     expect(await state()).toEqual(before);
+  }, 120_000);
+
+  it("an asset played by itself is its file, whole, while the Preview is muted; then the project again", async () => {
+    const a = await open([MUSIC]);
+    const muted = () => a.ui("window.__kineticPreview.sound.muted");
+    await a.ui("window.__kineticTest.api.runCommand('playback.mute').then(() => 0)");
+    await a.ui(`${STORE}.play()`);
+    await blocks(a, 5);
+    expect(await muted()).toBe(true);
+    // on no clip, and an MP3: read from its start
+    await a.ui(`${STORE}.playAsset("tone.mp3")`);
+    expect(await muted()).toBe(false);
+    expect(await a.ui(`${STORE}.playback.playing`)).toBe(false);
+    await a.waitFor(`${STORE}.playingAsset === null`, { label: "its end", timeoutMs: 60_000 });
+    expect(await muted()).toBe(true);
+    const own = (await a.ui(
+      'window.heard.compare({ frame: 0, fps: 48000 }, [], "tone.mp3")',
+    )) as Record<string, number>;
+    expect(own).toMatchObject({ ...EXACT, first: 0, missing: 0 });
+    expect(own.loud).toBeGreaterThan(10_000);
+    // nothing more goes out until the next Play, which is the project's sound, muted as before
+    await a.ui(`window.heard.forget(), ${STORE}.setFrame(30), 0`);
+    await a.settle();
+    expect(await a.ui("window.heard.blocks()")).toBe(0);
+    await a.ui(`${STORE}.play()`);
+    await blocks(a, 5);
+    await a.ui(`${STORE}.pause()`);
+    expect(await compare(a, { frame: 30, lo: 0, hi: 719 })).toMatchObject(EXACT);
+    expect(await muted()).toBe(true);
   }, 120_000);
 
   it("the output falls silent and comes back without a click", async () => {
