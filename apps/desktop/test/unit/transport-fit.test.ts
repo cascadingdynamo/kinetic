@@ -1,5 +1,5 @@
 /** What the Preview's controls show at a width: Export stays in the row while the time fits, and
-    Mute takes only room that nothing else has. */
+    Mute is in it only while the four tools are, and folds once for good. */
 import { expect, it } from "vitest";
 import { fitTransport } from "../../src/ui/panels/preview/transport-fit.js";
 

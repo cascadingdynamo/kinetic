@@ -311,7 +311,7 @@ describe("the core settings", () => {
       expect(s.since, s.id).toBe(
         {
           "kinetic.editing.timeFormat": "0.11.0",
-          "kinetic.preview.muted": "0.72.0",
+          "kinetic.preview.muted": "0.73.0",
           "kinetic.appearance.paletteRows": "0.19.0",
           "kinetic.codeEditor.tabPosition": "0.29.0",
           "kinetic.preview.playRange": "0.27.0",
