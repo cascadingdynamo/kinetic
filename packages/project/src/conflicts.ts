@@ -187,17 +187,22 @@ export const isUnfollowable = (t: Touched): boolean =>
 
 /** The frame members of project.json outside its clips, and those of a clip itself. */
 const PROJECT_FRAMES = FRAME_FIELD_PATHS.map((f) => f.split(".")).filter((p) => p[0] !== "tracks");
+/** Whether `path` is inside `frame`, a member of `PROJECT_FRAMES` ("*": any item), or holds it. */
+const towards = (path: readonly string[], frame: readonly string[]): boolean =>
+  path.every((k, i) => k === frame[i] || (frame[i] === "*" && !k.startsWith("#")));
 const CLIP_FRAMES = new Set(
   FRAME_FIELD_PATHS.map((f) => f.split(".")).flatMap((p) =>
     p[0] === "tracks" && p.length === 5 ? p.slice(4) : [],
   ),
 );
 
-/** Whether `t` is one frame: the project's length, a clip's start, length or offset, a key's. */
+/** Whether `t` is one frame: the project's length, a marker's, a clip's start, length or offset,
+    a key's. */
 export const isFrame = (t: Touched): boolean =>
   isValue(t) &&
   (t.clip === undefined
-    ? t.path.length > 0 && PROJECT_FRAMES.some((p) => p.join(".") === t.path.join("."))
+    ? t.path.length > 0 &&
+      PROJECT_FRAMES.some((p) => p.length === t.path.length && towards(t.path, p))
     : (t.path.length === 1 && CLIP_FRAMES.has(t.path[0] as string)) || isKeyFrameLeaf(t.path));
 
 /** Whether a value has keys in it (a loop, never recursion: a value may be very deep). */
@@ -217,7 +222,7 @@ function hasKeys(value: unknown): boolean {
 function carriesFrames(doc: ProjectDoc, t: Value, ctx: OperationContext): boolean {
   if (isFrame(t)) return true;
   const p = t.path;
-  if (t.clip === undefined) return PROJECT_FRAMES.some((f) => p.every((x, i) => x === f[i]));
+  if (t.clip === undefined) return PROJECT_FRAMES.some((f) => towards(p, f));
   const clip = valueAt(doc, { clip: t.clip, path: [] });
   if (!isObj(clip)) return false;
   // a key itself, or a list of them

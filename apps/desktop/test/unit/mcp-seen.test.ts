@@ -1169,6 +1169,87 @@ describe("values that aren't simple", () => {
   });
 });
 
+describe("markers", () => {
+  const goal = { id: "mk_goal", name: "Goal", frame: 212 };
+  const to = (frame: number): Call => ({ type: "moveMarker", payload: { marker: goal.id, frame } });
+  const name: Call = { type: "setMarkerName", payload: { marker: goal.id, name: "Hit" } };
+  const remove: Call = { type: "removeMarker", payload: { marker: goal.id } };
+  const another: Call = { type: "addMarker", payload: { marker: { name: "Kick", frame: 9 } } };
+  const start = async (markers: object[] = [goal]) => {
+    write(doc({ markers }));
+    return a.find();
+  };
+  const userMoves = () =>
+    a.save((d) => {
+      d.markers[0].frame = 230;
+    });
+
+  it("one that moved since is refused, with the find that shows it", async () => {
+    const id = await start();
+    userMoves();
+    const refusal = await refusedThenPasses("conflict.changedSince", id, to(200));
+    expect(refusal.message).toContain("230");
+    expect(nextCall(refusal)).toMatchObject({ kind: "marker", item: goal.id });
+    expect(a.json().markers).toEqual([{ ...goal, frame: 200 }]);
+  });
+
+  it("a find that shows its frame is enough to move it: by kind, by name, or near it", async () => {
+    for (const input of [{ kind: "marker" }, { item: "Goal" }, { near: "Goal" }, {}] as const) {
+      const id = await start();
+      userMoves();
+      await passes(await a.find({ ...input, read_id: id }), to(200));
+    }
+  });
+
+  it("one an agent wasn't shown holds back nothing else", async () => {
+    const id = await start([]);
+    a.save((d) => {
+      d.markers.push(goal);
+    });
+    await passes(id, set("b", "x"));
+    await passes(id, another);
+    await passes(id, move("b", 70));
+    // and it can't be written over unseen
+    await refusedThenPasses("conflict.changedSince", id, remove);
+  });
+
+  it("nor does one that changed hold back another", async () => {
+    const id = await start([goal, { id: "mk_two", frame: 5 }]);
+    userMoves();
+    await passes(id, { type: "moveMarker", payload: { marker: "mk_two", frame: 6 } });
+    await passes(id, name);
+  });
+
+  it("changed_by_others tells which came, changed or went, once", async () => {
+    const id = await start([goal, { id: "mk_two", frame: 5 }]);
+    a.save((d) => {
+      d.markers = [
+        { ...goal, frame: 230 },
+        { id: "mk_new", frame: 7 },
+      ];
+    });
+    const { answer } = await a.page({ changed_by_others: true, read_id: id });
+    expect(answer.items).toEqual([
+      expect.objectContaining({ kind: "marker", id: "mk_new", at_frame: 7 }),
+      expect.objectContaining({ kind: "marker", id: "mk_goal", at_frame: 230 }),
+      expect.objectContaining({ kind: "removed", id: "mk_two", was: "marker" }),
+    ]);
+    const again = await a.page({ changed_by_others: true, read_id: answer.read_id });
+    expect(again.answer.items).toEqual([]);
+    const only = await a.page({ changed_by_others: true, read_id: id, kind: "marker" });
+    expect(only.answer.items).toHaveLength(3);
+  });
+
+  it("after a restart each write is refused until its marker was shown, and leads on", async () => {
+    for (const call of [to(200), name, remove, { type: "updateSettings", payload: { fps: 60 } }]) {
+      write(doc({ markers: [goal, { id: "mk_two", frame: 5 }] }));
+      const id = await a.find({ ...only("a"), read_id: await goneId() });
+      await refusedThenPasses("read.refresh", id, call as Call);
+      await passes(id, another);
+    }
+  });
+});
+
 describe("the refusal's own next call works as written", () => {
   const rate: Call = { type: "updateSettings", payload: { fps: 60 } };
 

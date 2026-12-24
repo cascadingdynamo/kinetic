@@ -23,9 +23,12 @@ import { isKeyFrameLeaf } from "../src/touched.js";
 import { clip, editingDoc } from "./fixtures.js";
 import { mainProject } from "./main-oracle.js";
 import { noNewIds, testContext } from "./operation-kit.js";
-import { clipOf, randomCall, ridesClip, seeded } from "./random-edits.js";
+import { randomCall as anyCall, clipOf, ridesClip, seeded } from "./random-edits.js";
 
 const main = await mainProject();
+
+/** A random call without markers: main has none to compare with. */
+const randomCall = (d: ProjectDoc, rnd: () => number, n: number) => anyCall(d, rnd, n, false);
 
 const SEEDS = 4000 * Number(env.KINETIC_FUZZ_SEEDS ?? 1);
 

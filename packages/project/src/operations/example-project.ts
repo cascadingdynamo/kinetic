@@ -10,6 +10,7 @@ import type { ProjectDoc } from "./types.js";
  * - tracks, bottom to top: `background` (clip `bg`), `main` (`title` with a keyframed size and
  *   the modifiers `shadow` and `blur`; `box`), `locked` (a locked track: `mark`), `audio` (an
  *   audio track: `song`);
+ * - one marker: `mk_drop`, named Drop, where `box` starts;
  * - one muted check: `offscreen` for `box`.
  */
 export function exampleProject(): ProjectDoc {
@@ -22,6 +23,7 @@ export function exampleProject(): ProjectDoc {
       { id: "inter", type: "font", path: "fonts/Inter-Bold.ttf" },
       { id: "heading", type: "font", path: "fonts/Heading.ttf" },
     ],
+    markers: [{ id: "mk_drop", name: "Drop", frame: 120 }],
     tracks: [
       {
         id: "background",

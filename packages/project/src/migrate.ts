@@ -39,13 +39,13 @@ export const V1_COLLIDING_KEYS = {
 } as const;
 
 /**
- * Keys a v2 file could hold as unknown members on a clip that v3 gives a meaning (content time,
- * ADR 0014). The upgrade moves each aside (`v2_<key>`), as for v1. By the clip's kind (its
- * track's): an audio clip has only `offset`, so its `seed` and `contentLength` stay as they were,
- * unknown members, with no warning.
+ * Keys a v2 file could hold as unknown members that v3 gives a meaning: a clip's content time
+ * (ADR 0014) and the project's markers (ADR 0021). The upgrade moves each aside (`v2_<key>`), as
+ * for v1. By the clip's kind (its track's): an audio clip has only `offset`, so its `seed` and
+ * `contentLength` stay as they were, unknown members, with no warning.
  */
 export const V2_COLLIDING_KEYS = {
-  project: [],
+  project: ["markers"],
   track: [],
   clip: ["offset", "contentLength", "seed"],
   audioClip: ["offset"],

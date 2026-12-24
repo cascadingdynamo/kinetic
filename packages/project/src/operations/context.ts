@@ -13,7 +13,7 @@ import { BUILTIN_MODIFIERS, type ModifierRegistry, type PropDef } from "@kinetic
  * gains types (plugins) needs no change in the operations. Main passes the built-ins.
  *
  * `newId`: a fresh id with the given prefix (`c` clip, `t` track, `k` keyframe, `m` modifier,
- * `a` asset). The ids are random, not checked against a document: operations take them through
+ * `a` asset, `mk` marker). The ids are random, not checked against a document: operations take them through
  * `freshId`, which skips any the document already holds.
  */
 export interface OperationContext {
@@ -28,7 +28,7 @@ export interface OperationContext {
   checkScope?: "touched" | "document";
 }
 
-export type IdPrefix = "c" | "t" | "k" | "m" | "a";
+export type IdPrefix = "c" | "t" | "k" | "m" | "a" | "mk";
 
 const webCrypto = (
   globalThis as unknown as {
@@ -88,7 +88,7 @@ export function recordingContext(ctx: OperationContext): { ctx: OperationContext
 }
 
 /** The form of an id `createOperationContext` makes (`<prefix>_` then base-36 characters). */
-const MADE_ID = /^([ctkma])_[0-9a-z]{1,32}$/;
+const MADE_ID = /^(mk|[ctkma])_[0-9a-z]{1,32}$/;
 
 /**
  * `ctx` that gives the ids in `ids` first, per kind and in order, then random ones again. An id

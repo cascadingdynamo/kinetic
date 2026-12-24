@@ -113,8 +113,9 @@ describe("changedSince and conflictRefusal", () => {
   });
 
   it("upgraded base: migrated, so untouched values do not change", () => {
-    const v2 = { ...exampleProject(), schemaVersion: 2 };
-    const now = exampleProject();
+    // version 2 has no markers
+    const { markers: _, ...now } = exampleProject();
+    const v2 = { ...now, schemaVersion: 2 };
     expect(changedSince(v2, now)).toEqual([]);
     expect(changedSince(v2, withOpacity(now, 0.4))).toEqual(
       touchedValues(now, withOpacity(now, 0.4)),
