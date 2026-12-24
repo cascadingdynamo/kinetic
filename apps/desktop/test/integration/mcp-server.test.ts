@@ -255,15 +255,15 @@ describe("kinetic mcp", () => {
     expect(existsSync(join(place.project, "a.mp4"))).toBe(false);
   });
 
-  it("hears an old read_id or cursor in a refused call, and never edits over the user's change", async () => {
-    const file = join(place.project, "project.json");
-    const refused: [string, string, (read_id: string) => object][] = [
-      ["find.cursorGone", "find", () => ({ cursor: `cur_${"01234567".repeat(4)}` })],
-      ["find.badRange", "find", (read_id) => ({ from_frame: 9, to_frame: 1, read_id })],
-      ["arguments.unknown", "find", (read_id) => ({ read_id, nothing: 1 })],
-      ["arguments.missing", "edit", (read_id) => ({ read_id })],
-    ];
-    for (const [code, tool, input] of refused) {
+  it.each<[string, string, (read_id: string) => object]>([
+    ["find.cursorGone", "find", () => ({ cursor: `cur_${"01234567".repeat(4)}` })],
+    ["find.badRange", "find", (read_id) => ({ from_frame: 9, to_frame: 1, read_id })],
+    ["arguments.unknown", "find", (read_id) => ({ read_id, nothing: 1 })],
+    ["arguments.missing", "edit", (read_id) => ({ read_id })],
+  ])(
+    "hears an old read_id or cursor in a refused call (%s), and never edits over the user's change",
+    async (code, tool, input) => {
+      const file = join(place.project, "project.json");
       const before = await place.serve();
       await before.hello();
       const old = await before.look();
@@ -283,8 +283,8 @@ describe("kinetic mcp", () => {
       await server.resize(await server.look(), 7);
       expect(place.size()).toBe(7);
       await server.end();
-    }
-  });
+    },
+  );
 
   it("runs edits sent together in their order", async () => {
     const server = await place.serve();

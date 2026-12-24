@@ -4,7 +4,7 @@
  * and the like, which the edit menus' roles run) use it. The ways to the system's clipboard that a
  * page has are refused with an error: `document.execCommand`, `navigator.clipboard` and the keys.
  */
-import type { WebContents } from "electron";
+import type { ClipboardItem, WebContents } from "electron";
 
 type Page = Pick<WebContents, "executeJavaScript" | "insertText" | "delete" | "on">;
 
@@ -16,15 +16,25 @@ export function giveOwnClipboard(
   onPage: (each: (page: Page) => void) => void,
 ): void {
   let text = "";
+  /** A picture that was copied after the text, in its place. */
+  let picture: ClipboardItem[] = [];
+  const put = (t: string) => {
+    text = t;
+    picture = [];
+  };
   const own: Record<string, unknown> = {
-    writeText: async (t: string) => {
-      text = t;
-    },
+    writeText: async (t: string) => put(t),
     readText: async () => text,
-    has: async (type: string) => type === "text/plain" && text !== "",
-    clear: () => {
-      text = "";
+    write: async (items: ClipboardItem[]) => {
+      if (!items.every((i) => i.types.join() === "image/png"))
+        throw new Error(`only image/png: anything else is ${REFUSED}`);
+      put("");
+      picture = items;
     },
+    read: async () => picture,
+    has: async (type: string) =>
+      type === "text/plain" ? text !== "" : type === "image/png" && picture.length > 0,
+    clear: () => put(""),
   };
   const refuse = (name: string) => () => {
     throw new Error(`${name} is ${REFUSED}`);
@@ -43,7 +53,7 @@ export function giveOwnClipboard(
         own: boolean;
       };
       if (got.text === "") return;
-      text = got.text;
+      put(got.text);
       if (cut && !got.own) page.delete();
     };
     const paste = async () => {

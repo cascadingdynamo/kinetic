@@ -46,6 +46,21 @@ export const StateSchema = z.looseObject({
   windows: z.record(z.string(), SavedPlaceSchema).optional(),
   /** The times of the update checks (`main/update-checks.ts`). Written by main only. */
   updateChecks: UpdateTimingSchema.optional(),
+  /** The export that runs, first, and earlier ones whose unfinished file couldn't be looked for or
+      removed, so that the next start can remove what they left (`main/app-export.ts`); `saved`:
+      the name the video gets, once that is chosen beside `out`. Only the latest ones, since a drive
+      may never come back. Written by main only. */
+  exporting: z
+    .array(
+      z.object({ out: z.string(), pid: z.number().int().min(1), saved: z.string().optional() }),
+    )
+    .transform((a) => a.slice(0, MAX_RECENT))
+    .optional(),
+  /** Where each project was last exported to, the latest first. Written by main only. */
+  exportPlaces: z
+    .array(z.object({ project: z.string(), folder: z.string(), name: z.string() }))
+    .transform((a) => a.slice(0, MAX_RECENT))
+    .optional(),
   // `safeZonesShowOptional` was here until Task 18: it is the user setting
   // `kinetic.preview.safeZones.showOptional` now (moved by settings-migrate.ts); an older value
   // left behind is kept as a field this build doesn't know, and never read.

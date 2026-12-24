@@ -86,7 +86,7 @@
   display: flex;
   align-items: stretch;
 }
-/* The imports under way, over the app's version: room for both is held while there are none
+/* The imports or the export under way, over the app's version: room for both is held while there are none
    ("Importing 100%" and Cancel). */
 .k-job {
   display: grid;
@@ -100,6 +100,11 @@
   display: flex;
   grid-area: 1 / 1;
   align-items: center;
+}
+/* the export's button is as wide as the place, whatever it shows */
+.k-job-now--export {
+  width: 100%;
+  align-items: stretch;
 }
 .k-job[data-job] > .k-job-idle {
   visibility: hidden;

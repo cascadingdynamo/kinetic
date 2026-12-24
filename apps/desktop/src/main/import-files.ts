@@ -14,7 +14,11 @@
  *   the folder removes both once their process is gone. Only a kill in the instant between making
  *   that small file and writing its line leaves an empty one, which nobody can tell from a
  *   person's own, so it stays.
+ * - A HEIC photo is converted in a private folder of the system's temporary files, removed when
+ *   the import ends. After a kill the system clears it.
  */
+import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { BUILTIN_MODIFIERS, fileNamed, type Sentence, say } from "@kinetic/engine";
 import {
@@ -37,10 +41,11 @@ import {
   unlinkWithRetry,
 } from "./atomic-file.js";
 import { pidAlive } from "./export-partial.js";
+import { type ConvertHeic, systemHeic } from "./heic.js";
 import { reasonOf } from "./keyed-file.js";
 import { isInside } from "./library.js";
 import { pathToGive } from "./mcp/quote.js";
-import { type MediaFacts, mediaFacts } from "./media-header.js";
+import { heicFacts, type MediaFacts, mediaFacts } from "./media-header.js";
 import { LOCAL_DIR } from "./project-local.js";
 import { planWrite, writeDocumentOf } from "./project-write.js";
 import { AsarPathError, LinkReadError, refuseAsarFile, traceLinks } from "./way-out.js";
@@ -100,6 +105,11 @@ export interface ImportOptions {
   signal?: AbortSignal;
   /** Bytes copied, of all there are to copy. */
   progress?(done: number, total: number): void;
+  /** A HEIC photo is about to be converted, before any copying: how many of the files given come
+      before it, of all. */
+  converting?(before: number, total: number): void;
+  /** Converts HEIC photos; null refuses them. Left out: what this system brings. */
+  heic?: ConvertHeic | null;
   /** Whether a process runs; tests pass a fake. */
   alive?: (pid: number) => boolean;
 }
@@ -188,6 +198,8 @@ interface Source {
   real: string;
   stamp: FileStamp;
   facts: MediaFacts;
+  /** What its copy is called, when not as the file given: `real` is then a converted photo. */
+  name?: string;
 }
 /** An asset of the project, or one this import adds. */
 interface Known {
@@ -216,6 +228,23 @@ const diskFull = (short?: number): Refusal => ({
       ? say`The disk is full. Free ${amount(short)}, then import again.`
       : say`The disk is full. Free some space, then import again.`,
 });
+/** The disk of the temporary files, which can be another than the project's. */
+const workFull = (short?: number) =>
+  new Stopped({
+    code: "import.diskFull",
+    message:
+      short === undefined
+        ? say`This Mac's own disk is full, and converting HEIC photos needs room there. Free some space, then import again.`
+        : say`This Mac's own disk is full, and converting HEIC photos needs room there. Free ${amount(short)}, then import again.`,
+  });
+const unconverted = () =>
+  new Refused({
+    code: "import.heicFailed",
+    why: say`This Mac couldn't convert the HEIC photo, which may be damaged. Save it as JPEG, then import that.`,
+  });
+/** How a whole file of each kind ends. */
+const ENDS = { jpeg: Buffer.from("ffd9", "hex"), png: Buffer.from("49454e44ae426082", "hex") };
+
 const CANCELED: Refusal = {
   code: "import.canceled",
   message: say`The import was canceled. Nothing was added.`,
@@ -269,6 +298,7 @@ export async function importFiles(o: ImportOptions): Promise<ImportResult> {
     return { ok: false, refusal: { code: "import.disk", message }, refused };
   } finally {
     for (const c of copies) inUse.delete(c.at);
+    await run.removeWork();
   }
 }
 
@@ -307,6 +337,8 @@ class Import {
   #listed = new Set<string>();
   /** The asset ids there were at the last look (`#listedNow`). */
   #idsNow = new Set<unknown>();
+  /** The folder HEIC photos are converted in, once there is one. */
+  #work: string | undefined;
   /** Where each asset path leads, by path. */
   readonly #places = new Map<string, string>();
 
@@ -469,6 +501,12 @@ class Import {
     for (const c of this.copies) if (!listed.has(nameKey(c.at))) await removeOurs(c, this.io);
   }
 
+  async removeWork(): Promise<void> {
+    // retried: a converter that was just stopped can still be writing
+    if (this.#work)
+      await rm(this.#work, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+  }
+
   /** Reads the project, and refuses before any copying what the write would refuse after it. */
   async #openProject(): Promise<void> {
     const { o, io } = this;
@@ -549,15 +587,94 @@ class Import {
       const stamp = await ofSource(file.stamp());
       const size = Number(stamp.size);
       const facts = await ofSource(mediaFacts(file, size, o.signal));
-      if ("why" in facts) throw new Refused(facts);
-      if (facts.kind !== "audio" && size > MOST_WHOLE)
+      const convert = o.heic === undefined ? systemHeic() : o.heic;
+      const heic = "why" in facts && facts.code === "import.heic" ? convert : null;
+      if ((heic || "kind" in facts) && !("seconds" in facts) && size > MOST_WHOLE)
         throw new Refused({
           code: "import.tooLarge",
           why: say`Pictures and fonts can have at most ${amount(MOST_WHOLE)}. Save it smaller, then import that.`,
         });
+      if (heic) return await this.#fromHeic(file, stamp, index, heic);
+      if ("why" in facts) throw new Refused(facts);
       return { index, real, stamp, facts };
     } finally {
       await file.close().catch(() => {});
+    }
+  }
+
+  /** Converts the open photo: a JPEG, or a PNG when it has transparency. The converter gets a copy
+      under a name of ours, so it never sees the original, its name or what is put at its path. */
+  async #fromHeic(
+    file: OpenFile,
+    stamp: FileStamp,
+    index: number,
+    convert: ConvertHeic,
+  ): Promise<Source> {
+    const { io, o } = this;
+    const size = Number(stamp.size);
+    o.converting?.(index, o.files.length);
+    const photo = await ofSource(heicFacts(file, size, o.signal));
+    if ("why" in photo) throw new Refused(photo);
+    // more than either format takes for the most restless picture
+    const needs = size + photo.width * photo.height * (photo.transparency ? 8 : 2);
+    const room = async () => {
+      const free = await io.freeBytes(tmpdir()).catch(() => undefined);
+      if (free !== undefined && free < needs) throw workFull(needs - free);
+    };
+    await room();
+    const format = photo.transparency ? "png" : "jpeg";
+    const ending = photo.transparency ? ".png" : ".jpg";
+    try {
+      this.#work ??= await realpath(await mkdtemp(join(tmpdir(), "kinetic-heic-")));
+      const [from, to] = [join(this.#work, `${index}.heic`), join(this.#work, `${index}${ending}`)];
+      try {
+        const copy = await io.open(from, "new");
+        try {
+          await this.#pour(stamp, file, copy, () => {});
+        } finally {
+          await copy.close();
+        }
+        await convert(from, to, format, o.signal);
+        o.signal?.throwIfAborted();
+      } finally {
+        await io.rm(from).catch(() => {});
+      }
+      const made = await io.open(to, "read").catch(() => null);
+      try {
+        const now = await made?.stamp();
+        const length = Number(now?.size ?? 0);
+        const facts = made && (await mediaFacts(made, length, o.signal));
+        const end = Buffer.alloc(ENDS[format].length);
+        if (length > end.length) await made?.read(end, length - end.length);
+        if (
+          !now ||
+          !facts ||
+          !("kind" in facts) ||
+          facts.kind !== "image" ||
+          !end.equals(ENDS[format]) ||
+          // smaller is fine: a photo can hold a crop of itself
+          facts.width > photo.width ||
+          facts.height > photo.height ||
+          (photo.transparency && !facts.transparency) ||
+          length > MOST_WHOLE
+        ) {
+          // another program may have filled the disk meanwhile
+          await room();
+          throw unconverted();
+        }
+        const name = basename(o.files[index] ?? "").replace(/\.(hei[cf]s?|hif|jpe?g|png)$/i, "");
+        const { moving } = photo;
+        return { index, real: to, stamp: now, facts: { ...facts, moving }, name: name + ending };
+      } finally {
+        await made?.close().catch(() => {});
+      }
+    } catch (e) {
+      if (codeOf(e) === undefined) throw e;
+      if (isFull(e)) throw workFull();
+      throw new Refused({
+        code: "import.heicFailed",
+        why: say`Kinetic can't use this Mac's folder for temporary files: ${reasonOf(e)}.`,
+      });
     }
   }
 
@@ -609,7 +726,7 @@ class Import {
   }
 
   #nameFor(s: Source, n: number): string {
-    return copyName(basename(this.o.files[s.index] ?? ""), n);
+    return copyName(s.name ?? basename(this.o.files[s.index] ?? ""), n);
   }
 
   #add(s: Source, copy: Copy): Known {
@@ -778,7 +895,7 @@ class Import {
         const out = await io.open(temp, "new");
         try {
           made = await out.stamp();
-          await this.#pour(s, source, out, copied);
+          await this.#pour(s.stamp, source, out, copied);
           await out.sync();
           made = await out.stamp();
         } catch (e) {
@@ -813,9 +930,9 @@ class Import {
     }
   }
 
-  async #pour(s: Source, from: OpenFile, to: OpenFile, copied: (bytes: number) => void) {
+  async #pour(stamp: FileStamp, from: OpenFile, to: OpenFile, copied: (bytes: number) => void) {
     const piece = Buffer.alloc(PIECE);
-    const size = Number(s.stamp.size);
+    const size = Number(stamp.size);
     for (let at = 0; at < size; ) {
       this.o.signal?.throwIfAborted();
       const n = await ofSource(from.read(piece.subarray(0, Math.min(PIECE, size - at)), at));
@@ -825,7 +942,7 @@ class Import {
       copied(n);
     }
     this.o.signal?.throwIfAborted();
-    if (!sameVersion(s.stamp, await ofSource(from.stamp()))) throw changedMeanwhile();
+    if (!sameVersion(stamp, await ofSource(from.stamp()))) throw changedMeanwhile();
   }
 
   async #publish(s: Source, folder: string, temp: string, stamp: FileStamp): Promise<Copy> {

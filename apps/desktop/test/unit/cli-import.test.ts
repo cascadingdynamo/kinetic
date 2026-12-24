@@ -104,6 +104,15 @@ const settings = (values: Record<string, string>) =>
 /** Both rows Allowed. */
 const allow = () => settings({ [EDITS]: "allowed", [OUTSIDE]: "readAndSave" });
 
+it("takes a HEIC photo on a Mac, and says elsewhere what would work", async () => {
+  allow();
+  const bytes = readFileSync(join(import.meta.dirname, "../fixtures/heic/turned.heic"));
+  const r = await json(source("photo.heic", bytes));
+  if (process.platform === "darwin")
+    expect(r.assets).toMatchObject([{ path: "assets/images/photo.jpg", width: 48, height: 64 }]);
+  else expect(r.refusedFiles).toMatchObject([{ code: "import.heic" }]);
+});
+
 describe("without --as, an agent's all the same, as with kinetic apply", () => {
   it.each([
     [{ [EDITS]: "blocked", [OUTSIDE]: "readAndSave" }, "agentAccess.blocked"],

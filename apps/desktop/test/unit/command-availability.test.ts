@@ -116,6 +116,9 @@ const TABLE: Readonly<Record<string, Row>> = {
   "clip.addRect": needs,
   "clip.addGradient": needs,
   "clip.addComponent.*": needs, // the project's own components
+  "file.export": needs,
+  "file.saveFrame": needs,
+  "file.copyFrame": needs,
   "file.import": needs,
   "timeline.addMenu": { project: "needs", panel: "timeline" },
   "track.addVisual": needs,

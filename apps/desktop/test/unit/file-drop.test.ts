@@ -100,6 +100,16 @@ it("imports files, with their place on the lanes if they have one, within the dr
   expect(dragFiles.mock.lastCall?.[0]).toBeNull();
 });
 
+it("counts a HEIC photo as a picture where the system knows its type", () => {
+  const heic = { name: "IMG_1.HEIC", type: "image/heic", path: "/x/IMG_1.HEIC" };
+  drag("dragover", [heic, { ...heic, type: "image/heif" }]);
+  expect(dragFiles).toHaveBeenLastCalledWith(
+    { x: 30, y: 40 },
+    expect.objectContaining({ pictures: 2, unknown: 0 }),
+  );
+  expect(shown).toHaveBeenLastCalledWith({ files: 2 }, false);
+});
+
 it("shows the files over the window, but not where the lanes show them", () => {
   expect(drag("dragenter", [photo])).toBe("copy");
   expect(shown).toHaveBeenLastCalledWith({ files: 1 }, false);

@@ -329,6 +329,12 @@ describe("what is said when files are refused", () => {
     });
   });
 
+  it("a HEIC photo this Mac could read but not convert isn't blamed on the computer", async () => {
+    imports([picture(0)], [{ ...heic, code: "import.heicFailed" }]);
+    await importFiles(2, "drop");
+    expect(toasts()[0]).toBe("Couldn't import photo.heic. Output has the reason.");
+  });
+
   it("several: one toast, with the reason when it is the same for all", async () => {
     imports([picture(0)], [heic, { ...heic, name: "b.heic" }]);
     await importFiles(3, "drop");

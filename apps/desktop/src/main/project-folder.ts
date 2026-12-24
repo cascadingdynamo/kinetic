@@ -57,6 +57,17 @@ export function assetEntries(json: unknown): Asset[] {
   return out;
 }
 
+/** Why the file of an asset can't be read, from the system's error code. */
+export function unreadableAsset(a: Asset, code: string | undefined): Problem {
+  const reason = code === "EACCES" || code === "EPERM" ? "permission denied" : "file unavailable";
+  return {
+    severity: "error",
+    code: "unreadable-asset-file",
+    message: say`Kinetic can't read ${quoted(a.path)}: ${reason} (asset ${quoted(a.id)})`,
+    path: ["assets", a.index, "path"],
+  };
+}
+
 /** Builds a project's components (esbuild: `bundleComponents`). */
 export type BundleComponents = typeof bundleComponents;
 
@@ -198,23 +209,13 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
     const abs = place(a);
     const rel = relative(root, abs);
     const refused = isAbsolute(a.path) || rel === "" || rel.startsWith("..") || rel.startsWith(sep);
-    const unreadable = (code: string | undefined): Problem => {
-      const reason =
-        code === "EACCES" || code === "EPERM" ? "permission denied" : "file unavailable";
-      return {
-        severity: "error",
-        code: "unreadable-asset-file",
-        message: say`Kinetic can't read ${quoted(a.path)}: ${reason} (asset ${quoted(a.id)})`,
-        path: ["assets", a.index, "path"],
-      };
-    };
     // before anything looks at the file itself; links that never end are a missing file
     let out: string | null = null;
     try {
       if (!refused) out = await wayOut(realRoot, rel, links);
     } catch (e) {
       if (e instanceof LinkReadError) {
-        return unreadable((e.cause as NodeJS.ErrnoException).code);
+        return unreadableAsset(a, (e.cause as NodeJS.ErrnoException).code);
       }
       if (!(e instanceof AsarPathError)) throw e;
       return {
@@ -242,7 +243,7 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== "ENOENT" && code !== "ENOTDIR" && code !== "ELOOP") {
-        return unreadable(code);
+        return unreadableAsset(a, code);
       }
     }
     if (realRel === undefined || !file) {

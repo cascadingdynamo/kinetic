@@ -69,6 +69,8 @@ import {
   projectFileOf,
   waitingDrafts,
 } from "./agent-drafts.js";
+import { type AppExportHost, type ExportRenderer, registerAppExport } from "./app-export.js";
+import { registerFrameSave } from "./app-frame.js";
 import { registerAppImport } from "./app-import.js";
 import { type FileIo, REAL_IO } from "./atomic-file.js";
 import { setCloseHeld } from "./close-hold.js";
@@ -175,8 +177,15 @@ export interface BridgeServices {
   /** The safe-zone library folder. Without it the library is empty and editing is unavailable. */
   safeZonesDir?: string | undefined;
   safeZoneFiles?: JsonFileDialogs | undefined;
-  /** The app's job list (imports); a list of its own when left out. */
+  /** The app's job list (imports, exports); a list of its own when left out. */
   jobs?: ReturnType<typeof createJobs> | undefined;
+  /** Starts the render host of one export; without it no export starts. */
+  exportHost?: (() => Promise<ExportRenderer>) | undefined;
+  /** Keeps the computer from sleeping until the answer is called. */
+  keepAwake?: (() => () => void) | undefined;
+  /** Shows an exported video in the file manager, or plays it (default Electron's `shell`; tests
+      replace it). */
+  videoFiles?: Pick<AppExportHost, "show" | "play"> | undefined;
   /** The creates running now (the ending settles them, templates/creates-in-flight.ts). */
   creates?: CreatesInFlight | undefined;
   /** Tests only (`testHooks` on): `project:testRegisterTemplates` adds templates to main's registry. */
@@ -320,8 +329,9 @@ export function checkStatePatch(patch: unknown): Partial<AppState> {
   if (typeof patch !== "object" || patch === null || Array.isArray(patch))
     throw new Error("state:update expects an object");
   for (const key of Object.keys(patch)) {
-    // main alone keeps the extra windows' places (window-host.ts) and the update checks' times
-    const own = key === "version" || key === "windows" || key === "updateChecks";
+    // main alone keeps the extra windows' places (window-host.ts), the update checks' times and
+    // where exports go: the page names no path to write to or to clean up
+    const own = ["version", "windows", "updateChecks", "exporting", "exportPlaces"].includes(key);
     if (own || !Object.hasOwn(StateSchema.shape, key))
       throw new Error(`state:update: unknown field ${key}`);
   }
@@ -467,6 +477,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (question !== undefined && typeof question !== "boolean")
       throw new Error("window:setCloseHeld: question must be true or false");
     setCloseHeld(e.sender, held, unsaved ?? 0, question);
+  });
+  // the main window's: its close event makes this the quit (close-hold.ts)
+  handle("window:close", (e) => {
+    requireUi(e, "window:close");
+    BrowserWindow.fromWebContents(e.sender)?.close();
   });
   handle("window:setFullScreen", (e, on: unknown) => {
     if (typeof on !== "boolean") throw new Error("window:setFullScreen expects true or false");
@@ -1485,7 +1500,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     projectWrites = run.catch(() => {});
     return run;
   });
-  // ---- importing files (app-import.ts) ----
+  // ---- importing files (app-import.ts), exporting (app-export.ts, app-frame.ts) ----
+  const jobs = services.jobs ?? createJobs();
   const imports = registerAppImport({
     handle,
     listen: (channel, fn) => listen(channel, fn),
@@ -1494,12 +1510,36 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       refuseWhileRestarting(call);
     },
     fromUi,
-    jobs: services.jobs ?? createJobs(),
+    jobs,
     folderOf: (id) => (!leaving && ownsSession(id) ? session?.dir : undefined),
     writesDone: () => projectWrites,
     io: services.io,
     testHooks: services.testHooks,
   });
+  const exporting: AppExportHost = {
+    handle,
+    requireUi(e, call) {
+      requireUi(e, call);
+      if (["exports:start", "frames:save", "frames:replace", "frames:copy"].includes(call))
+        refuseWhileRestarting(call);
+    },
+    page: uiContents,
+    jobs,
+    folderOf: (id) => (!leaving && ownsSession(id) ? session?.dir : undefined),
+    writesDone: () => inTime(writesDone()),
+    state: services.settings.state,
+    startHost: async () => {
+      if (!services.exportHost) throw new Error("an export needs services.exportHost");
+      return services.exportHost();
+    },
+    keepAwake: services.keepAwake ?? (() => () => {}),
+    show: services.videoFiles?.show ?? ((file) => shell.showItemInFolder(file)),
+    play: services.videoFiles?.play ?? ((file) => shell.openPath(file)),
+    log: (message, data) => services.diagnostics?.log("warn", message, data),
+    testHooks: services.testHooks,
+  };
+  registerAppExport(exporting);
+  registerFrameSave(exporting);
   // ---- agents' drafts (#401) ----
   // Listed, reviewed and discarded for the creator; accepting one is project:applyBatch with
   // `draft`, so it is one History entry. A draft Kinetic can't use answers its refusal.

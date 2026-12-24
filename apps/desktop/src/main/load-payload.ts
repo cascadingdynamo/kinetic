@@ -4,7 +4,7 @@ import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
 import { type Problem, validateProject } from "@kinetic/project";
 import { editorTiming } from "../shared/editor-timing.js";
 import type { LoadAsset, LoadPayload } from "../worker/protocol.js";
-import type { LoadedProject } from "./project-folder.js";
+import { type LoadedProject, unreadableAsset } from "./project-folder.js";
 import { readOnlyOf } from "./project-upgrade.js";
 
 /** A rejected reload keeps the previous picture. Only the worker knows all the project's
@@ -25,8 +25,10 @@ const lastRead = new Map<string, { bytes: WeakRef<LoadAsset["bytes"]>; contentHa
 
 /** Comparing with the bytes read before is sure, where a file's size and times aren't, and far
     cheaper than hashing them again. The same bytes are also kept only once. */
-async function readAsset(file: string): Promise<Pick<LoadAsset, "bytes" | "contentHash">> {
-  const read = await readFile(file);
+async function keepOnce(
+  file: string,
+  read: Buffer<ArrayBuffer>,
+): Promise<Pick<LoadAsset, "bytes" | "contentHash">> {
   const last = lastRead.get(file);
   const kept = last?.bytes.deref();
   if (last && kept && Buffer.compare(kept, read) === 0)
@@ -68,13 +70,17 @@ export async function buildLoadPayload(
   if (p.json === null || p.componentCode === null) return null;
   const declared = (p.json as { assets?: unknown }).assets;
   const assets: LoadAsset[] = [];
-  for (const a of Array.isArray(declared) ? declared : []) {
-    const { id, type } = (a ?? {}) as { id?: unknown; type?: unknown };
+  for (const [index, a] of (Array.isArray(declared) ? declared : []).entries()) {
+    const { id, type, path } = (a ?? {}) as { id?: unknown; type?: unknown; path?: unknown };
     if (typeof id !== "string" || (type !== "image" && type !== "font")) continue;
     const file = p.assetFiles.get(id);
     if (!file) continue;
     if (over?.()) return null;
-    assets.push({ id, kind: type, ...(await readAsset(file)) });
+    const read = await readFile(file).catch((e: NodeJS.ErrnoException) => {
+      // the system's error, with which asset it was: an export must not take it for its own file
+      throw Object.assign(e, { asset: unreadableAsset({ index, id, path: String(path) }, e.code) });
+    });
+    assets.push({ id, kind: type, ...(await keepOnce(file, read)) });
   }
   const readOnly = readOnlyOf(p.json);
   return {

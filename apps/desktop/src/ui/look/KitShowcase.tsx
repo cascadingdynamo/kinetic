@@ -29,6 +29,7 @@ import {
   EditIcon,
   ErrorIcon,
   ExpandIcon,
+  ExportIcon,
   ExtensionIcon,
   EyeIcon,
   EyeOffIcon,
@@ -97,6 +98,8 @@ import { MenuRow, type MenuRowProps } from "./kit/MenuRow.js";
 import { MORE_COMPACT, MoreButton } from "./kit/MoreButton.js";
 import { Notice } from "./kit/Notice.js";
 import { NumberField } from "./kit/NumberField.js";
+import { Popover } from "./kit/Popover.js";
+import { ProgressBar } from "./kit/ProgressBar.js";
 import { Quiet } from "./kit/Quiet.js";
 import { RowButton } from "./kit/RowButton.js";
 import { Scrubber } from "./kit/Scrubber.js";
@@ -1193,6 +1196,12 @@ export function KitShowcase({
         </div>
         <VisuallyHidden>Status samples</VisuallyHidden>
         <Announce>Kit showcase</Announce>
+        <h3 className="k-kit-head">Popover, ProgressBar</h3>
+        <div className="k-kit-row">
+          <Popover inline open label={u("Exporting teaser.mp4")} onClose={() => {}}>
+            <ProgressBar percent={42} label={u("Exporting teaser.mp4")} />
+          </Popover>
+        </div>
       </section>
 
       <section className="k-kit-panel k-kit-wide" aria-label="Icons">
@@ -1311,6 +1320,9 @@ export function KitShowcase({
           </Tile>
           <Tile name="EditIcon">
             <EditIcon />
+          </Tile>
+          <Tile name="ExportIcon">
+            <ExportIcon />
           </Tile>
           <Tile name="KeepOnTopIcon">
             <KeepOnTopIcon />

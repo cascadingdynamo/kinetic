@@ -11,6 +11,8 @@ import { drafts } from "./drafts.js";
 import { engineComponents } from "./engine-components.js";
 import { engineModifiers } from "./engine-modifiers.js";
 import { errorsAndWrites } from "./errors-and-writes.js";
+import { exporting } from "./export.js";
+import { exportStatus } from "./export-status.js";
 import { history } from "./history.js";
 import { historyConflict } from "./history-conflict.js";
 import { historyRewind } from "./history-rewind.js";
@@ -25,6 +27,7 @@ import { palette } from "./palette.js";
 import { preview } from "./preview.js";
 import { recentProjects } from "./recent-projects.js";
 import { safeZones } from "./safe-zones.js";
+import { savingFrame } from "./save-frame.js";
 import { settingsDialog } from "./settings-dialog.js";
 import { snapshots } from "./snapshots.js";
 import { startCrash } from "./start-crash.js";
@@ -74,6 +77,9 @@ export const areas = {
   history: history,
   timeline: timeline,
   "timeline-add": timelineAdd,
+  export: exporting,
+  "export-status": exportStatus,
+  "save-frame": savingFrame,
   import: importing,
   assets,
   "timeline-clips": timelineClips,
@@ -120,6 +126,9 @@ export const en = {
   ...history,
   ...timeline,
   ...timelineAdd,
+  ...exporting,
+  ...exportStatus,
+  ...savingFrame,
   ...importing,
   ...assets,
   ...timelineClips,

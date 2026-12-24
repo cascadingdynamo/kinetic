@@ -11,6 +11,8 @@ import { STANDARD_ITEMS } from "../../src/shared/system-menu.js";
 
 type Handler = (e: unknown, ...args: unknown[]) => unknown;
 const handlers = new Map<string, Handler>();
+/** The caller's window, for the calls that act on it. */
+let win: { close(): void; destroy(): void } | undefined;
 
 vi.mock("electron", () => ({
   ipcMain: {
@@ -19,7 +21,7 @@ vi.mock("electron", () => ({
     on: () => {},
     removeAllListeners: () => {},
   },
-  BrowserWindow: { fromWebContents: () => undefined },
+  BrowserWindow: { fromWebContents: () => win },
   clipboard: { writeText: () => {} },
   dialog: {},
   shell: {},
@@ -82,6 +84,7 @@ beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "kinetic-settings-ipc-"));
   sent = [];
   handlers.clear();
+  win = undefined;
 });
 afterEach(async () => {
   dispose();
@@ -328,6 +331,9 @@ describe("state:get and state:update", () => {
     await expect(call("state:update", ui, { version: 9 })).rejects.toThrow("unknown field");
     const updateChecks = { nextAt: 1, retryAt: 1 };
     await expect(call("state:update", ui, { updateChecks })).rejects.toThrow("unknown field");
+    // paths that main writes to, or cleans up at
+    for (const patch of [{ exporting: { out: "/x", pid: 1 } }, { exportPlaces: [] }])
+      await expect(call("state:update", ui, patch)).rejects.toThrow("unknown field");
     await expect(call("state:update", ui, { recent: "x" })).rejects.toThrow();
     await expect(call("state:update", ui, null)).rejects.toThrow("expects an object");
   });
@@ -390,6 +396,17 @@ describe("window:setZoom", () => {
     await expect(call("window:setZoom", ui, 2.5)).rejects.toThrow("0.8 to 2");
     await expect(call("window:setZoom", ui, "1")).rejects.toThrow("0.8 to 2");
   });
+});
+
+it("window:close closes the window as its X does, for the app's own page only", async () => {
+  await start([]);
+  win = { close: vi.fn(), destroy: vi.fn() };
+  await expect(call("window:close", other)).rejects.toThrow();
+  expect(win.close).not.toHaveBeenCalled();
+  await call("window:close", ui);
+  expect(win.close).toHaveBeenCalledOnce();
+  // it would skip the close event, and so the quit
+  expect(win.destroy).not.toHaveBeenCalled();
 });
 
 describe("every write is plain JSON within its cap (review M1)", () => {

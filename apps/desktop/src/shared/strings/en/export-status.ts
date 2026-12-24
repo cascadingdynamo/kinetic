@@ -1,0 +1,221 @@
+/** Exporting from the app: while it runs, when it is done and when it failed (the status bar and its
+    popover, the toasts). */
+import type { StringEntry } from "../types.js";
+
+export const exportStatus = {
+  "export.now": {
+    text: "Exporting {name}",
+    slot: "status",
+    note: "Tooltip of the bar and percent in the status bar while a video is exported, the title of the small window it opens, and said once by a screen reader when the export starts. {name}: 'teaser.mp4'.",
+  },
+  "export.now.aria": {
+    text: "Exporting {name}: {percent}%",
+    slot: "aria",
+    note: "Accessible name of the status bar's button while a video is exported. {name}: 'teaser.mp4', {percent}: 0 to 100.",
+  },
+  "export.left": {
+    text: "About {min} min left",
+    slot: "description",
+    note: "Under the bar of a running export. {min}: minutes, a whole number from 1.",
+  },
+  "export.left.soon": {
+    text: "Less than 1 min left",
+    slot: "description",
+    note: "Under the bar of a running export, in its last minute.",
+  },
+  "export.checking": {
+    text: "Checking",
+    slot: "description",
+    note: "In place of the time left, once every frame is written: the finished file is being read back.",
+  },
+  "export.stop": {
+    text: "Cancel Export",
+    slot: "button",
+    note: "Stops the running export. Nothing of the unfinished video is kept.",
+  },
+  "export.canceled": {
+    text: "Export canceled",
+    slot: "toast",
+    note: "After the user canceled an export; no video was made.",
+  },
+  "export.stopped": {
+    text: "Export stopped",
+    slot: "toast",
+    note: "When quitting stopped a running export and Kinetic then stayed open after all.",
+  },
+  "export.done": {
+    text: "Exported {name}",
+    slot: "toast",
+    note: "When an export is done. {name}: 'teaser.mp4'.",
+  },
+  "export.done.beside": {
+    text: "Exported as {name}: {asked} was taken",
+    slot: "toast",
+    note: "When an export is done but another file had taken its name meanwhile. {name}: the name it has, 'teaser 2.mp4'. {asked}: the name the user chose, 'teaser.mp4'.",
+  },
+  "export.done.flawed": {
+    text: "Exported {name} with problems",
+    slot: "toast",
+    note: "When an export is done but the video isn't all it should be: clips couldn't be drawn, sounds are left out, or frames differ. The small window says which. {name}: 'teaser.mp4'.",
+  },
+  "export.done.status": {
+    text: "Exported {name}",
+    slot: "status",
+    note: "Tooltip and accessible name of the check mark in the status bar, and the title of the small window it opens. {name}: 'teaser.mp4'.",
+  },
+  "export.done.beside.status": {
+    text: "Exported as {name}: {asked} was taken",
+    slot: "status",
+    note: "Like the tooltip 'Exported teaser.mp4', when another file had taken the name meanwhile. {name}: the name it has, 'teaser 2.mp4'. {asked}: the name the user chose, 'teaser.mp4'.",
+  },
+  "export.done.flawed.status": {
+    text: "Exported {name} with problems",
+    slot: "status",
+    note: "Tooltip and accessible name of the warning mark in the status bar when a finished video isn't all it should be, and the title of the small window that says why. {name}: 'teaser.mp4'.",
+  },
+  "export.done.facts": {
+    text: "Exported, {time}, {size}",
+    slot: "description",
+    note: "In the small window about a finished export, under the video's name. {time}: its length ('10 s'), {size}: the file's size ('7.6 MB').",
+  },
+  "export.done.facts.flawed": {
+    text: "Exported with problems, {time}, {size}",
+    slot: "description",
+    note: "In place of 'Exported, 10 s, 7.6 MB' when the video isn't all it should be; the lines under it say why. {time}: its length, {size}: the file's size.",
+  },
+  "export.done.taken": {
+    text: "The name {asked} was taken",
+    slot: "notice",
+    note: "In the small window about a finished export whose file has another name than the one the user chose. {asked}: 'teaser.mp4'.",
+  },
+  "export.done.clips": {
+    text: "{count, plural, one {# clip couldn't be drawn} other {# clips couldn't be drawn}}",
+    slot: "notice",
+    note: "In the small window about a finished export: clips with a red box in their place in the video, because their code failed, or an image or font isn't set or can't be used.",
+  },
+  "export.done.frames": {
+    text: "{count, plural, one {# frame doesn't match the project} other {# frames don't match the project}}",
+    slot: "notice",
+    note: "In the small window about a finished export: frames of the file that aren't as they were drawn.",
+  },
+  "export.done.frames.unchecked": {
+    text: "The frames weren't compared with the project",
+    slot: "description",
+    note: "In the small window about a finished export, under its length and size: each frame of the file couldn't be compared with the one Kinetic drew, mostly because the video is long or large. A fact, not a problem.",
+  },
+  "export.done.sounds": {
+    text: "{count, plural, one {# sound is left out} other {# sounds are left out}}",
+    slot: "notice",
+    note: "In the small window about a finished export: audio clips that would be heard but aren't in the video.",
+  },
+  "export.done.more": {
+    text: "More about this video is in Output",
+    slot: "notice",
+    note: "In the small window about a finished export, when there are warnings, such as sounds left out.",
+  },
+  "export.size.mb": {
+    text: "{mb} MB",
+    slot: "description",
+    note: "A file's size in megabytes: '7.6 MB'.",
+  },
+  "export.size.gb": {
+    text: "{gb} GB",
+    slot: "description",
+    note: "A file's size in gigabytes: '1.8 GB'.",
+  },
+  "export.show": {
+    text: "Show in Folder",
+    slot: "button",
+    note: "Shows the finished video in the system's file manager.",
+  },
+  "export.play": {
+    text: "Play Video",
+    slot: "button",
+    note: "Opens the finished video in the system's video player.",
+  },
+  "export.gone": {
+    text: "The video was moved, changed or deleted.",
+    slot: "errorWhat",
+    note: "After Show in Folder or Play Video, when the file isn't the exported one any more. The next sentence says what to do.",
+  },
+  "export.gone.fix": {
+    text: "Export it again.",
+    slot: "errorFix",
+    note: 'Follows "The video was moved, changed or deleted."',
+  },
+  "export.noPlayer": {
+    text: "No app could open the video.",
+    slot: "errorWhat",
+    note: "After Play Video, when the system has no player for it. The next sentence says what to do.",
+  },
+  "export.noPlayer.fix": {
+    text: "Show it in its folder instead.",
+    slot: "errorFix",
+    note: 'Follows "No app could open the video." Names what Show in Folder does.',
+  },
+  "export.failed": {
+    text: "Couldn't export {name}.",
+    slot: "errorWhat",
+    note: "Toast when an export fails while it runs; the next sentence says what to do. {name}: 'teaser.mp4'.",
+  },
+  "export.failed.status": {
+    text: "Couldn't export {name}",
+    slot: "status",
+    note: "Tooltip and accessible name of the warning mark in the status bar after an export failed, and the title of the small window it opens. {name}: 'teaser.mp4'.",
+  },
+  "export.again": {
+    text: "Export Again…",
+    slot: "button",
+    note: "In the small window about a failed export: opens the Export Video dialog.",
+  },
+  "export.failed.space": {
+    text: "The drive is full.",
+    slot: "errorWhat",
+    note: "Why a running export failed. The next sentence says what to do.",
+  },
+  "export.failed.space.fix": {
+    text: "Free up space, then export again.",
+    slot: "errorFix",
+    note: 'Follows "The drive is full."',
+  },
+  "export.failed.write": {
+    text: "Kinetic couldn't save the video.",
+    slot: "errorWhat",
+    note: "Why a running export failed: the video it replaces is open in another app, the folder can't be written to, or the drive was unplugged. The next sentence says what to do.",
+  },
+  "export.failed.write.fix": {
+    text: "Close it if it's open, or try another folder.",
+    slot: "errorFix",
+    note: "Follows \"Kinetic couldn't save the video.\", or alone \"Couldn't export teaser.mp4.\" 'It' is the video that is there already.",
+  },
+  "export.failed.taken": {
+    text: "Another file is in the way.",
+    slot: "errorWhat",
+    note: "Why a running export failed: a file it needs beside the video, or every name like the video's, is in use. The next sentence says what to do.",
+  },
+  "export.failed.taken.fix": {
+    text: "Try another name.",
+    slot: "errorFix",
+    note: 'Follows "Another file is in the way."',
+  },
+  "export.failed.encoder": {
+    text: "This computer can't make a video of this size.",
+    slot: "errorWhat",
+    note: "Why a running export failed: no encoder takes the project's width and height. The next sentence says what to do.",
+  },
+  "export.failed.encoder.fix": {
+    text: "Try a smaller size in even numbers.",
+    slot: "errorFix",
+    note: "Follows \"This computer can't make a video of this size.\" The size is the project's width and height.",
+  },
+  "export.failed.other": {
+    text: "The export stopped.",
+    slot: "errorWhat",
+    note: "Why a running export failed, when Kinetic has no better words. The next sentence says what to do.",
+  },
+  "export.failed.other.fix": {
+    text: "See why in Output.",
+    slot: "errorFix",
+    note: 'Follows "The export stopped."',
+  },
+} satisfies Record<string, StringEntry>;

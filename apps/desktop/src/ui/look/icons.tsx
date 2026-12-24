@@ -73,6 +73,14 @@ export function FolderIcon({ size }: IconProps) {
     </Svg>
   );
 }
+/** Export Video: out of the tray. */
+export function ExportIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M8 10V2M5 5l3-3 3 3M3 9v4h10V9" />
+    </Svg>
+  );
+}
 /** A panel (a kind icon: Show Preview in the palette): a window with its title strip. */
 export function PanelIcon({ size }: IconProps) {
   return (

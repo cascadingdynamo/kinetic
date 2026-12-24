@@ -109,6 +109,9 @@ export interface Command {
       getter, read when shown: it may follow the command's state and the language. Without it the
       palette says "Runs {command}". */
   readonly does?: Text<"description">;
+  /** Other words people look for it by ("render"): the palette finds it by them too, below
+      a name that matches as well. */
+  keywords?: readonly string[];
   /** The value kind it asks for (`requestValue`), when it asks for one: the palette then asks in
       place. Whether it can run also follows the kind (`setAskCheck`): a project value whose home
       panel is off screen can't be asked for, so the command is dimmed with the reason and its key

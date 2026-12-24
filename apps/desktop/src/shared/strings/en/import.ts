@@ -52,10 +52,25 @@ export const importing = {
     slot: "status",
     note: "Tooltip of “Importing 42%” in the status bar, and said once by a screen reader when it appears.",
   },
+  "import.convertingPercent": {
+    text: "Converting {percent}%",
+    slot: "status",
+    note: "Status bar in place of “Importing 42%” while HEIC photos are converted, before the files are copied. {percent}: how many of the files are done, 0 to 99.",
+  },
+  "import.converting": {
+    text: "Converting HEIC photos",
+    slot: "status",
+    note: "Tooltip of “Converting 42%” in the status bar, and said once by a screen reader when it appears.",
+  },
   "import.cancel": {
     text: "Cancel Import",
     slot: "aria",
     note: "Accessible name and tooltip of the × beside “Importing 42%” in the status bar. Nothing is added then.",
+  },
+  "import.stop": {
+    text: "Cancel Import",
+    slot: "button",
+    note: "Beside “Importing 42%” in the small window the status bar opens while a video is exported too. Nothing is added then.",
   },
   "import.clipsAdded": {
     text: "Added {count, plural, other {# clips}}",
@@ -145,7 +160,7 @@ export const importing = {
   "import.heic.fix": {
     text: "This computer can't read HEIC photos. Save it as JPEG.",
     slot: "errorFix",
-    note: "Follows “Couldn't import IMG_1.heic.” HEIC is the iPhone's photo format.",
+    note: "Follows “Couldn't import IMG_1.heic.” HEIC is the iPhone's photo format, which only a Mac can convert.",
   },
   "import.svg.fix": {
     text: "Kinetic can't read SVG. Save it as PNG.",
