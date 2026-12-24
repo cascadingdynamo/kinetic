@@ -11,7 +11,7 @@ import type { Problem } from "@kinetic/project";
 import { PRINT_BYTES, PRINT_CANVAS } from "../shared/frame-prints.js";
 import { SlowDraw } from "../shared/render-recovery.js";
 import { SoundPrinter, unlikeMoments } from "../shared/sound-prints.js";
-import { SoundFiles } from "../shared/sound-reader.js";
+import { release, SoundFiles } from "../shared/sound-reader.js";
 import { exportSoundProblems } from "../shared/sound-words.js";
 import {
   type Expected,
@@ -467,6 +467,7 @@ class Run {
           const block = await this.mix.next(until);
           this.stallGuard("encoding the sound");
           if (block && !this.ended) await encoder.addSound(block.left, block.right);
+          if (block) release([block.left, block.right]);
           more = block !== null;
         }
       }

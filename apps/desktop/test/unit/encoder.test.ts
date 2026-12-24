@@ -7,6 +7,7 @@ const asked = vi.hoisted(() => [] as unknown[]);
 const heard = vi.hoisted(() => ({
   config: undefined as AudioEncodingConfig | undefined,
   samples: [] as { at: number; sides: number[][] }[],
+  queue: [] as AudioSample[],
 }));
 vi.mock("mediabunny", async (original) => {
   const real = await original<typeof import("mediabunny")>();
@@ -17,6 +18,8 @@ vi.mock("mediabunny", async (original) => {
         heard.config = config;
       }
       async add(sample: AudioSample) {
+        // as Mediabunny keeps up to 4 for an encoder of its own kind
+        heard.queue.push(sample.clone());
         const sides = [0, 1].map((planeIndex) => {
           const side = new Float32Array(sample.numberOfFrames);
           sample.copyTo(side, { planeIndex, format: "f32-planar" });
@@ -72,6 +75,25 @@ it("gives the sound's encoder left and right as they are, each block after the l
     { at: 5, sides: [[0.5], [0]] },
   ]);
 });
+
+it.each([false, true])(
+  "leaves sound that waits in the encoder's queue as it was",
+  async (addOn) => {
+    heard.samples = [];
+    heard.queue = [];
+    const { add } = soundSource(addOn);
+    for (const x of [0.25, 0.5, -0.75])
+      await add(new Float32Array(2000).fill(x), new Float32Array(2000).fill(-x));
+    for (const [i, sample] of heard.queue.entries())
+      for (const planeIndex of [0, 1]) {
+        const side = new Float32Array(2000);
+        sample.copyTo(side, { planeIndex, format: "f32-planar" });
+        expect([...side]).toEqual(heard.samples[i]?.sides[planeIndex]);
+        expect(side[0]).toBeCloseTo(([0.25, 0.5, -0.75][i] ?? 0) * (planeIndex ? -1 : 1), 5);
+      }
+    expect(heard.queue).toHaveLength(3);
+  },
+);
 
 it("puts the same faint noise under the sound of Kinetic's own encoder, however it is cut up", async () => {
   const given = Float32Array.from({ length: 3000 }, (_, i) => (i < 1000 ? 0 : i < 2000 ? 1 : -1));

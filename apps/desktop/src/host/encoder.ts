@@ -85,19 +85,22 @@ export function soundSource(addOn = false) {
     },
   });
   let at = 0;
+  // used again for each block: `AudioSample` takes a copy at once
+  let data = new Float32Array(0);
   const add = async (left: Float32Array, right: Float32Array) => {
     const { length } = left;
-    const data = new Float32Array(2 * length);
+    if (data.length !== 2 * length) data = new Float32Array(2 * length);
     data.set(left);
     data.set(right, length);
-    if (addOn)
-      for (const [i, x] of data.entries()) {
-        const noise = noiseAt(2 * (at + (i % length)) + (i < length ? 0 : 1));
-        data[i] = Math.max(-1, Math.min(1, x + noise));
-      }
+    // counted, not with `entries()`: that leaves 10 MB behind for each second of sound
+    for (let i = 0; addOn && i < data.length; i++) {
+      const noise = noiseAt(2 * (at + (i % length)) + (i < length ? 0 : 1));
+      data[i] = Math.max(-1, Math.min(1, (data[i] as number) + noise));
+    }
     // To 24 bits: smaller values, as a fade's end has, are one thing that keeps FFmpeg's encoder
     // going for ever. Not the only one: what ends every sound tried is the noise above.
-    for (const [i, x] of data.entries()) data[i] = Math.round(x * 2 ** 23) / 2 ** 23;
+    for (let i = 0; i < data.length; i++)
+      data[i] = Math.round((data[i] as number) * 2 ** 23) / 2 ** 23;
     const sample = new AudioSample({
       data,
       format: "f32-planar",

@@ -216,11 +216,18 @@ it.each([true, false])(
     expect(encoder.start).toHaveBeenLastCalledWith(video, { samples: 3200, soundAddOn: true });
     expect(encoder.addSound).not.toHaveBeenCalled();
     for (const frame of [1, 2]) {
+      const given: unknown[] = [];
+      encoder.addSound.mockImplementationOnce(async (...sides) => {
+        await new Promise((go) => setTimeout(go, 100));
+        given.push(...sides.map(([first]) => first));
+      });
       w.frame(frame);
-      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(100);
       expect(encoder.addFrame).toHaveBeenCalledTimes(frame);
       expect(encoder.addSound).toHaveBeenCalledTimes(frame);
-      expect(encoder.addSound.mock.lastCall?.map(([first]) => first)).toEqual([1, 0]);
+      expect(given).toEqual([1, 0]);
+      // their memory is given back once the encoder has taken them, not before
+      expect(encoder.addSound.mock.lastCall?.map(({ length }) => length)).toEqual([0, 0]);
     }
     expect(replies.at(-1)).toMatchObject({
       type: "done",

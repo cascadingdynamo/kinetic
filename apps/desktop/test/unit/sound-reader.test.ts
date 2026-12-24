@@ -10,11 +10,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenFile } from "../../src/main/atomic-file.js";
 import { mediaFacts } from "../../src/main/media-header.js";
 import { WaveformFiles } from "../../src/main/waveform-files.js";
-import { MAX_SOUND_PIECE } from "../../src/shared/sound-piece.js";
+import { type FromSoundWorker, MAX_SOUND_PIECE } from "../../src/shared/sound-piece.js";
 import type { SoundWorker } from "../../src/shared/sound-reader.js";
 import { box, le, m4aBoxes, mp3Raw, wavFormat, wavOf } from "../helpers/media-files.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
-import { pieceOf, soundFixture, soundsOf, wavFile, wavSample } from "../helpers/sound-bytes.js";
+import {
+  pieceOf,
+  soundFixture,
+  soundsOf,
+  soundWorker,
+  wavFile,
+  wavSample,
+} from "../helpers/sound-bytes.js";
 import { BAD, BOTH, decoders, FAST, MONO, standInDecoder } from "../helpers/stand-in-decoder.js";
 
 const RATE = 44_100;
@@ -621,6 +628,31 @@ describe("limits", () => {
       64,
     );
 
+  it("empties a second that goes, but not before those who wait for it have it", async () => {
+    const file = wavFile(8000 * 12);
+    const decoded: Float32Array[] = [];
+    const watched = () => {
+      const worker = soundWorker();
+      return new Proxy(worker, {
+        set(_, key, value) {
+          const heard = (e: MessageEvent<FromSoundWorker>) => {
+            if (e.data.type === "stretch") decoded.push(...e.data.channels);
+            value(e);
+          };
+          return Reflect.set(worker, key, key === "onmessage" ? heard : value);
+        },
+      });
+    };
+    // room for one second: each ask drives out what the ones before it still wait for
+    const { sounds } = soundsOf({ a: file }, undefined, watched, undefined, 1);
+    const asks = Array.from({ length: 24 }, (_, i) => 500 * ((i * 7) % 20));
+    const got = await Promise.all(asks.map((from) => sounds.samples("a", from, from + 10_000)));
+    for (const [i, from] of asks.entries())
+      expect(got[i]?.[0]?.every((x, n) => x === wavSample(from + n) / 32768)).toBe(true);
+    expect(decoded.length).toBeGreaterThan(12);
+    expect(decoded.filter((channel) => channel.length > 0)).toHaveLength(1);
+    sounds.close();
+  });
   it("keeps 16 files open, each with one worker, and ends the worker used longest ago", async () => {
     const { sounds, seen } = soundsOf(many(17));
     for (const n of names(17)) await sounds.facts(n);
