@@ -7,7 +7,7 @@ import { app } from "electron";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { reportDriverStart } from "../helpers/driver-start.js";
 import { DRIVER_START_MS } from "../helpers/hang-guards.js";
-import { startDriver } from "../integration/electron-harness.js";
+import { launchSecond, startDriver } from "../integration/electron-harness.js";
 import { fakeTimeIo } from "./helpers/fake-time-io.js";
 
 const { spawn, ownDisplay } = vi.hoisted(() => ({
@@ -160,6 +160,19 @@ it.each(["unset", "inherited", "empty override"])(
     expect(existsSync(diag)).toBe(false);
   },
 );
+
+it("no window app the harness starts makes a sound", async () => {
+  const { child, ready } = await launch();
+  child.emit("exit", 1);
+  await expect(ready).rejects.toThrow("electron exited (1)");
+  const second = new EventEmitter();
+  spawn.mockReturnValueOnce(second);
+  const code = launchSecond({ userDataDir: tmpdir(), folder: tmpdir() });
+  await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2));
+  second.emit("exit", 0);
+  expect(await code).toBe(0);
+  for (const [, args] of spawn.mock.calls) expect(args).toContain("--mute-audio");
+});
 
 it("keeps the test's own profile and cancels the guard on ready", async () => {
   const given = mkdtempSync(join(tmpdir(), "kinetic-test-owned-"));
