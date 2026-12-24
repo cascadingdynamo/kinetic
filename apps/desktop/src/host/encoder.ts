@@ -41,6 +41,16 @@ export interface VideoEncoderBackend {
 }
 
 /**
+ * Noise for value `n` of the sound, at most -120 dBFS: always the same for the same place, however
+ * the sound is cut into blocks. FFmpeg's encoder needs it (docs/guide/rendering.md, "A faint noise").
+ */
+function noiseAt(n: number): number {
+  let h = Math.imul(n ^ (n >>> 16), 0x45d9f3b);
+  h = Math.imul(h ^ (h >>> 16), 0x45d9f3b);
+  return ((h ^ (h >>> 16)) / 2 ** 31) * 1e-6;
+}
+
+/**
  * The sound of every export: AAC-LC in stereo. `checkEncoder` tries it and the export uses it, so
  * its settings are here and only here. `addOn`: with the encoder that comes with Kinetic, not the
  * computer's own. An encoder whose first packet couldn't pass the file's own
@@ -75,9 +85,15 @@ export function soundSource(addOn = false) {
   });
   let at = 0;
   const add = async (left: Float32Array, right: Float32Array) => {
-    const data = new Float32Array(2 * left.length);
+    const { length } = left;
+    const data = new Float32Array(2 * length);
     data.set(left);
-    data.set(right, left.length);
+    data.set(right, length);
+    if (addOn)
+      for (const [i, x] of data.entries()) {
+        const noise = noiseAt(2 * (at + (i % length)) + (i < length ? 0 : 1));
+        data[i] = Math.max(-1, Math.min(1, x + noise));
+      }
     // to 24 bits: on much smaller values, as a fade's end has, FFmpeg's encoder can go on for ever
     for (const [i, x] of data.entries()) data[i] = Math.round(x * 2 ** 23) / 2 ** 23;
     const sample = new AudioSample({
@@ -87,7 +103,7 @@ export function soundSource(addOn = false) {
       sampleRate: SOUND_RATE,
       timestamp: at / SOUND_RATE,
     });
-    at += left.length;
+    at += length;
     try {
       await source.add(sample);
     } finally {

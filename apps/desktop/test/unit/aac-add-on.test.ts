@@ -17,8 +17,8 @@ const { AAC_ADD_ON } = defines as {
   AAC_ADD_ON: { file: string; worker(): string; plugin: Plugin };
 };
 
-type Made = { is: string; first?: number; packets?: number; delay?: number; config?: number[] };
-let encode: (addOn: boolean, side?: Float32Array) => Promise<Made>;
+type Made = { is: string; packets?: number; delay?: number; bytes?: number };
+let encode: (addOn: boolean, left?: Float32Array, right?: Float32Array) => Promise<Made>;
 let code: string;
 const dir = mkdtempSync(join(tmpdir(), "kinetic-aac-"));
 const workers: string[] = [];
@@ -38,13 +38,13 @@ beforeAll(async () => {
 import { BufferTarget, Mp4OutputFormat, Output } from "mediabunny";
 import { soundSource } from "./encoder.js";
 const tone = Float32Array.from({ length: 10_000 }, (_, i) => 0.5 * Math.sin(i / 20));
-export async function encode(addOn, side = tone) {
+export async function encode(addOn, left = tone, right = left) {
   const output = new Output({ format: new Mp4OutputFormat(), target: new BufferTarget() });
   const { source, seen, add } = soundSource(addOn);
   output.addAudioTrack(source);
   try {
     await output.start();
-    await add(side, side);
+    await add(left, right);
     await output.finalize();
     return { is: "made", ...seen, bytes: output.target.buffer.byteLength };
   } catch (e) {
@@ -85,19 +85,33 @@ it("encodes with the file beside the app, and only where it is asked for", async
   expect(workers).toHaveLength(2);
 });
 
+/** Always the same noise, from -1 to 1. */
+const noiseFrom = (seed: number) => () => {
+  seed = (seed * 48271) % 2147483647;
+  return (2 * seed) / 2147483647 - 1;
+};
+
 it("comes to an end with a hit that fades to nothing", async () => {
   // FFmpeg's encoder never answers for this one when it gets the values below 24 bits
-  let seed = 7;
-  const noise = () => {
-    seed = (seed * 48271) % 2147483647;
-    return (2 * seed) / 2147483647 - 1;
-  };
+  const noise = noiseFrom(7);
   const side = Float32Array.from(
     { length: 24_000 },
     (_, i) => noise() * Math.exp(-(i % 12_000) / 400),
   );
   const late = new Promise<Made>((done) => setTimeout(done, 1500, { is: "no answer" }));
   expect(await Promise.race([encode(true, side), late])).toMatchObject({ is: "made" });
+});
+
+it("keeps its bitrate after a tiny value, silence and a hit", async () => {
+  // without the noise under it, FFmpeg's encoder stays at a quarter of these bytes from the hit on
+  const noise = noiseFrom(11);
+  const hit = 12 * 1024 + 547;
+  const left = Float32Array.from({ length: 48_000 }, (_, i) =>
+    i < hit ? 0 : noise() * Math.max(0.3, Math.exp((hit - i) / 600)),
+  );
+  const right = left.map((x) => x / 2);
+  left[8 * 1024] = 2 ** -23;
+  expect((await encode(true, left, right)).bytes).toBeGreaterThan(20_000);
 });
 
 it("has the encoder in that file alone, so that replacing the file replaces it", () => {

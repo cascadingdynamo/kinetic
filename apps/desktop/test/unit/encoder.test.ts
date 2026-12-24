@@ -73,6 +73,32 @@ it("gives the sound's encoder left and right as they are, each block after the l
   ]);
 });
 
+it("puts the same faint noise under the sound of Kinetic's own encoder, however it is cut up", async () => {
+  const given = Float32Array.from({ length: 3000 }, (_, i) => (i < 1000 ? 0 : i < 2000 ? 1 : -1));
+  const made = async (block: number, addOn = true) => {
+    heard.samples = [];
+    const { add } = soundSource(addOn);
+    for (let at = 0; at < given.length; at += block)
+      await add(given.slice(at, at + block), given.slice(at, at + block));
+    return [0, 1].map((c) => heard.samples.flatMap(({ sides }) => sides[c] as number[]));
+  };
+  const whole = await made(3000);
+  expect(await made(3000)).toEqual(whole);
+  expect(await made(7)).toEqual(whole);
+  expect(await made(1024)).toEqual(whole);
+  const [left, right] = whole as [number[], number[]];
+  expect(left).not.toEqual(right);
+  for (const side of [left, right]) {
+    const noise = side.map((x, i) => Math.abs(x - (given[i] as number)));
+    // under -110 dB, in silence too, and never past full level
+    expect(Math.max(...noise)).toBeLessThan(10 ** (-110 / 20));
+    expect(noise.slice(0, 1000).filter((x) => x > 0).length).toBeGreaterThan(900);
+    expect(Math.max(...side.map(Math.abs))).toBe(1);
+  }
+  // the computer's own encoder gets the sound as it is
+  expect(await made(3000, false)).toEqual([[...given], [...given]]);
+});
+
 const LC = [0x11, 0x90];
 it.each<[string, number, number[]]>([
   ["starts late", 0.1, LC],
