@@ -146,6 +146,26 @@ describe("kinetic mcp", () => {
     });
   });
 
+  it("adds a marker, and finds what is around it by its name", async () => {
+    const server = await place.serve();
+    await server.hello();
+    const added = await server.call("edit", {
+      read_id: await server.look(),
+      request_id: "goal",
+      calls: [{ type: "addMarker", payload: { marker: { name: "Goal", frame: 20 } } }],
+    });
+    expect(added.result?.isError, textOf(added)).toBeUndefined();
+    const found = await server.call("find", { near: "Goal" });
+    expect(found.result?.structuredContent, textOf(found)).toMatchObject({
+      counts: { markers: 1 },
+      near: { name: "Goal", at_frame: 20, within_frames: 30 },
+      items: [
+        { kind: "clip_start", id: "c1", at_frame: 0, distance_frames: -20 },
+        { kind: "clip_end", id: "c1", first_frame_after: 30, distance_frames: 10 },
+      ],
+    });
+  });
+
   it("names the clip and the frame that fail only while they are drawn", async () => {
     writeFailingClip(place.project);
     // the suggestions about the code come too, after the errors

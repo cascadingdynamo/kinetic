@@ -16,6 +16,8 @@ export interface Told {
     length_frames: number;
     length_follows_clips: boolean;
   };
+  /** The marker a find was near to: told like any other. */
+  near?: Obj;
   items: readonly Obj[];
   rest?: readonly {
     id: string;
@@ -77,10 +79,11 @@ const USUAL: Record<string, Obj> = {
   project: { prefs: {}, settings: {} },
   clip: { enabled: true, props: {}, transform: {}, modifiers: [] },
   asset: {},
+  marker: {},
 };
 /** An item of project.json, with one form for each meaning; a name that isn't there is its id. */
 const plain = (kind: string, o: Obj): Obj => {
-  const named = kind === "track" || kind === "clip";
+  const named = kind === "track" || kind === "clip" || kind === "marker";
   const item = without(o, { ...USUAL[kind], ...(named ? { name: o.id } : {}) });
   if (named && item.name === "") delete item.name;
   if (kind === "clip" && Array.isArray(item.modifiers))
@@ -128,6 +131,7 @@ function itemOf({ kind, item, groups, order }: Read): Obj {
   } else if (kind === "project") {
     out = { prefs: item.prefs, settings: of("settings") };
   } else if (kind === "asset") out = { id: item.id, type: item.type, path: item.name };
+  else if (kind === "marker") out = { ...named, frame: item.at_frame };
   else {
     const byId = groups.get("modifiers") as Map<string, unknown>;
     const ids = order ?? [...byId.keys()];
@@ -154,6 +158,7 @@ const ALWAYS: Record<string, readonly string[]> = {
   track: ["name", "kind", "locked", "hidden", "muted"],
   clip: ["name", "from", "duration", "enabled"],
   asset: ["type", "path"],
+  marker: ["name", "frame"],
 };
 
 /**
@@ -189,7 +194,7 @@ export function readerOf(doc: Obj, detailed: boolean): (page: Told) => Touched[]
     const found =
       kind === "clip"
         ? clips.filter((c) => c.clip.id === id)
-        : list(kind === "track" ? doc.tracks : kind === "asset" ? doc.assets : []).flatMap((x) =>
+        : list(ALWAYS[kind] && doc[`${kind}s`]).flatMap((x) =>
             x.id === id ? [{ clip: x, track: undefined }] : [],
           );
     // an id that was cut, or that two items have, names nothing
@@ -228,7 +233,7 @@ export function readerOf(doc: Obj, detailed: boolean): (page: Told) => Touched[]
     ] as const)
       if (same(r.item[k], ids(list)))
         yield { path: [k === "track_order" ? "tracks" : "assets", "#order"] };
-    const { schemaVersion: _, tracks: _t, assets: _a, settings, ...more } = doc;
+    const { schemaVersion: _, tracks: _t, assets: _a, markers: _m, settings, ...more } = doc;
     const others = Object.entries(isObj(settings) ? settings : {}).filter(
       ([k]) => !HEAD.includes(k),
     );
@@ -276,6 +281,7 @@ export function readerOf(doc: Obj, detailed: boolean): (page: Told) => Touched[]
       return done;
     };
     if (open && take(open)) open = null;
+    if (page.near) for (const t of shown(begin({ kind: "marker", ...page.near }), true)) add(t);
     for (const item of page.items) {
       const r = begin(item);
       if (item.rest_follows) open = take(r) ? null : r;

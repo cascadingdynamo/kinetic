@@ -175,6 +175,50 @@ describe("withoutShown", () => {
   });
 });
 
+describe("markers", () => {
+  const goal = { id: "mk_goal", name: "Goal", frame: 212 };
+  const hit = { id: "mk_hit", frame: 90 };
+  const marked = (...markers: object[]) => doc({ markers });
+  const mk = (id: string, ...path: string[]) => at("markers", id, ...path);
+  const to = (marker: string, frame: number): OperationCall => ({
+    type: "moveMarker",
+    payload: { marker, frame },
+  });
+  const name: OperationCall = { type: "setMarkerName", payload: { marker: "mk_goal", name: "G" } };
+  const remove: OperationCall = { type: "removeMarker", payload: { marker: "mk_goal" } };
+  const addOne: OperationCall = { type: "addMarker", payload: { marker: { frame: 5 } } };
+
+  it("are unseen one by one, and each part is shown for itself", () => {
+    const from = marked(goal, hit);
+    expect(meets([to("mk_goal", 3)], [], from)).toEqual([
+      { path: ["markers", "mk_goal", "frame"], now: 212 },
+    ]);
+    expect(meets([to("mk_goal", 3)], [mk("mk_goal", "frame")], from)).toEqual([]);
+    expect(meets([to("mk_goal", 3)], [mk("mk_hit")], from)).toHaveLength(1);
+    expect(meets([name], [mk("mk_goal", "frame")], from)).toHaveLength(1);
+    expect(meets([remove], [mk("mk_goal", "frame"), mk("mk_goal", "name")], from)).toHaveLength(1);
+    expect(meets([remove], [mk("mk_goal")], from)).toEqual([]);
+  });
+
+  it("hold back no new marker, and no edit of something else", () => {
+    for (const from of [doc(), marked(), marked(goal, hit)])
+      expect(meets([addOne], [], from)).toEqual([]);
+    expect(meets([set(5, "props", "size")], [clip("a")], marked(goal))).toEqual([]);
+  });
+
+  it("aren't shown with the project's own values, but a list that comes or goes empty is", () => {
+    expect(withoutShown([mk("mk_goal"), at("markers")], [at(OWN)])).toEqual([mk("mk_goal")]);
+    expect(changedBetween(doc(), marked())).toEqual([at("markers")]);
+  });
+
+  it("have no order that counts as changed", () => {
+    expect(changedBetween(marked(goal, hit), marked(hit, goal))).toEqual([]);
+    expect(changedBetween(marked(goal, hit), marked({ ...hit, frame: 91 }, goal))).toEqual([
+      mk("mk_hit", "frame"),
+    ]);
+  });
+});
+
 describe("changedBetween", () => {
   it("has no limit, and no order of names", () => {
     const many = (text: string) =>
@@ -201,6 +245,8 @@ describe("changedBetween", () => {
       doc({ tracks: [t] }),
       doc({ tracks: "no" }),
       doc({ tracks: [{ id: "t" }] }),
+      doc({ markers: [{ id: "m" }, { id: "m" }] }),
+      doc({ markers: "no" }),
     ]) {
       expect(changedBetween(doc(), bad)).toBeNull();
       expect(changedBetween(bad, doc())).toBeNull();

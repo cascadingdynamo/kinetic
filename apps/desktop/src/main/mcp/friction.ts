@@ -32,7 +32,7 @@ const CODES = new Set(
   export.badRange export.badSounds export.blocked export.cannotWrite export.cantShow export.exists
   export.inUse export.noEncoder export.noFolder export.noSoundEncoder export.noSpace export.notMp4
   export.notYours export.nothing find.badRange find.clipsOnly find.cursorElse
-  find.cursorGone find.leftOut find.whichClip
+  find.cursorGone find.leftOut find.nearAlone find.nearWhat find.whichClip
   import.asar import.badPath import.canceled import.cantShow import.changed import.damaged
   import.disk import.diskFull import.empty import.folder import.folderOutside
   import.fontCollection import.heic import.heicFailed import.none import.notFile import.notFound
