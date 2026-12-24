@@ -6,6 +6,7 @@
 import "./no-dock.js";
 import { appendFileSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import v8 from "node:v8";
 import vm from "node:vm";
 import {
@@ -96,6 +97,7 @@ type Cmd =
   | { id: number; cmd: "rendererPid" }
   | { id: number; cmd: "gpuPid" }
   | { id: number; cmd: "frames" }
+  | { id: number; cmd: "pace" }
   | { id: number; cmd: "reload"; timeoutMs: number }
   | { id: number; cmd: "windows" }
   | { id: number; cmd: "allWindows" }
@@ -366,6 +368,7 @@ electronApp.on("web-contents-created", (_e, wc) => {
   if (!wc.isOffscreen()) return;
   wc.on("paint", (_ev, _dirty, image) => {
     framesPainted++;
+    paintedAt?.push(performance.now());
     const { width, height } = image.getSize();
     paintedBytes += width * height * 4;
     frameBytes += width * height * 4;
@@ -452,6 +455,11 @@ const mountedAfter = (seen: number) =>
     mountWaiters.add(check);
     check();
   });
+
+/** How late main's event loop runs, and when each frame was painted (ms); both only from the first
+    `pace` on. */
+const mainLag = monitorEventLoopDelay({ resolution: 5 });
+let paintedAt: number[] | undefined;
 
 // Main's work in progress, for the harness's whenSettled(): counted from before the app starts.
 const mainWork = workTracker();
@@ -1146,6 +1154,13 @@ startWindowApp({
           mainMb: Math.round(process.memoryUsage.rss() / 1048576),
           peakMainMb,
         };
+      case "pace": {
+        const seen = { mainLag: mainLag.percentile(99) / 1e6, painted: paintedAt };
+        mainLag.enable();
+        mainLag.reset();
+        paintedAt = [];
+        return seen;
+      }
       case "quit":
         throw new Error("quit is answered by the app's quit itself");
     }

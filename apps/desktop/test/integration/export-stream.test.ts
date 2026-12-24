@@ -2,8 +2,6 @@ import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "n
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { build } from "esbuild";
 import {
   ALL_FORMATS,
   BufferSource,
@@ -17,6 +15,7 @@ import { PNG } from "pngjs";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { layoutOf } from "../../src/main/frame-strip.js";
 import { type Driver, removeTestDir, startDriver } from "./electron-harness.js";
+import { readVideo } from "./read-video.js";
 
 const root = mkdtempSync(join(tmpdir(), "kinetic-stream-"));
 let driver: Driver;
@@ -109,53 +108,6 @@ async function exportFixture(
   return { out, dir, settings, ...result };
 }
 
-async function readVideo<T>(
-  { dir, out, settings }: Awaited<ReturnType<typeof exportFixture>>,
-  inspect: string,
-) {
-  const page = join(dir, "decode.html");
-  const script = await build({
-    bundle: true,
-    write: false,
-    platform: "browser",
-    loader: { ".mp4": "binary" },
-    stdin: {
-      resolveDir: import.meta.dirname,
-      contents: `
-   import {Output,BufferTarget,Mp4OutputFormat,VideoSample,VideoSampleSource,QUALITY_HIGH,
-           Input,BufferSource,MP4,VideoSampleSink} from "mediabunny";
-   import exported from ${JSON.stringify(out)};
-   const {width,height,fps,durationFrames}=${JSON.stringify(settings)};
-   async function decode(src, read) {
-     // Seeking a video element can paint the same picture twice. Decode in presentation order.
-     const input=new Input({source:new BufferSource(src),formats:[MP4]});
-     const canvas=new OffscreenCanvas(width,height);
-     const ctx=canvas.getContext("2d",{willReadFrequently:true});
-     const frames=[];
-     try{
-       const sink=new VideoSampleSink(await input.getPrimaryVideoTrack());
-       for await(const sample of sink.samples()){
-         try{
-           if(sample.displayWidth!==width || sample.displayHeight!==height)
-             throw new Error("Decoded frame dimensions differ from the project");
-           sample.draw(ctx,0,0);
-           frames.push(await read(ctx,sample));
-         }finally{sample.close()}
-       }
-     }finally{
-       input.dispose();
-     }
-     return frames;
-   }
-   ${inspect}
-   `,
-    },
-  });
-  writeFileSync(join(dir, "decode.js"), script.outputFiles[0]?.text ?? "");
-  writeFileSync(page, '<script src="./decode.js"></script>');
-  return driver.call<T>({ cmd: "test-video", page: pathToFileURL(page).href });
-}
-
 it.each([
   { first: 0, last: 23 },
   { first: 7, last: 16 },
@@ -168,6 +120,7 @@ it.each([
     const fixture = await exportFixture(small, noise, false, undefined, whole ? undefined : range);
     // Build the old path only for this comparison. Both encodings use this machine's codec.
     const decoded = await readVideo<{ actual: string[]; expected: string[] }>(
+      driver,
       fixture,
       `
    ${noise}
@@ -227,6 +180,7 @@ it("matches the frames drawn for look at the start, middle and end of the finish
     drawn.push(data.subarray(center, center + 3));
   }
   const frames = await readVideo<{ frame: number; rgb: number[] }[]>(
+    driver,
     fixture,
     `
     window.result=decode(exported,(ctx,sample)=>({
@@ -262,6 +216,7 @@ it("reads only the chosen pictures across an MP4 key frame", async () => {
   const samples = await readVideo<
     { frame: number; timestamp: number; drawn: number[]; rgb: number[]; display: number[] }[]
   >(
+    driver,
     fixture,
     `
     import {exportSamples} from "../../src/host/export-comparison.ts";

@@ -580,6 +580,9 @@ export interface AppHarness {
   /** The off-screen frames painted so far and their bytes, and the main process's memory now and
       at its peak while they were (#260: dead frames must not pile up there). */
   frames(): Promise<FrameStats>;
+  /** Since the last call, in ms: how late main's event loop ran (99th percentile, with the 5 ms
+      between looks at it), and when each off-screen frame was painted. The first call only starts it. */
+  pace(): Promise<{ mainLag: number; painted: number[] }>;
   /** Sends the app a signal (SIGTERM as at logout) and waits for it to exit. */
   signal(sig: NodeJS.Signals): Promise<void>;
   /** Closes the window with no question open, as its close button does, and waits for the app
@@ -930,6 +933,7 @@ export async function launchApp(o: {
     async frames() {
       return await driver.call<FrameStats>({ cmd: "frames" });
     },
+    pace: () => driver.call({ cmd: "pace" }),
     async signal(sig) {
       await driver.signal(sig);
     },
