@@ -152,6 +152,29 @@ describe("a real gap stays", () => {
     expect(await read(file, end, end + 10)).toHaveLength(0);
   });
 
+  it.each([rate, 600])(
+    "in a file that was cut off later, it isn't the cut (1/%i s)",
+    async (scale) => {
+      const file = timed({ rate, scale, packets: 500, gaps: [{ after: 99, samples: rate * 3 }] });
+      // only the first 300 packets, of 4 bytes each, lie in the file
+      file.writeUInt32BE(file.length - 300 * 4, file.indexOf("stco") + 12);
+      const cut = 300 * N + rate * 3;
+      const before = Math.floor(cut / rate) * rate;
+      expect(jumps(await read(file, 0, before)).map(([, value]) => value)).toEqual([
+        1,
+        0,
+        100 * N + 1,
+      ]);
+      const e = await read(file, 0, rate * 60).catch((e) => e);
+      expect(e).toMatchObject({ problem: "broken" });
+      expect(Math.abs(e.at - cut)).toBeLessThanOrEqual(rate / scale);
+      // and no sound is made up for what lies after it
+      await expect(read(file, cut + rate, cut + rate + 10)).rejects.toMatchObject({
+        problem: "broken",
+      });
+    },
+  );
+
   it("sound that comes before the last packet has ended is put over its end", async () => {
     const gaps = [{ after: 200, samples: -400 }];
     for (const scale of [1000, rate]) {

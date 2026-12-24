@@ -245,14 +245,24 @@ async function openSound(ask: Ask) {
   async function goesOn(from: number, to: number): Promise<boolean> {
     if (format !== "M4A") return Math.min(seconds, to) - from > LOST_END_SECONDS;
     // an M4A may have pauses, so its index is asked
-    const last = await packets.getPacket(places.before(to * rate), { metadataOnly: true });
+    const until = places.before(to * rate);
+    const last = await packets.getPacket(until, { metadataOnly: true });
     if (last) {
+      // Cut off: by its index more follows, but its bytes lie past the end of the file. Both times are
+      // the index's own, as main's length is.
+      const next = last.timestamp + last.duration;
+      if (
+        next <= until &&
+        seconds - next > LOST_END_SECONDS &&
+        !(await packets.getNextPacket(last, { metadataOnly: true }))
+      )
+        return true;
       // one before a pause is said to last until the end of the pause
       const lasts = Math.min(last.duration, each / rate);
       const end = places.of(last.timestamp) / rate + lasts;
       return Math.min(end, to) - from > LOST_END_SECONDS;
     }
-    // none: they all come later, or its bytes lie past the end of the file
+    // none: they all come later
     const next = await packets.getFirstPacket({ metadataOnly: true });
     return next !== null && places.of(next.timestamp) / rate < to;
   }
