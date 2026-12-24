@@ -1,7 +1,8 @@
 /**
  * The Assets panel in the real window (design 2026-12-21, "Assets panel", first version): its
  * rows and their states, an asset put on the Timeline by the keyboard, a double-click and a drag,
- * a lane that refuses it, Remove Asset and what a second click or Delete does there, the empty panel, a list of hundreds, the rows'
+ * a lane that refuses it, a row's menu, badges over an edit, Remove Asset and what a second click or
+ * Delete does there, the empty panel, a list of hundreds, the rows'
  * pictures: what is drawn for each kind, and how much is decoded for them, and a placed picture
  * exchanged for one of another shape (#438).
  */
@@ -36,6 +37,9 @@ const CLIPS = `${DOC}.tracks.flatMap((x) => x.clips)`;
 const row = (id: string) => `document.querySelector('${PANEL} [data-asset="${id}"]')`;
 const button = (id: string) => `${row(id)}.querySelector("button")`;
 const FOCUSED = `document.activeElement?.closest("[data-asset]")?.dataset.asset`;
+/** The row the list's keys act on, marked. */
+const MARKED = `[...document.querySelectorAll('${PANEL} [aria-selected="true"]')]
+  .map((b) => b.closest("[data-asset]").dataset.asset).join()`;
 const GHOST = `!!document.querySelector('${TL} .k-tl-ghost')`;
 const REFUSED = `!!document.querySelector('${TL} .k-tllane--refused')`;
 
@@ -64,8 +68,8 @@ async function open(
   picked?: string[],
 ): Promise<AppHarness> {
   const tracks = [
-    { id: "main", name: "Main", kind: "visual", clips },
-    { id: "sound", name: "Sound", kind: "audio", clips: [] },
+    { id: "main", name: "Main", kind: "visual", clips: clips.filter((c) => !("asset" in c)) },
+    { id: "sound", name: "Sound", kind: "audio", clips: clips.filter((c) => "asset" in c) },
   ];
   const dir = project({ ...timelineProject(tracks, { durationFrames: 300 }), assets });
   const files: Record<string, Buffer> = {
@@ -185,17 +189,15 @@ describe("the Assets panel", () => {
     timeout: room(2),
   }, async () => {
     const a = await open(FILES, [picture("a", "photo", 0)]);
-    const marked = `[...document.querySelectorAll('${PANEL} [aria-selected="true"]')]
-      .map((b) => b.closest("[data-asset]").dataset.asset).join()`;
     const ground = (id: string) => a.ui(`getComputedStyle(${button(id)}).backgroundColor`);
     const clip = { js: `document.querySelector('${TL} [data-clip="a"]')` };
     await clickOn(a, clip);
     await a.waitFor(`${STORE}.selection.clips.join() === "a"`);
-    expect(await a.ui(marked)).toBe("");
+    expect(await a.ui(MARKED)).toBe("");
     const plain = await ground("voice");
 
     await clickOn(a, { js: button("voice") });
-    await a.waitFor(`${marked} === "voice"`);
+    await a.waitFor(`${MARKED} === "voice"`);
     // as chosen as a pressed one, also with the pointer still on it
     const pressed = await a.ui(`(() => { const d = document.createElement("i");
       d.style.background = "var(--k-press)"; document.body.append(d);
@@ -204,25 +206,205 @@ describe("the Assets panel", () => {
     expect(await ground("photo")).toBe(plain);
     // a file that can't be placed can still be removed, so it is marked too
     await clickOn(a, { js: button("gone") });
-    await a.waitFor(`${marked} === "gone"`);
+    await a.waitFor(`${MARKED} === "gone"`);
     expect(await ground("gone")).toBe(pressed);
 
     // the clip is still selected and keeps its place; the marked asset goes
     expect(await a.ui(`${STORE}.selection.clips.join()`)).toBe("a");
     press(a, "Delete");
     await a.waitFor(`!${row("gone")}`, wait);
-    await a.waitFor(`${marked} === "broken"`);
+    await a.waitFor(`${MARKED} === "broken"`);
     await a.whenSettled();
     expect(await a.ui(`${CLIPS}.map((c) => c.id).join()`)).toBe("a");
     expect(await a.ui(`${DOC}.assets.map((x) => x.id).join()`)).toBe("photo,voice,broken");
 
     // and the other way round: a click on the clip, though it was selected already, gives it Delete
     await clickOn(a, clip);
-    await a.waitFor(`${marked} === ""`);
+    await a.waitFor(`${MARKED} === ""`);
     press(a, "Delete");
     await a.waitFor(`${CLIPS}.length === 0`, wait);
     await a.whenSettled();
     expect(await a.ui(`${DOC}.assets.map((x) => x.id).join()`)).toBe("photo,voice,broken");
+  });
+
+  it("after a mouse click, Enter adds the clicked asset or presses Remove Asset, and nothing else", {
+    timeout: room(2),
+  }, async () => {
+    const a = await open();
+    await a.ui(`(${STORE}.setFrame(100), 0)`);
+    const at = `[${STORE}.playback.frame, ${STORE}.playback.playing].join()`;
+    // one that can't be placed: no clip, and not the app's own Enter (Stop and Return) either
+    await clickOn(a, { js: button("gone") });
+    await a.waitFor(`${FOCUSED} === "gone"`);
+    press(a, "Enter");
+    await a.settle();
+    expect(await a.ui(at)).toBe("100,false");
+    expect(await a.ui(`${CLIPS}.length`)).toBe(0);
+    await clickOn(a, { js: button("photo") });
+    await a.waitFor(`${FOCUSED} === "photo"`);
+    press(a, "Enter");
+    await a.waitFor(`${CLIPS}.length === 1`, wait);
+    await a.whenSettled();
+    expect(await a.ui(`${CLIPS}.map((c) => [c.props.asset, c.from].join()).join()`)).toBe(
+      "photo,100",
+    );
+    expect(await a.ui(at)).toBe("100,false");
+
+    // pressed, and let go elsewhere: the focus stays on it
+    const cross = `${row("voice")}.querySelector(".k-assets-remove button")`;
+    a.press(await centre(a, cross));
+    a.release(await centre(a, button("gone")));
+    await a.waitFor(`document.activeElement === ${cross}`);
+    press(a, "Enter");
+    await a.waitFor(`!${row("voice")}`, wait);
+    await a.whenSettled();
+    expect(await a.ui(`${DOC}.assets.map((x) => x.id).join()`)).toBe("photo,gone,broken");
+    expect(await a.ui(`${CLIPS}.length`)).toBe(1);
+    expect(await a.ui(at)).toBe("100,false");
+  });
+
+  const MENU = '.k-menu[role="menu"]';
+  const item = (name: string) =>
+    `[...document.querySelectorAll('${MENU} [role="menuitem"]')].find((x) => x.querySelector(".k-menu-label").textContent === "${name}")`;
+  /** Each item: its name, whether it is dimmed and why. */
+  const items = `[...document.querySelectorAll('${MENU} [role="menuitem"]')].map((x) =>
+    [x.querySelector(".k-menu-label").textContent, x.getAttribute("aria-disabled"), x.getAttribute("aria-description")])`;
+  const MENU_OPEN = `(document.querySelector('${MENU}')?.contains(document.activeElement) ?? false)`;
+  const MENU_CLOSED = `!document.querySelector('${MENU}')`;
+
+  it("a row's menu, by right-click, adds it at the playhead, and says why it can't", {
+    timeout: room(1),
+  }, async () => {
+    const a = await open(FILES, [picture("a", "photo", 0)]);
+    await a.ui(`(${STORE}.setFrame(100), 0)`);
+    const boxes = `JSON.stringify([...document.querySelectorAll('${PANEL} [data-asset]')]
+      .map((x) => { const r = x.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; }))`;
+    const before = await a.ui(boxes);
+    await clickOn(a, { js: button("gone") }, { button: "right" });
+    await a.waitFor(MENU_OPEN);
+    expect(await a.ui(items)).toEqual([
+      ["Add at Playhead", "true", "Its file is missing"],
+      ["Remove Asset", null, null],
+    ]);
+    // at the pointer, over the list, which marks the row it is for
+    const [x, y] = await centre(a, button("gone"));
+    const corner = (await a.ui(
+      `(({ left, top }) => [left, top])(document.querySelector('${MENU}').getBoundingClientRect())`,
+    )) as Point;
+    expect(Math.abs(corner[0] - x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(corner[1] - y)).toBeLessThanOrEqual(1);
+    expect(await a.ui(boxes)).toBe(before);
+    expect(await a.ui(MARKED)).toBe("gone");
+    await clickOn(a, { js: item("Add at Playhead") });
+    await a.settle();
+    expect(await a.ui(MENU_OPEN)).toBe(true);
+    press(a, "Escape");
+    await a.waitFor(MENU_CLOSED);
+    await a.waitFor(`${FOCUSED} === "gone"`);
+    expect(await a.ui(MARKED)).toBe("gone");
+
+    // closed by a click on a clip, which gives Delete to the Timeline
+    await clickOn(a, { js: button("gone") }, { button: "right" });
+    await a.waitFor(MENU_OPEN);
+    await clickOn(a, { js: `document.querySelector('${TL} [data-clip="a"]')` });
+    await a.waitFor(`${MENU_CLOSED} && ${MARKED} === ""`);
+    expect(await a.ui(`${FOCUSED} ?? null`)).toBe(null);
+
+    await clickOn(a, { js: button("photo") }, { button: "right" });
+    await a.waitFor(MENU_OPEN);
+    expect(await a.ui(items)).toEqual([
+      ["Add at Playhead", null, null],
+      ["Remove Asset", "true", "1 clip uses it"],
+    ]);
+    await clickOn(a, { js: item("Add at Playhead") });
+    await a.waitFor(`${CLIPS}.length === 2`, wait);
+    expect(await a.ui(MENU_CLOSED)).toBe(true);
+    // the new clip is selected and has the keyboard, as after Enter
+    const added = `${CLIPS}.find((c) => c.id !== "a")`;
+    await a.waitFor(`${STORE}.selection.clips.join() === ${added}.id`);
+    await a.waitFor(`document.activeElement?.closest("[data-clip]")?.dataset.clip === ${added}.id`);
+    expect(await a.ui(`${added}.from`)).toBe(100);
+    await a.whenSettled();
+  });
+
+  it("a row's menu, by Shift+F10, removes it, and the next row has the keyboard", {
+    timeout: room(1),
+  }, async () => {
+    const a = await open();
+    await a.ui(`(${button("photo")}.focus(), 0)`);
+    press(a, "Down");
+    await a.waitFor(`${FOCUSED} === "voice"`);
+    press(a, "F10", ["shift"]);
+    await a.waitFor(`document.activeElement === ${item("Add at Playhead")}`);
+    press(a, "Escape");
+    await a.waitFor(MENU_CLOSED);
+    await a.waitFor(`${FOCUSED} === "voice"`);
+    press(a, "F10", ["shift"]);
+    await a.waitFor(MENU_OPEN);
+    press(a, "Down");
+    await a.waitFor(`document.activeElement === ${item("Remove Asset")}`);
+    press(a, "Enter");
+    await a.waitFor(`!${row("voice")}`, wait);
+    await a.waitFor(`${MENU_CLOSED} && ${FOCUSED} === "gone"`);
+    await a.whenSettled();
+    expect(await a.ui(`${DOC}.assets.map((x) => x.id).join()`)).toBe("photo,gone,broken");
+    expect(await a.ui(`${CLIPS}.length`)).toBe(0);
+  });
+
+  it("a file's badge stays on its row, and never leaves it, over an edit and a removal", {
+    timeout: room(2),
+  }, async () => {
+    const a = await open([
+      ...FILES.slice(0, 1),
+      FILES[2],
+      FILES[1],
+      FILES[3],
+      { ...FILES[0], id: "last" },
+    ] as object[]);
+    await a.waitFor(`!!${row("broken")}.querySelector('[data-badge="asset-unreadable"]')`);
+    // every frame's rows: whether each has a badge in its picture's place, and is dimmed
+    await a.ui(`(() => { window.__rows = new Set();
+      const look = () => {
+        for (const li of document.querySelectorAll('${PANEL} [data-asset]'))
+          window.__rows.add([li.dataset.asset,
+            li.querySelector("[data-asset-pic] [data-badge]")?.dataset.badge ?? "none",
+            li.querySelector("button").getAttribute("aria-disabled") ?? "on"].join());
+        requestAnimationFrame(look); };
+      look(); return 0; })()`);
+    const reads = (await a.ui(`${STORE}.reads`)) as number;
+    await clickOn(a, { js: button("voice") }, { clickCount: 2 });
+    await a.waitFor(`${CLIPS}.length === 1 && ${STORE}.reads > ${reads}`, wait);
+    await a.whenSettled();
+    await a.ui(`(${button("photo")}.focus(), 0)`);
+    press(a, "Delete");
+    await a.waitFor(`!${row("photo")} && ${STORE}.reads > ${reads + 1}`, wait);
+    await a.whenSettled();
+    await a.settle();
+    expect(((await a.ui("[...window.__rows]")) as string[]).sort()).toEqual([
+      "broken,asset-unreadable,true",
+      "gone,asset-missing,true",
+      "last,none,on",
+      "photo,none,on",
+      "voice,none,on",
+    ]);
+  });
+
+  it("a sound the Preview can't play has the badge and can't be placed", {
+    timeout: room(0),
+  }, async () => {
+    const a = await open(
+      [...FILES.slice(0, 2), { id: "bad", type: "audio", path: "assets/audio/bad.wav" }],
+      [{ id: "s", asset: "bad", from: 0, duration: 60 }],
+      { "audio/bad.wav": Buffer.from("this is no sound".repeat(500)) },
+    );
+    await a.waitFor(`!!${row("bad")}.querySelector('[data-badge="asset-unreadable"]')`, {
+      timeoutMs: OPEN_WAIT_MS,
+      label: "the Preview has tried the sound",
+    });
+    expect(
+      await a.ui(`["aria-label", "aria-disabled"].map((x) => ${button("bad")}.getAttribute(x))`),
+    ).toEqual(["bad.wav, Sound, Used by 1 Clip, File Unreadable", "true"]);
+    expect(await a.ui(`${button("voice")}.getAttribute("aria-disabled")`)).toBe(null);
   });
 
   it("one click chooses a row and adds nothing; a double-click adds a clip", {

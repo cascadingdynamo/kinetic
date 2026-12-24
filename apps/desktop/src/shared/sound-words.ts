@@ -37,7 +37,7 @@ export function soundProblems(
 ): Problem[] {
   return assets.flatMap((asset, index): Problem[] => {
     const failure = failures.get(sources[asset.id] ?? "");
-    if (!failure || known.some((p) => p.path[0] === "assets" && p.path[1] === index)) return [];
+    if (!failure || known.some((p) => p.asset === asset.id)) return [];
     const lost = failure.problem === "missing" || failure.problem === "unreadable";
     return [
       {
@@ -45,6 +45,7 @@ export function soundProblems(
         code: failure.problem === "missing" ? "missing-asset-file" : "unreadable-asset-file",
         message: say`The Preview can't play ${quoted(asset.path)}: ${why(failure)} (asset ${quoted(asset.id)})`,
         path: ["assets", index, "path"],
+        asset: asset.id,
       },
     ];
   });

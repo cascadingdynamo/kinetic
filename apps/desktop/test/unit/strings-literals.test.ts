@@ -167,8 +167,6 @@ const OPT_OUTS: Record<string, OptOut> = {
   "commands/registry.ts: const typed = query.toLowerCase().trim().split(/\\s+/);": SEARCH,
   'commands/registry.ts: const whole = wordScore(typed.join(" "), t);': SEARCH,
   "commands/registry.ts: const t = text.toLowerCase();": SEARCH,
-  'new-project/new-project-state.ts: return s.normalize("NFD").replace(/\\p{M}/gu, "").toLowerCase().trim();':
-    "case- and accent-blind matching for the template search, not words",
   'look/motion.ts: return Math.round(Number(m[1]) * (m[2]?.toLowerCase() === "s" ? 1000 : 1));':
     "reads a CSS time unit (s or ms), not words",
   'command-errors.ts: .join("\\n");':

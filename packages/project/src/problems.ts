@@ -42,6 +42,8 @@ export interface Problem {
   message: Sentence;
   path: (string | number)[];
   clipId?: string;
+  /** The id of the asset whose file it is about. `path` has its place in the list, which changes. */
+  asset?: string;
   file?: string;
   line?: number;
   column?: number;

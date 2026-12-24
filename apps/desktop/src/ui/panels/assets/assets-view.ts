@@ -5,8 +5,8 @@
 import { clipsByAsset, createOperationContext, type Problem } from "@kinetic/project";
 import { assetName, textOf } from "../../../shared/clip-name.js";
 import type { ComponentTable } from "../../../shared/component-table.js";
+import { fold } from "../../../shared/fold.js";
 import { t, type UiText, userText } from "../../../shared/strings/index.js";
-import { fold } from "../../new-project/new-project-state.js";
 
 const KINDS = ["image", "audio", "font"] as const;
 export type AssetKind = (typeof KINDS)[number];
@@ -29,9 +29,9 @@ export interface AssetRow {
 export interface AssetsInput {
   doc: unknown;
   components: ComponentTable | null;
-  /** What main found (files that are gone or can't be opened). */
+  /** Every problem of the project (`allProblems`). */
   problems: readonly Problem[];
-  /** What the preview's worker found (files that are no picture or font). */
+  /** Those of them the preview's worker found: its files are there, whatever the code. */
   workerProblems: readonly Problem[];
   /** `awaitedAssets()`. */
   awaited: readonly string[];
@@ -46,13 +46,14 @@ export function assetRows(o: AssetsInput): AssetRow[] {
     doc as Parameters<typeof clipsByAsset>[0],
     createOperationContext(o.components),
   );
-  const atPath = (p: Problem, index: number) =>
-    p.path[0] === "assets" && p.path[1] === index && p.path[2] === "path";
-  const fileOf = (id: string, index: number): AssetRow["file"] => {
+  const fileOf = (id: string): AssetRow["file"] => {
     if (o.awaited.includes(id)) return "arriving";
-    const found = o.problems.find((p) => atPath(p, index));
-    if (found) return found.code === "missing-asset-file" ? "missing" : "unreadable";
-    return o.workerProblems.some((p) => atPath(p, index)) ? "unreadable" : "ok";
+    // a warning (a sound that is slow, or changed) stops nothing
+    const found = o.problems.find((p) => p.asset === id && p.severity === "error");
+    if (!found) return "ok";
+    return found.code === "missing-asset-file" && !o.workerProblems.includes(found)
+      ? "missing"
+      : "unreadable";
   };
   const names = new Map<string, number>();
   const keys = new Set<string>();
@@ -65,7 +66,7 @@ export function assetRows(o: AssetsInput): AssetRow[] {
     const key = keys.has(a.id) ? `${a.id}#${index}` : a.id;
     keys.add(key);
     const uses = users.get(a.id)?.length ?? 0;
-    return [{ key, id: a.id, kind, name, path: textOf(a.path), uses, file: fileOf(a.id, index) }];
+    return [{ key, id: a.id, kind, name, path: textOf(a.path), uses, file: fileOf(a.id) }];
   });
   return rows.map(({ path, ...row }) => ({
     ...row,
@@ -78,8 +79,14 @@ export const matching = (rows: readonly AssetRow[], query: string): AssetRow[] =
   return rows.filter((r) => fold(r.name).includes(q));
 };
 
-/** Whether it can become a clip: a font can't, nor a file that can't be read. */
-export const placeable = (r: AssetRow): boolean => r.kind !== "font" && r.file === "ok";
+/** Why it can't become a clip; undefined when it can. */
+export function whyNotPlaceable(r: AssetRow): UiText<"tooltip"> | undefined {
+  if (r.kind === "font") return t("assets.place.font");
+  if (r.file === "missing") return t("assets.place.missing");
+  if (r.file === "unreadable") return t("assets.place.unreadable");
+  return r.file === "arriving" ? t("assets.place.arriving") : undefined;
+}
+export const placeable = (r: AssetRow): boolean => whyNotPlaceable(r) === undefined;
 
 const plainLabel = (r: AssetRow): UiText<"aria"> => {
   const said = { name: userText(r.fullName), count: r.uses };

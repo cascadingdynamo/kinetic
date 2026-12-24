@@ -3,6 +3,7 @@
  * fonts the project has, each a row of one height with its picture (`AssetPic`), or a badge there
  * when its file is missing or unreadable, its name, and at the end the number of clips using it, or Remove
  * Asset while none does. Enter, a double-click or a drag puts one on the Timeline (`placeAsset`).
+ * A row's menu (right-click, Shift+F10 or the Menu key) does what Enter and Delete do.
  *
  * The list is one tab stop (arrows, Home and End move in it), and only the rows in view are drawn.
  * A drag is the pointer's, never native drag and drop: the page keeps which asset it is of, and
@@ -15,6 +16,7 @@ import {
   type MouseEvent,
   type PointerEvent,
   type RefObject,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -23,6 +25,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { flushSync } from "react-dom";
 import { t, userText } from "../../../shared/strings/index.js";
 import { reportFailure } from "../../command-errors.js";
 import { formatShortcut } from "../../commands/keys.js";
@@ -36,13 +39,14 @@ import { EmptyState } from "../../look/kit/EmptyState.js";
 import { useEnteredRow } from "../../look/kit/entered-row.js";
 import { hostWindow } from "../../look/kit/host-window.js";
 import { IconButton } from "../../look/kit/IconButton.js";
+import { Menu, type MenuEntry } from "../../look/kit/Menu.js";
 import { BOX_SCRUB_PX, wireScrub } from "../../look/kit/number-scrub.js";
 import { RowButton } from "../../look/kit/RowButton.js";
 import { SearchField } from "../../look/kit/SearchField.js";
 import { Tooltip } from "../../look/kit/Tooltip.js";
 import { Announce, VisuallyHidden } from "../../look/kit/VisuallyHidden.js";
 import { pageComponents, subscribePageComponents } from "../../page-components.js";
-import { useStore } from "../../store.js";
+import { allProblems, useStore } from "../../store.js";
 import type { Dragged } from "../timeline/model/import-clips.js";
 import type { PointerPlace } from "../timeline/model/landing.js";
 import { placeAsset } from "../timeline/place-asset.js";
@@ -56,6 +60,7 @@ import {
   placeable,
   rowForKey,
   rowsInView,
+  whyNotPlaceable,
 } from "./assets-view.js";
 
 /** Rows drawn above and below those in view. */
@@ -71,6 +76,26 @@ function remove(row: AssetRow): void {
   const what = t("assets.remove.what", { file: userText(row.name) });
   const fix = t("assets.remove.fix", { count: row.uses });
   useStore.getState().toast(t("app.error.toast", { what, fix }), "bad");
+}
+
+function menuItems(row: AssetRow): MenuEntry[] {
+  const why = whyNotPlaceable(row);
+  return [
+    {
+      label: t("assets.place"),
+      shortcut: formatShortcut("Enter"),
+      ...(why ? { disabled: true, hint: why } : {}),
+      onSelect: () => place(row),
+    },
+    {
+      label: t("assets.remove"),
+      shortcut: formatShortcut("Delete"),
+      ...(row.uses > 0
+        ? { disabled: true, hint: t("assets.remove.used", { count: row.uses }) }
+        : {}),
+      onSelect: () => remove(row),
+    },
+  ];
 }
 
 /** Whether a click's button came up on the row: it held the pointer, so it also gets the click of a
@@ -259,6 +284,12 @@ export function AssetList({
   });
 
   const { drag, start } = useRowDrag();
+  // a row's menu, which goes with the row
+  const [menu, setMenu] = useState<{ key: string; at: { x: number; y: number } } | null>(null);
+  const menuRow = menu && rows.find((r) => r.key === menu.key);
+  if (menu && !menuRow) setMenu(null);
+  // at once, so the row has the focus back before the item chosen acts
+  const closeMenu = useCallback(() => flushSync(() => setMenu(null)), []);
   const entered = useEnteredRow();
   // the row the last click was on: a double-click is two on one row
   const clicked = useRef<string | null>(null);
@@ -297,15 +328,39 @@ export function AssetList({
             onBlur={(e) => {
               // the window going to the background keeps the focus on the row
               if (e.target.ownerDocument.activeElement === e.target) return;
+              // gone to its menu, still the list: React hears no focus come back as a menu closes
+              if (scroller.current?.contains(e.relatedTarget)) return;
               focused.current = null;
               setActive(false);
             }}
             onPointerEnter={() => entered.enter(row.key)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              // Chromium's own answer to Shift+F10 or the Menu key, which opened it already
+              if (drag || (e.nativeEvent as globalThis.PointerEvent).pointerType === "") return;
+              setMenu({ key: row.key, at: { x: e.clientX, y: e.clientY } });
+            }}
             // on the whole row: a press on Remove Asset leaves the keyboard there
             onKeyDown={(e) => {
               // a held Enter adds one clip, not one for each repeat
               if (e.key === "Enter" && e.repeat) e.preventDefault();
-              if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+              if (e.ctrlKey || e.metaKey || e.altKey) return;
+              if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+                e.preventDefault();
+                const r = e.currentTarget.getBoundingClientRect();
+                if (!e.repeat) setMenu({ key: row.key, at: { x: r.left, y: r.bottom } });
+                return;
+              }
+              if (e.shiftKey) return;
+              if (e.key === "Enter") {
+                // here, not by the button's click: after a mouse click the app's own Enter would
+                // come first
+                e.preventDefault();
+                if (e.repeat) return;
+                if ((e.target as Element).closest(".k-assets-remove")) remove(row);
+                else if (placeable(row)) place(row);
+                return;
+              }
               if (e.key === "Delete" || e.key === "Backspace") {
                 // the list's key, never the Timeline's as well
                 e.preventDefault();
@@ -343,7 +398,7 @@ export function AssetList({
                   const again = clicked.current === row.key;
                   clicked.current = row.key;
                   if (entered.missed(e, row.key)) return;
-                  // a key's click counts 0, a double-click's second one 2; one click only chooses
+                  // Space's or a screen reader's click counts 0, a double-click's second one 2; one chooses
                   if (e.detail === 0 || (e.detail === 2 && again && letGoOn(e))) place(row);
                 }}
               >
@@ -370,6 +425,14 @@ export function AssetList({
           </li>
         ))}
       </ul>
+      {menu && menuRow && (
+        <Menu
+          at={menu.at}
+          label={assetLabel(menuRow)}
+          items={menuItems(menuRow)}
+          onClose={closeMenu}
+        />
+      )}
     </div>
   );
 }
@@ -377,7 +440,7 @@ export function AssetList({
 /** A project's assets; made afresh for each project opened, so a search doesn't outlive it. */
 function Assets() {
   const project = useStore((s) => s.project);
-  const problems = useStore((s) => s.problems);
+  const problems = useStore(allProblems);
   const workerProblems = useStore((s) => s.workerProblems);
   const components = useSyncExternalStore(subscribePageComponents, pageComponents);
   const rows = useMemo(

@@ -12,6 +12,7 @@ import { applyBatch, endGestureFirst } from "../../history.js";
 import { setProjectSelection } from "../../selection.js";
 import { useStore } from "../../store.js";
 import { videoSizeOf } from "../../video-size.js";
+import { whenQuiet } from "../../when-quiet.js";
 import { newClipLength, newTrack } from "./add-clip.js";
 import { sayClipAdded } from "./clip-added.js";
 import { clipsOf, type PlacedAsset } from "./model/import-clips.js";
@@ -60,6 +61,7 @@ export async function placeAsset(
   const began = whereabouts();
   const at = place ?? { frame: asked.playback.frame, focused: began.selection.track };
   const facts = await factsOf(asset);
+  await whenQuiet();
   // the document as it is now: it may have changed, or closed, during the read
   const project = useStore.getState().project;
   if (!project || project.sessionId !== asked.project?.sessionId) return false;

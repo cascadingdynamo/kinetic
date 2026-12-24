@@ -14,7 +14,7 @@ import { t, type UiText, userText } from "../shared/strings/index.js";
 import { busyElsewhere, type Whereabouts, whereabouts } from "./busy-elsewhere.js";
 import { reportFailure } from "./command-errors.js";
 import type { Command } from "./commands/registry.js";
-import { applyBatch, gestureInProgress, subscribeGesture } from "./history.js";
+import { applyBatch } from "./history.js";
 import { notifyAll } from "./listeners.js";
 import { keepFocusAcross } from "./look/kit/focus-modality.js";
 import { appendOutput } from "./output/log.js";
@@ -24,10 +24,10 @@ import { clipsOf } from "./panels/timeline/model/import-clips.js";
 import type { PointerPlace } from "./panels/timeline/model/landing.js";
 import { currentTimelineModel } from "./panels/timeline/use-model.js";
 import { timelineViewport } from "./panels/timeline/viewport-handle.js";
-import { isSwitchingProject, subscribeProjectSwitch } from "./project.js";
 import { setProjectSelection } from "./selection.js";
 import { useStore } from "./store.js";
 import { videoSizeOf } from "./video-size.js";
+import { whenQuiet } from "./when-quiet.js";
 
 /** An import the page asked for. `place`: where its clips go; none are made without one. */
 interface Run extends Whereabouts {
@@ -84,20 +84,6 @@ export async function importFiles(
   } finally {
     runs.delete(id);
   }
-}
-
-/** Once no drag is under way and no project is being opened or closed. */
-function whenQuiet(): Promise<void> {
-  return new Promise((resolve) => {
-    const offs: (() => void)[] = [];
-    const look = () => {
-      if (gestureInProgress() || isSwitchingProject()) return;
-      for (const off of offs.splice(0)) off();
-      resolve();
-    };
-    offs.push(subscribeGesture(look), subscribeProjectSwitch(look));
-    look();
-  });
 }
 
 /** Adds what was copied (`calls`) and the clips, as one change. False when it wasn't made. */

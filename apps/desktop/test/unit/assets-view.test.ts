@@ -8,6 +8,7 @@ import {
   placeable,
   rowForKey,
   rowsInView,
+  whyNotPlaceable,
 } from "../../src/ui/panels/assets/assets-view.js";
 
 const picture = (id: string, asset: string) => ({
@@ -30,8 +31,9 @@ const doc = {
     { id: "v", name: "V", kind: "visual", clips: [picture("a", "pic"), picture("b", "pic")] },
   ],
 };
-const problem = (code: string, index: number): Problem =>
-  ({ severity: "error", code, message: "x", path: ["assets", index, "path"] }) as Problem;
+/** Of the file of `asset`; its place in the path is what it was when it was found. */
+const problem = (code: string, asset: string, severity = "error"): Problem =>
+  ({ severity, code, message: "x", path: ["assets", 0, "path"], asset }) as Problem;
 const rows = (over: Partial<Parameters<typeof assetRows>[0]> = {}) =>
   assetRows({ doc, components: null, problems: [], workerProblems: [], awaited: [], ...over });
 
@@ -55,10 +57,15 @@ describe("the Assets panel's rows", () => {
   });
 
   it("tells a missing file from an unreadable one, and from one still on its way", () => {
+    // the worker's own code for a picture that is none
+    const workerProblems = [problem("missing-asset-file", "copy")];
     const now = rows({
-      problems: [problem("missing-asset-file", 0), problem("unreadable-asset-file", 1)],
-      // the worker's own code for a picture that is none
-      workerProblems: [problem("missing-asset-file", 3)],
+      problems: [
+        problem("missing-asset-file", "pic"),
+        problem("unreadable-asset-file", "song"),
+        ...workerProblems,
+      ],
+      workerProblems,
       awaited: ["font"],
     });
     expect(now.map((r) => r.file)).toEqual(["missing", "unreadable", "arriving", "unreadable"]);
@@ -66,6 +73,34 @@ describe("the Assets panel's rows", () => {
       "song.wav, Sound, Not Used, File Unreadable",
     );
     expect(now.some(placeable)).toBe(false);
+  });
+
+  it("leaves each problem with its file when one before it goes", () => {
+    const o = { problems: [problem("missing-asset-file", "song")] };
+    expect(rows(o).map((r) => r.file)).toEqual(["ok", "missing", "ok", "ok"]);
+    const assets = doc.assets.slice(1);
+    expect(rows({ ...o, doc: { ...doc, assets } }).map((r) => r.file)).toEqual([
+      "missing",
+      "ok",
+      "ok",
+    ]);
+  });
+
+  it("a sound the Preview can't play is unreadable; a slow or changed one, a warning, isn't", () => {
+    const of = (severity: string) =>
+      rows({ problems: [problem("unreadable-asset-file", "song", severity)] })[1];
+    expect(of("error")?.file).toBe("unreadable");
+    expect(of("warning")?.file).toBe("ok");
+  });
+
+  it("says why it can't become a clip", () => {
+    const why = (over: Partial<ReturnType<typeof rows>[0]>) =>
+      whyNotPlaceable({ ...(rows()[0] as ReturnType<typeof rows>[0]), ...over });
+    expect(why({})).toBeUndefined();
+    expect(why({ kind: "font" })).toBe("Only pictures and sounds can be clips");
+    expect(why({ file: "missing" })).toBe("Its file is missing");
+    expect(why({ file: "unreadable" })).toBe("Its file can't be read");
+    expect(why({ file: "arriving" })).toBe("Its file is being read");
   });
 
   it("only pictures and sounds become clips", () => {

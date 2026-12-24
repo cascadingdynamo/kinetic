@@ -83,8 +83,9 @@ describe("a row", () => {
       click: (i: number, detail: number, x?: number) => click(buttons[i], detail, x),
       remove: (i: number, detail: number) => click(removes[i], detail),
       /** A key heard by the row, whatever in it has the focus. */
-      key: (i: number, key: string, repeat = false) => {
-        const e = { key, repeat, preventDefault: vi.fn() };
+      key: (i: number, key: string, repeat = false, onRemove = false) => {
+        const target = { closest: () => (onRemove ? {} : null) };
+        const e = { key, repeat, target, preventDefault: vi.fn() };
         call(items[i], "onKeyDown", e);
         return e.preventDefault.mock.calls.length > 0;
       },
@@ -137,6 +138,22 @@ describe("a row", () => {
     expect(placeAsset).not.toHaveBeenCalled();
     r.click(1, 0);
     expect(placeAsset).toHaveBeenCalledTimes(1);
+  });
+
+  it("is put on the Timeline by Enter however it got the focus, once, and the key goes no further", () => {
+    const r = rows("a", { ...picture("b"), file: "missing" });
+    expect(r.key(0, "Enter")).toBe(true);
+    expect(r.key(0, "Enter", true)).toBe(true);
+    expect(r.key(1, "Enter")).toBe(true);
+    expect(placeAsset.mock.calls).toEqual([["a", "a.png", undefined]]);
+  });
+
+  it("has Enter on its Remove Asset press that, and nothing else", () => {
+    const r = rows("a");
+    expect(r.key(0, "Enter", false, true)).toBe(true);
+    expect(r.key(0, "Enter", true, true)).toBe(true);
+    expect(applyOp).toHaveBeenCalledTimes(1);
+    expect(placeAsset).not.toHaveBeenCalled();
   });
 
   it("is removed by Delete wherever in it the focus is, and the key goes no further", () => {

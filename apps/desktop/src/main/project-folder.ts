@@ -65,6 +65,7 @@ export function unreadableAsset(a: Asset, code: string | undefined): Problem {
     code: "unreadable-asset-file",
     message: say`Kinetic can't read ${quoted(a.path)}: ${reason} (asset ${quoted(a.id)})`,
     path: ["assets", a.index, "path"],
+    asset: a.id,
   };
 }
 
@@ -223,6 +224,7 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
         code: "schema",
         message: say`${e.why} (asset ${quoted(a.id)})`,
         path: ["assets", a.index, "path"],
+        asset: a.id,
       };
     }
     const endless = out === resolve(realRoot, rel);
@@ -232,6 +234,7 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
         code: "schema",
         message: say`asset path must stay inside the project folder: ${quoted(a.path)} (asset ${quoted(a.id)})`,
         path: ["assets", a.index, "path"],
+        asset: a.id,
       };
     }
     let realRel: string | undefined;
@@ -252,6 +255,7 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
         code: "missing-asset-file",
         message: say`Asset ${quoted(a.id)} file not found: ${quoted(a.path)}`,
         path: ["assets", a.index, "path"],
+        asset: a.id,
       };
     }
     if (realRel.startsWith("..") || isAbsolute(realRel)) {
@@ -260,6 +264,7 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
         code: "schema",
         message: say`asset path must stay inside the project folder: ${quoted(a.path)} (asset ${quoted(a.id)})`,
         path: ["assets", a.index, "path"],
+        asset: a.id,
       };
     }
     // Use the stat already needed for this file. No second path lookup or media read.

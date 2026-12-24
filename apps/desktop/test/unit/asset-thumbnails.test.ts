@@ -134,10 +134,15 @@ describe("the Assets panel's thumbnails", () => {
     expect(decodes.filter((n) => n === 0)).toHaveLength(1);
   });
 
-  it("a file that can't be decoded has none, and isn't tried again", async () => {
-    expect(await made(999)).toBeNull();
-    expect(await made(999)).toBeNull();
+  it("a file that can't be decoded has none, and is tried again only after a reload", async () => {
+    const asset = picture(999);
+    const ask = () => new Promise<Thumb>((r) => wantThumb(asset, r));
+    expect(await ask()).toBeNull();
+    expect(await ask()).toBeNull();
     expect(decodes).toEqual([999]);
+    // low memory passes: the next load's asset is another object
+    expect(await made(999)).toBeNull();
+    expect(decodes).toEqual([999, 999]);
     expect(await made(1)).not.toBeNull();
   });
 });

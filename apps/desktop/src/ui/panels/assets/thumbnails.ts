@@ -41,7 +41,7 @@ function canvasOf(w: number, h: number) {
 export async function drawImage(bytes: Bytes): Promise<Thumb> {
   const file = new Blob([bytes]);
   const size = await pictureSizeOf(file);
-  if (!size?.width || !size.height) return null;
+  if (!size?.width || !size.height) throw new Error("no picture");
   const [w, h] = fitThumb(size);
   if (bytes[0] !== 0xff || bytes[1] !== 0xd8) {
     // shortcut: Chromium decodes these at full size, then scales on the page's thread; a worker if
@@ -129,8 +129,14 @@ const kept = new Map<string, Thumb>();
 /** The kind too: the same bytes listed as a picture and as a font are drawn differently. */
 const nameOf = ({ kind, contentHash }: LoadAsset): string => `${kind} ${contentHash}`;
 
-/** The thumbnail kept under `name`, counted as used now; undefined when there is none. */
-function keptAs(name: string): Thumb | undefined {
+/** Files that couldn't be decoded. Low memory gives the same error as a damaged file and passes,
+    so this lasts until a reload, which makes new objects. */
+let failed = new WeakSet<LoadAsset>();
+
+/** The thumbnail kept for `asset`, counted as used now; undefined when none was made yet. */
+function keptOf(asset: LoadAsset): Thumb | undefined {
+  if (failed.has(asset)) return null;
+  const name = nameOf(asset);
   const thumb = kept.get(name);
   if (thumb === undefined) return undefined;
   kept.delete(name);
@@ -153,13 +159,17 @@ const held = ({ playback, project }: StoreState): boolean =>
 
 /** The file's thumbnail, made unless it is kept. */
 async function make(asset: LoadAsset): Promise<Thumb> {
-  const name = nameOf(asset);
-  const known = keptAs(name);
+  const known = keptOf(asset);
   if (known !== undefined) return known;
   const draw = asset.kind === "font" ? io.font : io.image;
-  const thumb = await draw(asset.bytes).catch(() => null);
-  keep(name, thumb);
-  return thumb;
+  try {
+    const thumb = await draw(asset.bytes);
+    keep(nameOf(asset), thumb);
+    return thumb;
+  } catch {
+    failed.add(asset);
+    return null;
+  }
 }
 
 async function work(): Promise<void> {
@@ -183,7 +193,7 @@ useStore.subscribe((now, before) => {
 /** Calls `draw` with the asset's thumbnail: at once when it is kept, else when it is made. `draw`
     copies it, as it may be closed later. Returns what takes the ask back. */
 export function wantThumb(asset: LoadAsset, draw: (thumb: Thumb) => void): () => void {
-  const known = keptAs(nameOf(asset));
+  const known = keptOf(asset);
   if (known !== undefined) {
     draw(known);
     return () => {};
@@ -205,4 +215,5 @@ export function resetThumbs(): void {
   waiting = [];
   for (const thumb of kept.values()) thumb?.close();
   kept.clear();
+  failed = new WeakSet();
 }

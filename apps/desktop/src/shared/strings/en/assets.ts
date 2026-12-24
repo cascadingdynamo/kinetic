@@ -45,7 +45,12 @@ export const assets = {
   "assets.remove": {
     text: "Remove Asset",
     slot: "menu",
-    note: "Icon button at the end of an unused asset's row, its tooltip and accessible name: takes the asset out of the project. The file stays in the folder.",
+    note: "Icon button at the end of an unused asset's row, its tooltip and accessible name, and an item of the row's right-click menu: takes the asset out of the project. The file stays in the folder.",
+  },
+  "assets.remove.used": {
+    text: "{count, plural, one {# clip uses it} other {# clips use it}}",
+    slot: "tooltip",
+    note: "Why Remove Asset is dimmed in the right-click menu of an asset. {count}: how many clips use it, 1 or more.",
   },
   "assets.remove.what": {
     text: "Couldn't remove {file}.",
@@ -81,6 +86,31 @@ export const assets = {
     text: "No assets",
     slot: "emptyTitle",
     note: "Assets panel while the project has no pictures, sounds or fonts. The button Import Files… is under it.",
+  },
+  "assets.place": {
+    text: "Add at Playhead",
+    slot: "menu",
+    note: "Item of an asset's right-click menu in the Assets panel: puts the picture or sound on the Timeline as a clip, at the playhead.",
+  },
+  "assets.place.font": {
+    text: "Only pictures and sounds can be clips",
+    slot: "tooltip",
+    note: "Why Add at Playhead is dimmed in the right-click menu of a font.",
+  },
+  "assets.place.missing": {
+    text: "Its file is missing",
+    slot: "tooltip",
+    note: "Why Add at Playhead is dimmed in the right-click menu of an asset: its file isn't in the project's folder any more.",
+  },
+  "assets.place.unreadable": {
+    text: "Its file can't be read",
+    slot: "tooltip",
+    note: "Why Add at Playhead is dimmed in the right-click menu of an asset: its file is there but can't be opened, or is damaged.",
+  },
+  "assets.place.arriving": {
+    text: "Its file is being read",
+    slot: "tooltip",
+    note: "Why Add at Playhead is dimmed for a moment in the right-click menu of an asset that was just added.",
   },
   "assets.place.what": {
     text: "Couldn't add {file}.",

@@ -5,10 +5,17 @@
 import { applyBatchToText, createOperationContext, type OperationCall } from "@kinetic/project";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+let dragging = false;
+const gestures = new Set<() => void>();
 const batches: { calls: OperationCall[]; labelText?: string }[] = [];
 vi.mock("../../src/ui/history.js", async (original) => ({
   ...(await original<typeof import("../../src/ui/history.js")>()),
   endGestureFirst: () => {},
+  gestureInProgress: () => dragging,
+  subscribeGesture: (fn: () => void) => {
+    gestures.add(fn);
+    return () => gestures.delete(fn);
+  },
   applyBatch: async (calls: OperationCall[], { labelText }: { labelText?: string }) => {
     batches.push({ calls, ...(labelText ? { labelText } : {}) });
     const { project } = useStore.getState();
@@ -134,6 +141,20 @@ it("adds nothing for a font, a file that can't be read, or a project closed mean
   });
   expect(await placeAsset("song", "s.wav")).toBe(false);
   expect(batches).toEqual([]);
+});
+
+it("waits for a drag begun while the file was read: the change would end it", async () => {
+  soundPiece.mockImplementation(async () => {
+    dragging = true;
+    return { seconds: 1 };
+  });
+  const done = placeAsset("song", "s.wav");
+  await vi.waitFor(() => expect(gestures.size).toBe(1));
+  expect(batches).toEqual([]);
+  dragging = false;
+  for (const fn of [...gestures]) fn();
+  expect(await done).toBe(true);
+  expect(batches).toHaveLength(1);
 });
 
 it("leaves the selection to someone who went on while the file was read", async () => {
