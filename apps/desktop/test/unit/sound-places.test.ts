@@ -199,12 +199,25 @@ describe("a file that lost only its last packets", () => {
   const rate = 48_000;
   /** `packets` packets of 4 bytes, the last `lost` of them past the end of the file. */
   const plain =
-    (packets: number, scale: number, leadIn = 0) =>
+    (packets: number, scale: number, leadIn = 0, change = (file: Buffer) => file) =>
     (lost: number) => {
-      const file = timed({ rate, scale, packets, leadIn });
+      const file = change(timed({ rate, scale, packets, leadIn }));
       file.writeUInt32BE(file.length - (packets - lost) * 4, file.indexOf("stco") + 12);
       return { file, samples: packets * N - leadIn };
     };
+  const apples = " 00000000 00000840 00000000 0000000000000000";
+  /** Writes `text` over Apple's note of 2112 samples. */
+  const saying = (text: string) => (file: Buffer) => {
+    file.write(text.padEnd(apples.length), file.indexOf(apples), "latin1");
+    return file;
+  };
+  /** Apple's note, but listed under `keys`. */
+  const underKeys = (file: Buffer) => {
+    const keys = box("keys", u32(0), u32(1), u32(16), Buffer.from("mdtaiTunSMPB"));
+    const data = box("data", u32(1), u32(0), Buffer.from(apples));
+    const items = [box("hdlr", Buffer.alloc(25)), keys, box("ilst", box("\0\0\0\x01", data))];
+    return putInto(file, ["moov"], box("udta", box("meta", u32(0), ...items)));
+  };
   /** Two fragments. Their packets are single bytes, counted from the start of their `moof`. */
   const fragmented = (lost: number) => {
     const [first, head] = [50, Buffer.concat([u32(0x020008), u32(1), u32(N)])];
@@ -225,6 +238,30 @@ describe("a file that lost only its last packets", () => {
     ["3 packets", plain(3, rate)],
     // main and Mediabunny count the note in different units: 20 ms apart here, almost a packet
     ["Apple's note of a lead-in, in steps of 1/90000 s", plain(500, 90_000, 2112)],
+    // Mediabunny reads these notes and main doesn't
+    ["a note without its first space", plain(500, rate, 2112, saying(apples.trim()))],
+    [
+      "a note in small letters",
+      (lost) => {
+        const { file, samples } = plain(500, rate, 2112, saying(" 00000000 00000a40 0"))(lost);
+        return { file, samples: samples + 2112 - 0xa40 };
+      },
+    ],
+    [
+      "a note under `keys`",
+      (lost) => {
+        const { file, samples } = plain(500, rate, 0, underKeys)(lost);
+        return { file, samples: samples - 2112 };
+      },
+    ],
+    // and neither of them counts this one
+    [
+      "a note of less than nothing",
+      (lost) => {
+        const { file, samples } = plain(500, 90_000, 2112, saying(" 00000000 -0000840 0"))(lost);
+        return { file, samples: samples + 2112 };
+      },
+    ],
     ["in fragments", fragmented],
   ])("%s: it is broken from there, and whole it isn't", async (_, make) => {
     const whole = make(0);

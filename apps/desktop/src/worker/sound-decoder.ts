@@ -92,7 +92,7 @@ export function serveSound(port: SoundPort): void {
 
 /** Decodes its first packets: only that shows that it can be, and at what rate. */
 async function openSound(ask: Ask) {
-  const { size, seconds, format, track: which, edited } = await ask(0, 0);
+  const { size, seconds, format, track: which, edited, noted = 0 } = await ask(0, 0);
   let header = 0;
   let ready = false;
   const input = new Input({
@@ -159,11 +159,11 @@ async function openSound(ask: Ask) {
   // Apple notes the lead-in in samples as coded. Mediabunny takes them for samples of the track's
   // rate, and only where no edit list gives the lead-in: main says whether one does.
   const note = codec === "aac" && !edited ? (await input.getMetadataTags()).raw?.iTunSMPB : null;
-  const leadIn =
-    (typeof note === "string" && Number.parseInt(note.trim().split(/\s+/)[1] ?? "", 16)) || 0;
+  const said = typeof note === "string" ? note.trim().split(/\s+/)[1] : undefined;
+  const leadIn = Math.max(0, Number.parseInt(said ?? "", 16) || 0);
   const taken = leadIn / (await track.getSampleRate());
-  // main takes them for steps of the file's times
-  const indexEnd = seconds + leadIn * step - taken;
+  // main counts the note in other units, and can't read every note that Mediabunny can
+  const indexEnd = seconds + noted - taken;
   let late = 0;
   if (codec === "aac" && each === HE_AAC_PACKET) {
     preRoll += HE_AAC_PRE_ROLL_SECONDS;
