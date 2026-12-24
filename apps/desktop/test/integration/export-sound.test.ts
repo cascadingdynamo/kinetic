@@ -227,7 +227,7 @@ it.each([
   ]);
   const whole = first === 0 && last === 10 * fps - 1;
   const r = await exportIt(made, whole ? {} : { range: { first, last } });
-  if (whole && r.ok) await tellStart(made, r);
+  if (whole && r.ok && r.sound) await tellStart(made, r);
   expect(r, JSON.stringify(r)).toMatchObject({
     ok: true,
     sound: { clips: 1, cut: 0, broken: [], heard: RIGHT },
@@ -265,6 +265,35 @@ it("uses the encoder that comes with Kinetic where the computer's own fails, fro
   });
   expect(again.encoderCheck?.soundAddOn).toBe(has ? undefined : true);
 });
+
+it.each([
+  [1, 60],
+  [1, 120],
+  [1, 240],
+  [5, 240],
+])(
+  "exports the sound of %i frames at %i fps, also where the computer's own encoder can't end it",
+  async (frames, fps) => {
+    const made = projectOf(fps, frames, { beat: beats(1, SOUND_RATE) }, [
+      { asset: "beat", from: 0, duration: frames, volume: 1.4 },
+    ]);
+    const ok = { ok: true, sound: { clips: 1, cut: 0, heard: RIGHT } };
+    const own = await exportIt(made);
+    // for the log: on Windows this is the real thing
+    const { soundAddOn, errors } = own.encoderCheck ?? {};
+    console.info(
+      `short export sound, ${process.platform}: ${JSON.stringify({ soundAddOn, errors })}`,
+    );
+    expect(own, JSON.stringify(own)).toMatchObject(ok);
+    await expectAsMixed(made, own.out, 0, [0]);
+    const r = await exportIt(made, { windowsSoundEncoder: true });
+    expect(r, JSON.stringify(r)).toMatchObject({
+      ...ok,
+      encoderCheck: { sound: "works", soundAddOn: true, errors: [expect.any(String)] },
+    });
+    await expectAsMixed(made, r.out, 0, [0]);
+  },
+);
 
 it("makes a video without a sound track when nothing is heard", async () => {
   const made = projectOf(30, 30, { beat: beats(2, 48_000) }, [

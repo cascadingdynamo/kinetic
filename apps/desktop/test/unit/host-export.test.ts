@@ -880,7 +880,22 @@ it("closes a bitmap on encoder failure", async () => {
   expect(encoder.cancel).toHaveBeenCalledOnce();
   expect(replies.at(-1)).toMatchObject({
     type: "fatal",
-    message: expect.stringContaining("encoder failed"),
+    message: 'The video file couldn\'t be encoded ("no codec"). Try the export again.',
+  });
+});
+it("doesn't blame the picture's encoder when the file can't be finished", async () => {
+  const w = start();
+  w.loaded();
+  await vi.advanceTimersByTimeAsync(0);
+  w.frame(0);
+  await vi.advanceTimersByTimeAsync(0);
+  // the sound's encoder can fail here too, and nothing says which it was
+  encoder.finish.mockRejectedValueOnce(new Error("Flushing error."));
+  w.frame(1);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(replies.at(-1)).toMatchObject({
+    type: "fatal",
+    message: 'The video file couldn\'t be encoded ("Flushing error."). Try the export again.',
   });
 });
 it("cancels while finalizing without publishing a late reply", async () => {

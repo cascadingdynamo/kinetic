@@ -15,6 +15,8 @@ const page = vi.hoisted(() => ({
   sound: [] as string[],
   tried: [] as (boolean | undefined)[],
   decoder: "works",
+  /** The samples a Windows encoder got, or none of that kind. */
+  windows: undefined as number | undefined,
 }));
 vi.mock("mediabunny", async (original) => {
   const real = await original<typeof import("mediabunny")>();
@@ -26,18 +28,28 @@ vi.mock("mediabunny", async (original) => {
         return super.samples(...range);
       }
     },
+    Output: class extends real.Output {
+      override async finalize() {
+        // as Chromium's on Windows does with under 2,048 samples (mf_audio_encoder.cc)
+        if ((page.windows ?? 2048) < 2048) throw new Error("Flushing error.");
+        return super.finalize();
+      }
+    },
   };
 });
 vi.mock("../../src/host/encoder.js", async (original) => ({
   ...(await original<object>()),
   soundSource: (addOn?: boolean) => {
     const how = page.sound[page.tried.push(addOn) - 1];
-    if (how === "works") {
+    page.windows = undefined;
+    if (how === "works" || how === "windows") {
       // Mediabunny writes and reads this one itself, without WebCodecs
       const source = new AudioSampleSource({ codec: "pcm-f32" });
       const add = (left: Float32Array, right: Float32Array) => {
         const data = new Float32Array([...left, ...right]);
         const numberOfFrames = left.length;
+        // with the packet of silence that the computer's own encoder gets first
+        if (how === "windows") page.windows = 1024 + numberOfFrames;
         seen.packets = Math.ceil(numberOfFrames / 1024);
         const as = { format: "f32-planar", numberOfChannels: 2, sampleRate: 48_000 } as const;
         return source.add(new AudioSample({ ...as, data, numberOfFrames, timestamp: 0 }));
@@ -140,19 +152,53 @@ it("tries nothing more once it is stopped", async () => {
   expect(page.cancelled).toBe(1);
 });
 
+/** From this many samples on, only a part of the sound is tried. */
+const LONG = 8 * 1024;
+
 it("takes sound only when each side's click is in its place and as loud", () => {
+  const [left] = testSound(LONG + 300);
   const moved = (by: number, level = 1) =>
-    testSound(300).map((side) => side.map((_, i) => (side[i - by] ?? 0) * level));
-  expect(testSound(300)[0]).toHaveLength(8 * 1024 + 300);
-  // what an encoder without a lead-in loses (Windows' own): the start of the sound
-  expect(
-    testSound(300)[0]
-      .subarray(0, 24)
-      .some((x) => x > 0.7),
-  ).toBe(true);
-  for (const sides of [moved(0), moved(1), moved(-1, 0.9)]) checkSides(sides);
+    testSound(LONG + 300).map((side) => side.map((_, i) => (side[i - by] ?? 0) * level));
+  expect(left).toHaveLength(LONG + 300);
+  expect(testSound(100 * 1024 + 300)).toEqual(testSound(LONG + 300));
+  // what an encoder without a lead-in loses (Windows' own): the very start of the sound
+  expect(left[1]).toBeGreaterThan(0);
+  expect(left.subarray(0, 24).some((x) => x > 0.7)).toBe(true);
+  for (const sides of [moved(0), moved(1), moved(-1, 0.9)]) checkSides(sides, LONG + 300);
   for (const sides of [moved(2), moved(-1024), moved(0, 0.3), moved(0, 0), moved(0).reverse(), []])
-    expect(() => checkSides(sides)).toThrow("The sound came back wrong");
+    expect(() => checkSides(sides, LONG + 300)).toThrow("The sound came back wrong");
+});
+
+// one frame at 240, 120 and 60 fps, five at 240, and around a packet
+it.each([200, 400, 800, 1000, 1023, 1024, 1025, LONG - 1])(
+  "tries all of a sound of %i samples, with a click on each side",
+  (samples) => {
+    const sides = testSound(samples);
+    expect(sides.map((side) => side.length)).toEqual([samples, samples]);
+    checkSides(sides, samples);
+    expect(() => checkSides(sides.toReversed(), samples)).toThrow("The sound came back wrong");
+  },
+);
+
+it.each([
+  [200, true],
+  [400, true],
+  [800, true],
+  [1000, true],
+  [1023, true],
+  [1024, false],
+  [1025, false],
+  [48_000, false],
+])("sound of %i samples, which Windows' encoder can't end: %s", async (samples, addOn) => {
+  Object.assign(page, { hardware: "works", sound: ["windows", "works"], tried: [] });
+  const answer = await checkEncoder(video, new AbortController().signal, 500, samples);
+  expect(answer).toEqual({
+    software: false,
+    sound: "works",
+    ...(addOn ? { soundAddOn: true } : {}),
+    errors: addOn ? ["sound: Flushing error."] : [],
+  });
+  expect(page.tried).toEqual(addOn ? [false, true] : [false]);
 });
 
 it.each<[string, string, object]>([

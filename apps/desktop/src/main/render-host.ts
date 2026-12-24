@@ -123,8 +123,9 @@ const ENCODER_MS = 10 * 60_000;
 /** Without the graphics hardware; the sound with the encoder that comes with Kinetic; whether the
     sound's encoder gave no answer. */
 type Encoders = { software: boolean; soundAddOn?: true; soundUnchecked?: true };
+/** The sound's length counts: some encoders can't end a very short one. */
 const encoderKey = ({ width, height, fps }: VideoSpec, sound?: ExportSound) =>
-  `${width} ${height} ${fps} ${sound ? "sound" : ""}`;
+  `${width} ${height} ${fps} ${sound?.length ?? ""}`;
 const ORIGIN = `${RENDER_HOST_SCHEME}://host`;
 /** The only files the custom scheme serves (from the folder holding the bundles). */
 const SERVED: Record<string, string> = {
