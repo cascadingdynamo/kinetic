@@ -935,7 +935,7 @@ it.skipIf(process.platform === "win32")(
 );
 
 describe("app:restart and the writes around it", () => {
-  it("an edit sent while the restart saves lands before the exit; settings writes are refused", async () => {
+  it("an edit sent while the restart saves lands before the exit; settings and frame writes are refused", async () => {
     expect(await call("project:open", project)).toEqual({ ok: true });
     let saved: () => void = () => {};
     restartSave = async ({ writesDone }) => {
@@ -954,6 +954,7 @@ describe("app:restart and the writes around it", () => {
     await expect(call("settings:set", "user", "kinetic.output.runsKept", 20)).rejects.toThrow(
       "Kinetic is restarting",
     );
+    await expect(call("frames:replace", true)).rejects.toThrow("Kinetic is restarting");
     saved();
     await turn();
     // the exit waits for that write
