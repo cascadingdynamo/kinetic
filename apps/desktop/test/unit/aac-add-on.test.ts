@@ -91,13 +91,22 @@ const noiseFrom = (seed: number) => () => {
   return (2 * seed) / 2147483647 - 1;
 };
 
-it("comes to an end with a hit that fades to nothing", async () => {
-  // FFmpeg's encoder never answers for this one when it gets the values below 24 bits
-  const noise = noiseFrom(7);
-  const side = Float32Array.from(
-    { length: 24_000 },
-    (_, i) => noise() * Math.exp(-(i % 12_000) / 400),
-  );
+const hit = 12 * 1024 + 832;
+const [fading, struck] = [noiseFrom(7), noiseFrom(1)];
+it.each<[string, Float32Array]>([
+  // never ends as it is; the rounding to 24 bits or the noise is enough
+  [
+    "hits that fade to nothing",
+    Float32Array.from({ length: 24_000 }, (_, i) => fading() * Math.exp(-(i % 12_000) / 400)),
+  ],
+  // never ends without the noise, also rounded
+  [
+    "one 24-bit step up to a hit",
+    Float32Array.from({ length: hit + 9000 }, (_, i) =>
+      i < hit ? 2 ** -23 : struck() * Math.exp((hit - i) / 600),
+    ),
+  ],
+])("comes to an end with %s", async (_, side) => {
   const late = new Promise<Made>((done) => setTimeout(done, 1500, { is: "no answer" }));
   expect(await Promise.race([encode(true, side), late])).toMatchObject({ is: "made" });
 });
@@ -111,7 +120,8 @@ it("keeps its bitrate after a tiny value, silence and a hit", async () => {
   );
   const right = left.map((x) => x / 2);
   left[8 * 1024] = 2 ** -23;
-  expect((await encode(true, left, right)).bytes).toBeGreaterThan(20_000);
+  // about 7,000 with the fault and 26,000 now; without the tiny value and the noise a healthy 19,000
+  expect((await encode(true, left, right)).bytes).toBeGreaterThan(12_000);
 });
 
 it("has the encoder in that file alone, so that replacing the file replaces it", () => {

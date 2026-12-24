@@ -42,7 +42,8 @@ export interface VideoEncoderBackend {
 
 /**
  * Noise for value `n` of the sound, at most -120 dBFS: always the same for the same place, however
- * the sound is cut into blocks. FFmpeg's encoder needs it (docs/guide/rendering.md, "A faint noise").
+ * the sound is cut into blocks. Without it FFmpeg's encoder can go on for ever, or fall to a low
+ * bitrate for good (docs/guide/rendering.md, "A faint noise").
  */
 function noiseAt(n: number): number {
   let h = Math.imul(n ^ (n >>> 16), 0x45d9f3b);
@@ -94,7 +95,8 @@ export function soundSource(addOn = false) {
         const noise = noiseAt(2 * (at + (i % length)) + (i < length ? 0 : 1));
         data[i] = Math.max(-1, Math.min(1, x + noise));
       }
-    // to 24 bits: on much smaller values, as a fade's end has, FFmpeg's encoder can go on for ever
+    // To 24 bits: smaller values, as a fade's end has, are one thing that keeps FFmpeg's encoder
+    // going for ever. Not the only one: what ends every sound tried is the noise above.
     for (const [i, x] of data.entries()) data[i] = Math.round(x * 2 ** 23) / 2 ** 23;
     const sample = new AudioSample({
       data,

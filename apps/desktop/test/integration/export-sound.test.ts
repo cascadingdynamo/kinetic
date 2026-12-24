@@ -264,6 +264,12 @@ it.each([
     ok: true,
     sound: { clips: 1, heard: RIGHT },
   });
+  // for the log, also when it passes: each system and encoder has numbers of its own
+  const grown = (bytes: number) => Math.round((bytes - r.initial) / 1024 / 1024);
+  const encoder = r.encoderCheck?.soundAddOn ? "Kinetic's own" : "the computer's";
+  console.info(
+    `export memory, ${seconds} s at ${fps} fps: ${grown(r.peak)} MB more at the peak, ${grown(r.left)} MB left, ${r.looks} looks, ${encoder} sound encoder, ${process.platform}`,
+  );
   // Half an hour of this sound takes 690 MB, decoded as well as mixed; a minute, too little to notice.
   // What the export uses at any look, garbage and all.
   expect.soft(r.peak - r.initial).toBeLessThan(350 * 1024 * 1024);
