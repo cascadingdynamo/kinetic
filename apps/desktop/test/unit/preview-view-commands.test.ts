@@ -25,7 +25,7 @@ beforeEach(() => {
   shown.clear();
   shown.add("preview");
   offScreen = setOnScreenQuery((id) => shown.has(id));
-  useStore.setState({ project: { durationFrames: 300, fps: 30 } as never });
+  useStore.setState({ project: { durationFrames: 300, fps: 30, load: {} } as never });
   off = registerPlaybackCommands();
 });
 afterEach(() => {
@@ -140,7 +140,7 @@ describe("Preview zoom and pan commands", () => {
 describe("Play / Pause at length 0 (#273, review r3 I2)", () => {
   const toggle = () => getCommands().find((c) => c.id === "playback.toggle");
   it("can't play a project 0 frames long, but always pauses one that is playing", () => {
-    useStore.setState({ project: { length: 0, fps: 30 } as never });
+    useStore.setState({ project: { length: 0, fps: 30, load: {} } as never });
     useStore.setState((s) => ({ playback: { ...s.playback, playing: false } }));
     expect(isAvailable(toggle() as never)).toBe(false);
     useStore.setState((s) => ({ playback: { ...s.playback, playing: true } }));

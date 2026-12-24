@@ -42,7 +42,7 @@ export {
   type TouchedScope,
   touchedScope,
 } from "./frame-ranges.js";
-export { FRAME_FIELD_PATHS, frameFields, rescaleFrames } from "./frame-values.js";
+export { FRAME_FIELD_PATHS, frameFields, rescaleFrame, rescaleFrames } from "./frame-values.js";
 export {
   type EditResult,
   insertElementAt,

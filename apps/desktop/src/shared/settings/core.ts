@@ -80,10 +80,15 @@ const LastSetSchema = z.string().min(1).max(200).nullable();
 /** Track ids; a long list stays bounded. */
 const SoloSchema = z.array(z.string().min(1).max(200)).max(1000);
 
-/** A play range: whole frames, the in point before the out point; null: none. Loose, so a field
-    a newer build adds survives a write-back. */
+/** A play range: whole frames, the in point before the out point, and the frame rate they count
+    at (none: the project's); null: none. Loose, so a field a newer build adds survives a
+    write-back. */
 const PlayRangeSchema = z
-  .looseObject({ in: z.number().int().min(0), out: z.number().int().min(1) })
+  .looseObject({
+    in: z.number().int().min(0),
+    out: z.number().int().min(1),
+    fps: z.number().int().min(1).optional(),
+  })
   .refine((r) => r.in < r.out)
   .nullable();
 

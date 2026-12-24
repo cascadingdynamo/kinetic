@@ -11,17 +11,24 @@
  * the in point before the out point (at least two frames), both on the project's frames: a
  * stored range the project has since outgrown reads within it, or as none.
  *
+ * It is stored with the frame rate its frames count at. At another rate its ends land where the
+ * edges of a clip there land, by the project's own rule (`rescaleFrame`), however the rate changed
+ * (`rangeAtRate`); each change the project keeps is stored (`followFrameRate`), because clips are
+ * rounded once per change too.
+ *
  * Commands (Playback): Mark In (I) and Mark Out (O) at the playhead, Clear Play Range
  * (Alt+X, only while a range is set): the names video editors use.
  */
 
+import { rescaleFrame } from "@kinetic/project";
 import { useState } from "react";
 import { PLAY_RANGE_ID } from "../../shared/settings/core.js";
 import { t } from "../../shared/strings/index.js";
 import type { Command } from "../commands/registry.js";
+import { gestureInProgress, subscribeGesture } from "../history.js";
 import type { ScrubberProps } from "../look/kit/Scrubber.js";
 import { saveSetting } from "../settings/feedback.js";
-import { getValue, listSettings } from "../settings/registry.js";
+import { getValue, listSettings, setValue } from "../settings/registry.js";
 import { useSetting } from "../settings/use-setting.js";
 import { useStore } from "../store.js";
 
@@ -61,19 +68,94 @@ export function withOut(r: PlayRange | null, frame: number, last: number): PlayR
   return { in: r && r.in < at ? r.in : 0, out: at };
 }
 
+/** The setting's value: a range and the frame rate it counts at (none: set by an agent or an
+    older Kinetic, on the project's rate then). */
+interface StoredRange extends PlayRange {
+  fps?: number;
+}
+
+const same = (a: StoredRange, b: StoredRange | null): boolean =>
+  a.in === b?.in && a.out === b.out && a.fps === b.fps;
+
+/** The rate the `opens`th project last kept (never a scrub's preview): what a range stored
+    without a rate counts at. */
+let kept = { opens: -1, fps: 0 };
+/** The range at each rate the project went through, up to `last`, the one stored now: undoing a
+    rate change gives the exact frames back, which rounding can't. Another range drops it. */
+let trail: { last: StoredRange | null; at: Map<number, StoredRange> } = {
+  last: null,
+  at: new Map(),
+};
+
+/** The rate `r` counts at. */
+function rateOf(r: StoredRange, fps: number): number {
+  return r.fps ?? (kept.opens === useStore.getState().opens ? kept.fps : fps);
+}
+
+/** The stored range at the frame rate `fps`. `out` is the last frame played, so the frame after
+    it is the edge that lands on a clip's end. At least two frames, never past that end. */
+function rangeAtRate(r: StoredRange, fps: number): StoredRange {
+  const from = rateOf(r, fps);
+  if (from === fps) return r;
+  const been = same(r, trail.last) && !gestureInProgress() ? trail.at.get(fps) : undefined;
+  if (been) return been;
+  const out = Math.max(1, rescaleFrame(r.out + 1, from, fps) - 1);
+  return { ...r, in: Math.min(rescaleFrame(r.in, from, fps), out - 1), out, fps };
+}
+
+/** The setting's value as a range of the open project at `fps`, `length` frames long, or null. */
+function rangeIn(stored: unknown, fps: number, length: number): PlayRange | null {
+  const last = Math.max(0, length - 1);
+  return rangeOf(stored && rangeAtRate(stored as StoredRange, fps), last);
+}
+
+/** Stores the range at the rate the project now keeps, once per change: not while a scrub
+    previews one. A failed save says nothing: nobody asked for it, and the range still reads right. */
+function keepRate(): void {
+  const { project, opens } = useStore.getState();
+  if (!project || project.load.readOnly || gestureInProgress()) return;
+  const { fps } = project;
+  if (kept.opens !== opens) trail = { last: null, at: new Map() };
+  const stored = getValue(PLAY_RANGE_ID) as StoredRange | null;
+  const from = stored ? rateOf(stored, fps) : fps;
+  if (stored && from !== fps) {
+    const next = rangeAtRate(stored, fps);
+    if (!same(stored, trail.last)) trail = { last: null, at: new Map() };
+    trail.at.set(from, { ...stored, fps: from }).set(fps, next);
+    trail.last = next;
+    void setValue(PLAY_RANGE_ID, next).catch(() => {});
+  }
+  kept = { opens, fps };
+}
+
+/** Keeps the stored range on the project's frame rate; returns the stop. */
+export function followFrameRate(): () => void {
+  keepRate();
+  const offStore = useStore.subscribe((s, prev) => {
+    if (s.project !== prev.project) keepRate();
+  });
+  // a cancelled gesture shows the project's own rate again only after it has ended
+  const offGesture = subscribeGesture(() => queueMicrotask(keepRate));
+  return () => {
+    offStore();
+    offGesture();
+  };
+}
+
 const lastFrame = (): number => Math.max(0, (useStore.getState().project?.length ?? 1) - 1);
 
 /** The range in use now, or null (none set, or no project open). */
 export function activeRange(): PlayRange | null {
-  if (!useStore.getState().project) return null;
-  return rangeOf(getValue(PLAY_RANGE_ID), lastFrame());
+  const { project } = useStore.getState();
+  return project && rangeIn(getValue(PLAY_RANGE_ID), project.fps, project.length);
 }
 
-/** The range in use, for a view (follows the setting and the project's length). */
+/** The range in use, for a view (follows the setting and the project's rate and length). */
 export function usePlayRange(): PlayRange | null {
   const stored = useSetting<unknown>(PLAY_RANGE_ID);
+  const fps = useStore((s) => s.project?.fps ?? 30);
   const length = useStore((s) => s.project?.length ?? 1);
-  return rangeOf(stored, Math.max(0, length - 1));
+  return rangeIn(stored, fps, length);
 }
 
 /**
@@ -140,7 +222,8 @@ export function useRangeBrackets(
 export function setPlayRange(r: PlayRange | null): Promise<void> {
   const def = listSettings().find((d) => d.id === PLAY_RANGE_ID);
   if (!def) return Promise.resolve();
-  return saveSetting(def, r).then(() => {});
+  const fps = useStore.getState().project?.fps;
+  return saveSetting(def, r && fps ? { ...r, fps } : r).then(() => {});
 }
 
 export function playRangeCommands(): Command[] {
