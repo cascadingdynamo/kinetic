@@ -87,6 +87,8 @@ interface Exported {
   progress: [number, number][];
   peak: number;
   initial: number;
+  left: number;
+  looks: number;
   error?: { message: string };
 }
 /** The file's own sound, read back: it is heard and as mixed. */
@@ -251,17 +253,23 @@ it.each([
   { fps: 60, seconds: 60 },
 ])("keeps the last beat of $seconds s at $fps fps in place, adding under 350 MB", async (o) => {
   const { fps, seconds } = o;
+  // a fresh app: one that has exported before uses that memory again, and little growth would show
+  await driver.quit();
+  driver = await startDriver();
   const made = projectOf(fps, seconds * fps, { beat: beats(seconds, SOUND_RATE, 2) }, [
     { asset: "beat", from: 0, duration: seconds * fps, volume: 1.4 },
   ]);
-  const r = await exportIt(made, { measure: "held" });
+  const r = await exportIt(made, { measure: "left" });
   expect(r, JSON.stringify(r).slice(0, 2000)).toMatchObject({
     ok: true,
     sound: { clips: 1, heard: RIGHT },
   });
-  // Half an hour of this sound takes 690 MB, decoded as well as mixed. The page's own garbage isn't
-  // counted: how much of it lies there depends on when the collector comes.
-  expect(r.peak - r.initial).toBeLessThan(350 * 1024 * 1024);
+  // Half an hour of this sound takes 690 MB, decoded as well as mixed; a minute, too little to notice.
+  // What the export uses at any look, garbage and all.
+  expect.soft(r.peak - r.initial).toBeLessThan(350 * 1024 * 1024);
+  expect(r.looks).toBeGreaterThan(10);
+  // What is left near the end, once the page's garbage is collected.
+  expect.soft(r.left - r.initial).toBeLessThan(250 * 1024 * 1024);
   await expectAsMixed(made, r.out, 0, [SOUND_RATE, (seconds - 1) * SOUND_RATE]);
 });
 

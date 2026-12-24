@@ -30,9 +30,10 @@ type Cmd =
       dir: string;
       out: string;
       abortAt?: number;
-      /** Looks at the memory in use several times a second; "held": after collecting the page's own
-          garbage each time. That of main and of the workers still counts. */
-      measure?: boolean | "held";
+      /** Looks at the memory in use several times a second. "left": also at what is left (`left`)
+          once the page's own garbage is collected. That lowers all looks after it, so only from
+          nine tenths of the frames on. The garbage of main and of the workers still counts. */
+      measure?: boolean | "left";
       compare?: number[];
       range?: { first: number; last: number };
     }
@@ -179,17 +180,24 @@ app.whenReady().then(async () => {
         encoderCheck = undefined;
         const progress: [number, number][] = [];
         const page = BrowserWindow.getAllWindows()[0]?.webContents;
-        if (c.measure === "held") page?.debugger.attach();
-        const memory = async () => {
-          if (c.measure === "held") await page?.debugger.sendCommand("HeapProfiler.collectGarbage");
+        if (c.measure === "left") page?.debugger.attach();
+        const memory = async (collect: boolean) => {
+          if (collect) await page?.debugger.sendCommand("HeapProfiler.collectGarbage");
           return memoryInUse();
         };
-        const initial = c.measure ? await memory() : 0;
+        const initial = c.measure ? await memory(c.measure === "left") : 0;
         let peak = initial;
+        let left = 0;
+        /** How many looks came before the first collection. */
+        let looks = 0;
         const samples: number[] = [];
         const sample = async () => {
-          const current = await memory();
+          const [done, total] = progress.at(-1) ?? [0, 1];
+          const collect = c.measure === "left" && done >= 0.9 * total;
+          const current = await memory(collect);
           peak = Math.max(current, peak);
+          if (collect) left = Math.max(current, left);
+          else looks++;
           const i = Math.floor(progress.length / 150);
           samples[i] = Math.max(samples[i] ?? 0, current - initial);
         };
@@ -247,13 +255,13 @@ app.whenReady().then(async () => {
             encoderCheck,
             ...r,
             ...(r.comparison ? { comparison: Buffer.from(r.comparison).toString("base64") } : {}),
-            ...(c.measure ? { peak, initial, samples, firstWrite } : {}),
+            ...(c.measure ? { peak, initial, left, looks, samples, firstWrite } : {}),
           };
         } catch (e) {
           return { ok: false, progress, error: errInfo(e) };
         } finally {
           clearInterval(timer);
-          if (c.measure === "held") page?.debugger.detach();
+          if (c.measure === "left") page?.debugger.detach();
           if (c.withoutSoundEncoder) await inPage("window.AudioEncoder = window.ownEncoder");
           if (c.alterSound) await inPage("Float32Array.prototype.set = window.ownSet");
         }

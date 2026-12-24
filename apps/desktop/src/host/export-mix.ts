@@ -17,7 +17,7 @@ import type { BrokenSound, ExportSound } from "../worker/protocol.js";
 
 const BLOCK = SOUND_RATE;
 /** shortcut: with more sounds than this at once, files are opened anew every second again; raise it
-    if projects need it (each worker takes 20 to 60 MB, measured in Node). */
+    if projects need it, but each takes about 75 MB in the app (measured with up to 20). */
 const MOST_PLACES = 64;
 
 /** The most, by `count`, that two blocks in a row need of `sound`'s clips. */
