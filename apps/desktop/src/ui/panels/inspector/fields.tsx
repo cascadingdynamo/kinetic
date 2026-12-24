@@ -44,17 +44,18 @@ import { Button } from "../../look/kit/Button.js";
 import { ColorField, type ColorPart } from "../../look/kit/ColorField.js";
 import { type DraftWatch, useDraftGuard } from "../../look/kit/draft-guard.js";
 import { Fieldset } from "../../look/kit/Fieldset.js";
-import { hostWindow } from "../../look/kit/host-window.js";
+import { hostWindow, isFocused } from "../../look/kit/host-window.js";
 import { IconButton } from "../../look/kit/IconButton.js";
 import { InlineNumber } from "../../look/kit/InlineNumber.js";
+import { idList } from "../../look/kit/ids.js";
 import { Menu } from "../../look/kit/Menu.js";
 import { Select, type SelectOption } from "../../look/kit/Select.js";
-import { TextField } from "../../look/kit/TextField.js";
+import { TextField, type TextFieldElement } from "../../look/kit/TextField.js";
 import { Toggle } from "../../look/kit/Toggle.js";
 import { Tooltip } from "../../look/kit/Tooltip.js";
 import type { Text } from "../../look/kit/text.js";
 import { useIsCut } from "../../look/kit/use-is-cut.js";
-import { Announce } from "../../look/kit/VisuallyHidden.js";
+import { Announce, VisuallyHidden } from "../../look/kit/VisuallyHidden.js";
 import { useStore } from "../../store.js";
 import { commitCalls, type GestureEdit, gestureEdit, type NumberEdit } from "./inspector-edit.js";
 import {
@@ -153,7 +154,8 @@ export function useStaleMark(
         useStore.getState().toast(
           t("inspector.field.stale.dropped", {
             name,
-            typed: userText(oneLine(typed, MAX_TYPED_SAID)),
+            // every line of it, on one
+            typed: userText(oneLine(typed.replace(/\s+/g, " "), MAX_TYPED_SAID)),
           }),
           "warn",
         ),
@@ -219,14 +221,30 @@ export function FindingSlot({
 const rowClass = (named: boolean, bare: boolean, toggle = false): string =>
   `k-insp-row${named ? " k-insp-row--named" : ""}${bare ? " k-insp-row--bare" : ""}${toggle ? " k-insp-row--switch" : ""}`;
 
-/** A row's name: fixed width, an ellipsis when cut, its words and description in the tooltip. */
-function NameCell({ id, name, tip }: { id: string; name: Text<"label">; tip?: Text<"tooltip"> }) {
+/** A row's name: fixed width, an ellipsis when cut, its words and description in the tooltip,
+    then `also` in brackets (what a key does in the row's field). */
+function NameCell({
+  id,
+  name,
+  tip,
+  also,
+}: {
+  id: string;
+  name: Text<"label">;
+  tip?: Text<"tooltip"> | undefined;
+  also?: Text<"tooltip"> | undefined;
+}) {
   const ref = useRef<HTMLSpanElement>(null);
   const cut = useIsCut(ref, [name]);
   const title = tip ?? (name as unknown as Text<"tooltip">);
   return (
     <span className="k-insp-namecell">
-      <Tooltip title={title} disabled={!cut && tip === undefined} describe={false}>
+      <Tooltip
+        title={title}
+        shortcut={also}
+        disabled={!cut && tip === undefined && also === undefined}
+        describe={false}
+      >
         <span ref={ref} id={id} className="k-insp-name">
           {name}
         </span>
@@ -386,21 +404,27 @@ export function NumberRow({
 
 /** A text row (never keyframed: the text takes the keyframe column's room too): the value is
     written when Enter is pressed or the focus leaves; a value someone else changed while it was
-    typed is held (the mark), Enter again writes it, Esc takes theirs. */
+    typed is held (the mark), Enter again writes it, Esc takes theirs. Several clips with different
+    texts show an empty box with the mixed mark; what is typed sets them all, and leaving it empty
+    changes nothing. */
 export function TextRow({
   name,
-  value,
-  mixed = false,
+  values,
+  multiline = false,
+  description,
   disabled,
   findings,
   callsFor,
   edits,
 }: {
   name: Text<"label">;
-  value: string;
-  /** Several clips with different text: an empty box with the mixed mark; what is typed sets
-      them all, and leaving it empty changes nothing. */
-  mixed?: boolean;
+  /** Each selected clip's text. */
+  values: readonly string[];
+  /** The text may hold line breaks (the prop's `multiline`): Shift+Enter adds one. Without it a
+      text that holds some anyway (an agent's, a hand-edited file's) keeps them. */
+  multiline?: boolean;
+  /** The value's description: the name's tooltip and the field's description. */
+  description?: Text<"tooltip"> | undefined;
   disabled?: boolean;
   findings: readonly Problem[];
   callsFor: (v: string) => OperationCall[];
@@ -409,7 +433,7 @@ export function TextRow({
 }) {
   const id = useId();
   const row = useRef<HTMLDivElement>(null);
-  const input = useRef<HTMLInputElement>(null);
+  const input = useRef<TextFieldElement>(null);
   // a clip just added: its words take the keyboard, and Esc goes back to the clip
   // (only while the row still shows that clip: the selection may change with the focus in here)
   const back = useRef<{ clip: string | undefined; go: () => boolean } | undefined>(undefined);
@@ -420,12 +444,22 @@ export function TextRow({
     if (!asked || !el) return;
     // a frame later: the menu or palette it was run from has given the focus back by then
     hostWindow(el).requestAnimationFrame(() => {
-      el.focus();
-      el.select();
+      input.current?.focus();
+      input.current?.select();
       back.current = { clip: edits.ids[0], go: asked };
     });
   });
   const [draft, setDraft] = useState<string | null>(null);
+  // as a text area gives them back, so typing and erasing a letter leaves "\r\n" as it was
+  const texts = values.map((v) => v.replace(/\r\n?/g, "\n"));
+  const value = texts[0] ?? "";
+  const mixed = shared(texts).mixed;
+  // an input drops line breaks, so any clip's text that has one needs a text area. An open draft
+  // keeps the element it is typed in, and a text area stays one while it has the keyboard
+  const area = useRef(false);
+  const lines = multiline || texts.some((v) => v.includes("\n"));
+  if (draft === null && (lines || !isFocused(input.current))) area.current = lines;
+  const adds = multiline ? t("inspector.field.addsLine") : undefined;
   const [watch, stale] = useStaleMark(edits, name);
   const guard = useDraftGuard(
     watch,
@@ -444,14 +478,26 @@ export function TextRow({
     drop();
   };
   return (
-    <div ref={row} className={rowClass(true, true)}>
-      <NameCell id={id} name={name} />
+    <div ref={row} className={`${rowClass(true, true)}${area.current ? " k-insp-row--lines" : ""}`}>
+      <NameCell id={id} name={name} tip={description} also={adds} />
+      {description && (
+        <VisuallyHidden id={`${id}-about`} describes>
+          {description}
+        </VisuallyHidden>
+      )}
+      {adds && (
+        <VisuallyHidden id={`${id}-adds`} describes>
+          {adds}
+        </VisuallyHidden>
+      )}
       <TextField
         inputRef={input}
         label={name}
         labelledBy={id}
+        describedBy={idList(description && `${id}-about`, adds && `${id}-adds`)}
         value={draft ?? (mixed ? "" : value)}
         mixed={mixed}
+        multiline={area.current && (multiline || "kept")}
         disabled={disabled === true}
         onChange={(v) => {
           if (draft === null) guard.begin();
@@ -823,8 +869,9 @@ export function ValueRows({
     return (
       <TextRow
         name={name}
-        value={String(values[0] ?? "")}
-        mixed={shared(values).mixed}
+        values={values.map((v) => String(v ?? ""))}
+        multiline={def.multiline === true}
+        description={tip}
         disabled={locked}
         findings={findings}
         callsFor={calls}

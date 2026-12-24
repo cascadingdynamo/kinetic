@@ -148,6 +148,21 @@
     justify-self: end;
   }
 }
+/* a text of several lines: its name and badge stay by the first one as it grows */
+.k-insp-row--lines {
+  align-items: start;
+}
+.k-insp-row--lines > .k-insp-namecell,
+.k-insp-row--lines > .k-insp-finding {
+  min-height: var(--k-control-h);
+  align-content: center;
+  align-items: center;
+}
+@container (max-width: 42ch) {
+  .k-insp-row--lines > .k-insp-namecell {
+    min-height: 0;
+  }
+}
 .k-insp-name {
   overflow: hidden;
   color: var(--k-dim);

@@ -73,6 +73,11 @@ export function useHostDocument(): Document {
   return useHostWindow().document;
 }
 
+/** Whether `el` has the keyboard in the window it is in. */
+export function isFocused(el: Element | null): boolean {
+  return el !== null && el.ownerDocument.activeElement === el;
+}
+
 /** Whether `x` is a DOM node, of any window. */
 export function isNode(x: unknown): x is Node {
   return typeof x === "object" && x !== null && typeof (x as Node).nodeType === "number";
