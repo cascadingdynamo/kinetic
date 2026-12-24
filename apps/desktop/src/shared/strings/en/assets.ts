@@ -57,6 +57,16 @@ export const assets = {
     slot: "menu",
     note: "The same button and menu item as Play Sound while that sound plays.",
   },
+  "assets.play.brokeOff.what": {
+    text: "Couldn't play {file} to the end.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: a sound played in the Assets panel stopped in the middle, as the rest of its file can't be read. {file}: the file's name.",
+  },
+  "assets.play.brokeOff.fix": {
+    text: "Replace it with a copy that plays in full.",
+    slot: "errorFix",
+    note: "Error toast, second sentence, after 'Couldn't play voice.wav to the end.' The file is damaged or was cut short.",
+  },
   "assets.remove": {
     text: "Remove Asset",
     slot: "menu",

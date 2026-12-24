@@ -502,7 +502,10 @@ export const useStore = create<StoreState>()((set, get) => ({
     );
   },
   pause() {
-    set((s) => ({ playback: { ...s.playback, playing: false, speed: 1 } }));
+    set((s) => ({
+      playback: { ...s.playback, playing: false, speed: 1 },
+      playingAsset: null,
+    }));
   },
   playAsset(playingAsset) {
     if (playingAsset === get().playingAsset) return;
@@ -602,6 +605,7 @@ export const useStore = create<StoreState>()((set, get) => ({
         frame: s.playback.playStart ?? s.playback.frame,
         playStart: null,
       },
+      playingAsset: null,
     }));
   },
 }));

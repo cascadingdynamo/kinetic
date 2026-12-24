@@ -419,7 +419,9 @@ export function AssetList({
               // a dragged row is the pointer's: these do nothing, here or in the app; Esc ends the drag
               if (
                 dragging.current &&
-                (forMenu || ["Enter", "Delete", "Backspace"].includes(e.key))
+                (forMenu ||
+                  ["Enter", "Delete", "Backspace"].includes(e.key) ||
+                  eventToShortcut(e.nativeEvent) === PLAY_KEY)
               ) {
                 e.preventDefault();
                 return;
@@ -521,7 +523,7 @@ export function AssetList({
                       if (e.detail <= 1 && !entered.missed(e, row.key)) togglePlaying(row);
                     }}
                   />
-                </span>{" "}
+                </span>
               </span>
             )}
             {row.uses === 0 && (

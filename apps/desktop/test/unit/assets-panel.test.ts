@@ -263,7 +263,7 @@ describe("a row", () => {
 
   it("being dragged leaves its keys and its menu without effect, also before it is drawn anew", () => {
     // rendered once, so these are the handlers from before the drag, as for a key right after a move
-    const r = rows("a");
+    const r = rows({ ...picture("a"), kind: "audio" });
     const { off, pressed, move, esc } = page();
     // a menu asks where the pointer is
     const opened = vi.fn(() => 0);
@@ -280,9 +280,10 @@ describe("a row", () => {
     try {
       r.press(0, pressed);
       move();
-      for (const key of ["Delete", "Backspace", "Enter"]) expect(r.key(0, key)).toBe(true);
+      for (const key of ["Delete", "Backspace", "Enter", "p"]) expect(r.key(0, key)).toBe(true);
       expect(applyOp).not.toHaveBeenCalled();
       expect(placeAsset).not.toHaveBeenCalled();
+      expect(useStore.getState().playingAsset).toBeNull();
       expect(r.key(0, "ContextMenu")).toBe(true);
       menu();
       expect(opened).not.toHaveBeenCalled();

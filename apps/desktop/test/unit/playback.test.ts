@@ -1005,6 +1005,12 @@ describe("an asset's own sound", () => {
       play();
       expect(st()).toMatchObject({ playingAsset: null, playback: { playing: true } });
     }
+    // Stop (K), what a dialog calls as it opens, and Stop and Return
+    for (const stop of [() => st().shuttle(0), () => st().pause(), () => st().stopAndReturn()]) {
+      st().playAsset("s");
+      stop();
+      expect(st()).toMatchObject({ playingAsset: null, playback: { playing: false } });
+    }
     st().playAsset("s");
     st().closeProject();
     expect(st().playingAsset).toBeNull();

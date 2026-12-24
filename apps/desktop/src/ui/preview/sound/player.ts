@@ -592,7 +592,8 @@ export class SoundPlayer {
     }
   }
 
-  private fail(name: string, failure: SoundFailure): void {
+  /** Notes what is wrong with a sound, which `tell` hears. */
+  fail(name: string, failure: SoundFailure): void {
     this.failures.set(name, failure);
     this.report();
   }

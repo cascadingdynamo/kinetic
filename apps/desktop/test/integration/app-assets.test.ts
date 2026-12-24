@@ -1154,11 +1154,14 @@ describe("a sound played in the panel", () => {
     await a.settle();
     expect(await a.ui(`getComputedStyle(${playOf("long")}.parentElement).opacity`)).toBe("1");
 
-    // the other one takes its place, and ends by itself after its second
+    // the other one takes its place, and ends by itself after its second: noted as it happens, as a
+    // busy computer may look only after that
+    await a.ui(`(window.played = [], window.__kineticPreview.store.subscribe(
+      (s, was) => s.playingAsset !== was.playingAsset && window.played.push(s.playingAsset)), 0)`);
     await clickOn(a, { js: button("voice") });
     press(a, "P");
-    await a.waitFor(`${PLAYS} === "voice"`);
-    await a.waitFor(`${PLAYS} === null`, { label: "its end", timeoutMs: 30_000 });
+    await a.waitFor("window.played.length === 2", { label: "its end", timeoutMs: 30_000 });
+    expect(await a.ui("window.played")).toEqual(["voice", null]);
     expect(await name(a, "voice")).toBe("voice.wav, Sound, Used by 1 Clip");
 
     // by keyboard alone: once a press, though the key is a command's too
@@ -1238,13 +1241,21 @@ describe("a sound played in the panel", () => {
     writeFileSync(join(SHOTS, "assets-play-on.png"), await a.capture());
   });
 
-  it("that can't be read gets the badge in its row, no toast, and the keyboard stays there", {
+  it("that can't be read gets the badge in its row, no toast, and the keyboard stays there; one that breaks off gets a toast", {
     timeout: room(0),
   }, async () => {
+    const whole = wavFile(3);
     const a = await open(
-      [...FILES.slice(0, 2), { id: "bad", type: "audio", path: "assets/audio/bad.wav" }],
+      [
+        ...FILES.slice(0, 2),
+        { id: "bad", type: "audio", path: "assets/audio/bad.wav" },
+        { id: "cut", type: "audio", path: "assets/audio/cut.wav" },
+      ],
       [],
-      { "audio/bad.wav": Buffer.from("this is no sound".repeat(500)) },
+      {
+        "audio/bad.wav": Buffer.from("this is no sound".repeat(500)),
+        "audio/cut.wav": whole.subarray(0, whole.length / 3),
+      },
     );
     // on no clip, nobody has tried it yet
     await clickOn(a, { js: playOf("bad") });
@@ -1257,6 +1268,14 @@ describe("a sound played in the panel", () => {
     expect(await a.ui(`${playOf("bad")}`)).toBeNull();
     expect(await a.ui(`${STORE}.toasts.length`)).toBe(0);
     await a.waitFor(`document.activeElement === ${button("bad")}`);
+
+    await clickOn(a, { js: playOf("cut") });
+    await a.waitFor(`${STORE}.toasts.length > 0`, { label: "its break", timeoutMs: 30_000 });
+    expect(await a.ui(`${STORE}.toasts.map((x) => x.text)`)).toEqual([
+      "Couldn't play cut.wav to the end. Replace it with a copy that plays in full.",
+    ]);
+    expect(await a.ui(PLAYS)).toBeNull();
+    expect(await name(a, "cut")).toBe("cut.wav, Sound, Not Used");
   });
 });
 

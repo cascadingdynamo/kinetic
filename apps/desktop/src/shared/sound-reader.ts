@@ -85,6 +85,10 @@ export interface SoundWorker {
 /** Relative to the page: both pages' schemes serve it. */
 const startWorker = (): SoundWorker => new Worker("sound-worker.js", { type: "module" });
 
+/** What main's `reason` for giving no bytes says of the sound. */
+export const problemOf = (reason: "missing" | "changed" | "read" | "slow") =>
+  reason === "read" ? "unreadable" : reason;
+
 /** Why main gave no bytes. */
 class NoPiece extends Error {
   constructor(readonly problem: Exclude<SoundProblem, "broken">) {
@@ -195,7 +199,7 @@ class SoundFile {
     const reason = piece && "reason" in piece ? piece.reason : "changed";
     this.lose(
       piece
-        ? new NoPiece(reason === "read" ? "unreadable" : reason)
+        ? new NoPiece(problemOf(reason))
         : new DOMException("The project or export is over", "AbortError"),
     );
   }

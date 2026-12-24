@@ -5,10 +5,13 @@
  */
 import { resolveSound, SOUND_RATE, type SoundItem } from "@kinetic/engine";
 import { audioTrackSchema } from "@kinetic/project";
+import { assetName } from "../../../shared/clip-name.js";
 import { soundIn } from "../../../shared/export-sound.js";
 import { PREVIEW_MUTED_ID } from "../../../shared/settings/core.js";
-import { SoundFiles } from "../../../shared/sound-reader.js";
+import type { SoundPiece } from "../../../shared/sound-piece.js";
+import { problemOf, SoundFiles } from "../../../shared/sound-reader.js";
 import { noOutputProblem, type SoundFailure, soundProblems } from "../../../shared/sound-words.js";
+import { t, userText } from "../../../shared/strings/index.js";
 import { getValue } from "../../settings/registry.js";
 import { type StoreState, useStore } from "../../store.js";
 import { openSoundOutput } from "./output.js";
@@ -84,7 +87,7 @@ export function createPreviewSound() {
     const files = soundProblems(assets, sources, failures, problems);
     // muted, nobody expects to hear it
     setSoundProblems(
-      noOutput && (sounds || trial) && !muted ? [...files, noOutputProblem()] : files,
+      noOutput && (sounds || tried.size > 0) && !muted ? [...files, noOutputProblem()] : files,
     );
   };
   const player = new SoundPlayer(
@@ -103,15 +106,30 @@ export function createPreviewSound() {
   /** Those played so in this project: what is wrong with one is told as of a clip's sound. */
   const tried = new Set<string>();
   const stopTrial = () => useStore.getState().playAsset(null);
+  const sayBrokeOff = (asset: string) => {
+    const { project, toast } = useStore.getState();
+    const found = listOf(project?.load.project, "assets").find((a) => isObj(a) && a.id === asset);
+    const what = t("assets.play.brokeOff.what", {
+      file: userText(isObj(found) ? assetName(found) : asset),
+    });
+    toast(t("app.error.toast", { what, fix: t("assets.play.brokeOff.fix") }), "bad");
+  };
   /** Plays asset `asset` from its start to its end, or to where it breaks. */
   const begin = async (asset: string, name: string, id: number | undefined) => {
     const mine: NonNullable<typeof trial> = { asset, name };
     trial = mine;
     const [facts, piece] = await Promise.all([
       player.factsOf(name),
-      id === undefined ? null : window.kinetic.project.soundPiece(name, 0, 0, id),
-    ]).catch(() => []);
+      id === undefined
+        ? null
+        : window.kinetic.project
+            .soundPiece(name, 0, 0, id)
+            .catch((): SoundPiece => ({ reason: "read" })),
+    ]);
     if (trial !== mine) return;
+    // without `facts` the player has told why already
+    if (facts && piece && "reason" in piece)
+      player.fail(name, { problem: problemOf(piece.reason) });
     const end = facts && piece && "seconds" in piece ? Math.ceil(piece.seconds * SOUND_RATE) : 0;
     if (end === 0) {
       stopTrial();
@@ -126,7 +144,10 @@ export function createPreviewSound() {
       const failure = failures.get(name);
       const { at = 0, rate = SOUND_RATE } = failure ?? {};
       const until = failure && failure.problem !== "slow" ? at / rate : end / SOUND_RATE;
-      if (player.elapsed() >= until * 1000) stopTrial();
+      if (player.elapsed() < until * 1000) return;
+      stopTrial();
+      // one that is gone or unreadable has its badge in the panel, and a changed one is read anew
+      if (failure?.at !== undefined) sayBrokeOff(asset);
     }, END_MS);
   };
   const endTrial = () => {
@@ -156,6 +177,8 @@ export function createPreviewSound() {
       const turned = playingAsset !== (trial?.asset ?? null);
       if (turned) {
         endTrial();
+        // the project's sound is given anew after it
+        last = { key: "", doc: undefined, project: null };
         // before the mute goes: nothing of the project is heard then
         player.anchor(null);
       }
@@ -194,8 +217,7 @@ export function createPreviewSound() {
           return;
         }
         if (!trial) void begin(playingAsset, name, id);
-        // no key of the project's sound, which is given anew after it
-        last = { key: "", doc, project };
+        last = { ...last, doc, project };
         if (failures.size > 0 || noOutput) report();
         return;
       }
