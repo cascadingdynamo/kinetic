@@ -2,8 +2,8 @@
  * The Assets panel in the real window (design 2026-12-21, "Assets panel", first version): its
  * rows and their states, an asset put on the Timeline by the keyboard, a double-click and a drag,
  * a lane that refuses it, a row's menu, badges over an edit, Remove Asset and what a second click or
- * Delete does there, the empty panel, a list of hundreds, the rows'
- * pictures: what is drawn for each kind, and how much is decoded for them, and a placed picture
+ * Delete does there, the empty panel, a list of a thousand, its order and Unused Only, an asset's
+ * clips selected from its row, the rows' pictures: what is drawn for each kind, and how much is decoded for them, and a placed picture
  * exchanged for one of another shape (#438).
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -57,7 +57,10 @@ const FILES = [
   { id: "broken", type: "image", path: "assets/images/broken.png" },
 ];
 
-/** The app on a project with these assets, their files written but for gone.png, and the panel
+/** The assets as the panel lists them by default: newest first. */
+const ASSETS = `[...${DOC}.assets].reverse().map((x) => x.id).join()`;
+
+/** The app on a project with these assets, listed in this order (so the last came in first), their files written but for gone.png, and the panel
     in front. `more`: other files of the `assets` folder; `before`: runs before the panel shows;
     `picked`: what Import Files… gets from the file dialog. */
 async function open(
@@ -71,7 +74,10 @@ async function open(
     { id: "main", name: "Main", kind: "visual", clips: clips.filter((c) => !("asset" in c)) },
     { id: "sound", name: "Sound", kind: "audio", clips: clips.filter((c) => "asset" in c) },
   ];
-  const dir = project({ ...timelineProject(tracks, { durationFrames: 300 }), assets });
+  const dir = project({
+    ...timelineProject(tracks, { durationFrames: 300 }),
+    assets: [...assets].reverse(),
+  });
   const files: Record<string, Buffer> = {
     "images/photo.png": pngFile(30, 20),
     "images/broken.png": Buffer.from("no picture"),
@@ -177,7 +183,7 @@ describe("the Assets panel", () => {
     press(a, "Delete");
     await a.waitFor(`!${row("voice")}`, wait);
     await a.waitFor(`${FOCUSED} === "gone"`);
-    expect(await a.ui(`${DOC}.assets.map((x) => x.id)`)).toEqual(["photo", "gone", "broken"]);
+    expect(await a.ui(ASSETS)).toBe("photo,gone,broken");
     expect(await a.ui(`${CLIPS}.length`)).toBe(1);
     await a.whenSettled();
     await a.ui("window.__kineticTest.api.runCommand('app.undo').then(() => 0)");
@@ -216,7 +222,7 @@ describe("the Assets panel", () => {
     await a.waitFor(`${MARKED} === "broken"`);
     await a.whenSettled();
     expect(await a.ui(`${CLIPS}.map((c) => c.id).join()`)).toBe("a");
-    expect(await a.ui(`${DOC}.assets.map((x) => x.id).join()`)).toBe("photo,voice,broken");
+    expect(await a.ui(ASSETS)).toBe("photo,voice,broken");
 
     // and the other way round: a click on the clip, though it was selected already, gives it Delete
     await clickOn(a, clip);
@@ -224,7 +230,7 @@ describe("the Assets panel", () => {
     press(a, "Delete");
     await a.waitFor(`${CLIPS}.length === 0`, wait);
     await a.whenSettled();
-    expect(await a.ui(`${DOC}.assets.map((x) => x.id).join()`)).toBe("photo,voice,broken");
+    expect(await a.ui(ASSETS)).toBe("photo,voice,broken");
   });
 
   it("after a mouse click, Enter adds the clicked asset or presses Remove Asset, and nothing else", {
@@ -258,7 +264,7 @@ describe("the Assets panel", () => {
     press(a, "Enter");
     await a.waitFor(`!${row("voice")}`, wait);
     await a.whenSettled();
-    expect(await a.ui(`${DOC}.assets.map((x) => x.id).join()`)).toBe("photo,gone,broken");
+    expect(await a.ui(ASSETS)).toBe("photo,gone,broken");
     expect(await a.ui(`${CLIPS}.length`)).toBe(1);
     expect(await a.ui(at)).toBe("100,false");
   });
@@ -284,6 +290,7 @@ describe("the Assets panel", () => {
     await a.waitFor(MENU_OPEN);
     expect(await a.ui(items)).toEqual([
       ["Add at Playhead", "true", "Its file is missing"],
+      ["Select Asset's Clips", "true", "No clip uses this asset"],
       ["Remove Asset", null, null],
     ]);
     // at the pointer, over the list, which marks the row it is for
@@ -314,6 +321,7 @@ describe("the Assets panel", () => {
     await a.waitFor(MENU_OPEN);
     expect(await a.ui(items)).toEqual([
       ["Add at Playhead", null, null],
+      ["Select Asset's Clips", null, null],
       ["Remove Asset", "true", "1 clip uses it"],
     ]);
     await clickOn(a, { js: item("Add at Playhead") });
@@ -342,12 +350,13 @@ describe("the Assets panel", () => {
     press(a, "F10", ["shift"]);
     await a.waitFor(MENU_OPEN);
     press(a, "Down");
+    press(a, "Down");
     await a.waitFor(`document.activeElement === ${item("Remove Asset")}`);
     press(a, "Enter");
     await a.waitFor(`!${row("voice")}`, wait);
     await a.waitFor(`${MENU_CLOSED} && ${FOCUSED} === "gone"`);
     await a.whenSettled();
-    expect(await a.ui(`${DOC}.assets.map((x) => x.id).join()`)).toBe("photo,gone,broken");
+    expect(await a.ui(ASSETS)).toBe("photo,gone,broken");
     expect(await a.ui(`${CLIPS}.length`)).toBe(0);
   });
 
@@ -503,7 +512,6 @@ describe("the Assets panel", () => {
   });
 
   const remove = (id: string) => `${row(id)}.querySelector(".k-assets-remove button")`;
-  const ASSETS = `${DOC}.assets.map((x) => x.id).join()`;
 
   // one no clip uses has its own Remove Asset there, one in use its count
   it.each([
@@ -597,10 +605,10 @@ describe("the Assets panel", () => {
     expect(await a.ui(label)).toBe("Import Files…");
   });
 
-  it("draws only the rows in view of hundreds, keeps the keyboard's, and finds by name", {
+  it("draws only the rows in view of a thousand, keeps the keyboard's, and finds by name", {
     timeout: room(0),
   }, async () => {
-    const many = Array.from({ length: 400 }, (_, n) => ({
+    const many = Array.from({ length: 1000 }, (_, n) => ({
       id: `p${n}`,
       type: "image",
       path: `assets/images/photo-${n}.png`,
@@ -610,12 +618,12 @@ describe("the Assets panel", () => {
     expect(await a.ui(drawn)).toBeLessThan(60);
     await a.ui(`(${button("p0")}.focus(), 0)`);
     press(a, "End");
-    await a.waitFor(`${FOCUSED} === "p399"`);
+    await a.waitFor(`${FOCUSED} === "p999"`);
     expect(await a.ui(drawn)).toBeLessThan(60);
     // scrolled away with the wheel or the bar, the row with the keyboard stays
     await a.ui(`(document.querySelector('${PANEL} .k-assets-scroll').scrollTop = 0, 0)`);
     await a.waitFor(`!!${row("p0")}`);
-    expect(await a.ui(FOCUSED)).toBe("p399");
+    expect(await a.ui(FOCUSED)).toBe("p999");
     await a.ui(`(document.querySelector('${PANEL} input').focus(), 0)`);
     typeText(a, "photo-39.");
     await a.waitFor(`${drawn} === 1`);
@@ -632,7 +640,7 @@ describe("the Assets panel", () => {
   }, async () => {
     const from = mkdtempSync(join(tmpdir(), "kinetic-import-"));
     try {
-      const picked = ["new-1.png", "new-2.png"].map((name) => join(from, name));
+      const picked = ["zoom-1.png", "zoom-2.png"].map((name) => join(from, name));
       for (const [n, path] of picked.entries())
         writeFileSync(path, pngFile(20, 20, { fill: n + 1 }));
       const many = Array.from({ length: LISTED }, (_, n) => ({
@@ -641,6 +649,9 @@ describe("the Assets panel", () => {
         path: `assets/images/photo-${n}.png`,
       }));
       const a = await open(many, [], {}, undefined, picked);
+      // by name they are the last two, out of view until the list scrolls to them
+      await a.ui("window.__kineticTest.api.runCommand('assets.sortName').then(() => 0)");
+      await a.ui("window.__kineticTest.api.runCommand('assets.unusedOnly').then(() => 0)");
       const field = `document.querySelector('${PANEL} input')`;
       await a.ui(`(${field}.focus(), 0)`);
       typeText(a, "photo-1");
@@ -653,8 +664,8 @@ describe("the Assets panel", () => {
       return [...document.querySelectorAll('${PANEL} [data-asset]')].filter((li) => {
         const r = li.getBoundingClientRect(); return r.top >= box.top - 1 && r.bottom <= box.bottom + 1;
       }).map((li) => li.querySelector(".k-assets-name").textContent)
-        .filter((name) => name.startsWith("new-")).join(); })()`;
-      await a.waitFor(`${inView} === "new-1.png,new-2.png"`, {
+        .filter((name) => name.startsWith("zoom-")).join(); })()`;
+      await a.waitFor(`${inView} === "zoom-1.png,zoom-2.png"`, {
         timeoutMs: wait.timeoutMs + importing,
       });
       expect(await a.ui(`${field}.value`)).toBe("");
@@ -668,6 +679,146 @@ describe("the Assets panel", () => {
     } finally {
       rmSync(from, { recursive: true, force: true });
     }
+  });
+});
+
+const VIEW = `document.querySelector('${PANEL} [data-assets-view]')`;
+const ORDER = `[...document.querySelectorAll('${PANEL} [data-asset]')].map((x) => x.dataset.asset).join()`;
+const VIEW_ITEM = (name: string) =>
+  `[...document.querySelectorAll('.k-menu [role^="menuitem"]')].find((x) => x.querySelector(".k-menu-label").textContent === "${name}")`;
+const SELECTED = `${STORE}.selection.clips.join()`;
+
+describe("Sort and Filter", () => {
+  /** Chooses an item of the menu by keyboard, from its button. */
+  const choose = async (a: AppHarness, name: string) => {
+    await a.ui(`(document.querySelector('${PANEL} input').focus(), 0)`);
+    press(a, "Tab");
+    await a.waitFor(`document.activeElement === ${VIEW}`);
+    press(a, "Enter");
+    await a.waitFor(`document.querySelector(".k-menu")?.contains(document.activeElement) ?? false`);
+    typeText(a, name.split(" ")[0] as string);
+    await a.waitFor(`document.activeElement === ${VIEW_ITEM(name)}`);
+    press(a, "Enter");
+    await a.waitFor(`!document.querySelector(".k-menu") && document.activeElement === ${VIEW}`);
+  };
+
+  it("orders the list by keyboard, changes nothing in the project, and moves nothing", {
+    timeout: room(0),
+  }, async () => {
+    let file = "";
+    const a = await open(
+      [...FILES, { id: "alto", type: "audio", path: "assets/audio/alto.wav" }],
+      [],
+      { "audio/alto.wav": wavFile(1) },
+      async (_, dir) => {
+        file = join(dir, "project.json");
+      },
+    );
+    await a.whenSettled();
+    const text = readFileSync(file, "utf8");
+    const places = `JSON.stringify([...document.querySelectorAll('${PANEL} .k-assets-bar :is(input, button), ${PANEL} [data-asset-pic]')]
+      .map((x) => { const r = x.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; }))`;
+    const before = await a.ui(places);
+    expect(await a.ui(ORDER)).toBe("photo,voice,gone,broken,alto");
+    await choose(a, "Name");
+    await a.waitFor(`${ORDER} === "alto,broken,gone,photo,voice"`, wait);
+    await choose(a, "Kind");
+    await a.waitFor(`${ORDER} === "broken,gone,photo,alto,voice"`, wait);
+    expect(await a.ui(places)).toBe(before);
+    await choose(a, "Newest");
+    await a.waitFor(`${ORDER} === "photo,voice,gone,broken,alto"`, wait);
+    expect(await a.ui(`${VIEW}.className.includes("k-iconbtn--on")`)).toBe(false);
+    await a.whenSettled();
+    expect(readFileSync(file, "utf8")).toBe(text);
+
+    // as narrow as a panel gets, the bar's buttons are still there to press
+    await a.ui(`(document.querySelector('${PANEL}').style.width = "60px", 0)`);
+    await a.settle();
+    const pressed = `[...document.querySelectorAll('${PANEL} .k-assets-bar .k-iconbtn')].map((b) => {
+      const r = b.getBoundingClientRect();
+      return b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); })`;
+    expect(await a.ui(pressed)).toEqual([true, true]);
+  });
+
+  it("Unused Only hides what clips use, shows it is on, and offers a way back when nothing is left", {
+    timeout: room(3),
+  }, async () => {
+    let folder = "";
+    const a = await open(FILES.slice(0, 2), [picture("a", "photo", 0)], {}, async (_, dir) => {
+      folder = dir;
+    });
+    const bar = `JSON.stringify([...document.querySelectorAll('${PANEL} .k-assets-bar :is(input, button)')]
+      .map((x) => { const r = x.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; }))`;
+    const before = await a.ui(bar);
+    const says = `document.getElementById(${VIEW}.getAttribute("aria-describedby"))?.textContent`;
+    expect(await a.ui(`${says} ?? null`)).toBe(null);
+    await choose(a, "Unused Only");
+    await a.waitFor(`${ORDER} === "voice"`, wait);
+    expect(await a.ui(says)).toBe("Assets that clips use are hidden.");
+    expect(await a.ui(`${VIEW}.className.includes("k-iconbtn--on")`)).toBe(true);
+    const status = `[...document.querySelectorAll('${PANEL} [role="status"]')].map((x) => x.textContent).join()`;
+    await a.waitFor(`${status} === "1 unused asset"`);
+    // kept beside the project on this computer, not in it
+    const prefs = () => JSON.parse(readFileSync(join(folder, ".kinetic", "prefs.json"), "utf8"));
+    await a.whenSettled();
+    expect(prefs().values).toMatchObject({ "kinetic.assets.unusedOnly": true });
+
+    // the last unused one gets a clip
+    await clickOn(a, { js: button("voice") }, { clickCount: 2 });
+    const empty = `document.querySelector('${PANEL} .k-empty-title')?.textContent`;
+    await a.waitFor(`${empty} === "No unused assets"`, wait);
+    await a.whenSettled();
+    expect(await a.ui(bar)).toBe(before);
+    // the bar's last button, then the one under the words
+    await a.ui(
+      `(document.querySelector('${PANEL} .k-assets-bar .k-iconbtn[aria-label^="Import"]').focus(), 0)`,
+    );
+    press(a, "Tab");
+    await a.waitFor(`document.activeElement?.textContent === "Show All Assets"`);
+    press(a, "Enter");
+    await a.waitFor(`${ORDER} === "photo,voice"`, wait);
+    // the button is gone: the keyboard is on the search, not lost
+    expect(await a.ui(`document.activeElement === document.querySelector('${PANEL} input')`)).toBe(
+      true,
+    );
+    expect(await a.ui(`${VIEW}.className.includes("k-iconbtn--on")`)).toBe(false);
+  });
+});
+
+describe("Select Asset's Clips", () => {
+  it("by Shift+Enter, after a mouse click and by keyboard, and never adds a clip", {
+    timeout: room(0),
+  }, async () => {
+    const a = await open(FILES, [
+      picture("a", "photo", 0),
+      picture("b", "broken", 40),
+      picture("c", "photo", 80),
+    ]);
+    // the row's own press would add a clip of the unused one
+    await clickOn(a, { js: button("voice") });
+    await a.waitFor(`${FOCUSED} === "voice"`);
+    press(a, "Enter", ["shift"]);
+    await a.settle();
+    expect(await a.ui(SELECTED)).toBe("");
+
+    await clickOn(a, { js: button("photo") });
+    await a.waitFor(`${FOCUSED} === "photo"`);
+    press(a, "Enter", ["shift"]);
+    await a.waitFor(`${SELECTED} === "a,c"`);
+    await a.waitFor(`document.activeElement?.closest("[data-clip]")?.dataset.clip === "c"`);
+
+    await a.ui(`(${button("photo")}.focus(), 0)`);
+    press(a, "End");
+    await a.waitFor(`${FOCUSED} === "broken"`);
+    press(a, "Enter", ["shift"]);
+    await a.waitFor(`${SELECTED} === "b"`);
+
+    // from the palette's side: the row chosen last, once the keyboard has left the list
+    await a.ui(`(${button("photo")}.focus(), ${VIEW}.focus(), 0)`);
+    await a.ui("window.__kineticTest.api.runCommand('assets.selectClips').then(() => 0)");
+    await a.waitFor(`${SELECTED} === "a,c"`);
+    await a.whenSettled();
+    expect(await a.ui(`${CLIPS}.length`)).toBe(3);
   });
 });
 
@@ -874,8 +1025,8 @@ describe("a placed picture, changed as a person would (#438)", () => {
   }, async () => {
     const a = await open(
       [
-        { id: "tall", type: "image", path: "assets/images/tall.png" },
         { id: "flat", type: "image", path: "assets/images/flat.jpg" },
+        { id: "tall", type: "image", path: "assets/images/tall.png" },
       ],
       [],
       { "images/tall.png": pngFile(400, 800), "images/flat.jpg": JPEG },

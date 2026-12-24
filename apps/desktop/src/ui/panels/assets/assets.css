@@ -16,6 +16,8 @@
 .k-assets-search {
   flex: 1;
   min-width: 0;
+  overflow: clip; /* in the narrowest panel it gives way, and never covers the buttons beside it */
+  overflow-clip-margin: var(--k-space-1); /* room for its focus ring */
 }
 .k-assets-scroll {
   flex: 1;

@@ -566,18 +566,14 @@ function Assets() {
   const [query, setQuery] = useState("");
   const found = matching(ordered, query);
   const shown = unusedOnly ? found.filter((r) => r.uses === 0) : found;
-  // what the import started here added: a search or a filter that hides any of it goes, then the
-  // list scrolls to the first
+  // what the import started here added: a search that hides any of it goes, then the list scrolls
+  // to the first (Unused Only hides none of it: no clip uses a new asset yet)
   const [added, setAdded] = useState<string[]>([]);
   const fresh = ordered.filter((r) => added.includes(r.id));
-  const searchHides = fresh.length > matching(fresh, query).length;
-  const filterHides = unusedOnly && fresh.some((r) => r.uses > 0);
+  const hidden = fresh.length > matching(fresh, query).length;
   useLayoutEffect(() => {
-    if (searchHides) setQuery("");
-  }, [searchHides]);
-  useLayoutEffect(() => {
-    if (filterHides) void setUnusedOnly(false);
-  }, [filterHides]);
+    if (hidden) setQuery("");
+  }, [hidden]);
   const root = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   // the last row went with the keyboard on it: the field over the list takes it
@@ -598,19 +594,20 @@ function Assets() {
   return (
     <div ref={root} className="k-panel k-assets" data-panel-body="assets">
       <div className="k-assets-bar">
-        <SearchField
-          className="k-assets-search"
-          label={t("assets.search.label")}
-          placeholder={t("assets.search")}
-          query={query}
-          onQuery={setQuery}
-          inputRef={search}
-          onKeyDown={(e) => {
-            if (e.key !== "ArrowDown") return;
-            e.preventDefault();
-            root.current?.querySelector<HTMLElement>("[data-asset-stop] button")?.focus();
-          }}
-        />
+        <div className="k-assets-search">
+          <SearchField
+            label={t("assets.search.label")}
+            placeholder={t("assets.search")}
+            query={query}
+            onQuery={setQuery}
+            inputRef={search}
+            onKeyDown={(e) => {
+              if (e.key !== "ArrowDown") return;
+              e.preventDefault();
+              root.current?.querySelector<HTMLElement>("[data-asset-stop] button")?.focus();
+            }}
+          />
+        </div>
         <ViewButton sort={sort} unusedOnly={unusedOnly} />
         {importing && (
           <IconButton
@@ -649,7 +646,7 @@ function Assets() {
         <AssetList
           rows={shown}
           focused={focused}
-          reveal={searchHides || filterHides ? undefined : fresh[0]?.id}
+          reveal={hidden ? undefined : fresh[0]?.id}
           onRevealed={() => setAdded([])}
         />
       )}
