@@ -17,6 +17,7 @@
     "app-drag.test.ts": 308,
     "app-ending-window.test.ts": 137,
     "app-english-uk.test.ts": 41,
+    "app-export-long.test.ts": 1,
     "app-export-smooth.test.ts": 1,
     "app-export.test.ts": 403,
     "app-focus-rebuild.test.ts": 318,

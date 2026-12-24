@@ -6,19 +6,13 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-import {
-  mixSound,
-  resolveSound,
-  SOUND_RATE,
-  type SoundReader,
-  sampleAtFrame,
-} from "@kinetic/engine";
-import { build } from "esbuild";
+import { SOUND_RATE, sampleAtFrame } from "@kinetic/engine";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { around, beats, findBeats, inPlace, lastsAs } from "../helpers/beats.js";
 import { wavFile } from "../helpers/sound-bytes.js";
 import { INTEGRATION_TIMEOUT_MS } from "../helpers/test-timeouts.js";
 import { type Driver, removeTestDir, startDriver } from "./electron-harness.js";
+import { readSound } from "./read-sound.js";
 
 const root = mkdtempSync(join(tmpdir(), "kinetic-export-sound-"));
 let driver: Driver;
@@ -30,20 +24,6 @@ afterAll(async () => {
   removeTestDir(root);
 });
 
-/** A sound with a short click at the start of every second, on each channel. `samples`: one second. */
-function beats(seconds: number, rate: number, channels = 1) {
-  const samples = new Float32Array(rate);
-  const n = Math.round(rate / 2000);
-  for (let i = 0; i < n; i++)
-    samples[i] = Math.round(0.5 * Math.sin((Math.PI * i) / n) * 32768) / 32768;
-  const one = wavFile(rate, { rate, channels });
-  for (const [i, x] of samples.entries())
-    for (let c = 0; c < channels; c++) one.writeInt16LE(x * 32768, 44 + 2 * (i * channels + c));
-  const file = Buffer.concat([one.subarray(0, 44), ...Array(seconds).fill(one.subarray(44))]);
-  file.writeUInt32LE(file.length - 8, 4);
-  file.writeUInt32LE(file.length - 44, 40);
-  return { file, samples, rate };
-}
 type Sound = { file: Buffer; samples?: Float32Array; rate?: number };
 type Clip = { asset: string; from: number; duration: number; offset?: number; volume?: number };
 
@@ -99,59 +79,9 @@ const exportIt = async ({ dir }: Made, more: object = {}) => {
   return { out, ...(await driver.call<Exported>({ cmd: "export", dir, out, ...more })) };
 };
 
-/** The decoded sound's samples in each window, counted as a player does, and where it ends. */
-async function heard({ dir }: Made, out: string, windows: [from: number, length: number][]) {
-  const script = await build({
-    bundle: true,
-    write: false,
-    platform: "browser",
-    loader: { ".mp4": "binary" },
-    stdin: {
-      resolveDir: import.meta.dirname,
-      contents: `
-import { ALL_FORMATS, AudioSampleSink, BufferSource, Input } from "mediabunny";
-import exported from ${JSON.stringify(out)};
-const windows = ${JSON.stringify(windows)};
-window.result = (async () => {
-  const input = new Input({ source: new BufferSource(exported), formats: ALL_FORMATS });
-  const [video, track] = [await input.getPrimaryVideoTrack(), await input.getPrimaryAudioTrack()];
-  if (!track) return { tracks: 1 };
-  const found = [];
-  for (const [from, length] of windows) {
-    const sides = [new Float32Array(length), new Float32Array(length)];
-    const sink = new AudioSampleSink(track);
-    const to = (from + length) / ${SOUND_RATE};
-    for await (const s of sink.samples(Math.max(0, from / ${SOUND_RATE} - 0.1), to)) {
-      const at = Math.round(s.timestamp * ${SOUND_RATE}) - from;
-      sides.forEach((side, planeIndex) => {
-        const data = new Float32Array(s.numberOfFrames);
-        s.copyTo(data, { planeIndex, format: "f32-planar" });
-        for (let i = 0; i < data.length; i++)
-          if (at + i >= 0 && at + i < length) side[at + i] = data[i];
-      });
-      s.close();
-    }
-    found.push(sides.map((side) => [...side]));
-  }
-  return { tracks: 2, found, end: await track.computeDuration(),
-    lead: -${SOUND_RATE} * (await track.getFirstTimestamp()),
-    videoEnd: await video.computeDuration() };
-})();`,
-    },
-  });
-  writeFileSync(join(dir, "decode.js"), script.outputFiles[0]?.text ?? "");
-  writeFileSync(join(dir, "decode.html"), '<script src="./decode.js"></script>');
-  return driver.call<{
-    tracks: number;
-    found: number[][][];
-    end: number;
-    lead: number;
-    videoEnd: number;
-  }>({
-    cmd: "test-video",
-    page: pathToFileURL(join(dir, "decode.html")).href,
-  });
-}
+/** Of the exported file: `readSound`. */
+const heard = ({ dir }: Made, out: string, windows: [from: number, length: number][]) =>
+  readSound(driver, { dir, out }, windows);
 
 /** For the log, also when the test fails: what the encoder puts first, and the level of each 10 ms
     after the start and after second 1, which hold the same beat. An encoder can lose the start. */
@@ -172,46 +102,15 @@ async function tellStart(made: Made, r: Exported & { out: string }) {
   );
 }
 
-/** Compares the file with the engine's mix of its `beats` around sample `at` of the video. */
+/** Compares the file with the engine's mix of its `beats` around the samples `places` of the video. */
 async function expectAsMixed(made: Made, out: string, first: number, places: number[]) {
-  const { json, sounds } = made;
-  const readers = new Map(
-    Object.entries(sounds).map(([id, { samples = new Float32Array(), rate = 0 }]) => [
-      id,
-      {
-        rate,
-        read: (a, b) => [
-          Float32Array.from({ length: Math.max(0, b - a) }, (_, i) => samples[(a + i) % rate] ?? 0),
-        ],
-      } satisfies SoundReader,
-    ]),
-  );
-  const start = sampleAtFrame(first, json.settings.fps);
-  const [AROUND, LENGTH] = [2100, 200];
-  const wide = 2 * AROUND + LENGTH;
-  const got = await heard(
-    made,
-    out,
-    places.map((at) => [at - AROUND, wide]),
-  );
-  for (const [n, at] of places.entries()) {
-    const mix = mixSound(resolveSound(json as never), readers, start + at - 20, LENGTH);
-    for (const [c, want] of [mix.left, mix.right].entries()) {
-      const side = got.found[n]?.[c] ?? [];
-      const power = want.reduce((sum, x) => sum + x * x, 0);
-      expect(power).toBeGreaterThan(0.1);
-      let [lag, most] = [Number.NaN, 0];
-      for (let by = 0; by <= wide - LENGTH; by++) {
-        const sum = want.reduce((s, x, i) => s + x * (side[by + i] ?? 0), 0);
-        if (sum > most) [lag, most] = [by - AROUND + 20, sum];
-      }
-      expect(Math.abs(lag), `beat at ${at}, side ${c}`).toBeLessThanOrEqual(1);
-      expect(most / power).toBeGreaterThan(0.9);
-      expect(most / power).toBeLessThan(1.1);
-    }
-  }
-  expect(got.end).toBeGreaterThanOrEqual(got.videoEnd - 1.5 / SOUND_RATE);
-  expect(got.end - got.videoEnd).toBeLessThanOrEqual(2048 / SOUND_RATE);
+  const got = await heard(made, out, places.map(around));
+  for (const beat of findBeats(made.json as never, made.sounds, first, places, got.found))
+    expect(beat, "a beat").toSatisfy(inPlace);
+  expect(
+    lastsAs(got.end, got.videoEnd),
+    `${got.end} s of sound beside ${got.videoEnd} s of picture`,
+  ).toBe(true);
 }
 
 it.each([

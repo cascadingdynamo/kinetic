@@ -45,11 +45,13 @@ export function median(values: readonly number[]): number {
 
 /** Too few say nothing: a drag shows a new picture only where the playhead moves. */
 const FEWEST = 10;
-const p95 = (values: readonly number[]) =>
+export const p95 = (values: readonly number[]) =>
   values.length < FEWEST ? Number.NaN : percentile(values, 0.95);
 const plays = (s: Stretch) => s.kind === "play" || s.kind === "whole";
+export const FRAME = { name: "frame p95", of: (s: Stretch) => p95(s.gaps), floor: 20, times: 1.5 };
+export const LAG = { name: "main lag p99", of: (s: Stretch) => s.mainLag, floor: 50, times: 0 };
 export const MEASURES = [
-  { name: "frame p95", of: (s: Stretch) => p95(s.gaps), floor: 20, times: 1.5 },
+  FRAME,
   {
     name: "paint p95",
     of: (s: Stretch) => (plays(s) ? p95(s.painted) : Number.NaN),
@@ -58,8 +60,8 @@ export const MEASURES = [
   },
   { name: "input p95", of: (s: Stretch) => p95(s.inputs), floor: 50, times: 1.5 },
   { name: "picture p95", of: (s: Stretch) => p95(s.pictures), floor: 2000 / 30, times: 1.5 },
-  { name: "main lag p99", of: (s: Stretch) => s.mainLag, floor: 50, times: 0 },
-] as const;
+  LAG,
+];
 
 /**
  * "ok": the median with an export is within the limit, and so is every round but one. "worse": it

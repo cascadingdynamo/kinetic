@@ -26,7 +26,7 @@ export interface MemoryResult {
   cases: CaseResult[];
 }
 
-const COLUMNS: Record<Kind | "total", string> = {
+export const COLUMNS: Record<Kind | "total", string> = {
   main: "Main",
   page: "Page and its worker",
   renderHost: "Render host",
