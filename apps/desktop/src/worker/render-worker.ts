@@ -97,6 +97,8 @@ interface Loaded {
   project: Project;
   components: ComponentRegistry;
   assets: RenderAssets;
+  /** The decoded pictures in `assets`, by their bytes' `contentHash`: the next load uses them again. */
+  pictures: Map<string, ImageBitmap>;
   canvas: OffscreenCanvas;
   ctx: OffscreenCanvasRenderingContext2D;
   /** Offscreen layers for clips with modifiers, kept for the whole job. */
@@ -130,8 +132,9 @@ async function loadAssets(
   assets: LoadAsset[],
   json: unknown,
   problems: WorkerProblem[],
-): Promise<RenderAssets> {
+): Promise<Pick<Loaded, "assets" | "pictures">> {
   const images = new Map<string, ImageBitmap>();
+  const pictures: Loaded["pictures"] = new Map();
   const fonts = new Map<string, string>();
   const declared = (json as { assets?: { id?: unknown }[] } | null)?.assets ?? [];
   const indexOf = (id: string) => declared.findIndex((a) => a?.id === id);
@@ -158,13 +161,17 @@ async function loadAssets(
       }
     } else if (a.kind === "image") {
       try {
-        images.set(a.id, await createImageBitmap(new Blob([a.bytes.slice()])));
+        let picture = pictures.get(a.contentHash) ?? loaded?.pictures.get(a.contentHash);
+        // component code gets the picture and may have closed it: then it has no size
+        if (!picture?.width) picture = await createImageBitmap(new Blob([a.bytes]));
+        pictures.set(a.contentHash, picture);
+        images.set(a.id, picture);
       } catch (e) {
         fail(a, "an image", e);
       }
     }
   }
-  return { images, fonts };
+  return { assets: { images, fonts }, pictures };
 }
 
 async function load(m: Extract<ToWorker, { type: "load" }>): Promise<void> {
@@ -185,17 +192,21 @@ async function load(m: Extract<ToWorker, { type: "load" }>): Promise<void> {
     // only then: a canvas read often is kept in memory, drawn without the GPU
     const ctx = canvas.getContext("2d", m.readsPixels ? { willReadFrequently: true } : undefined);
     if (!ctx) throw new Error("OffscreenCanvas 2D context unavailable");
-    const assets = await loadAssets(m.assets, m.project, problems);
+    const { assets, pictures } = await loadAssets(m.assets, m.project, problems);
+    const before = loaded?.pictures;
     loaded = {
       project: v.project,
       locateError,
       components,
       assets,
+      pictures,
       canvas,
       ctx,
       layers: createLayerPool(newLayer),
     };
     current = true;
+    // only now does nothing draw the replaced and removed ones any more
+    for (const [hash, picture] of before ?? []) if (pictures.get(hash) !== picture) picture.close();
   }
   let info: Record<string, ComponentInfo> = {};
   try {

@@ -7,7 +7,14 @@
  * make a clip 0 frames long, or put two keys of one value on the same frame, is refused, naming
  * a frame rate that surely works. One operation (one Undo step), whose undo is exact.
  */
-import { BUILTIN_MODIFIERS, defineModifier, type PropDef, p } from "@kinetic/engine";
+import {
+  BUILTIN_MODIFIERS,
+  defineModifier,
+  type PropDef,
+  p,
+  resolveFrame,
+  resolveSound,
+} from "@kinetic/engine";
 import { describe, expect, it } from "vitest";
 import {
   applyBatch,
@@ -27,8 +34,9 @@ import {
   undoReach,
   updateSettings,
 } from "../src/index.js";
-import { clip, kf, minimal } from "./fixtures.js";
+import { clip, kf, minimal, registry } from "./fixtures.js";
 import { describeOperation, testContext } from "./operation-kit.js";
+import { seeded } from "./random-edits.js";
 
 type Obj = Record<string, unknown>;
 
@@ -201,6 +209,149 @@ describe("rescaleFrames", () => {
         accepted: { type: "updateSettings", payload: { fps: 30 } },
       },
     });
+  });
+});
+
+/**
+ * ADR 0014: the pieces of a split clip draw and play every frame the whole clip does, after a
+ * frame rate change too. All of them share the project frame where their content starts.
+ */
+describe("a frame rate change and split clips", () => {
+  type Timed = { id: string; from: number; duration: number; offset?: number };
+  type Resolvable = Parameters<typeof resolveFrame>[0] & Parameters<typeof resolveSound>[0];
+  const ctx = testContext();
+  const run = (d: ProjectDoc, type: string, payload: object) => {
+    const r = applyOperation(d, { type, payload }, ctx);
+    return "problem" in r ? null : r;
+  };
+  const done = (d: ProjectDoc, type: string, payload: object) => {
+    const r = run(d, type, payload);
+    if (!r) throw new Error(`${type} was refused`);
+    return r;
+  };
+  const list = (d: ProjectDoc, track: number) =>
+    (d.tracks as { clips: Timed[] }[])[track]?.clips ?? [];
+  const project = (fps: number, times: Obj, contentLength?: number): ProjectDoc => ({
+    ...minimal(),
+    settings: { width: 100, height: 100, fps, durationFrames: "fit", background: "#000000" },
+    assets: [{ id: "snd", type: "audio", path: "a.wav" }],
+    tracks: [
+      {
+        id: "v",
+        name: "V",
+        kind: "visual",
+        clips: [
+          {
+            ...{ id: "a", component: "Box", props: {}, ...times },
+            ...(contentLength ? { contentLength } : {}),
+          },
+        ],
+      },
+      { id: "s", name: "S", kind: "audio", clips: [{ id: "x", asset: "snd", ...times }] },
+    ],
+  });
+  /** What the clip shows at `f`: its content frame, content length and progress. */
+  const shown = (d: ProjectDoc, f: number) => {
+    const t = resolveFrame(d as unknown as Resolvable, registry, f).items[0]?.time;
+    return t && [t.clipFrame, t.clipDuration, t.progress];
+  };
+
+  /** Whether a clip's start and end round to one frame. */
+  const collapses = (d: ProjectDoc, by: number) =>
+    list(d, 0).some((c) => {
+      const [start, end] = [c.from, c.from + c.duration].map((f) => Math.floor(f * by + 0.5));
+      return start === end;
+    });
+
+  it("the pieces show and play what the whole clip does, at every rate, and undo is exact", () => {
+    const rnd = seeded(14);
+    const int = (lo: number, hi: number) => lo + Math.floor(rnd() * (hi - lo + 1));
+    let compared = 0;
+    const wrong: string[] = [];
+    for (let n = 0; n < 800; n++) {
+      const [fps, to] = [int(1, 240), int(1, 240)];
+      const [from, duration, offset] = [int(0, 300), int(20, 400), int(0, 90)];
+      const times = { from, duration, ...(offset ? { offset } : {}) };
+      const whole = project(fps, times, n % 3 ? undefined : int(1, 500));
+      let cut = whole;
+      for (let k = int(1, 3); k > 0; k--) {
+        const at = int(from + 1, from + duration - 1);
+        for (const track of [0, 1]) {
+          const c = list(cut, track).find((x) => x.from < at && at < x.from + x.duration);
+          if (c) cut = done(cut, "splitClip", { clip: c.id, at }).doc;
+        }
+      }
+      const pieces = run(cut, "updateSettings", { fps: to });
+      // refused only when a piece would be 0 frames long
+      expect(!pieces, `${fps} to ${to} fps: ${JSON.stringify(list(cut, 0))}`).toBe(
+        collapses(cut, to / fps),
+      );
+      if (!pieces) continue;
+      const undone = applyOperation(pieces.doc, pieces.inverse, ctx);
+      if ("problem" in undone) throw new Error(undone.problem);
+      expect(JSON.stringify(undone.doc)).toBe(JSON.stringify(cut));
+      const redone = applyOperation(undone.doc, undone.inverse, ctx);
+      expect("doc" in redone && JSON.stringify(redone.doc)).toBe(JSON.stringify(pieces.doc));
+
+      const back = run(pieces.doc, "updateSettings", { fps });
+      expect(!back, `back from ${to} to ${fps} fps`).toBe(collapses(pieces.doc, fps / to));
+      let one = done(whole, "updateSettings", { fps: to }).doc;
+      for (const doc of [pieces.doc, back?.doc]) {
+        if (!doc) continue;
+        if (doc === back?.doc) one = done(one, "updateSettings", { fps }).doc;
+        compared++;
+        // content time runs evenly inside a piece, so its first and last frame say it all
+        const ends = list(doc, 0).flatMap((c) => [c.from, c.from + c.duration - 1]);
+        const picture = ends.every((f) => `${shown(doc, f)}` === `${shown(one, f)}`);
+        const [played, all] = [doc, one].map((d) => resolveSound(d as unknown as Resolvable));
+        const sound =
+          played?.every((s) => s.contentStart === all?.[0]?.contentStart) &&
+          played[0]?.start === all?.[0]?.start &&
+          played.at(-1)?.end === all?.[0]?.end &&
+          played.every((s, i) => i === 0 || s.start === played[i - 1]?.end);
+        if (!picture || !sound)
+          wrong.push(`${fps} to ${to} fps: ${JSON.stringify(times)}, ${picture}, ${sound}`);
+      }
+    }
+    expect(compared).toBeGreaterThan(1000);
+    expect(`${wrong.length} wrong: ${wrong[0]}`).toBe("0 wrong: undefined");
+  });
+
+  it("30 to 24 fps: the second half carries on at the next content frame", () => {
+    const whole = project(30, { from: 1, duration: 25, offset: 5 });
+    const cut = done(whole, "splitClip", { clip: "a", at: 8 }).doc;
+    const [w, h] = [whole, cut].map((d) => done(d, "updateSettings", { fps: 24 }).doc);
+    const frames = (d: ProjectDoc | undefined) =>
+      [4, 5, 6, 7, 8].map((f) => shown(d as ProjectDoc, f)?.[0]);
+    expect(frames(w)).toEqual([7, 8, 9, 10, 11]);
+    expect(frames(h)).toEqual(frames(w));
+  });
+
+  it("a content length stays at least 1 frame", () => {
+    const d = project(60, { from: 0, duration: 40 }, 1);
+    const after = done(d, "updateSettings", { fps: 24 }).doc;
+    expect(clipsOf(after).a).toMatchObject({ from: 0, duration: 16, contentLength: 1 });
+  });
+
+  it.each(["x", {}])("a hand-written offset of %j counts as none and stays", (offset) => {
+    const d = project(30, { from: 10, duration: 20, offset }, 50);
+    const after = done(d, "updateSettings", { fps: 60 }).doc;
+    expect(clipsOf(after).a).toMatchObject({ from: 20, duration: 40, offset, contentLength: 100 });
+  });
+
+  it("the content's start and end each move by half a frame at most, split or not", () => {
+    for (let from = 0; from < 12; from++)
+      for (let offset = 0; offset < 12; offset++) {
+        const d = project(30, { from, duration: 20, offset }, 50);
+        const c = clipsOf(done(d, "updateSettings", { fps: 24 }).doc).a as unknown as Timed & {
+          contentLength: number;
+        };
+        const start = c.from - (c.offset ?? 0);
+        expect(Math.abs(start - (from - offset) * 0.8)).toBeLessThanOrEqual(0.5);
+        const end = start + c.contentLength;
+        expect(Math.abs(end - (from - offset + 50) * 0.8)).toBeLessThanOrEqual(0.5);
+        expect(c.offset).toBeGreaterThanOrEqual(0);
+      }
   });
 });
 

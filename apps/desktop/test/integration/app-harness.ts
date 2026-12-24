@@ -575,6 +575,8 @@ export interface AppHarness {
   /** The UI window's renderer process id, for a test that ends it from outside the app (as the
       out-of-memory killer does), unlike `crashRenderer`, which the driver knows about. */
   rendererPid(): Promise<number>;
+  /** This app's own GPU process id, or null while none runs (Chromium starts another when it ends). */
+  gpuPid(): Promise<number | null>;
   /** The off-screen frames painted so far and their bytes, and the main process's memory now and
       at its peak while they were (#260: dead frames must not pile up there). */
   frames(): Promise<FrameStats>;
@@ -924,6 +926,9 @@ export async function launchApp(o: {
     },
     async rendererPid() {
       return await driver.call<number>({ cmd: "rendererPid" });
+    },
+    async gpuPid() {
+      return await driver.call<number | null>({ cmd: "gpuPid" });
     },
     async frames() {
       return await driver.call<FrameStats>({ cmd: "frames" });
