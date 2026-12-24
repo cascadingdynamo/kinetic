@@ -80,6 +80,7 @@ describe("frameFields", () => {
     expect(frameFields(projectSchema)).toEqual(FRAME_FIELD_PATHS);
     expect(FRAME_FIELD_PATHS).toEqual([
       "settings.durationFrames",
+      "markers.*.frame",
       "tracks.*.clips.*.from",
       "tracks.*.clips.*.duration",
       "tracks.*.clips.*.offset",

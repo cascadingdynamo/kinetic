@@ -3,7 +3,7 @@
  * the operations that change members of one object (clip meta and group, a modifier's enabled,
  * track flags, settings, the muted checks) and of their undo, `restoreMembers`.
  *
- * A target is a clip `{ clip }`, a clip's modifier `{ clip, modifier }`, a track `{ track }`,
+ * A target is a marker `{ marker }`, a clip `{ clip }`, a clip's modifier `{ clip, modifier }`, a track `{ track }`,
  * `"settings"` or `"project"` (the document itself).
  */
 
@@ -19,6 +19,7 @@ import {
   type Obj,
   withClips,
 } from "./clips.js";
+import { noMarker } from "./markers.js";
 import { isReason, type Refusal, reasonText } from "./refusal.js";
 import type { OperationCall, ProjectDoc } from "./types.js";
 
@@ -26,6 +27,7 @@ export type Target =
   | { clip: string; modifier: string }
   | { clip: string }
   | { track: string }
+  | { marker: string }
   | "settings"
   | "project";
 
@@ -35,12 +37,21 @@ export const targetField: z.ZodType<Target> = z.union([
   z.strictObject({ clip: idField, modifier: idField }),
   z.strictObject({ clip: idField }),
   z.strictObject({ track: idField }),
+  z.strictObject({ marker: idField }),
 ]);
 
-export type TargetKind = "clip" | "modifier" | "track" | "settings" | "project";
+export type TargetKind = "clip" | "modifier" | "track" | "marker" | "settings" | "project";
 
 export const kindOf = (t: Target): TargetKind =>
-  isReason(t) ? t : "modifier" in t ? "modifier" : "clip" in t ? "clip" : "track";
+  isReason(t)
+    ? t
+    : "modifier" in t
+      ? "modifier"
+      : "clip" in t
+        ? "clip"
+        : "marker" in t
+          ? "marker"
+          : "track";
 
 /** A modifier of a clip, or the reason it isn't there. */
 export function findModifier(
@@ -79,6 +90,15 @@ export function targetOf(
   if (t === "settings") {
     if (!isObj(doc.settings)) return say`settings in project.json is not an object`;
     return { obj: doc.settings, write: (next) => ({ ...doc, settings: next }) };
+  }
+  if ("marker" in t) {
+    const list = Array.isArray(doc.markers) ? (doc.markers as unknown[]) : [];
+    const mi = list.findIndex((m) => isObj(m) && m.id === t.marker);
+    if (mi < 0) return noMarker(doc, t.marker);
+    return {
+      obj: list[mi] as Obj,
+      write: (next) => ({ ...doc, markers: list.map((m, i) => (i === mi ? next : m)) }),
+    };
   }
   if ("track" in t) {
     const found = findTrack(doc, t.track);

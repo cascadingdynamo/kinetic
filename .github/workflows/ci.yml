@@ -50,9 +50,11 @@ jobs:
     # shard at 1779 s of a 1800 s timeout (issue #179). Every launch in a shard checks that the
     # app really slows its disk (slowDiskMismatch in app-harness.ts). A guard step warns above 75%
     # of the timeout and fails above 90%, so drift shows before a job is cancelled. The entry
-    # without a shard runs the whole suite and took 1723 s of 1800, so it has 45 minutes. The oldest
-    # supported Ubuntu runs just the editing acceptance cases, at both viewport sizes. Windows and
-    # Ubuntu 24.04 run them as part of their full suites.
+    # without a shard runs the whole suite: 26 to 42.4 minutes in 45 runs, by the machine it got
+    # (one commit took 42.4, then 29.5), so it has 60. The oldest supported Ubuntu runs just the
+    # editing acceptance cases, at both viewport sizes. Windows and Ubuntu 24.04 run them as part
+    # of their full suites.
+    # The default is 40 minutes: with 30, the slowest of the shards took 25 to 29 in 37 green runs.
     # GitHub's ruleset for main requires each job by its exact name, so a shard's name leaves out
     # the total: a new shard then renames no other job.
     name: integration${{ matrix.slow_io && format(' (slow disk {0})', matrix.shard) || matrix.editing && ' (editing, Ubuntu 22.04)' || '' }}
@@ -62,7 +64,7 @@ jobs:
         include:
           - slow_io: ""
             shard: ""
-            timeout: 45
+            timeout: 60
           - slow_io: "400"
             shard: "1"
           - slow_io: "400"
@@ -78,7 +80,7 @@ jobs:
           - editing: true
             os: ubuntu-22.04
     runs-on: ${{ matrix.os || 'ubuntu-24.04' }}
-    timeout-minutes: ${{ matrix.timeout || 30 }}
+    timeout-minutes: ${{ matrix.timeout || 40 }}
     env:
       CI: "true"
     steps:
@@ -156,7 +158,7 @@ jobs:
       - name: Check the job's time against the job timeout
         if: ${{ !matrix.editing && !cancelled() && steps.scope.outputs.docs_only != 'true' }}
         env:
-          TIMEOUT_MIN: ${{ matrix.timeout || 30 }} # the job's timeout-minutes (scripts/test/test-shards.test.ts checks they match)
+          TIMEOUT_MIN: ${{ matrix.timeout || 40 }} # the job's timeout-minutes (scripts/test/test-shards.test.ts checks they match)
         run: node scripts/test-shards.mjs guard --started "$JOB_STARTED" --timeout-min "$TIMEOUT_MIN" --tests-started "$TESTS_STARTED"
       - uses: actions/upload-artifact@v7
         if: ${{ matrix.shard && !cancelled() && steps.scope.outputs.docs_only != 'true' }}

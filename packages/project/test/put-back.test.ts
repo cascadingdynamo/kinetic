@@ -147,6 +147,35 @@ const ROWS: Record<string, Broken[] | string> = {
       call: { type: "removeKeyframe", payload: { clip: "c2", path: ["props", "size"], key: "k3" } },
     },
   ],
+  removeMarker: [
+    {
+      name: "a marker whose name isn't text, between others",
+      breakIt: (d) => {
+        d.markers = [
+          { id: "ma", frame: 1 },
+          { id: "mb", name: 5, frame: 2 },
+          { id: "mc", frame: 3 },
+        ];
+      },
+      call: { type: "removeMarker", payload: { marker: "mb" } },
+    },
+    {
+      name: "the only marker, at a frame below 0",
+      breakIt: (d) => {
+        d.markers = [{ id: "ma", frame: -3 }];
+      },
+      call: { type: "removeMarker", payload: { marker: "ma" } },
+    },
+  ],
+  moveMarker: [
+    {
+      name: "a marker whose frame isn't whole",
+      breakIt: (d) => {
+        d.markers = [{ id: "ma", frame: 1.5 }];
+      },
+      call: { type: "moveMarker", payload: { marker: "ma", frame: 2 } },
+    },
+  ],
   setProp: [
     {
       name: "fixing a prop of the wrong type",
@@ -174,6 +203,8 @@ const ROWS: Record<string, Broken[] | string> = {
       call: { type: "setProjectPref", payload: { id: "acme.a.b", value: 1 } },
     },
   ],
+  addMarker: "adds only what it makes: its undo removes it",
+  setMarkerName: "its undo is restoreMembers, covered by moveMarker's row (the same undo)",
   addAsset: "adds only what it makes: its undo removes it",
   addClip: "adds only what it makes: its undo removes it",
   addModifier: "adds only what it makes: its undo removes it",

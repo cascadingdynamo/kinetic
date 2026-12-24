@@ -3,8 +3,8 @@
  * API (Task 30) and MCP later give the same.
  *
  * - `applied`: how many calls ran.
- * - `changed`: the clips, tracks, assets and modifiers that were there before and that the change
- *   touched, removed ones included, by id and name (a clip's or track's `name`, an asset's path, a
+ * - `changed`: the clips, tracks, assets, modifiers and markers that were there before and that the change
+ *   touched, removed ones included, by id and name (a clip's, track's or marker's `name`, an asset's path, a
  *   modifier's type; else the id), in document order.
  * - `created`: the ones it made, so an agent learns the ids Kinetic made up.
  * - `verify`: how to check it (`Verify`), from the operations' `about.verify` and the change's
@@ -60,13 +60,16 @@ interface Thing extends Named {
   path: string[];
 }
 
-/** Every clip, track, asset and modifier, in document order. */
+/** Every clip, track, asset, modifier and marker, in document order. */
 function thingsOf(doc: ProjectDoc): Thing[] {
   const out: Thing[] = [];
   const text = (v: unknown, fallback: string) => (typeof v === "string" && v !== "" ? v : fallback);
   for (const a of Array.isArray(doc.assets) ? doc.assets : [])
     if (isObj(a) && typeof a.id === "string")
       out.push({ id: a.id, name: text(a.path, a.id), path: ["assets", a.id] });
+  for (const m of Array.isArray(doc.markers) ? doc.markers : [])
+    if (isObj(m) && typeof m.id === "string")
+      out.push({ id: m.id, name: text(m.name, m.id), path: ["markers", m.id] });
   for (const t of Array.isArray(doc.tracks) ? doc.tracks : []) {
     if (!isObj(t) || typeof t.id !== "string") continue;
     out.push({ id: t.id, name: text(t.name, t.id), path: ["tracks", t.id] });

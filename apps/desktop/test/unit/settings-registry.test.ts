@@ -321,8 +321,8 @@ describe("the core settings", () => {
           "kinetic.updates.automatic": "0.55.0",
           "kinetic.startup.startWith": "0.55.0",
           "kinetic.agents.workMode": "0.55.0",
-          "kinetic.assets.sort": "0.75.0",
-          "kinetic.assets.unusedOnly": "0.75.0",
+          "kinetic.assets.sort": "0.76.0",
+          "kinetic.assets.unusedOnly": "0.76.0",
         }[s.id] ?? "0.7.0",
       );
     const rows = CORE_SETTINGS.map((s) => [

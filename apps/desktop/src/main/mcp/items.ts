@@ -1,8 +1,8 @@
 /**
- * A project as agents see it: its tracks, clips, assets and components as one list of items, each
- * with a short form and its values. `resolveItem` finds the one an argument names. Kinetic's words and
- * the project's own never share a name: what Kinetic doesn't know is in `other`, at every level.
- * Which of them an agent has seen is read back from the answer (`shown.ts`).
+ * A project as agents see it: its tracks, clips, markers, assets and components as one list of
+ * items, each with a short form and its values. `resolveItem` finds the one an argument names.
+ * Kinetic's words and the project's own never share a name: what Kinetic doesn't know is in `other`,
+ * at every level. Which of them an agent has seen is read back from the answer (`shown.ts`).
  */
 
 import {
@@ -30,10 +30,17 @@ export type Obj = Record<string, unknown>;
 export const isObj = (v: unknown): v is Obj =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
-export const ITEM_KINDS = ["track", "clip", "asset", "component"] as const;
+export const ITEM_KINDS = ["track", "clip", "marker", "asset", "component"] as const;
 /** `project`: what belongs to no item, like its settings. `removed`: what isn't there any more.
-    `values`: a clip's at frames (values.ts). */
-export type ItemKind = (typeof ITEM_KINDS)[number] | "project" | "removed" | "values";
+    `values`: a clip's at frames (values.ts). The last three: what is near a marker (`itemsNear`). */
+export type ItemKind =
+  | (typeof ITEM_KINDS)[number]
+  | "project"
+  | "removed"
+  | "values"
+  | "clip_start"
+  | "clip_end"
+  | "key";
 
 /** One value of an item, at its place in the answer: `["props", "size"]`, `["other", "label"]`. */
 export interface ItemValue {
@@ -53,6 +60,8 @@ export interface Item {
   text: string[];
   /** A clip's own: its track's id, and its first and last frame. */
   clip?: { track: string; first: number; last: number };
+  /** A marker's own. */
+  frame?: number;
 }
 
 /** The longest an id, name or path is in a list, as JSON.
@@ -123,6 +132,7 @@ const othersOf = (o: object, known: readonly string[]): ItemValue[] =>
 const CLIP = "id name from duration enabled".split(" ");
 const DRAWN = "component props transform modifiers".split(" ");
 const TRACK = "id name kind clips locked hidden muted".split(" ");
+const MARKER = ["id", "name", "frame"];
 const TOGGLES = ["locked", "hidden", "muted"] as const;
 
 /** Why a clip isn't seen at its frames, or not heard. */
@@ -140,7 +150,8 @@ const sourceOf = (c: ComponentInfo) =>
 /** The most clips an asset names as its users; `used_by` counts them all. */
 const MAX_USERS = 5;
 
-/** Every item of `project`, in its order. `components`: as the render window describes them. */
+/** Every item of `project`, in its order, the markers by their frame. `components`: as the render
+    window describes them. */
 export function itemsOf(
   project: Project,
   components: Readonly<Record<string, ComponentInfo>> = {},
@@ -251,6 +262,25 @@ export function itemsOf(
   return [
     ...tracks,
     ...clips,
+    ...(project.markers ?? [])
+      .toSorted((a, b) => a.frame - b.frame)
+      .map((marker): Item => {
+        const { id, frame } = marker;
+        const name = marker.name || id;
+        const short = cut(name);
+        return {
+          kind: "marker",
+          id,
+          name,
+          short: { kind: "marker", id: cut(id), name: short, at_frame: frame },
+          values: [
+            ...(short === name ? [] : [member(["other", "name"], name)]),
+            ...othersOf(marker, MARKER),
+          ],
+          text: [id, name],
+          frame,
+        };
+      }),
     ...project.assets.map((asset): Item => {
       const name = cut(asset.path);
       const clips = users.get(asset.id) ?? [];
@@ -291,13 +321,66 @@ export function itemsOf(
   ];
 }
 
+/** What starts, ends, has a key or is marked at most `within` frames from `marker`, in time. Each says
+    how far: below 0 is before it. A clip's end is the frame trimClip takes for it, in a member that
+    says so: `to_frame` is the last frame, one before. */
+export function itemsNear(all: readonly Item[], marker: Item, within: number): Item[] {
+  const found: { item: Item; distance: number }[] = [];
+  const add = (item: Item, frame: number, short: Obj = {}, at = "at_frame") => {
+    const distance = frame - (marker.frame as number);
+    if (Math.abs(distance) > within) return;
+    const { kind } = item;
+    const { id, name } = item.short;
+    const place = { kind, id, name, ...short, [at]: frame, distance_frames: distance };
+    found.push({ item: { ...item, short: place }, distance });
+  };
+  for (const item of all) {
+    if (item.frame !== undefined && item !== marker) add(item, item.frame);
+    if (!item.clip) continue;
+    const { first, last } = item.clip;
+    const { id, name, track_id, track_name, not_on_screen } = item.short;
+    const track = { track_id, track_name };
+    const unseen = not_on_screen ? { not_on_screen } : {};
+    const event = (kind: ItemKind): Item => ({ ...item, kind, values: [] });
+    add(event("clip_start"), first, { ...track, ...unseen });
+    add(event("clip_end"), last + 1, { ...track, ...unseen }, "first_frame_after");
+    for (const { path, key } of keysOf(item)) {
+      const [keyId, prop] = [String(key.id), path.at(-1) as string];
+      const frame = key.at_frame as number;
+      add({ ...event("key"), short: { id: cut(keyId), name: cut(prop) } }, frame, {
+        clip_id: id,
+        clip_name: name,
+        path: path.map((p) => cut(p)),
+        ...(frame < first || frame > last ? { outside_clip: true } : {}),
+        ...unseen,
+      });
+    }
+  }
+  return found.toSorted((a, b) => a.distance - b.distance).map((f) => f.item);
+}
+
+/** The keys a clip's item shows, each with the path edit takes for its value. */
+const keysOf = ({ values }: Item): { path: string[]; key: Obj }[] =>
+  values
+    .flatMap(({ path, value }): ItemValue[] => {
+      if (path[0] === "props" || path[0] === "transform") return [{ path, value }];
+      return path[0] === "modifiers" && isObj(value) && isObj(value.props)
+        ? Object.entries(value.props).map(([k, v]) => member([...path, "props", k], v))
+        : [];
+    })
+    .flatMap(({ path, value }) =>
+      isObj(value) && Array.isArray(value.keys)
+        ? value.keys.filter(isObj).map((key) => ({ path, key }))
+        : [],
+    );
+
 /** The project's settings every find shows beside the items. */
 export const HEAD = ["width", "height", "fps", "background", "durationFrames"];
 const idsOf = (list: readonly { id: string }[]) => list.map((x) => x.id);
 
 /** What `project` has beside its items and the settings every find shows. */
 export function projectItem(project: Project): Item {
-  const { schemaVersion: _, settings, tracks, assets, prefs = {}, ...more } = project;
+  const { schemaVersion: _, settings, tracks, assets, markers: _m, prefs = {}, ...more } = project;
   const own = { prefs, track_order: idsOf(tracks), asset_order: idsOf(assets) };
   return {
     kind: "project",
@@ -320,7 +403,12 @@ export function unseenItems(
   project: Project,
   unseen: readonly Touched[],
 ): Item[] {
-  const ids = { clip: new Set<string>(), track: new Set<string>(), asset: new Set<string>() };
+  const ids = {
+    clip: new Set<string>(),
+    track: new Set<string>(),
+    asset: new Set<string>(),
+    marker: new Set<string>(),
+  };
   const orders = new Set<string>();
   let own = false;
   for (const t of unseen) {
@@ -328,6 +416,7 @@ export function unseenItems(
     const [top, id = "", list, clip] = t.path;
     if (t.clip !== undefined) ids.clip.add(t.clip);
     else if (top === "settings" && HEAD.includes(id)) continue;
+    else if (top === "markers" && id !== "") ids.marker.add(id);
     else if ((top !== "tracks" && top !== "assets") || id === "#order" || id === "") own = true;
     else if (top === "assets") ids.asset.add(id);
     else if (list !== "clips") {
@@ -337,9 +426,15 @@ export function unseenItems(
     } else if (clip === undefined || clip === "#order") orders.add(id);
     else ids.clip.add(clip);
   }
-  const gone = { clip: new Set(ids.clip), track: new Set(ids.track), asset: new Set(ids.asset) };
+  const gone = {
+    clip: new Set(ids.clip),
+    track: new Set(ids.track),
+    asset: new Set(ids.asset),
+    marker: new Set(ids.marker),
+  };
   const items = all.filter((i) => {
-    if (i.kind !== "clip" && i.kind !== "track" && i.kind !== "asset") return false;
+    if (i.kind !== "clip" && i.kind !== "track" && i.kind !== "asset" && i.kind !== "marker")
+      return false;
     gone[i.kind].delete(i.id);
     return ids[i.kind].has(i.id) || (i.kind === "track" && orders.has(i.id));
   });
@@ -351,7 +446,7 @@ export function unseenItems(
         ? { ...i, values: [...i.values, member(["clip_order"], clipsOf.get(i.id))] }
         : i,
     ),
-    ...(["clip", "track", "asset"] as const).flatMap((was) =>
+    ...(["clip", "track", "asset", "marker"] as const).flatMap((was) =>
       [...gone[was]].map(
         (id): Item => ({
           kind: "removed",
@@ -367,8 +462,10 @@ export function unseenItems(
 }
 
 /** Where an item is, for telling two of one name apart. */
-const whereOf = ({ kind, short }: Item) =>
-  typeof short.where === "string" ? short.where : `${quoted(cut(short.name, 60))}, ${kind}`;
+const whereOf = ({ kind, short, frame }: Item) =>
+  typeof short.where === "string"
+    ? short.where
+    : `${quoted(cut(short.name, 60))}, ${kind}${frame === undefined ? "" : ` at frame ${frame}`}`;
 export const named = (item: Item) => ({
   kind: item.kind,
   id: item.short.id,

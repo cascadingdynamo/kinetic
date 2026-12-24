@@ -1148,6 +1148,289 @@ describe("what was shown", () => {
   });
 });
 
+describe("markers", () => {
+  const key = (id: string, frame: number) => ({ id, frame, value: frame });
+  const GOAL = { id: "mk_goal", name: "Goal", frame: 212 };
+  const game = (o: object = {}) =>
+    doc(
+      [
+        visual("fx", "Effects", [
+          clip("before", 100, { name: "Before", duration: 100 }),
+          clip("confetti", 226, {
+            name: "Confetti",
+            duration: 60,
+            props: { size: { keyframes: [key("k1", 226), key("k2", 240), key("k3", 300)] } },
+            modifiers: [
+              { id: "soft", type: "Blur", props: { radius: { keyframes: [key("k4", 230)] } } },
+            ],
+          }),
+        ]),
+        visual("bg", "Pitch", [
+          clip("pitch", 0, { duration: 300, transform: { x: { keyframes: [key("k5", 212)] } } }),
+        ]),
+      ],
+      {
+        markers: [GOAL, { id: "mk_song", frame: 900 }, { id: "mk_kick", name: "Kick", frame: 200 }],
+        ...o,
+      },
+    );
+
+  it("are items of their own, by frame, and no part of the project's own values", async () => {
+    write(game());
+    const { answer } = await page({ kind: "marker" });
+    expect(answer.counts).toMatchObject({ clips: 3, markers: 3 });
+    expect(answer.items).toEqual([
+      { kind: "marker", id: "mk_kick", name: "Kick", at_frame: 200 },
+      { kind: "marker", id: "mk_goal", name: "Goal", at_frame: 212 },
+      { kind: "marker", id: "mk_song", name: "mk_song", at_frame: 900 },
+    ]);
+    expect(names(await page({ query: "GOAL" }))).toEqual(["mk_goal"]);
+    expect(names(await page({ item: "Kick" }))).toEqual(["mk_kick"]);
+    expect(names(await page())).toEqual(
+      expect.arrayContaining(["mk_goal", "mk_kick", "mk_song", "confetti"]),
+    );
+    const own = await page({ kind: "project", response_format: "detailed" });
+    expect(JSON.stringify(own.answer.items)).not.toContain("mk_");
+    write(doc([]));
+    expect((await page()).answer.counts).not.toHaveProperty("markers");
+  });
+
+  it("show what Kinetic has no word for, and a long name whole, in detail", async () => {
+    const name = "long ".repeat(60);
+    write(doc([], { markers: [{ ...GOAL, name, color: "#ff0000" }] }));
+    const { answer, shown } = await page({ item: "mk_goal", response_format: "detailed" });
+    expect(answer.items).toEqual([
+      expect.objectContaining({ at_frame: 212, other: { name, color: "#ff0000" } }),
+    ]);
+    expect(shows(shown, { path: ["markers", "mk_goal"] })).toBe(true);
+    const concise = (await page({ item: "mk_goal" })).shown;
+    expect(shows(concise, { path: ["markers", "mk_goal", "frame"] })).toBe(true);
+    expect(shows(concise, { path: ["markers", "mk_goal", "name"] })).toBe(false);
+    expect(shows(concise, { path: ["markers", "mk_goal"] })).toBe(false);
+  });
+
+  it("near one gives what starts, ends, has a key or is marked there, in time", async () => {
+    write(game());
+    const { answer, shown } = await page({ near: "Goal" });
+    expect(answer.near).toEqual({ id: "mk_goal", name: "Goal", at_frame: 212, within_frames: 30 });
+    const effects = { track_id: "fx", track_name: "Effects" };
+    const confetti = { clip_id: "confetti", clip_name: "Confetti" };
+    expect(answer.items).toEqual([
+      // its last frame is 199
+      {
+        kind: "clip_end",
+        id: "before",
+        name: "Before",
+        ...effects,
+        first_frame_after: 200,
+        distance_frames: -12,
+      },
+      { kind: "marker", id: "mk_kick", name: "Kick", at_frame: 200, distance_frames: -12 },
+      {
+        kind: "key",
+        id: "k5",
+        name: "x",
+        clip_id: "pitch",
+        clip_name: "pitch",
+        path: ["transform", "x"],
+        at_frame: 212,
+        distance_frames: 0,
+      },
+      {
+        kind: "clip_start",
+        id: "confetti",
+        name: "Confetti",
+        ...effects,
+        at_frame: 226,
+        distance_frames: 14,
+      },
+      {
+        kind: "key",
+        id: "k1",
+        name: "size",
+        ...confetti,
+        path: ["props", "size"],
+        at_frame: 226,
+        distance_frames: 14,
+      },
+      {
+        kind: "key",
+        id: "k4",
+        name: "radius",
+        ...confetti,
+        path: ["modifiers", "soft", "props", "radius"],
+        at_frame: 230,
+        distance_frames: 18,
+      },
+      {
+        kind: "key",
+        id: "k2",
+        name: "size",
+        ...confetti,
+        path: ["props", "size"],
+        at_frame: 240,
+        distance_frames: 28,
+      },
+    ]);
+    // the clip that runs through isn't in the list: this is how to find it
+    expect(answer.note).toContain("from_frame 182 and to_frame 242");
+    expect(names(await page({ from_frame: 182, to_frame: 242 }))).toContain("pitch");
+    // markers count as seen, the marker asked about too; what is said of clips doesn't
+    for (const id of ["mk_goal", "mk_kick"])
+      expect(shows(shown, { path: ["markers", id, "frame"] })).toBe(true);
+    expect(shown.some((t) => "clip" in t)).toBe(false);
+    // only what the overview needs: nothing is drawn or built
+    expect(renderer).not.toHaveBeenCalled();
+  });
+
+  it("near one looks as far as asked, both ends included, else one second", async () => {
+    write(game());
+    const found = async (within_frames: number) =>
+      names(await page({ near: "mk_goal", within_frames }));
+    expect(await found(0)).toEqual(["k5"]);
+    expect(await found(11)).toEqual(["k5"]);
+    expect(await found(12)).toEqual(["before", "mk_kick", "k5"]);
+    write(game({ settings: { ...SETTINGS, fps: 50 } }));
+    expect((await page({ near: "Goal" })).answer.near?.within_frames).toBe(50);
+    write(doc([], { markers: [GOAL] }));
+    const none = (await page({ near: "Goal" })).answer;
+    expect(none.items).toEqual([]);
+    expect(none.note).toContain("within_frames");
+  });
+
+  it("near one says why a clip isn't seen, and that a key is outside its clip", async () => {
+    const size = { keyframes: [key("k1", 205), key("k2", 220)] };
+    write(
+      doc([visual("t", "T", [clip("c", 210, { duration: 9, enabled: false, props: { size } })])], {
+        markers: [GOAL],
+      }),
+    );
+    const off = { not_on_screen: ["disabled"] };
+    expect((await page({ near: "Goal" })).answer.items).toEqual([
+      expect.objectContaining({ id: "k1", at_frame: 205, outside_clip: true, ...off }),
+      expect.objectContaining({ kind: "clip_start", at_frame: 210, ...off }),
+      expect.objectContaining({ kind: "clip_end", first_frame_after: 219, ...off }),
+      expect.objectContaining({ id: "k2", at_frame: 220, outside_clip: true, ...off }),
+    ]);
+  });
+
+  it("near one takes a key on its clip's first or last frame as inside it", async () => {
+    const size = { keyframes: [209, 210, 218, 219].map((f) => key(`k${f}`, f)) };
+    const c = clip("c", 210, { duration: 9, props: { size } });
+    write(doc([visual("t", "T", [c])], { markers: [GOAL] }));
+    const { items } = (await page({ near: "Goal" })).answer;
+    expect(items.flatMap((i) => ("outside_clip" in i ? [i.id] : []))).toEqual(["k209", "k219"]);
+  });
+
+  it("near one says which frames it looked at, from 0, and what it leaves out at the last", async () => {
+    const early = { id: "mk_early", name: "Early", frame: 10 };
+    // ends on the last frame it looks at: its end, frame 41, is one further
+    write(doc([visual("t", "T", [clip("c", 5, { duration: 36 })])], { markers: [early] }));
+    const { answer } = await page({ near: "Early" });
+    expect(answer.items).toEqual([expect.objectContaining({ kind: "clip_start", id: "c" })]);
+    expect(answer.note).toContain("from frame 0 to 40, or have `first_frame_after` there");
+    expect(answer.note).toContain("The end of a clip whose last frame is 40 isn't here");
+    expect(answer.note).toContain("from_frame 0 and to_frame 40");
+  });
+
+  it("near one says where the video ends when the marker is past it", async () => {
+    write(game());
+    expect((await page({ near: "mk_song" })).answer.note).toContain("last frame is 299");
+  });
+
+  it("near refuses a name that several have, with their ids, and what isn't a marker", async () => {
+    write(game({ markers: [GOAL, { ...GOAL, id: "mk_two", frame: 500 }] }));
+    expect(await refused({ near: "Goal" })).toMatchObject({
+      code: "item.ambiguous",
+      field: "near",
+      accepted: [
+        { kind: "marker", id: "mk_goal", where: '"Goal", marker at frame 212' },
+        { kind: "marker", id: "mk_two", where: '"Goal", marker at frame 500' },
+      ],
+      fix: "Call again with one of these ids in `near`.",
+    });
+    const clipName = await refused({ near: "Confetti" });
+    expect(clipName).toMatchObject({ code: "item.notFound", field: "near" });
+    expect(clipName.fix).toContain('`kind` "marker"');
+  });
+
+  it("near takes no other filter, and within_frames needs it", async () => {
+    write(game());
+    for (const other of [
+      { item: "confetti" },
+      { kind: "clip" },
+      { query: "x" },
+      { track: "fx" },
+      { from_frame: 3 },
+      { changed_by_others: true },
+    ])
+      expect(await refused({ near: "Goal", ...other })).toMatchObject({
+        code: "find.nearAlone",
+        field: Object.keys(other)[0],
+      });
+    expect(await refused({ within_frames: 3 })).toMatchObject({
+      code: "find.nearWhat",
+      field: "within_frames",
+    });
+  });
+
+  it("keep the size of an answer with 200 markers and 1,000 clips, and lose nothing", async () => {
+    const size = { keyframes: [key("k", 0), key("l", 5)] };
+    write(
+      doc(
+        Array.from({ length: 10 }, (_, t) =>
+          visual(
+            `t${t}`,
+            `Track ${t}`,
+            Array.from({ length: 100 }, (_, i) =>
+              clip(`c${t}-${i}`, i * 20, {
+                duration: 15,
+                props: {
+                  size: {
+                    keyframes: size.keyframes.map((k) => ({
+                      ...k,
+                      id: `${k.id}${t}-${i}`,
+                      frame: i * 20 + k.frame,
+                    })),
+                  },
+                },
+              }),
+            ),
+          ),
+        ),
+        {
+          markers: Array.from({ length: 200 }, (_, i) => ({
+            id: `mk_${i}`,
+            name: `Line ${i}`,
+            frame: i * 10,
+          })),
+        },
+      ),
+    );
+    const listed = await pages({ kind: "marker" });
+    expect(items(listed)).toHaveLength(200);
+    const around = await pages({ near: "Line 100", within_frames: 5000 });
+    // every start, end and key, and the 199 other markers
+    expect(items(around)).toHaveLength(4 * 1000 + 199);
+    const distances = items(around).map((i) => (i as { distance_frames: number }).distance_frames);
+    expect(distances).toEqual(distances.toSorted((a, b) => a - b));
+    for (const p of [...listed, ...around]) {
+      expect(sizeOf(p)).toBeLessThanOrEqual(MAX_ANSWER.concise);
+      if (p.answer.more) expect(p.answer.more.pages_left).toBeGreaterThan(0);
+    }
+    expect(around[0]?.answer.more?.how).toContain("within_frames");
+    expect(around.at(-1)?.answer.near).toMatchObject({ within_frames: 5000 });
+    expect((await pages({ near: "Line 100" })).length).toBeLessThan(4);
+  });
+
+  it("are explained to who never heard of them, and how to ask what happens around one", () => {
+    const said = find.description;
+    expect(said).toContain('{"near":"Goal"}');
+    expect(said).toMatch(/A marker is a frame of the video with a name/);
+    expect(said).toMatch(/`first_frame_after`/);
+  });
+});
+
 describe("a project that can't be read", () => {
   it.each([
     ["no JSON", "{"],

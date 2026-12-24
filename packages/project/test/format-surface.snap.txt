@@ -1,7 +1,8 @@
 {
   "schemaVersion": 3,
   "noBump": [
-    "offset, contentLength: only how a frame rate change rounds them; what a file may hold and what it means are unchanged"
+    "offset, contentLength: only how a frame rate change rounds them; what a file may hold and what it means are unchanged",
+    "markers: optional and additive; an older Kinetic keeps the member through every edit, only its frame rate change leaves the frames as they are (ADR 0021)"
   ],
   "schema": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -83,6 +84,32 @@
             "id",
             "type",
             "path"
+          ],
+          "additionalProperties": {}
+        }
+      },
+      "markers": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "name": {
+              "type": "string"
+            },
+            "frame": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "kind": "point"
+            }
+          },
+          "required": [
+            "id",
+            "frame"
           ],
           "additionalProperties": {}
         }

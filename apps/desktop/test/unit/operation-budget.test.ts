@@ -54,7 +54,7 @@ function project500(): ProjectDoc {
   const c250 = tracks[2]?.clips[50] as { modifiers: unknown[] };
   c250.modifiers.push({ id: "m2_50b", type: "Shadow", props: { x: 1 } });
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     settings: { width: 1920, height: 1080, fps: 30, durationFrames: 2100, background: "#000000" },
     assets: [
       { id: "a0", type: "image", path: "a.png" },
@@ -70,6 +70,7 @@ function project500(): ProjectDoc {
         clips: [{ id: "s0", asset: "snd", from: 0, duration: 2000 }],
       },
     ],
+    markers: [{ id: "mk_a", frame: 400 }],
     checks: { muted: [{ clip: "c0_0", check: "x", reason: "r" }] },
   };
 }
@@ -78,15 +79,18 @@ function project500(): ProjectDoc {
 const CALLS: Record<string, OperationCall["payload"]> = {
   addAsset: { asset: { id: "a9", type: "image", path: "b.png" } },
   addClip: { track: "t2", clip: { component: "Rect", from: 1015, duration: 5, props: {} } },
+  addMarker: { marker: { name: "Goal", frame: 500 } },
   addModifier: { clip: "c2_50", modifier: { type: "Shadow", props: { x: 2 } } },
   addTrack: { track: { id: "t9", name: "New", kind: "visual", clips: [] } },
   moveClip: { clip: "c2_50", from: 1001 },
   moveClips: { clips: ["c2_50", "c2_51"], by: 1 },
+  moveMarker: { marker: "mk_a", frame: 501 },
   moveModifier: { clip: "c2_50", modifier: "m2_50b", index: 0 },
   muteCheck: { clip: "c2_50", check: "y", reason: "r" },
   removeAsset: { asset: "a0" },
   removeClip: { clip: "c2_50" },
   removeKeyframe: { clip: "c2_50", path: ["transform", "x"], key: "k501" },
+  removeMarker: { marker: "mk_a" },
   removeModifier: { clip: "c2_50", modifier: "m2_50" },
   removeTrack: { track: "t5" },
   reorderTracks: { order: ["t6", "t5", "t4", "t3", "t2", "t1", "t0"] },
@@ -95,6 +99,7 @@ const CALLS: Record<string, OperationCall["payload"]> = {
   setClipMeta: { clip: "c2_50", name: "Hi" },
   setAudioClip: { clip: "s0", volume: 0.5 },
   setKeyframe: { clip: "c2_50", path: ["transform", "x"], frame: 1005, value: 9 },
+  setMarkerName: { marker: "mk_a", name: "End" },
   setModifierEnabled: { clip: "c2_50", modifier: "m2_50", enabled: false },
   setProjectPref: { id: "acme.budget.a", value: 1 },
   setProp: { clip: "c2_50", path: ["props", "w"], value: 77 },

@@ -31,6 +31,7 @@ const RESTORABLE: Record<TargetKind, readonly string[]> = {
   clip: ["name", "label", "enabled", "group", "modifiers", "volume", "asset"],
   modifier: ["enabled"],
   track: ["name", "locked", "hidden", "muted"],
+  marker: ["name", "frame"],
   settings: ["width", "height", "fps", "durationFrames", "background"],
   project: ["checks"],
 };
@@ -39,13 +40,15 @@ const KIND_NAME: Record<TargetKind, Sentence> = {
   clip: say`a clip`,
   modifier: say`a modifier`,
   track: say`a track`,
+  marker: say`a marker`,
   settings: say`the settings`,
   project: say`the project`,
 };
 
 /**
- * Internal (the undo of setClipMeta, setClipGroup, setTrackMeta, setModifierEnabled,
- * updateSettings, muteCheck, unmuteCheck, and of adding or removing a clip's only modifier):
+ * Internal (the undo of setClipMeta, setClipGroup, setTrackMeta, setMarkerName, moveMarker,
+ * setModifierEnabled, updateSettings, muteCheck, unmuteCheck, and of adding or removing a clip's
+ * only modifier):
  * puts members of objects back exactly as they were, at their places, or takes them out. Each
  * kind of object takes only its own members (`RESTORABLE`). The inverse puts back what it
  * replaced.

@@ -80,6 +80,9 @@ const contentIdentity = {
   seed: z.string().min(1).optional(),
 };
 
+/** A named moment of the project (#753, ADR 0021). Clips and keys don't refer to it. */
+const markerSchema = z.looseObject({ id, name: z.string().optional(), frame: frameInt() });
+
 export const visualClipSchema = z.looseObject({
   id,
   ...clipMeta,
@@ -140,6 +143,7 @@ export const projectSchema = z.looseObject({
   schemaVersion: z.literal(CURRENT_SCHEMA_VERSION),
   settings: settingsSchema,
   assets: z.array(assetSchema),
+  markers: z.array(markerSchema).optional(),
   tracks: z.array(z.discriminatedUnion("kind", [visualTrackSchema, audioTrackSchema])),
   checks: z
     .looseObject({
@@ -170,6 +174,14 @@ export interface Asset {
   id: string;
   type: "image" | "font" | "audio";
   path: string;
+}
+
+/** A named moment (ADR 0021): the order of the list says nothing. */
+export interface Marker {
+  id: string;
+  name?: string;
+  /** Whole, 0 or later; past the project's end is fine and never lengthens it. */
+  frame: number;
 }
 
 /** Members every clip kind has (format v2). */
@@ -260,6 +272,8 @@ export interface Project {
   schemaVersion: 3;
   settings: Settings;
   assets: Asset[];
+  /** Absent when there are none. */
+  markers?: Marker[];
   tracks: Track[];
   /** Project prefs by setting id (`setProjectPref`); absent when there are none. */
   prefs?: Record<string, unknown>;

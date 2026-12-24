@@ -155,33 +155,33 @@ describe("expandBalancedShard", () => {
 });
 
 describe("guardVerdict", () => {
-  const MIN = 30; // 1800 s
+  const MIN = 40; // the shards' limit in ci.yml, 2400 s
   it("is quiet at or below 75% of the timeout", () => {
-    expect(guardVerdict(1350, MIN).level).toBe("ok");
+    expect(guardVerdict(1800, MIN).level).toBe("ok");
   });
   it("warns above 75%", () => {
-    const v = guardVerdict(1351, MIN);
+    const v = guardVerdict(1801, MIN);
     expect(v.level).toBe("warn");
     expect(v.message).toMatch(/^::warning::/);
   });
   it("fails above 90% and says to rebalance or add a shard", () => {
-    const v = guardVerdict(1621, MIN);
+    const v = guardVerdict(2161, MIN);
     expect(v.level).toBe("fail");
     expect(v.message).toMatch(/^::error::/);
     expect(v.message).toMatch(/rebalance/i);
     expect(v.message).toMatch(/add a shard/i);
   });
   it("still warns, not fails, at exactly 90%", () => {
-    expect(guardVerdict(1620, MIN).level).toBe("warn");
+    expect(guardVerdict(2160, MIN).level).toBe("warn");
   });
   it("counts at most a minute of setup, so a slow package install alone only warns", () => {
-    // 200 s of setup and 1500 s of tests: 1700 s of the job, 1560 s counted
-    const v = guardVerdict(1700, MIN, 200);
+    // 200 s of setup and 2000 s of tests: 2200 s of the job, 2060 s counted
+    const v = guardVerdict(2200, MIN, 200);
     expect(v.level).toBe("warn");
-    expect(v.message).toMatch(/1700 s, 94%.*200 s of setup/);
+    expect(v.message).toMatch(/2200 s, 92%.*200 s of setup/);
     // tests that are too long fail whatever the setup took; a normal setup counts in full
-    expect(guardVerdict(1761, MIN, 200).level).toBe("fail");
-    expect(guardVerdict(1621, MIN, 60).level).toBe("fail");
+    expect(guardVerdict(2301, MIN, 200).level).toBe("fail");
+    expect(guardVerdict(2161, MIN, 60).level).toBe("fail");
   });
 });
 
@@ -208,7 +208,7 @@ describe("stale integration timings (#313)", () => {
       return spawnSync(
         process.execPath,
         [
-          ...[script, "guard", "--started", String(started), "--timeout-min", "30"],
+          ...[script, "guard", "--started", String(started), "--timeout-min", "40"],
           ...["--tests-started", tests],
         ],
         { cwd, encoding: "utf8", timeout: 60_000 },
@@ -224,8 +224,8 @@ describe("stale integration timings (#313)", () => {
       );
     };
     try {
-      expect(run(1621).status).toBe(1);
-      expect(run(1700, 200)).toMatchObject({
+      expect(run(2161).status).toBe(1);
+      expect(run(2200, 200)).toMatchObject({
         status: 0,
         stdout: expect.stringContaining("::warning::"),
       });
@@ -264,7 +264,7 @@ describe("the CI wiring and the checked-in list", () => {
 
   it("the guard's timeout is the job's timeout", () => {
     const job = /^ {4}timeout-minutes: (.+matrix\.timeout.+)$/m.exec(ci)?.[1];
-    expect(job).toBeDefined();
+    expect(job).toContain("matrix.timeout || 40");
     expect(/TIMEOUT_MIN: (\$\{\{.+?\}\})/.exec(ci)?.[1]).toBe(job);
   });
 

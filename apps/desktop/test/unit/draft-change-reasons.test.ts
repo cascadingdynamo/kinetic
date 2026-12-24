@@ -22,7 +22,13 @@ const review = (...changes: DraftChange[]): DraftReview => ({
   calls: [],
   ids: [],
 });
-const doc = exampleProject();
+const doc = {
+  ...exampleProject(),
+  markers: [
+    { id: "mk_goal", name: "Goal", frame: 60 },
+    { id: "mk_1", frame: 45 },
+  ],
+};
 const gone = { tracks: [{ id: "main", clips: [{ id: "old", name: "Logo" }] }] };
 const names = { doc, earlier: [gone] };
 const why = (r: DraftReview) => reasonFor(r, r.steps.length - 1, names, (i) => `Change ${i}`);
@@ -45,6 +51,21 @@ describe("why a change can't go in", () => {
     [
       "the order of tracks",
       { path: ["tracks", "#order"] },
+      "The project changed since the draft was made",
+    ],
+    [
+      "a marker",
+      { path: ["markers", "mk_goal", "frame"] },
+      "Marker “Goal” changed since the draft was made",
+    ],
+    [
+      "a marker without a name",
+      { path: ["markers", "mk_1"] },
+      "Marker at 1.50s changed since the draft was made",
+    ],
+    [
+      "an unknown marker",
+      { path: ["markers", "mk_9"] },
       "The project changed since the draft was made",
     ],
     ["the whole project", { path: [] }, "The project changed since the draft was made"],

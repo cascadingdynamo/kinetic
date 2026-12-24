@@ -201,7 +201,7 @@ describe("ci.yml", () => {
       "fail-fast": false,
       matrix: {
         include: [
-          { slow_io: "", shard: "", timeout: 45 },
+          { slow_io: "", shard: "", timeout: 60 },
           ...["1", "2", "3", "4", "5", "6"].map(shard),
           { editing: true, os: "ubuntu-22.04" },
         ],

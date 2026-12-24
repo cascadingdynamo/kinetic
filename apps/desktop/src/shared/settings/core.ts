@@ -357,7 +357,7 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     title: "settings.assets.sort.title",
     applies: "live",
     agent: "blocked",
-    since: "0.75.0",
+    since: "0.76.0",
   }),
   defineSetting({
     // for this project on this computer; no row (json): the same menu
@@ -370,7 +370,7 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     title: "settings.assets.unusedOnly.title",
     applies: "live",
     agent: "blocked",
-    since: "0.75.0",
+    since: "0.76.0",
   }),
   defineSetting({
     // the Preview's speaker button changes it too. Never in the project or an export; agents
