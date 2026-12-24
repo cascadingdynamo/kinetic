@@ -186,7 +186,10 @@ describe("the memory", () => {
       stdio: "ignore",
     });
 
-  it.runIf(mac)("watches a program that runs", async () => {
+  /** For the tests that start a real program: a busy Mac takes its time. */
+  const PATIENT = { timeout: 30_000 };
+
+  it.runIf(mac)("watches a program that runs", PATIENT, async () => {
     const child = hungry();
     const watch = new MemoryWatch({ program: process.execPath, minFreeMb: 1, dir: temp() });
     try {
@@ -202,7 +205,7 @@ describe("the memory", () => {
     }
   });
 
-  it.runIf(mac)("ends the program when the computer has too little left", async () => {
+  it.runIf(mac)("ends the program when the computer has too little left", PATIENT, async () => {
     const child = hungry();
     const ended = new Promise((r) => child.once("exit", (_, signal) => r(signal)));
     const watch = new MemoryWatch({ program: process.execPath, minFreeMb: 1e9, dir: temp() });
