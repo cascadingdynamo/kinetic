@@ -24,6 +24,8 @@ type Cmd =
       id: number;
       cmd: "export";
       withoutSoundEncoder?: boolean;
+      /** The computer's own sound encoder can't end fewer than 2,048 samples, as Chromium's on Windows. */
+      windowsSoundEncoder?: boolean;
       /** The body of a function of (left, right, second), run in the page: changes each second of sound, in place,
           after it was mixed and before it is encoded. */
       alterSound?: string;
@@ -219,6 +221,16 @@ app.whenReady().then(async () => {
           BrowserWindow.getAllWindows()[0]?.webContents.executeJavaScript(`${script};0`);
         if (c.withoutSoundEncoder)
           await inPage("window.ownEncoder = AudioEncoder; window.AudioEncoder = undefined");
+        if (c.windowsSoundEncoder)
+          await inPage(`window.ownEncoder = AudioEncoder;
+            window.AudioEncoder = class extends AudioEncoder {
+              given = 0;
+              encode(data) { this.given += data.numberOfFrames; super.encode(data); }
+              flush() {
+                if (this.given >= 2048) return super.flush();
+                return Promise.reject(new DOMException("Flushing error.", "EncodingError"));
+              }
+            }`);
         // `soundSource` puts both sides of a second into one array: nothing else does that
         if (c.alterSound)
           // in a block: a page's script can't declare the same names a second time
@@ -262,7 +274,8 @@ app.whenReady().then(async () => {
         } finally {
           clearInterval(timer);
           if (c.measure === "left") page?.debugger.detach();
-          if (c.withoutSoundEncoder) await inPage("window.AudioEncoder = window.ownEncoder");
+          if (c.withoutSoundEncoder || c.windowsSoundEncoder)
+            await inPage("window.AudioEncoder = window.ownEncoder");
           if (c.alterSound) await inPage("Float32Array.prototype.set = window.ownSet");
         }
       }

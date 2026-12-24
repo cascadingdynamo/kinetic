@@ -161,12 +161,15 @@ function SavePresetDialog({ open, onClose }: { open: boolean; onClose: () => voi
 
   useEffect(() => {
     if (!open) return;
-    setName("");
-    setError(undefined);
     // The dialog focuses its first control (Close); the name is what the user wants to type.
     requestAnimationFrame(() =>
       document.querySelector<HTMLInputElement>("[data-save-preset] input")?.focus(),
     );
+    // Cleared as it closes: cleared after it opens, it would drop the first letters typed.
+    return () => {
+      setName("");
+      setError(undefined);
+    };
   }, [open]);
 
   const save = () => {

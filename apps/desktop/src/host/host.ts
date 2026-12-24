@@ -358,8 +358,9 @@ class Run {
       );
       return;
     }
+    // of the picture's encoder and the sound's, nothing says which it was
     this.fatal(
-      say`The video encoder failed (${quoted(describe(error).message)}). Try the export again.`,
+      say`The video file couldn't be encoded (${quoted(describe(error).message)}). Try the export again.`,
     );
   }
 
