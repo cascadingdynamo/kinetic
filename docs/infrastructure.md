@@ -70,7 +70,7 @@ The homes are the owner's provisional placement (2026-12-16): where each step be
 ### 3. Background jobs and resource ownership
 **Today.** Command-line export has progress, cancel and cleanup of partial files (`apps/desktop/src/main/export-partial.ts`). Waveforms, snapshots and Preview frames each manage their own work.
 
-**Planned.** The export in the one list of running jobs (`apps/desktop/src/main/jobs.ts`, made for imports; the ending cancels what runs in it) and its display (#440, agreed in #66), editing during an export (#65), a tray icon while work goes on without a window (#184). A queue of exports (#66) has no date.
+**Planned.** The export in the one list of running jobs (`apps/desktop/src/main/jobs.ts`, made for imports; the ending cancels what runs in it) and its display (#440, agreed in #66), a tray icon while work goes on without a window (#184). A queue of exports (#66) has no date.
 
 **Missing.** Nothing beyond the plan. Priorities, retries and shared limits have no user yet.
 
