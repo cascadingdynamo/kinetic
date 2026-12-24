@@ -62,6 +62,9 @@ gone.close();
  * Gives the memory of arrays back at once, by sending them to nobody: they are empty from then on.
  * An export makes hundreds of MB of them within seconds, and the collector comes late. Their own
  * `transfer(0)` isn't enough: the browser keeps what came in a message until it collects.
+ *
+ * Never listen on `nobody` or close it: Chromium then sends nothing and empties nothing, without an
+ * error. Each array needs a buffer of its own and is released once.
  */
 export function release(arrays: readonly Float32Array[]): void {
   nobody.postMessage(
