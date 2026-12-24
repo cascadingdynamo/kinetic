@@ -284,6 +284,7 @@ function TimelineBody() {
   useLayoutEffect(() => {
     const was = shownView.current;
     if (grew === 0 || was.clips === 0 || !was.fitted || !(was.view.scale > 0)) return;
+    if (was.size.w === 0) return; // a hidden tab: its scale is a placeholder, so Fit stays
     setPxPerSecond(was.view.scale * was.fps);
     setMiddle((was.size.w / 2 - was.view.offset.x) / was.view.scale / was.fps);
   }, [grew]);

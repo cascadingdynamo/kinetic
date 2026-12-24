@@ -435,4 +435,37 @@ describe("the Timeline's view", () => {
     await settings(a, { fps: 30 });
     near([(await rect_(a, ghost)).x], [asked.x]);
   });
+
+  it("comes back at Fit, or at the zoom you chose, when the project grew behind another tab", async () => {
+    const a = await openTimeline(project(PROJECT));
+    const run = async (id: string) => {
+      await a.ui(`window.__kineticTest.api.runCommand(${JSON.stringify(id)}).then(() => 0)`);
+      await a.settle();
+    };
+    const show = async (panel: string, lanes: boolean) => {
+      await a.ui(`window.__kineticLayout.showPanel(${JSON.stringify(panel)}), 0`);
+      await a.waitFor(`!!document.querySelector('${TL} .k-tl-lanes')?.clientWidth === ${lanes}`);
+      await a.settle();
+    };
+    const growHidden = async (id: string, from: number) => {
+      await show("output", false);
+      const clip = { type: "addClip", payload: { track: "over", clip: rect(id, from, 60) } };
+      await a.ui(
+        `window.__kineticTest.history.applyBatch([${JSON.stringify(clip)}], { by: "you" }).then(() => 0)`,
+      );
+      await a.waitFor(`${STORE}.project.length === ${from + 60}`);
+      await a.settle();
+      await show("timeline", true);
+    };
+    for (let i = 0; i < 3; i++) await run("timeline.zoomIn");
+    const [x, width] = await viewOf(a);
+    await growHidden("far", 300);
+    expect((await viewOf(a)).slice(0, 2)).toEqual([x, width]);
+
+    await run("timeline.zoomFit");
+    await growHidden("farther", 900);
+    const shown = await viewOf(a);
+    await run("timeline.zoomFit");
+    expect(shown).toEqual(await viewOf(a));
+  });
 });
