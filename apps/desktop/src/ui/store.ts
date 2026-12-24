@@ -62,8 +62,9 @@ export interface PlaybackState {
   playStart: number | null;
   dropping: boolean;
   /** Set by a frame rate change: the frames as they were last set, the rate they counted at, and
-      what they show as now (`followProject`). It holds until either moves. */
-  placed?: Places & { fps: number; shown: Places };
+      what they show as now (`followProject`). It holds until either moves. `onOut`: the frame
+      was the play range's out point. */
+  placed?: Places & { fps: number; onOut: boolean; shown: Places };
 }
 type Places = Pick<PlaybackState, "frame" | "playStart">;
 
@@ -183,11 +184,12 @@ export function playStartFrame(
   return frame;
 }
 
+type PlayRangeSource = (project?: { fps: number; length: number }) => PlayBounds | null;
 /** The play range playback keeps to: none until the play range's commands give theirs. */
-let playRange: () => PlayBounds | null = () => null;
-/** Gives the store the play range to start playback in (`playStartFrame`); returns a function
-    that takes it back. */
-export function setPlayRangeSource(source: () => PlayBounds | null): () => void {
+let playRange: PlayRangeSource = () => null;
+/** Gives the store the play range to start playback in (`playStartFrame`), or as it would be on
+    `project`; returns a function that takes it back. */
+export function setPlayRangeSource(source: PlayRangeSource): () => void {
   playRange = source;
   return () => {
     if (playRange === source) playRange = () => null;
@@ -265,17 +267,20 @@ export const canPlay = (s: Pick<StoreState, "project">): boolean =>
   (s.project?.length ?? 0) > 0 && s.project?.load?.recovery?.unknown !== 2;
 
 /** `pb` at the frame rate `to`, at the same time. Counted from the frames last set, so a scrub
-    of the rate, its Esc and an Undo never add up roundings. */
+    of the rate, its Esc and an Undo never add up roundings. On the out point it stays on it: the
+    range's last frame stays its last. */
 function atRate(pb: PlaybackState, length: number, from: number, to: number): PlaybackState {
   if (from === to) return pb;
   const { frame, playStart, placed: was } = pb;
+  const onOut = playRange()?.out === frame;
   const placed =
     was && was.shown.frame === frame && was.shown.playStart === playStart
       ? was
-      : { frame, playStart, fps: from };
+      : { frame, playStart, fps: from, onOut };
   const at = (f: number) => clampFrame(rescaleFrame(f, placed.fps, to), length);
+  const range = placed.onOut && onOut ? playRange({ fps: to, length }) : null;
   const shown = {
-    frame: at(placed.frame),
+    frame: range?.out ?? at(placed.frame),
     playStart: placed.playStart === null ? null : at(placed.playStart),
   };
   return { ...pb, ...shown, placed: { ...placed, shown } };

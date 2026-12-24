@@ -120,6 +120,7 @@ describe("a value built from shared references is refused before it is written o
     ["settings:set", (v: unknown) => ["user", "acme.view.zoom", v]],
     ["state:update", (v: unknown) => [{ layout: v }]],
     ["project:setLocalPref", (v: unknown) => ["acme.view.zoom", v]],
+    ["project:setLocalPref", (v: unknown) => ["acme.view.zoom", 1, v]],
     [
       "project:applyBatch",
       (v: unknown) => [

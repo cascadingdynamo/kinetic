@@ -86,10 +86,15 @@ let trail: { last: StoredRange | null; at: Map<number, StoredRange> } = {
   last: null,
   at: new Map(),
 };
+/** A range stored without a rate, with the one it counted at, while its first save with one is
+    under way or failed: it is the value again then, and still counts at that rate. */
+let unsaved: Required<StoredRange> | null = null;
 
 /** The rate `r` counts at. */
 function rateOf(r: StoredRange, fps: number): number {
-  return r.fps ?? (kept.opens === useStore.getState().opens ? kept.fps : fps);
+  if (r.fps) return r.fps;
+  if (unsaved && same({ ...r, fps: unsaved.fps }, unsaved)) return unsaved.fps;
+  return kept.opens === useStore.getState().opens ? kept.fps : fps;
 }
 
 /** The stored range at the frame rate `fps`. `out` is the last frame played, so the frame after
@@ -97,7 +102,7 @@ function rateOf(r: StoredRange, fps: number): number {
 function rangeAtRate(r: StoredRange, fps: number): StoredRange {
   const from = rateOf(r, fps);
   if (from === fps) return r;
-  const been = same(r, trail.last) && !gestureInProgress() ? trail.at.get(fps) : undefined;
+  const been = same(r, trail.last) ? trail.at.get(fps) : undefined;
   if (been) return been;
   const out = Math.max(1, rescaleFrame(r.out + 1, from, fps) - 1);
   return { ...r, in: Math.min(rescaleFrame(r.in, from, fps), out - 1), out, fps };
@@ -109,21 +114,32 @@ function rangeIn(stored: unknown, fps: number, length: number): PlayRange | null
   return rangeOf(stored && rangeAtRate(stored as StoredRange, fps), last);
 }
 
-/** Stores the range at the rate the project now keeps, once per change: not while a scrub
-    previews one. A failed save says nothing: nobody asked for it, and the range still reads right. */
+/** Stores the range at the rate the project now keeps, tried once per change: not while a scrub
+    previews one. Nobody asked for this save, so it never replaces a range another program stored
+    since (`over`), and a failed one says nothing: the range still reads right. */
 function keepRate(): void {
   const { project, opens } = useStore.getState();
   if (!project || project.load.readOnly || gestureInProgress()) return;
   const { fps } = project;
-  if (kept.opens !== opens) trail = { last: null, at: new Map() };
+  const opened = kept.opens !== opens;
+  if (!opened && kept.fps === fps) return;
+  if (opened) {
+    trail = { last: null, at: new Map() };
+    unsaved = null;
+  }
   const stored = getValue(PLAY_RANGE_ID) as StoredRange | null;
   const from = stored ? rateOf(stored, fps) : fps;
   if (stored && from !== fps) {
     const next = rangeAtRate(stored, fps);
     if (!same(stored, trail.last)) trail = { last: null, at: new Map() };
-    trail.at.set(from, { ...stored, fps: from }).set(fps, next);
+    const was = { ...stored, fps: from };
+    trail.at.set(from, was).set(fps, next);
     trail.last = next;
-    void setValue(PLAY_RANGE_ID, next).catch(() => {});
+    if (!stored.fps) unsaved = was;
+    setValue(PLAY_RANGE_ID, next, "you", stored).then(
+      () => (unsaved = null),
+      () => {},
+    );
   }
   kept = { opens, fps };
 }
@@ -144,9 +160,10 @@ export function followFrameRate(): () => void {
 
 const lastFrame = (): number => Math.max(0, (useStore.getState().project?.length ?? 1) - 1);
 
-/** The range in use now, or null (none set, or no project open). */
-export function activeRange(): PlayRange | null {
-  const { project } = useStore.getState();
+/** The range in use now, or null (none set, or no project open); `project`: as it would be on it. */
+export function activeRange(
+  project: { fps: number; length: number } | null = useStore.getState().project,
+): PlayRange | null {
   return project && rangeIn(getValue(PLAY_RANGE_ID), project.fps, project.length);
 }
 

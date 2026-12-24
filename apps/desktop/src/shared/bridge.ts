@@ -753,8 +753,9 @@ export interface KineticBridge {
     cacheWrite(name: string, bytes: Uint8Array, sessionId: number): Promise<void>;
     /** Stores one project-local pref (undefined removes it) and gives every value now stored.
         Rejects, storing nothing, when no project is open, the id or value is refused (as for
-        `settings.set`), or the file can't be written (the message is a strings key). */
-    setLocalPref(id: string, value: unknown): Promise<Record<string, unknown>>;
+        `settings.set`), or the file can't be written (the message is a strings key). `over`: the
+        value it is to replace; when another is stored by then, that one stays. */
+    setLocalPref(id: string, value: unknown, over?: unknown): Promise<Record<string, unknown>>;
   };
   /**
    * The open project's code files: the files under `components/` only (shared/code-files.ts,

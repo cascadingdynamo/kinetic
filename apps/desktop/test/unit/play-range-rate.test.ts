@@ -4,6 +4,7 @@
  * whichever way the rate changes, and an undone change gives the range back exactly. The playhead
  * keeps its time too.
  */
+import { isDeepStrictEqual } from "node:util";
 import {
   applyBatchToText,
   createOperationContext,
@@ -101,9 +102,11 @@ beforeEach(async () => {
         applyBatch: vi.fn(async (calls: OperationCall[], meta: ProjectBatchMeta) =>
           run(calls, meta.ids),
         ),
-        setLocalPref: vi.fn(async (id: string, value: unknown) => {
+        // as main's: given what it is to replace, it leaves any other value alone
+        setLocalPref: vi.fn(async (id: string, value: unknown, over?: unknown) => {
           saves++;
-          prefs = { ...prefs, [id]: value };
+          if (over === undefined || isDeepStrictEqual(prefs[id], over))
+            prefs = { ...prefs, [id]: value };
           return prefs;
         }),
       },
@@ -219,14 +222,58 @@ describe("the play range at a new frame rate", () => {
     expect(playRange.activeRange()).toEqual({ in: 298, out: 299 });
   });
 
-  it("a save that fails says nothing: the range still reads right", async () => {
-    window.kinetic.project.setLocalPref = async () => {
-      throw new Error("disk full");
-    };
+  it("one set outside meanwhile is never saved over: it stays, and shows from then on", async () => {
+    prefs = { [PLAY_RANGE_ID]: { in: 100, out: 199 } };
     await video.setVideoValue("fps", 24);
     await settle();
-    expect(ends()).toEqual(edges());
+    expect(prefs[PLAY_RANGE_ID]).toEqual({ in: 100, out: 199 });
+    expect(playRange.activeRange()).toEqual({ in: 100, out: 199 });
     expect(s().toasts).toEqual([]);
+    // from here it is the range in use, on the rate it was found at
+    await video.setVideoValue("fps", 48);
+    await settle();
+    expect(prefs[PLAY_RANGE_ID]).toEqual({ in: 200, out: 399, fps: 48 });
+  });
+
+  it.each([
+    ["with its rate", { in: 32, out: 76, fps: 30 }],
+    ["without one", { in: 32, out: 76 }],
+  ])(
+    "a range %s whose save fails still reads right, says nothing, and is tried once",
+    async (_, r) => {
+      await settings.setValue(PLAY_RANGE_ID, r, "agent:test");
+      saves = 0;
+      window.kinetic.project.setLocalPref = async () => {
+        saves++;
+        throw new Error("disk full");
+      };
+      await video.setVideoValue("fps", 24);
+      await settle();
+      expect(ends()).toEqual(edges());
+      for (const width of [1280, 1282, 1284]) {
+        await h.applyOp({ type: "updateSettings", payload: { width } }, "you");
+        await settle();
+      }
+      expect(ends()).toEqual(edges());
+      expect(s().toasts).toEqual([]);
+      expect(saves).toBe(1);
+      // a new rate is a new try
+      await video.setVideoValue("fps", 60);
+      await settle();
+      expect(saves).toBe(2);
+      expect(ends()).toEqual([64, 154]);
+    },
+  );
+
+  it("dragged back to the rate it was set at, it doesn't move on release", async () => {
+    await video.setVideoValue("fps", 24);
+    const drag = video.startVideoScrub("fps");
+    drag.move(27);
+    drag.move(30);
+    const held = playRange.activeRange();
+    await drag.end(true);
+    await settle();
+    expect(playRange.activeRange()).toEqual(held);
   });
 });
 
@@ -256,6 +303,38 @@ describe("the playhead at a new frame rate", () => {
     s().setFrame(20);
     await h.undo();
     expect(s().playback.frame).toBe(10);
+  });
+
+  it("on the out point, it stays on it: a change, its Undo and a drag", async () => {
+    for (let out = 40; out < 60; out++) {
+      await playRange.setPlayRange({ in: 10, out });
+      s().setFrame(out);
+      const onOut = (at: string) =>
+        expect(s().playback.frame, `out ${out}, ${at}`).toBe(playRange.activeRange()?.out);
+      for (const n of [24, 60]) {
+        await video.setVideoValue("fps", n);
+        onOut(`${n} fps`);
+        await h.undo();
+        expect(s().playback.frame).toBe(out);
+      }
+      const drag = video.startVideoScrub("fps");
+      for (const n of [24, 2, 50]) {
+        drag.move(n);
+        onOut(`dragged to ${n} fps`);
+      }
+      await drag.end(false);
+      expect(s().playback.frame).toBe(out);
+    }
+  });
+
+  it("near the out point, a scrub past a low rate doesn't leave it there", async () => {
+    s().setFrame(70);
+    const drag = video.startVideoScrub("fps");
+    drag.move(1);
+    expect(s().playback.frame).toBe(playRange.activeRange()?.out);
+    drag.move(60);
+    expect(s().playback.frame).toBe(140);
+    await drag.end(false);
   });
 
   it("where playback started follows too, for Stop and Return", async () => {

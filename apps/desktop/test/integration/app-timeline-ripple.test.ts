@@ -11,6 +11,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type ProjectDoc, rescaleFrames } from "@kinetic/project";
 import { describe, expect, it } from "vitest";
+import { setSetting } from "../../src/main/agent-settings.js";
+import { CORE_SETTINGS } from "../../src/shared/settings/core.js";
 import { type AppHarness, clickOn, press } from "./app-harness.js";
 import { timelineProject } from "./timeline-project.js";
 import { STORE, TL, timelineWindows } from "./timeline-window.js";
@@ -315,6 +317,22 @@ describe("the play range", () => {
     await a.whenSettled();
     expect(JSON.parse(readFileSync(join(dir, ".kinetic", "prefs.json"), "utf8")).values).toEqual({
       [RANGE]: { in: 60, out: 119, fps: 60 },
+    });
+
+    // an agent sets the range beside the open window, then the rate changes: the agent's stays
+    const set = await setSetting(
+      RANGE,
+      { in: 10, out: 40 },
+      { userDataDir: dir, projectDir: dir, settings: CORE_SETTINGS },
+    );
+    expect(set).toMatchObject({ ok: true, written: true });
+    await a.ui(
+      `window.__kineticTest.history.applyBatch([{ type: "updateSettings", payload: { fps: 30 } }], { by: "you" }).then(() => 0)`,
+    );
+    await at(30, 10, 40);
+    await a.whenSettled();
+    expect(JSON.parse(readFileSync(join(dir, ".kinetic", "prefs.json"), "utf8")).values).toEqual({
+      [RANGE]: { in: 10, out: 40 },
     });
   });
 });

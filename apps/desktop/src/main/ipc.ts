@@ -4,6 +4,7 @@
  */
 
 import { basename, dirname, isAbsolute, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { jsonBytes } from "@kinetic/engine";
 import {
   createOperationContext,
@@ -1741,18 +1742,22 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (session && ownsSession(owner))
       await writeCache(services.io ?? {}, session.dir, name, bytes);
   });
-  handle("project:setLocalPref", async (e, id: unknown, value: unknown) => {
+  handle("project:setLocalPref", async (e, id: unknown, value: unknown, over: unknown) => {
     requireUi(e, "project:setLocalPref");
     refuseWhileRestarting("project:setLocalPref");
     if (!local) throw new Error("Open a project first");
     checkScopedWrite("project-local", id, value === undefined ? undefined : { value });
+    if (over !== undefined) checkScopedWrite("project-local", id, { value: over });
     const prefs = await local;
+    const changed = new Error("the stored value is another one now");
     try {
-      await prefs.set(id as string, value);
-      // what is stored now: a file read again on this write brings back its other values
-      return { ...prefs.values() };
+      await prefs.set(id as string, value, (found) => {
+        if (over !== undefined && !isDeepStrictEqual(found[id as string], over)) throw changed;
+      });
     } catch (err) {
       const cause = err instanceof LocalPrefsError ? err.cause : err;
+      // as asked: that value stays, and the answer has it
+      if (cause === changed) return { ...prefs.values() };
       services.diagnostics?.log("warn", "A project-local setting wasn't saved", {
         id,
         error: String(cause ?? err),
@@ -1760,6 +1765,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       // the page gets the strings key (`projectWriteProblemOf`), never raw English
       throw new Error(err instanceof LocalPrefsError ? err.key : "project.local.failed");
     }
+    // what is stored now: a file read again on this write brings back its other values
+    return { ...prefs.values() };
   });
 
   return {
