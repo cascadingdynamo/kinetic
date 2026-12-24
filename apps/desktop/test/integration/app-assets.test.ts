@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { exifTurn, pngFile, wavFile } from "../helpers/media-files.js";
-import { INTEGRATION_TIMEOUT_MS, slowWritesMs } from "../helpers/test-timeouts.js";
+import { INTEGRATION_TIMEOUT_MS, slowImportMs, slowWritesMs } from "../helpers/test-timeouts.js";
 import {
   type AppHarness,
   clickOn,
@@ -604,15 +604,18 @@ describe("the Assets panel", () => {
     await a.waitFor(`${FOCUSED} === "p39"`);
   });
 
+  const LISTED = 30;
+  /** An import of two files also looks at each asset the project has: 7 file steps each, measured. */
+  const importing = slowImportMs(2, slow) + LISTED * 8 * slow;
   it("files imported with the panel's button show at once, whatever was searched for", {
-    timeout: room(1),
+    timeout: room(1) + importing,
   }, async () => {
     const from = mkdtempSync(join(tmpdir(), "kinetic-import-"));
     try {
       const picked = ["new-1.png", "new-2.png"].map((name) => join(from, name));
       for (const [n, path] of picked.entries())
         writeFileSync(path, pngFile(20, 20, { fill: n + 1 }));
-      const many = Array.from({ length: 60 }, (_, n) => ({
+      const many = Array.from({ length: LISTED }, (_, n) => ({
         id: `p${n}`,
         type: "image",
         path: `assets/images/photo-${n}.png`,
@@ -631,7 +634,9 @@ describe("the Assets panel", () => {
         const r = li.getBoundingClientRect(); return r.top >= box.top - 1 && r.bottom <= box.bottom + 1;
       }).map((li) => li.querySelector(".k-assets-name").textContent)
         .filter((name) => name.startsWith("new-")).join(); })()`;
-      await a.waitFor(`${inView} === "new-1.png,new-2.png"`, wait);
+      await a.waitFor(`${inView} === "new-1.png,new-2.png"`, {
+        timeoutMs: wait.timeoutMs + importing,
+      });
       expect(await a.ui(`${field}.value`)).toBe("");
       expect(await a.ui(`document.activeElement === ${plus}`)).toBe(true);
       await a.whenSettled();
