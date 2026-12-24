@@ -12,12 +12,14 @@
  * An attribute on an ancestor, so a row that measures itself can set it without a render.
  * Set it on the button's nearest holder only, never on a whole region: every MoreButton under
  * it goes compact.
- * `state`: the icon of a state in the list that must be seen (the Preview is muted), in the
- * chevron's place and size; `label` says it too.
+ * `state`: the icon of something in the list that is on and must be seen (the Preview is muted): a
+ * small mark over the lower corner, in the colour of a pressed button. It takes no room, and the
+ * chevron stays, so the button still reads as a menu; `label` says it too. It reaches a little
+ * below the button, so not in a strip that clips there or over a list that opens downward.
  * `className` is for placement only.
  */
 import type { ReactNode, Ref } from "react";
-import { ChevronDownIcon } from "../icons.js";
+import { ChevronDownIcon, IconSizeProvider } from "../icons.js";
 import { Badge, BadgeSlot } from "./Badge.js";
 import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
@@ -66,13 +68,13 @@ export function MoreButton({
       }}
     >
       <BadgeSlot>
-        <Badge
-          tone={state ? "warn" : "dim"}
-          icon={state ?? <ChevronDownIcon />}
-          count={count}
-          name="more"
-        />
+        <Badge tone="dim" icon={<ChevronDownIcon />} count={count} name="more" />
       </BadgeSlot>
+      {state && (
+        <span className="k-morebtn-state" aria-hidden="true">
+          <IconSizeProvider size="xs">{state}</IconSizeProvider>
+        </span>
+      )}
     </button>
   );
   return empty ? button : <Tooltip title={label}>{button}</Tooltip>;

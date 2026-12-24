@@ -52,12 +52,19 @@ it("gives Mute room nobody else needs, else a place in More", () => {
     const { mute: _, ...rest } = shown(room);
     expect(rest, `${room}`).toEqual(without(room));
   }
-  for (let room = 546; room < 800; room++) expect(shown(room).mute, `${room}`).toBe(true);
-  // from there until the four tools go it stays in More, as Export does: it doesn't come and go
-  for (let room = 418; room < 546; room++) expect(shown(room).mute, `${room}`).toBe(false);
   for (let room = 418; room < 800; room++) expect(shown(room).tools, `${room}`).toBe(true);
   for (let room = 546; room < 578; room++)
     expect(shown(room), `${room}`).toMatchObject({ mute: true, ends: false, export: "icon" });
+});
+
+it("folds Mute exactly once as the row narrows, before the four tools, and never brings it back", () => {
+  const folds: number[] = [];
+  for (let room = 799; room >= 0; room--) {
+    if (shown(room).mute !== shown(room + 1).mute) folds.push(room);
+    if (shown(room).mute) expect(shown(room).tools, `${room}`).toBe(true);
+  }
+  expect(shown(800).mute).toBe(true);
+  expect(folds).toEqual([545]);
 });
 
 it("shows Mute whenever there is no More to hold it", () => {

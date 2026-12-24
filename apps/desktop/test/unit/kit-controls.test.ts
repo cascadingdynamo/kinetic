@@ -590,7 +590,7 @@ describe("MoreButton", () => {
     expect(more(3)).toContain('aria-label="3 more tabs"');
   });
 
-  it("shows a state of what it lists in the chevron's place", () => {
+  it("marks a state of what it lists beside its chevron, not as a warning", () => {
     const html = renderToStaticMarkup(
       h(MoreButton, {
         count: 3,
@@ -600,8 +600,13 @@ describe("MoreButton", () => {
         onOpen: () => {},
       }),
     );
-    expect(html).toContain('<i id="off"></i><span class="k-badge-count">3</span>');
-    expect(html).not.toContain("<svg");
+    expect(html).toContain(
+      '<span class="k-morebtn-state" aria-hidden="true"><i id="off"></i></span>',
+    );
+    // the button's own face is as it is without a state
+    expect(html).toContain("k-badge--dim");
+    expect(html).toMatch(/<svg.*<span class="k-badge-count">3<\/span>/);
+    expect(more(3)).not.toContain("k-morebtn-state");
   });
 });
 

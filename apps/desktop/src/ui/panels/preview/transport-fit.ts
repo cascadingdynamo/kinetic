@@ -26,9 +26,10 @@ const wide: TransportFit = {
 const lean: TransportFit = { ...wide, detail: false };
 const noWord: TransportFit = { ...lean, export: "icon" };
 const noEnds: TransportFit = { ...noWord, ends: false };
-const noExport: TransportFit = { ...noEnds, export: "menu" };
+const noMute: TransportFit = { ...noEnds, mute: false };
+const noExport: TransportFit = { ...noMute, export: "menu" };
 const toolsOnly: TransportFit = { ...noExport, steps: false };
-const folded: TransportFit = { ...wide, tools: false, export: "icon" };
+const folded: TransportFit = { ...wide, mute: false, tools: false, export: "icon" };
 const compact: TransportFit = { ...folded, detail: false, readout: false };
 const short: TransportFit = { ...compact, ends: false, export: "menu" };
 const steps: TransportFit = { ...short, time: false };
@@ -52,8 +53,9 @@ export interface TransportNeeds {
 
 /** Whole groups only. Keep the time and steps longer than the jumps to either end, and Export in
     the row for as long as the time beside it fits: a newcomer looks for it here. Only from where the
-    step buttons no longer fit beside it until the four tools (#378) go does it give way. Mute takes
-    the room that is left: nothing gives way to it where More is there to hold it. */
+    step buttons no longer fit beside it until the four tools (#378) go does it give way. Mute
+    goes once, after the jumps and before all else, and stays in More even where a later cut leaves
+    room for it: it never comes and goes. */
 export function fitTransport(room: number, n: TransportNeeds): TransportFit {
   const controls = n.play + 2 * n.pair;
   if (room >= controls + n.readout + n.tools + n.word + n.mute) return wide;
@@ -63,18 +65,16 @@ export function fitTransport(room: number, n: TransportNeeds): TransportFit {
   // With one more cut, all four move together and the step buttons fit again.
   const side = n.frame + n.tools + n.icon + n.more;
   const folds: [need: number, fit: TransportFit][] = [
-    [n.play + n.pair + side, noEnds],
+    [n.play + n.pair + side + n.mute, noEnds],
+    [n.play + n.pair + side, noMute],
     [n.play + n.pair + side - n.icon, noExport],
     [n.play + side - n.icon, toolsOnly],
     [controls + n.readout + n.icon + n.more, folded],
     [controls + n.time + n.icon + n.more, compact],
     [n.play + n.pair + n.time + n.more, short],
     [n.play + n.pair + n.more, steps],
-    [n.play + n.more, tiny],
   ];
-  const [need, fit] = folds.find(([least]) => room >= least) ?? [n.play + n.more, tiny];
-  // the steps' room holds Mute but not the steps: left empty, so Mute doesn't come and go there
-  return { ...fit, mute: fit !== toolsOnly && room >= need + n.mute };
+  return folds.find(([need]) => room >= need)?.[1] ?? tiny;
 }
 
 const same = (a: TransportFit, b: TransportFit) =>

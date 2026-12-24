@@ -64,6 +64,20 @@ const SHOWN = `Object.fromEntries([...document.querySelectorAll('[data-transport
     return [b.matches('.k-morebtn') ? 'More' : b.closest('[data-export]') ? 'Export' : b.getAttribute('aria-label') ?? b.textContent, [r.x, r.y, r.width]]; }))`;
 const shown = (a: AppHarness) => a.ui(SHOWN) as Promise<Record<string, number[]>>;
 
+/** More's mark while muted: over its corner, clear of the chevron that still says it is a menu,
+    whole in the window, and in the colour of a button that is on. */
+const MARK = `(() => {
+  const more = document.querySelector('[data-transport-bar] .k-morebtn');
+  const state = more.querySelector('.k-morebtn-state');
+  const mark = state.getBoundingClientRect();
+  const arrow = more.querySelector('.k-badge path').getBoundingClientRect();
+  const on = document.createElement('i'); on.style.color = 'var(--k-accent)'; more.append(on);
+  const accent = getComputedStyle(on).color; on.remove();
+  return { chevron: arrow.width > 0, clear: mark.top >= arrow.bottom, inside: mark.right <= innerWidth && mark.bottom <= innerHeight,
+    size: Math.round(state.querySelector('svg').getBoundingClientRect().width),
+    on: getComputedStyle(state).color === accent }; })()`;
+const MARKED = { chevron: true, clear: true, inside: true, size: 12, on: true };
+
 it("is pressed by pointer and keyboard, moves nothing and is kept over a restart", async () => {
   let a = await open([1440, 900]);
   await pressed(a, false);
@@ -116,6 +130,8 @@ async function everyLayout(a: AppHarness, size: string): Promise<void> {
       ? "true"
       : `document.querySelector('[data-transport-bar] .k-morebtn').getAttribute('aria-label').endsWith('Muted')`;
     expect.soft(await a.ui(seen), `${size} ${name}: seen to be muted`).toBe(true);
+    if (!off["Mute Preview Sound"])
+      expect.soft(await a.ui(MARK), `${size} ${name}: More's mark`).toEqual(MARKED);
     await shot(a, `${size}-${name}-on`);
     await command(a);
     await pressed(a, false);
