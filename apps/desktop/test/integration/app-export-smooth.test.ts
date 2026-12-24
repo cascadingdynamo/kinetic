@@ -40,6 +40,9 @@ const LENGTH = 36_000;
 const SHORT = heavy ? 120 : 900;
 /** Seconds of sound from the start: longer than any stretch plays. */
 const SOUND_S = 60;
+/** How far the playhead is dragged to each side of the ruler's middle, as a part of its width. The
+    project ends at 0.3 (extent.ts); beyond it the playhead would rest on the last frame. */
+const SCRUB = 0.28;
 /** Input events or waits of a stretch, one every STEP_MS. */
 const STEPS = 250;
 const STEP_MS = 16;
@@ -280,7 +283,7 @@ it.skipIf(!asked)(
     > = {
       play: (about) => playing(() => measure(about, () => paced(() => {}))),
       scrub: async (about) => {
-        const { x, y, stretch } = await dragged(`${TL} .k-scrubber`, 0.4, (go) =>
+        const { x, y, stretch } = await dragged(`${TL} .k-scrubber`, SCRUB, (go) =>
           measure(about, go),
         );
         a.release([x, y]);
