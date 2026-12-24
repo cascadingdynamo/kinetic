@@ -100,6 +100,7 @@ function problemOf(w: WorkerProblem): Problem {
           say`Asset ${quoted(w.id)} could not be loaded as ${w.as === "a font" ? "a font" : "an image"}: ${quoted(w.thrown)}`,
         ),
         path: ["assets", Number(w.index), "path"],
+        asset: text(w.id),
       };
     case "describe-failed":
       return error(say`A component's props could not be described: ${quoted(w.thrown)}`);

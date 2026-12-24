@@ -9,15 +9,14 @@ import { createOperationContext } from "@kinetic/project";
 import { roomToFree } from "../shared/disk-room.js";
 import type { ImportAnswer, ImportSource, ImportWrite, ShownJob } from "../shared/imports.js";
 import { oneLine } from "../shared/one-line.js";
-import { type ProjectSelection, replaceSelection, sameSelection } from "../shared/selection.js";
+import { replaceSelection } from "../shared/selection.js";
 import { t, type UiText, userText } from "../shared/strings/index.js";
+import { busyElsewhere, type Whereabouts, whereabouts } from "./busy-elsewhere.js";
 import { reportFailure } from "./command-errors.js";
-import { type Command, isTextEntry } from "./commands/registry.js";
-import { applyBatch, gestureInProgress, subscribeGesture } from "./history.js";
+import type { Command } from "./commands/registry.js";
+import { applyBatch } from "./history.js";
 import { notifyAll } from "./listeners.js";
-import { modalOpen } from "./look/kit/close-guard.js";
-import { isParkedFocus, keepFocusAcross } from "./look/kit/focus-modality.js";
-import { mainDocument } from "./look/kit/host-window.js";
+import { keepFocusAcross } from "./look/kit/focus-modality.js";
 import { appendOutput } from "./output/log.js";
 import { newClipLength, newTrack } from "./panels/timeline/add-clip.js";
 import { sayClipAdded, sayClipsAdded } from "./panels/timeline/clip-added.js";
@@ -25,17 +24,14 @@ import { clipsOf } from "./panels/timeline/model/import-clips.js";
 import type { PointerPlace } from "./panels/timeline/model/landing.js";
 import { currentTimelineModel } from "./panels/timeline/use-model.js";
 import { timelineViewport } from "./panels/timeline/viewport-handle.js";
-import { isSwitchingProject, subscribeProjectSwitch } from "./project.js";
-import { getProjectSelection, setProjectSelection } from "./selection.js";
+import { setProjectSelection } from "./selection.js";
 import { useStore } from "./store.js";
 import { videoSizeOf } from "./video-size.js";
+import { whenQuiet } from "./when-quiet.js";
 
 /** An import the page asked for. `place`: where its clips go; none are made without one. */
-interface Run {
+interface Run extends Whereabouts {
   place?: PointerPlace | undefined;
-  /** What had the focus, and what was selected, as it began. */
-  focus: Element | null;
-  selection: ProjectSelection;
   /** The change was made. */
   added: boolean;
   /** How many clips it made. */
@@ -44,33 +40,34 @@ interface Run {
 let lastRun = 0;
 const runs = new Map<number, Run>();
 
-/** Import Files…: the system's file dialog, then the import. */
-export async function chooseAndImport(place?: PointerPlace): Promise<void> {
+/** Import Files…: the system's file dialog, then the import. Returns the ids of the assets it
+    added. */
+export async function chooseAndImport(place?: PointerPlace): Promise<string[]> {
   const asked = useStore.getState().project?.sessionId;
+  if (asked === undefined) return [];
   const count = await window.kinetic.imports.choose(t("import.choose"));
   // canceled, or another project opened behind the dialog
-  if (count === 0 || useStore.getState().project?.sessionId !== asked) return;
-  await importFiles(count, "dialog", place);
+  if (count === 0 || useStore.getState().project?.sessionId !== asked) return [];
+  return importFiles(count, "dialog", place);
 }
 
 /** Imports the `count` files just chosen or dropped into the open project. Of a drop, call it
-    while the event is handled: main forgets the files after it. */
+    while the event is handled: main forgets the files after it. Returns the new assets' ids. */
 export async function importFiles(
   count: number,
   from: ImportSource,
   place?: PointerPlace,
-): Promise<void> {
+): Promise<string[]> {
   const project = useStore.getState().project;
-  if (project?.sessionId === undefined) return;
+  if (project?.sessionId === undefined) return [];
   if (project.load.readOnly) {
     failed(count, undefined, t("import.readOnly.fix"));
-    return;
+    return [];
   }
   const id = ++lastRun;
   const run: Run = {
     place,
-    focus: mainDocument().activeElement,
-    selection: getProjectSelection(),
+    ...whereabouts(),
     added: false,
     clips: 0,
   };
@@ -80,39 +77,13 @@ export async function importFiles(
     // all of them were in the project already: only their clips are new
     if (r.ok && !run.added && place) await addImported(run, project.sessionId, [], r.files);
     report(r, run, count);
+    return r.ok ? r.files.flatMap((f) => (f.already ? [] : [f.asset])) : [];
   } catch (e) {
     reportFailure({ id: "file.import", title: t("command.file.import") }, e);
+    return [];
   } finally {
     runs.delete(id);
   }
-}
-
-/** Once no drag is under way and no project is being opened or closed. */
-function whenQuiet(): Promise<void> {
-  return new Promise((resolve) => {
-    const offs: (() => void)[] = [];
-    const look = () => {
-      if (gestureInProgress() || isSwitchingProject()) return;
-      for (const off of offs.splice(0)) off();
-      resolve();
-    };
-    offs.push(subscribeGesture(look), subscribeProjectSwitch(look));
-    look();
-  });
-}
-
-/** Whether the user is in the middle of something the new clips' selection would take away: a
-    dialog, typing, or a control they went to or something they selected since the import began (a
-    click on a clip moves no focus). */
-function busyElsewhere({ focus, selection }: Run): boolean {
-  const { activeElement: now, body } = mainDocument();
-  const nowhere = now === null || now === body || isParkedFocus(now);
-  return (
-    modalOpen() ||
-    isTextEntry(now) ||
-    !(nowhere || now === focus) ||
-    !sameSelection(getProjectSelection(), selection)
-  );
 }
 
 /** Adds what was copied (`calls`) and the clips, as one change. False when it wasn't made. */
@@ -246,7 +217,7 @@ function report(r: ImportAnswer, run: Run, asked: number): void {
   }
   if (!r.ok) return;
   const fresh = r.files.filter((f) => !f.already).length;
-  // clips show themselves; an asset alone shows nowhere yet
+  // clips show themselves; an asset alone shows only in the Assets panel, which may be closed
   if (run.clips === 0 && r.files.length > 0)
     toast(
       fresh > 0
@@ -346,5 +317,5 @@ export const importCommand = (): Command => ({
   shortcut: "Ctrl+I",
   opens: true,
   needsProject: true,
-  run: () => chooseAndImport(),
+  run: async () => void (await chooseAndImport()),
 });

@@ -193,14 +193,23 @@ const n = (v: number) => String(Math.round(v * 1000) / 1000);
 
 /** A waveform: tops left to right, bottoms back, around a centre line; a viewBox one unit a
     column and two high. The span crops the last partial column without shifting the rest. */
-function Wave({ heights, span }: { heights: readonly number[]; span: number }) {
+export function Wave({
+  heights,
+  span,
+  fill = false,
+}: {
+  heights: readonly number[];
+  span: number;
+  /** It fills the box it is in; else it stands in a clip's body. */
+  fill?: boolean;
+}) {
   const cols = heights.length;
   const tops = heights.map((h, i) => `${n(i + 0.5)} ${n(1 - h)}`);
   const bottoms = heights.map((h, i) => `${n(i + 0.5)} ${n(1 + h)}`).reverse();
   const d = cols > 0 ? `M${[...tops, ...bottoms].join("L")}Z` : "";
   return (
     <svg
-      className="k-tlclip-wave"
+      className={fill ? "k-tlclip-wave-fill" : "k-tlclip-wave"}
       aria-hidden="true"
       focusable="false"
       viewBox={`0 0 ${Math.max(1, span)} 2`}

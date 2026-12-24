@@ -56,11 +56,28 @@ export interface SoundFacts {
   channels: number;
 }
 
+const { port1: nobody, port2: gone } = new MessageChannel();
+gone.close();
+/**
+ * Gives the memory of arrays back at once, by sending them to nobody: they are empty from then on.
+ * An export makes hundreds of MB of them within seconds, and the collector comes late. Their own
+ * `transfer(0)` isn't enough: the browser keeps what came in a message until it collects.
+ *
+ * Never listen on `nobody` or close it: Chromium then sends nothing and empties nothing, without an
+ * error. Each array needs a buffer of its own and is released once.
+ */
+export function release(arrays: readonly Float32Array[]): void {
+  nobody.postMessage(
+    null,
+    arrays.map(({ buffer }) => buffer as ArrayBuffer),
+  );
+}
+
 export type AskSound = (sound: string, position: number, length: number) => Promise<SoundPiece>;
 
 /** The page's end of a file's worker. */
 export interface SoundWorker {
-  postMessage(m: ToSoundWorker): void;
+  postMessage(m: ToSoundWorker, transfer?: Transferable[]): void;
   terminate(): void;
   onmessage: ((e: MessageEvent<FromSoundWorker>) => void) | null;
   onerror: ((e: ErrorEvent) => void) | null;
@@ -171,7 +188,8 @@ class SoundFile {
       this.size = piece.size;
       this.wanted--;
       this.unanswered = 0;
-      this.worker.postMessage({ type: "piece", id, piece });
+      // handed over, not copied: nobody here reads it again
+      this.worker.postMessage({ type: "piece", id, piece }, [piece.bytes.buffer as ArrayBuffer]);
       return;
     }
     const reason = piece && "reason" in piece ? piece.reason : "changed";
@@ -441,11 +459,16 @@ export class SoundFiles {
       });
     }
     this.stretches.set(key, kept);
-    for (const [old, { bytes: size }] of this.stretches) {
+    for (const [old, { promise, bytes: size }] of this.stretches) {
       const fits = this.decoded <= MAX_DECODED && this.stretches.size <= this.seconds;
       if (fits || old === key) break;
       this.stretches.delete(old);
       this.decoded -= size;
+      // `samples` copies as soon as it is there: whoever waits for it already comes before this
+      promise.then(
+        ({ channels }) => release(channels),
+        () => {},
+      );
     }
     return kept.promise;
   }

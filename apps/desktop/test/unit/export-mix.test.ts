@@ -118,6 +118,32 @@ it.each([
   },
 );
 
+it("gives back what it mixed from, and not what came of it", async () => {
+  const sound = soundOf(project(1, CLIPS(1)), 0, 4);
+  const { sounds } = filesOf(FILES);
+  const read: Float32Array[] = [];
+  const samples: SoundFiles["samples"] = async (...ask) => {
+    const got = await sounds.samples(...ask);
+    read.push(...got);
+    return got;
+  };
+  const facts: SoundFiles["facts"] = (...ask) => sounds.facts(...ask);
+  const mix = new ExportMix(sound, { facts, samples, close: () => {} });
+  await mix.open();
+  const blocks = [];
+  for (let block = await mix.next(sound.length); block; block = await mix.next(sound.length))
+    blocks.push(block);
+  expect(read.length).toBeGreaterThan(5);
+  expect(read.filter((channel) => channel.length > 0)).toEqual([]);
+  // every block still holds its own second, after those that came later
+  const want = await mixed(sounds, sound, SOUND_RATE);
+  for (const [i, { left, right }] of blocks.entries()) {
+    const at = i * SOUND_RATE;
+    expect(left).toEqual(want.left.slice(at, at + SOUND_RATE));
+    expect(right).toEqual(want.right.slice(at, at + SOUND_RATE));
+  }
+});
+
 it("counts what was too loud", async () => {
   const loud = project(
     30,

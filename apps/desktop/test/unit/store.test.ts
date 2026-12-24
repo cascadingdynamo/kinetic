@@ -39,6 +39,8 @@ describe("worker problems", () => {
     path: [],
   };
 
+  const found = (id: string): Problem => ({ ...asset, severity: "error", asset: id });
+
   it("are kept for the project they were found in and shown with main's problems", () => {
     s().applyPayload(payload({ problems: [asset] }));
     const load = s().project?.load;
@@ -70,6 +72,37 @@ describe("worker problems", () => {
     s().setWorkerProblems(current, [schema]);
     expect(s().workerProblems).toEqual([schema]);
     s().applyPayload(payload({ load: null, reason: "reload" }));
+    expect(s().workerProblems).toEqual([]);
+  });
+
+  it("one of a file stays over a reload with the same bytes, until the worker has looked again", () => {
+    const files = (hash: string) => ({
+      load: {
+        project: { settings: { fps: 30, durationFrames: 100 } },
+        componentCode: "",
+        assets: ["same", "other"].map((id) => ({
+          id,
+          kind: "image" as const,
+          bytes: new Uint8Array(1),
+          contentHash: id === "same" ? "1" : hash,
+        })),
+      },
+    });
+    s().applyPayload(payload(files("2")));
+    const answer = (problems: Problem[]) => {
+      const load = s().project?.load;
+      if (load) s().setWorkerProblems(load, problems);
+    };
+    answer([schema, found("same"), found("other")]);
+    s().applyPayload(payload({ ...files("3"), reason: "reload" }));
+    expect(s().workerProblems).toEqual([found("same")]);
+    // a project.json that can't be shown leaves the last one on screen, and its files' problems
+    s().applyPayload(payload({ load: null, reason: "reload" }));
+    expect(s().workerProblems).toEqual([found("same")]);
+    answer([]);
+    expect(s().workerProblems).toEqual([]);
+    answer([found("same")]);
+    s().applyPayload(payload(files("3")));
     expect(s().workerProblems).toEqual([]);
   });
 

@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ReadableSound } from "../../src/shared/readable-sounds.js";
-import type { FromSoundWorker, SoundPiece } from "../../src/shared/sound-piece.js";
+import type { SoundPiece } from "../../src/shared/sound-piece.js";
 import { type AskSound, SoundFiles, type SoundWorker } from "../../src/shared/sound-reader.js";
 import { type SoundPort, serveSound } from "../../src/worker/sound-decoder.js";
 
@@ -42,17 +42,22 @@ export function pieceOf(file: Buffer, position: number, length: number, seconds 
   return { size: file.length, seconds, format, track: 0, bytes };
 }
 
-/** The decoder without a thread of its own: messages are copied and come later, as from a real one. */
+/** The decoder without a thread of its own: messages are copied, or handed over as `transfer` says,
+    and come later, as from a real one. */
 export function soundWorker(): SoundWorker {
   let over = false;
-  const send = <T>(to: () => { onmessage: ((e: never) => void) | null }, data: T) => {
-    const copy = structuredClone(data);
+  const send = <T>(
+    to: () => { onmessage: ((e: never) => void) | null },
+    data: T,
+    transfer: Transferable[] = [],
+  ) => {
+    const copy = structuredClone(data, { transfer });
     setImmediate(() => {
       if (!over) to().onmessage?.({ data: copy } as never);
     });
   };
   const page: SoundWorker = {
-    postMessage: (m) => send(() => port, m),
+    postMessage: (m, transfer) => send(() => port, m, transfer),
     terminate: () => {
       over = true;
     },
@@ -60,7 +65,7 @@ export function soundWorker(): SoundWorker {
     onerror: null,
   };
   const port: SoundPort = {
-    postMessage: (m: FromSoundWorker) => send(() => page, m),
+    postMessage: (m, transfer) => send(() => page, m, transfer),
     onmessage: null,
   };
   serveSound(port);

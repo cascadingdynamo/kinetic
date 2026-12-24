@@ -9,6 +9,7 @@ import { mixSound, SOUND_RATE, type SoundReader, sampleAtFrame, soundNeeds } fro
 import { SoundPrinter } from "../shared/sound-prints.js";
 import {
   MAX_OPEN,
+  release,
   SoundError,
   type SoundFiles,
   type SoundProblem,
@@ -17,7 +18,7 @@ import type { BrokenSound, ExportSound } from "../worker/protocol.js";
 
 const BLOCK = SOUND_RATE;
 /** shortcut: with more sounds than this at once, files are opened anew every second again; raise it
-    if projects need it, but each takes about 75 MB in the app (measured with up to 20). */
+    if projects need it, but each takes about 60 MB in the app (measured with up to 20). */
 const MOST_PLACES = 64;
 
 /** The most, by `count`, that two blocks in a row need of `sound`'s clips. */
@@ -102,7 +103,8 @@ export class ExportMix {
     if (bad.size > 0) throw new BadSoundsError(bad);
   }
 
-  /** The next stretch, while the video's first `until` samples aren't all mixed; else null. */
+  /** The next stretch, while the video's first `until` samples aren't all mixed; else null. Who gets
+      it can `release` it. */
   async next(until: number): Promise<{ left: Float32Array; right: Float32Array } | null> {
     const { items, length: total } = this.sound;
     if (this.done >= Math.min(until, total)) return null;
@@ -131,6 +133,7 @@ export class ExportMix {
     this.cut += cut;
     this.print.add(left, right);
     this.done += length;
+    for (const samples of got.values()) release(samples);
     return { left, right };
   }
 
