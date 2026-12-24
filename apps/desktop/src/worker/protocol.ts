@@ -44,7 +44,10 @@ export interface DrawCost {
 export interface LoadAsset {
   id: string;
   kind: AssetKind;
-  bytes: Uint8Array;
+  bytes: Uint8Array<ArrayBuffer>;
+  /** SHA-256 of `bytes` as hex, made by main: the same for the same bytes, whatever the file's name.
+      What is made from the bytes (a decoded picture) can be kept under it. */
+  contentHash: string;
 }
 
 export interface LoadPayload {
