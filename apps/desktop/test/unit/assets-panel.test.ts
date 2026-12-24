@@ -57,6 +57,38 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** As much of a page as a drag asks for: a button to press, and lanes that take what is dragged. */
+function page() {
+  const HTMLIFrameElement = class {};
+  const win = Object.assign(new EventTarget(), { HTMLIFrameElement });
+  const body = {};
+  const doc = { nodeType: 9, defaultView: win, addEventListener() {}, body, activeElement: body };
+  vi.stubGlobal("window", { document: doc, HTMLIFrameElement });
+  const outline: unknown[] = [];
+  const off = setTimelineViewport({
+    dragFiles: (at: unknown) => {
+      outline.push(at);
+      return at ? { track: "main", frame: 0 } : null;
+    },
+  } as never);
+  const button = Object.assign(new EventTarget(), {
+    nodeType: 1,
+    ownerDocument: doc,
+    isConnected: true,
+  });
+  const pressed = { button: 0, pointerId: 1, clientX: 0, clientY: 0, currentTarget: button };
+  const move = () => {
+    const at = { pointerId: 1, buttons: 1, clientX: 50, clientY: 50 };
+    button.dispatchEvent(Object.assign(new Event("pointermove"), at));
+  };
+  const esc = () => {
+    const e = Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" });
+    win.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  return { doc, outline, off, button, pressed, move, esc };
+}
+
 describe("a row", () => {
   /** The handlers of each row, by its asset. */
   function rows(...given: (string | AssetRow)[]) {
@@ -79,6 +111,8 @@ describe("a row", () => {
         currentTarget: { getBoundingClientRect: () => box },
       });
     return {
+      press: (i: number, e: object) => call(buttons[i], "onPointerDown", e),
+      menu: (i: number, e: object) => call(items[i], "onContextMenu", e),
       enter: (i: number) => call(items[i], "onPointerEnter", {}),
       click: (i: number, detail: number, x?: number) => click(buttons[i], detail, x),
       remove: (i: number, detail: number) => click(removes[i], detail),
@@ -162,6 +196,42 @@ describe("a row", () => {
     expect(applyOp).toHaveBeenCalledWith({ type: "removeAsset", payload: { asset: "b" } }, "you");
   });
 
+  it("being dragged leaves its keys and its menu without effect, also before it is drawn anew", () => {
+    // rendered once, so these are the handlers from before the drag, as for a key right after a move
+    const r = rows("a");
+    const { off, pressed, move, esc } = page();
+    // a menu asks where the pointer is
+    const opened = vi.fn(() => 0);
+    const nativeEvent = { pointerType: "mouse" };
+    const menu = () =>
+      r.menu(0, {
+        preventDefault() {},
+        nativeEvent,
+        clientY: 0,
+        get clientX() {
+          return opened();
+        },
+      });
+    try {
+      r.press(0, pressed);
+      move();
+      for (const key of ["Delete", "Backspace", "Enter"]) expect(r.key(0, key)).toBe(true);
+      expect(applyOp).not.toHaveBeenCalled();
+      expect(placeAsset).not.toHaveBeenCalled();
+      expect(r.key(0, "ContextMenu")).toBe(true);
+      menu();
+      expect(opened).not.toHaveBeenCalled();
+      // and they work again as soon as it is over
+      expect(esc()).toBe(true);
+      menu();
+      expect(opened).toHaveBeenCalledTimes(1);
+      r.key(0, "Delete");
+      expect(applyOp).toHaveBeenCalledTimes(1);
+    } finally {
+      off();
+    }
+  });
+
   it("in use is left by Delete, which says why once, however long the key is held", () => {
     useStore.setState({ toasts: [] });
     const r = rows({ ...picture("a"), uses: 2 });
@@ -184,52 +254,21 @@ function Probe({ to }: { to: Ref<Drag>; n: number }) {
 describe("a drag", () => {
   it("ends when its row goes: no outline, no cursor, and Esc is the app's again", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    const HTMLIFrameElement = class {};
-    const win = Object.assign(new EventTarget(), { HTMLIFrameElement });
-    const body = {};
-    const doc = { nodeType: 9, defaultView: win, addEventListener() {}, body, activeElement: body };
-    vi.stubGlobal("window", { document: doc, HTMLIFrameElement });
+    const { doc, outline, off, button, pressed, move, esc } = page();
     const root = createRoot({
       nodeType: 1,
       tagName: "DIV",
       ownerDocument: doc,
       addEventListener() {},
     } as unknown as HTMLDivElement);
-    const outline: unknown[] = [];
-    const off = setTimelineViewport({
-      dragFiles: (at: unknown) => {
-        outline.push(at);
-        return at ? { track: "main", frame: 0 } : null;
-      },
-    } as never);
-    const button = Object.assign(new EventTarget(), {
-      nodeType: 1,
-      ownerDocument: doc,
-      isConnected: true,
-    });
     const drag = createRef<Drag>();
     const render = (n: number) =>
       act(async () => root.render(createElement(Probe, { to: drag, n })));
-    const press = () =>
-      drag.current?.start(picture("a"), {
-        button: 0,
-        pointerId: 1,
-        clientX: 0,
-        clientY: 0,
-        currentTarget: button,
-      } as never);
-    const esc = () => {
-      const e = Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" });
-      win.dispatchEvent(e);
-      return e.defaultPrevented;
-    };
+    const press = () => drag.current?.start(picture("a"), pressed as never);
     try {
       await render(1);
       press();
-      await act(async () => {
-        const at = { pointerId: 1, buttons: 1, clientX: 50, clientY: 50 };
-        button.dispatchEvent(Object.assign(new Event("pointermove"), at));
-      });
+      await act(async () => move());
       expect(drag.current?.drag).toEqual({ key: "a", lands: true });
       button.isConnected = false;
       await render(2);

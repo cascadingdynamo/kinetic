@@ -151,9 +151,11 @@ function wireDrag(
 }
 
 /** The drag of a row: `start` hears its press, `drag` is the asset being dragged and whether
-    letting go here adds it. */
+    letting go here adds it, as last drawn. A handler asks `dragging`: a key can come after the
+    pointer's move and before React has drawn it. */
 export function useRowDrag() {
   const [drag, setDrag] = useState<{ key: string; lands: boolean } | null>(null);
+  const dragging = useRef(false);
   const pressed = useRef<{ button: HTMLElement; stop: () => void } | null>(null);
   // a button that left the page (an agent's edit, an Undo, a search) hears no release
   useLayoutEffect(() => {
@@ -165,12 +167,13 @@ export function useRowDrag() {
   const start = (row: AssetRow, e: PointerEvent<HTMLElement>) => {
     if (e.button !== 0) return;
     pressed.current?.stop();
-    const stop = wireDrag(row, e, (lands) =>
-      setDrag(lands === null ? null : { key: row.key, lands }),
-    );
+    const stop = wireDrag(row, e, (lands) => {
+      dragging.current = lands !== null;
+      setDrag(lands === null ? null : { key: row.key, lands });
+    });
     pressed.current = { button: e.currentTarget, stop };
   };
-  return { drag, start };
+  return { drag, dragging, start };
 }
 
 function RowBody({ row, seen }: { row: AssetRow; seen: boolean }) {
@@ -283,7 +286,7 @@ export function AssetList({
     button?.scrollIntoView({ block: "nearest" });
   });
 
-  const { drag, start } = useRowDrag();
+  const { drag, dragging, start } = useRowDrag();
   // a row's menu, which goes with the row
   const [menu, setMenu] = useState<{ key: string; at: { x: number; y: number } } | null>(null);
   const menuRow = menu && rows.find((r) => r.key === menu.key);
@@ -337,14 +340,18 @@ export function AssetList({
             onContextMenu={(e) => {
               e.preventDefault();
               // Chromium's own answer to Shift+F10 or the Menu key, which opened it already
-              if (drag || (e.nativeEvent as globalThis.PointerEvent).pointerType === "") return;
+              if (dragging.current || (e.nativeEvent as globalThis.PointerEvent).pointerType === "")
+                return;
               setMenu({ key: row.key, at: { x: e.clientX, y: e.clientY } });
             }}
             // on the whole row: a press on Remove Asset leaves the keyboard there
             onKeyDown={(e) => {
               const forMenu = e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey);
               // a dragged row is the pointer's: these do nothing, here or in the app; Esc ends the drag
-              if (drag && (forMenu || ["Enter", "Delete", "Backspace"].includes(e.key))) {
+              if (
+                dragging.current &&
+                (forMenu || ["Enter", "Delete", "Backspace"].includes(e.key))
+              ) {
                 e.preventDefault();
                 return;
               }
