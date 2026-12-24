@@ -1314,6 +1314,25 @@ describe("markers", () => {
     ]);
   });
 
+  it("near one takes a key on its clip's first or last frame as inside it", async () => {
+    const size = { keyframes: [209, 210, 218, 219].map((f) => key(`k${f}`, f)) };
+    const c = clip("c", 210, { duration: 9, props: { size } });
+    write(doc([visual("t", "T", [c])], { markers: [GOAL] }));
+    const { items } = (await page({ near: "Goal" })).answer;
+    expect(items.flatMap((i) => ("outside_clip" in i ? [i.id] : []))).toEqual(["k209", "k219"]);
+  });
+
+  it("near one says which frames it looked at, from 0, and what it leaves out at the last", async () => {
+    const early = { id: "mk_early", name: "Early", frame: 10 };
+    // ends on the last frame it looks at: its end, frame 41, is one further
+    write(doc([visual("t", "T", [clip("c", 5, { duration: 36 })])], { markers: [early] }));
+    const { answer } = await page({ near: "Early" });
+    expect(answer.items).toEqual([expect.objectContaining({ kind: "clip_start", id: "c" })]);
+    expect(answer.note).toContain("from frame 0 to 40, or have `first_frame_after` there");
+    expect(answer.note).toContain("The end of a clip whose last frame is 40 isn't here");
+    expect(answer.note).toContain("from_frame 0 and to_frame 40");
+  });
+
   it("near one says where the video ends when the marker is past it", async () => {
     write(game());
     expect((await page({ near: "mk_song" })).answer.note).toContain("last frame is 299");

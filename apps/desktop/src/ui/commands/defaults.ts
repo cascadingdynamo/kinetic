@@ -132,7 +132,9 @@ export function conflictQuestion(
     .map((e) => e.before)
     .filter((d) => d !== undefined);
   const src = earliest === undefined ? pageNames(doc) : pageNames(earliest, [...befores, doc]);
-  const values = valuesText(c.values, src);
+  // a marker without a name is told by where it was last, not by where it was before the changes
+  const timesFrom = [doc, ...befores.toReversed(), earliest];
+  const values = valuesText(c.values, { ...src, timesFrom });
   const [first] = c.chosen;
   const name = first ? entryName(first, src) : t("history.op.other");
   const [next] = c.others;

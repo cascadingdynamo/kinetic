@@ -78,10 +78,11 @@ describe("ids made on the page are the ids main makes", () => {
   });
 
   it("seeded ids are used per kind, in order; a malformed one never", () => {
-    const seeded = seededContext(ctx(), ["t_abc", "c_BAD!", "c1", "c_ok12345"]);
+    const seeded = seededContext(ctx(), ["t_abc", "c_BAD!", "c1", "c_ok12345", "mk_goal1"]);
     expect(seeded.newId("c")).toBe("c_ok12345");
     expect(seeded.newId("c")).toMatch(/^c_[0-9a-z]{8}$/); // used up: random again
     expect(seeded.newId("t")).toBe("t_abc");
+    expect(seeded.newId("mk")).toBe("mk_goal1");
   });
 
   it("an id a seeded context gives that the document holds is skipped (freshId)", () => {

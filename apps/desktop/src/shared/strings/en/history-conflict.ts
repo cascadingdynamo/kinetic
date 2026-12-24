@@ -85,14 +85,19 @@ export const historyConflict = {
     note: "A setting kept in the project, in the conflict question's list. {setting}: the setting's title ('Safe Zones'); its id only when no installed extension declares it.",
   },
   "history.value.marker": {
-    text: "Marker {marker}",
+    text: "Marker “{marker}”",
     slot: "label",
-    note: "A marker (a named moment on the Timeline), in the conflict question's list. {marker}: its name.",
+    note: "A marker (a named moment on the Timeline), in the conflict question's list. {marker}: its name, or its id if two markers would have the same value label.",
+  },
+  "history.value.markerAt": {
+    text: "Marker at {time}",
+    slot: "label",
+    note: "As history.value.marker, for a marker without a name. {time}: where it is, in the user's time format ('1.50s').",
   },
   "history.value.markers": {
     text: "Markers",
     slot: "label",
-    note: "As history.value.marker, for all of the project's markers or for one without a name.",
+    note: "As history.value.marker, for all of the project's markers.",
   },
   "history.value.asset": {
     text: "Asset {asset}",

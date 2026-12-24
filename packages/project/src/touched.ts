@@ -606,9 +606,9 @@ export function undoReach(calls: readonly { type: string; payload: unknown }[]):
         break;
       }
       case "addMarker":
+        // not `besides`: markers have no order, so where it goes back depends on no other
         if (isObj(p.marker) && typeof p.marker.id === "string")
           out.push({ path: ["markers", p.marker.id] });
-        out.push(...besides(["markers"], p));
         break;
       case "restoreRemoved":
         // the clips its call puts back, and the project's checks member whole

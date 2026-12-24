@@ -8,7 +8,8 @@
  * side of the put-back item it belongs on.
  *
  * Undo-only members (`UNDO_ONLY`): agents never learn them, yet a call that names them is checked
- * like any other (`neighbourProblem`), so an invalid one is refused, never ignored.
+ * like any other (`neighbourProblem`), so an invalid one is refused, never ignored. Markers have no
+ * order: their neighbours are only a hint, which nothing asks about or refuses (`addMarker`).
  */
 import { joined, quoted, type Sentence, say } from "@kinetic/engine";
 import { z } from "zod";
@@ -129,7 +130,7 @@ export function neighbourProblem(
   n: Neighbours & { index?: number },
   self: unknown,
   taken: ReadonlySet<string>,
-  what: "clip" | "track" | "modifier" | "marker",
+  what: "clip" | "track" | "modifier",
   where: Sentence,
 ): Refusal | null {
   if (

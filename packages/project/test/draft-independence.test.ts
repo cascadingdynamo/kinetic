@@ -168,6 +168,58 @@ describe("unrelated changes", () => {
   });
 });
 
+describe("markers", () => {
+  const mk = (id: string, frame: number) => ({ id, frame });
+  const [a, b, c] = [mk("mk_a", 1), mk("mk_b", 2), mk("mk_c", 3)];
+  const base = (...markers: object[]) => ({ ...exampleProject(), markers }) as ProjectDoc;
+  const remove = (marker: string) => call("removeMarker", { marker });
+  const add = (marker: object) => call("addMarker", { marker });
+  const left = (r: ReturnType<typeof review>) => r.doc.markers;
+
+  it("never wait for another, whichever are left out", () => {
+    const all = [remove("mk_a"), remove("mk_b"), remove("mk_c")];
+    for (const off of [[0], [1], [2], [0, 1], [0, 2], [1, 2]]) {
+      const r = review(all, { off, base: base(a, b, c) });
+      expect(r.statuses).toEqual(all.map((_, i) => (off.includes(i) ? "skipped" : "selected")));
+      expect(left(r)).toEqual([a, b, c].filter((_, i) => off.includes(i)));
+    }
+    const calls = [
+      add(mk("mk_x", 5)),
+      call("moveMarker", { marker: "mk_b", frame: 9 }),
+      remove("mk_c"),
+    ];
+    for (const off of [0, 1, 2])
+      expect(review(calls, { off: [off], base: base(a, b, c) }).statuses.toSorted()).toEqual([
+        "selected",
+        "selected",
+        "skipped",
+      ]);
+  });
+
+  it("never wait for one the creator added, moved or removed", () => {
+    for (const mine of [
+      remove("mk_a"),
+      remove("mk_c"),
+      add(mk("mk_mine", 7)),
+      call("moveMarker", { marker: "mk_a", frame: 8 }),
+    ])
+      expect(review([remove("mk_b")], { mine: [mine], base: base(a, b, c) }).statuses).toEqual([
+        "selected",
+      ]);
+    // into a hand-written empty list: only its undo's `keepList` differs
+    const r = review([add(a)], { mine: [add(b)], base: base() });
+    expect(r.statuses).toEqual(["selected"]);
+    expect(left(r)).toEqual([b, a]);
+  });
+
+  it("wait for a change of the same one", () => {
+    const moved = call("moveMarker", { marker: "mk_b", frame: 9 });
+    expect(review([remove("mk_b")], { mine: [moved], base: base(a, b) }).statuses).not.toEqual([
+      "selected",
+    ]);
+  });
+});
+
 describe("shown to say nothing", () => {
   const cases: [string, OperationCall[], OperationCall[] | "first"][] = [
     ["a size to a text", [settings({ width: 1080 }), text("A")], "first"],

@@ -718,7 +718,7 @@ function restartNote({ changed, unshown }: Unseen): string[] {
 function nearNote({ marker, within, items }: Around): string {
   const at = marker.frame as number;
   const [from, to] = [Math.max(at - within, 0), at + within];
-  return `${items.length > 0 ? "These start, end, have a key or are marked" : "Nothing else starts, ends, has a key or is marked"} from frame ${from} to ${to}: a larger within_frames looks further. A clip that only runs through isn't here: find with from_frame ${from} and to_frame ${to} lists it.`;
+  return `${items.length > 0 ? "These start, have a key or are marked" : "Nothing else starts, has a key or is marked"} from frame ${from} to ${to}, or ${items.length > 0 ? "have" : "has"} \`first_frame_after\` there: a larger within_frames looks further. The end of a clip whose last frame is ${to} isn't here, nor a clip that only runs through: find with from_frame ${from} and to_frame ${to} lists both.`;
 }
 
 /** Every page of one find, still without its read id, and what each showed beside those before it. */

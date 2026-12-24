@@ -42,8 +42,8 @@ const pick = (o: Obj, keys: readonly string[]): Obj =>
 /**
  * What an entry keeps to name itself (re-review S1): from `doc`, the document before the change,
  * only the clips, tracks, assets and markers `calls` and `touched` refer to, each with only what a name is
- * read from (a clip's name, component, asset and modifiers' id, type and name; a track's or marker's name; an
- * asset's path, also of a kept clip's sound). Document-shaped, so the lookups here read it as they
+ * read from (a clip's name, component, asset and modifiers' id, type and name; a track's name; a marker's
+ * name and frame, with the frame rate; an asset's path, also of a kept clip's sound). Document-shaped, so the lookups here read it as they
  * read a document; its size follows the entry's, never the project's, and it shares nothing with
  * the document. Every entry keeps it the same way: a change made in Kinetic, a kept change, a save
  * from another process. Undefined when there is no document.
@@ -95,10 +95,17 @@ export function namesBefore(
     .map((a) => pick(a, ["id", "path"]));
   const keptMarkers = (Array.isArray(doc.markers) ? doc.markers : [])
     .filter((m): m is Obj => isObj(m) && markers.has(str(m.id) ?? ""))
-    .map((m) => pick(m, ["id", "name"]));
+    .map((m) => ({
+      ...pick(m, ["id", "name"]),
+      ...(typeof m.frame === "number" ? { frame: m.frame } : {}),
+    }));
+  // one without a name is told by its time
+  const fps = isObj(doc.settings) ? doc.settings.fps : undefined;
   return {
     tracks: keptTracks,
     assets: keptAssets,
-    ...(keptMarkers.length > 0 ? { markers: keptMarkers } : {}),
+    ...(keptMarkers.length > 0
+      ? { markers: keptMarkers, ...(typeof fps === "number" ? { settings: { fps } } : {}) }
+      : {}),
   };
 }

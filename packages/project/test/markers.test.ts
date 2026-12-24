@@ -118,7 +118,17 @@ describeOperation(setMarkerName, {
       doc: () =>
         withMarkers(...Array.from({ length: 30 }, (_, i) => ({ id: `Goa${i}`, frame: i })), goal),
       payload: { marker: "Goal", name: "x" },
-      problem: /no marker "Goal"\. Markers: "mk_goal" \("Goal"\)\.$/,
+      problem: /no marker "Goal"\. Markers of that name: "mk_goal" at frame 212\.$/,
+    },
+    {
+      name: "a name several have: each at its frame, and how many more there are",
+      doc: () =>
+        withMarkers(
+          plain,
+          ...Array.from({ length: 7 }, (_, i) => ({ id: `mk_${i}n`, name: "Hit", frame: i * 10 })),
+        ),
+      payload: { marker: "Hit", name: "x" },
+      problem: /Markers of that name: "mk_0n" at frame 0, .*"mk_4n" at frame 40 and 2 more\.$/,
     },
   ],
 });
@@ -186,6 +196,20 @@ describe("a frame rate change", () => {
       refusal({ type: "setMarkerName", payload: { marker: "mk_goal", name: "x" } }),
     ).toBeUndefined();
   });
+
+  it("of a project with more markers than a change lists stops no edit without a frame", () => {
+    const many = Array.from({ length: 300 }, (_, i) => ({ id: `mk_${i}n`, frame: 10 * i }));
+    const seen = withMarkers(...many);
+    const now = run(seen, fps(60)).doc;
+    const changed = changedSince(seen, now);
+    const refusal = (c: OperationCall) => {
+      const planned = touchedValues(now, run(now, c).doc);
+      return conflictRefusal(changed, withFrameRate(planned, [now], testContext()), now)?.code;
+    };
+    const name = { type: "setClipMeta", payload: { clip: "c1", name: "x" } };
+    expect(refusal(name)).toBeUndefined();
+    expect(refusal(move("mk_3n", 100))).toBe("conflict.changedSince");
+  });
 });
 
 describe("what a change of markers touches", () => {
@@ -252,7 +276,7 @@ it("an older Kinetic keeps them through its edits and undo, and leaves them at a
     { type: "moveClip", payload: { clip: "c1", from: 5 } },
     { type: "splitClip", payload: { clip: "c1", at: 20 } },
     { type: "removeClip", payload: { clip: "c2" } },
-    // the one cost, in ADR 0021: that version doesn't know this is a frame
+    // a cost, in ADR 0021: that version doesn't know this is a frame
     { type: "updateSettings", payload: { fps: 60 } },
   ];
   const r = edit(doc(), ...edits);

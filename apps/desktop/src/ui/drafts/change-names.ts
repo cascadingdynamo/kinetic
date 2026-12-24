@@ -4,7 +4,7 @@
  * (`history-names.ts`), times in the user's format and numbers in the Inspector's units. What no
  * document has a name for falls back to History's plain name ("Move Clip"), never to an id.
  */
-import { type PropDef, plain } from "@kinetic/engine";
+import type { PropDef } from "@kinetic/engine";
 import { CLIP_LABELS, type OperationCall, sameDocument, zoneText } from "@kinetic/project";
 import { clipsBefore, isObj, keyBefore, type Obj, str } from "../../shared/names-before.js";
 import { listText, t, type UiText, userText } from "../../shared/strings/index.js";
@@ -20,6 +20,7 @@ import {
   knownModifier,
   knownTrack,
   type NameSource,
+  short,
   valueDef,
   valueName,
 } from "../history-names.js";
@@ -43,9 +44,6 @@ export interface ChangeSource {
   format: TimeFormat;
 }
 
-/** The most characters of a value (a clip's whole text) a row says. */
-const VALUE_MAX = 60;
-
 export function changeName(call: OperationCall, src: ChangeSource): UiText {
   const words = isObj(call.payload) ? PARTS[call.type]?.(call.payload, src) : undefined;
   if (words && words.length > 0) return userText(zoneText(listText(words)));
@@ -58,12 +56,6 @@ type Parts = (p: Obj, src: ChangeSource) => UiText[] | undefined;
 const timeOf = (frame: unknown, { fps, format }: ChangeSource) =>
   formatTime(Number(frame), fps, format);
 const one = (text: UiText | undefined | false) => (text ? [text] : undefined);
-
-/** A text on one line, cut when it is very long; empty when nothing of it can be seen. */
-function short(text: string): UiText {
-  const line = plain(text).trim() && text.trim().replace(/\s+/g, " ");
-  return userText(line.length > VALUE_MAX ? `${line.slice(0, VALUE_MAX).trimEnd()}…` : line);
-}
 
 /** A clip's name, or how many when there are more; undefined when one isn't known. */
 function clipsText(ids: unknown, src: ChangeSource): string | undefined {
@@ -132,14 +124,9 @@ const trackOf = (p: Obj, src: ChangeSource) => {
 };
 
 /** The marker a call names, else its time: one without a name is told by where it is. */
-const markerOf = (p: Obj, src: ChangeSource): string | undefined => {
-  const id = String(p.marker);
-  const name = short(knownMarker(src.names, id) ?? "");
-  if (name) return name;
-  const { doc } = src.names;
-  const all = isObj(doc) && Array.isArray(doc.markers) ? doc.markers : [];
-  const marker = all.find((m) => isObj(m) && m.id === id);
-  return marker && timeOf(marker.frame, { ...src, fps: rateOf(doc) ?? src.fps });
+const markerOf = (p: Obj, { names, format }: ChangeSource): string | undefined => {
+  const marker = knownMarker({ ...names, timeFormat: format }, String(p.marker));
+  return marker && ("time" in marker ? marker.time : marker.name);
 };
 
 /** The keyframe a call names, in the project and as the draft had it, each with its frame rate. */

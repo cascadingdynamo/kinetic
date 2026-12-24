@@ -4,13 +4,7 @@ import { frameField, type Obj, takenIds } from "./clips.js";
 import { freshId } from "./context.js";
 import { markersOf } from "./markers.js";
 import { withMembers } from "./members.js";
-import {
-  type Neighbours,
-  neighbourFields,
-  neighbourProblem,
-  placeIn,
-  UNDO_ONLY,
-} from "./neighbours.js";
+import { type Neighbours, neighbourFields, placeIn, UNDO_ONLY } from "./neighbours.js";
 import { newIdsResultProblem } from "./rules.js";
 import type { Operation, ProjectDoc } from "./types.js";
 import { copyOf } from "./values.js";
@@ -19,12 +13,16 @@ export interface AddMarkerPayload extends Neighbours {
   /** The marker as it is written: `frame` at least. Without an id it gets a new one. */
   marker: Obj;
   /** Undo-only: where `markers` was among the project's members, when removing its last marker took
-      it out and it wasn't last. */
+      it out and it wasn't last. A list made since stays where it is. */
   listIndex?: number;
 }
 
-const placeOf = (doc: ProjectDoc, p: AddMarkerPayload): number =>
-  placeIn(markersOf(doc), p) ?? markersOf(doc).length;
+/** The neighbours only say where it was. The order says nothing (ADR 0021), so without them it goes
+    last, where a clip or a track would be refused (`neighbourProblem`). */
+const placeOf = (doc: ProjectDoc, p: AddMarkerPayload): number => {
+  const { length } = markersOf(doc);
+  return Math.min(placeIn(markersOf(doc), p) ?? length, length);
+};
 
 /** Adds a marker (#753). The inverse removes it. */
 export const addMarker: Operation<AddMarkerPayload> = {
@@ -62,7 +60,7 @@ export const addMarker: Operation<AddMarkerPayload> = {
     if (name !== undefined && typeof name !== "string") return say`marker.name must be text`;
     if (id !== undefined && takenIds(doc).has(id))
       return say`The id ${quoted(id)} is already used in this project. Give another, or leave it out.`;
-    return neighbourProblem("addMarker", markersOf(doc), p, id, takenIds(doc), "marker", say``);
+    return null;
   },
 
   apply(doc, p, ctx) {
@@ -70,7 +68,8 @@ export const addMarker: Operation<AddMarkerPayload> = {
     if (marker.id === undefined) marker = { id: freshId(ctx, "mk", takenIds(doc)), ...marker };
     const list = [...markersOf(doc)];
     list.splice(placeOf(doc, p), 0, marker);
-    const index = p.listIndex === undefined ? {} : { index: p.listIndex };
+    const index =
+      p.listIndex === undefined || doc.markers !== undefined ? {} : { index: p.listIndex };
     return withMembers(doc, [{ name: "markers", value: list, ...index }]);
   },
 

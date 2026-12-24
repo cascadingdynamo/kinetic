@@ -10,6 +10,7 @@ import { t, type UiText, userText } from "../../shared/strings/index.js";
 import {
   knownAsset,
   knownClip,
+  knownMarker,
   knownModifier,
   knownTrack,
   type NameSource,
@@ -45,6 +46,7 @@ function valueWords(at: HeldBack["at"], names: NameSource): UiText | undefined {
     first === "settings" ||
     (second !== undefined &&
       ((first === "tracks" && knownTrack(names, second)) ||
+        (first === "markers" && knownMarker(names, second)) ||
         (first === "assets" && knownAsset(names, second)) ||
         (first === "prefs" && names.settingTitle?.(second))));
   return known ? touchedName(at, names) : undefined;

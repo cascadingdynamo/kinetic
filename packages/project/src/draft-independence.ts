@@ -502,24 +502,23 @@ function orderAt(w: Value, doc: ProjectDoc): unknown[] | null {
   return list.map((x) => (isObj(x) ? x.id : x));
 }
 
-/** An undo without where a member goes among the others of its object, or a marker in its list:
-    that is each project's own, and says nothing. */
-function placeless(calls: readonly OperationCall[] | null): unknown {
-  return calls?.map((c) => {
-    const p = c.payload;
-    if (!isObj(p)) return c;
-    if (c.type === "restoreValue") {
-      const { index: _, container: _c, ...rest } = p;
-      return { ...c, payload: rest };
-    }
-    if (c.type === "addMarker") return { ...c, payload: { marker: p.marker } };
-    if (c.type !== "restoreMembers" || !Array.isArray(p.restore)) return c;
-    const restore = p.restore.map((r) => ({
-      ...r,
-      members: r.members.map(({ index: _, ...m }: Obj) => m),
-    }));
-    return { ...c, payload: { ...p, restore } };
-  });
+/** An undo call without where a member goes among the others of its object, or a marker in its list
+    (and whether that list stays when it is empty): that is each project's own, and says nothing. */
+function placeless(c: OperationCall): OperationCall {
+  const p = c.payload;
+  if (!isObj(p)) return c;
+  if (c.type === "restoreValue") {
+    const { index: _, container: _c, ...rest } = p;
+    return { ...c, payload: rest };
+  }
+  if (c.type === "addMarker" || c.type === "removeMarker")
+    return { ...c, payload: { marker: p.marker } };
+  if (c.type !== "restoreMembers" || !Array.isArray(p.restore)) return c;
+  const restore = p.restore.map((r) => ({
+    ...r,
+    members: r.members.map(({ index: _, ...m }: Obj) => m),
+  }));
+  return { ...c, payload: { ...p, restore } };
 }
 
 const EXTENT = Object.keys(CLIP_MEMBERS).filter((k) => CLIP_MEMBERS[k] === "extent");
@@ -620,7 +619,7 @@ export function dependence(
   const names = new Set<string>();
   namesGiven(call.payload, names);
   namesGiven(
-    proposed.inverse.map((c) => c.payload),
+    proposed.inverse.map((c) => placeless(c).payload),
     names,
   );
   let clear = true;
@@ -715,7 +714,10 @@ export function dependence(
     sameDocument(list(wrote), list(changedSince(now.before, now.after))) &&
     // the undo of a value the creator chose over their own gives theirs back
     (chosen !== undefined ||
-      sameDocument(placeless(rebaseCalls(proposed.inverse, moves)), placeless(now.inverse))) &&
+      sameDocument(
+        rebaseCalls(proposed.inverse, moves)?.map(placeless),
+        now.inverse.map(placeless),
+      )) &&
     values.every(
       (w) =>
         sameDocument(

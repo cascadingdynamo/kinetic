@@ -808,7 +808,7 @@ Example:
 
 Refused, for example, when:
 
-- there is no such marker: `{"marker":"nope","name":"Impact"}` gives `There is no marker "nope". Markers: "mk_drop" ("Drop").`
+- there is no such marker: `{"marker":"nope","name":"Impact"}` gives `There is no marker "nope". Markers: "mk_drop" ("Drop") at frame 120.`
 
 ## moveMarker
 
@@ -831,7 +831,7 @@ Example:
 
 Refused, for example, when:
 
-- there is no such marker: `{"marker":"nope","frame":130}` gives `There is no marker "nope". Markers: "mk_drop" ("Drop").`
+- there is no such marker: `{"marker":"nope","frame":130}` gives `There is no marker "nope". Markers: "mk_drop" ("Drop") at frame 120.`
 - the frame is not whole: `{"marker":"mk_drop","frame":12.5}` gives `Bad moveMarker payload: frame must be a whole number of frames (0 or more)`
 
 ## removeMarker
@@ -854,7 +854,7 @@ Example:
 
 Refused, for example, when:
 
-- there is no such marker: `{"marker":"nope"}` gives `There is no marker "nope". Markers: "mk_drop" ("Drop").`
+- there is no such marker: `{"marker":"nope"}` gives `There is no marker "nope". Markers: "mk_drop" ("Drop") at frame 120.`
 
 ## updateSettings
 
