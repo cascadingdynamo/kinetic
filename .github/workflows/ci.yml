@@ -50,9 +50,10 @@ jobs:
     # shard at 1779 s of a 1800 s timeout (issue #179). Every launch in a shard checks that the
     # app really slows its disk (slowDiskMismatch in app-harness.ts). A guard step warns above 75%
     # of the timeout and fails above 90%, so drift shows before a job is cancelled. The entry
-    # without a shard runs the whole suite and took 1723 s of 1800, so it has 45 minutes. The oldest
-    # supported Ubuntu runs just the editing acceptance cases, at both viewport sizes. Windows and
-    # Ubuntu 24.04 run them as part of their full suites.
+    # without a shard runs the whole suite: 26 to 42.4 minutes in 45 runs, by the machine it got
+    # (one commit took 42.4, then 29.5), so it has 60. The oldest supported Ubuntu runs just the
+    # editing acceptance cases, at both viewport sizes. Windows and Ubuntu 24.04 run them as part
+    # of their full suites.
     # GitHub's ruleset for main requires each job by its exact name, so a shard's name leaves out
     # the total: a new shard then renames no other job.
     name: integration${{ matrix.slow_io && format(' (slow disk {0})', matrix.shard) || matrix.editing && ' (editing, Ubuntu 22.04)' || '' }}
@@ -62,7 +63,7 @@ jobs:
         include:
           - slow_io: ""
             shard: ""
-            timeout: 45
+            timeout: 60
           - slow_io: "400"
             shard: "1"
           - slow_io: "400"
