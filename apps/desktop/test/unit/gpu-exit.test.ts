@@ -1,0 +1,116 @@
+import { EventEmitter } from "node:events";
+import { app } from "electron";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { gpuPid, tellGpuExits } from "../helpers/driver-start.js";
+import { failOnGpuExits, type GpuExit, isKnownGpuExit, noteGpuExit } from "../helpers/gpu-exit.js";
+
+vi.mock("electron", () => ({
+  app: Object.assign(new EventEmitter(), {
+    getAppMetrics: () => [
+      { type: "Browser", pid: 12 },
+      { type: "GPU", pid: 34 },
+    ],
+  }),
+}));
+
+const known: GpuExit = {
+  at: "2026-12-24T10:00:00.000Z",
+  reason: "crashed",
+  exitCode: 133,
+  resizedMsAgo: 1200,
+};
+
+describe("isKnownGpuExit: Electron's own fault, or a finding", () => {
+  it.each<[string, Partial<GpuExit>, NodeJS.Platform, boolean]>([
+    ["as the probe saw it", {}, "linux", true],
+    ["5 s after the size changed", { resizedMsAgo: 5000 }, "linux", true],
+    ["later than that", { resizedMsAgo: 5001 }, "linux", false],
+    ["no size changed at all", { resizedMsAgo: null }, "linux", false],
+    ["another code", { exitCode: 139 }, "linux", false],
+    ["on a Mac", {}, "darwin", false],
+    ["on Windows", {}, "win32", false],
+  ])("%s", (_name, over, platform, expected) => {
+    expect(isKnownGpuExit({ ...known, ...over }, platform)).toBe(expected);
+  });
+});
+
+describe("what a test hears of an exit", () => {
+  const platform = process.platform;
+  let written: string[];
+  beforeEach(() => {
+    Object.defineProperty(process, "platform", { value: "linux" });
+    written = [];
+    vi.spyOn(process.stderr, "write").mockImplementation((text) => written.push(String(text)) > 0);
+  });
+  afterEach(() => {
+    Object.defineProperty(process, "platform", { value: platform });
+    vi.restoreAllMocks();
+  });
+
+  it("the known one is one line to count, and fails nothing", () => {
+    noteGpuExit(known, "app-focus-rebuild.test.ts");
+    expect(written).toEqual([
+      expect.stringMatching(/^gpu exit: .*code 133.*1200 ms.*\(app-focus-rebuild\.test\.ts\)\n$/),
+    ]);
+    expect(failOnGpuExits).not.toThrow();
+  });
+
+  it("every other one fails the test, once, with its time, code and the last change of size", () => {
+    noteGpuExit({ ...known, exitCode: 139 });
+    noteGpuExit({ ...known, reason: "killed", exitCode: 9, resizedMsAgo: null });
+    expect(failOnGpuExits).toThrow(
+      /2026-12-24T10:00:00\.000Z.*crashed.*code 139.*1200 ms after.*\n.*killed.*code 9.*never/,
+    );
+    expect(failOnGpuExits).not.toThrow();
+    expect(written).toEqual([]);
+  });
+});
+
+describe("what the app's driver tells of an exit", () => {
+  let told: GpuExit[];
+  beforeEach(() => {
+    vi.useFakeTimers({ now: Date.parse(known.at) });
+    told = [];
+    tellGpuExits((m) => told.push(m.gpuExit));
+  });
+  afterEach(() => {
+    app.removeAllListeners();
+    vi.useRealTimers();
+  });
+  const gone = (reason: string, exitCode: number, type = "GPU") =>
+    app.emit("child-process-gone", {}, { type, reason, exitCode });
+  const open = (offscreen: boolean) => {
+    const window = Object.assign(new EventEmitter(), {
+      webContents: { isOffscreen: () => offscreen },
+    });
+    app.emit("browser-window-created", {}, window);
+    return window;
+  };
+
+  it.each(["resize", "enter-full-screen"])("how long after an off-screen window's %s", (event) => {
+    const window = open(true);
+    window.emit(event);
+    vi.advanceTimersByTime(1200);
+    gone("crashed", 133);
+    expect(told).toEqual([{ ...known, at: "2026-12-24T10:00:01.200Z" }]);
+  });
+
+  it("a window on screen doesn't count, nor does another process", () => {
+    open(false).emit("resize");
+    gone("crashed", 133, "Utility");
+    gone("crashed", 133);
+    expect(told).toEqual([{ ...known, resizedMsAgo: null }]);
+  });
+
+  it("a kill after a test asked for the pid is its own, once; a crash never is", () => {
+    expect(gpuPid()).toBe(34);
+    gone("killed", 9);
+    expect(told).toEqual([]);
+    gone("killed", 9);
+    gpuPid();
+    gone("crashed", 139);
+    gpuPid("outside");
+    gone("killed", 15);
+    expect(told.map((e) => e.exitCode)).toEqual([9, 139, 15]);
+  });
+});

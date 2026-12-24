@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 // @ts-expect-error plain .mjs script
 import * as distUse from "../../bin/dist-use.mjs";
+import { type GpuExit, noteGpuExit } from "../helpers/gpu-exit.js";
 import {
   DRIVER_START_MS,
   outlivedIsFailure,
@@ -408,6 +409,8 @@ export async function startDriver(
       electron,
       [
         "--mute-audio", // no test makes a sound
+        // Chromium ends an app at the third exit, and some here are Electron's fault (gpu-exit.ts)
+        ...(process.platform === "linux" ? ["--disable-gpu-process-crash-limit"] : []),
         ...(hold > 0 ? ["--gpu-startup-dialog"] : []),
         ...(o.args ?? []),
         join(desktopDir, "dist", o.script ?? "test-driver.cjs"),
@@ -489,12 +492,14 @@ export async function startDriver(
         startStage?: string;
         startError?: string;
         pids?: number[];
+        gpuExit?: GpuExit;
         id?: number;
         result?: unknown;
         error?: unknown;
       }) => {
         // every message from the driver carries the app's processes as they are then
         if (m.pids) knownPids = m.pids;
+        if (m.gpuExit) noteGpuExit(m.gpuExit, env.KINETIC_TEST_FILE);
         if (failed !== undefined) return; // A ready message can race the kill.
         if (m.startStage) observed(m.startStage);
         if (m.startError !== undefined && !started) {

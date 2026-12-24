@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { KeyboardInputEvent, MouseInputEvent, MouseWheelInputEvent } from "electron";
-import { afterAll, beforeAll, expect } from "vitest";
+import { afterAll, beforeAll, expect, vi } from "vitest";
 import { SNAPSHOT_STEPS } from "../../src/main/snapshots.js";
 import type { auditNames } from "../helpers/accessible-names.js";
 import { copyExample, removeExampleCopy } from "../helpers/example.js";
@@ -214,6 +214,21 @@ export async function closeMenus(
     await a.settle();
   }
   await a.waitFor(`!(${OPEN})`, { label: "no menu left open" });
+}
+
+/** Ends the app's GPU process and returns once the app has a new one. */
+export async function endGpu(a: Pick<AppHarness, "gpuPid">, from?: "outside"): Promise<void> {
+  const pid = await a.gpuPid(from);
+  if (!pid) throw new Error("the app has no GPU process");
+  process.kill(pid, "SIGKILL");
+  await vi.waitFor(
+    async () => {
+      const now = await a.gpuPid(from);
+      expect(now).not.toBeNull();
+      expect(now).not.toBe(pid);
+    },
+    { timeout: OPEN_WAIT_MS },
+  );
 }
 
 /**
@@ -575,8 +590,10 @@ export interface AppHarness {
   /** The UI window's renderer process id, for a test that ends it from outside the app (as the
       out-of-memory killer does), unlike `crashRenderer`, which the driver knows about. */
   rendererPid(): Promise<number>;
-  /** This app's own GPU process id, or null while none runs (Chromium starts another when it ends). */
-  gpuPid(): Promise<number | null>;
+  /** This app's own GPU process id, or null while none runs (Chromium starts another when it ends).
+      The kill that follows counts as the test's own, or as one `from` outside, which fails the
+      test (`endGpu`). */
+  gpuPid(from?: "outside"): Promise<number | null>;
   /** The off-screen frames painted so far and their bytes, and the main process's memory now and
       at its peak while they were (#260: dead frames must not pile up there). */
   frames(): Promise<FrameStats>;
@@ -927,8 +944,8 @@ export async function launchApp(o: {
     async rendererPid() {
       return await driver.call<number>({ cmd: "rendererPid" });
     },
-    async gpuPid() {
-      return await driver.call<number | null>({ cmd: "gpuPid" });
+    async gpuPid(from) {
+      return await driver.call<number | null>({ cmd: "gpuPid", from });
     },
     async frames() {
       return await driver.call<FrameStats>({ cmd: "frames" });
