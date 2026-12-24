@@ -42,7 +42,8 @@ it.each([24, 25, 30, 50, 60])(
 it.each([1, 7, 23, 240])("accepts sound that doesn't fit whole frames, at %i fps", async (fps) => {
   for (const total of [1, 5, 1000]) {
     const spec = { ...video, fps, total };
-    for (const delay of [0, 1024, 2112])
+    // no silence, FFmpeg's, Apple's, and Apple's with the packet it gets first
+    for (const delay of [0, 1024, 2112, 3136])
       await check(await madeMp4(spec, soundFor(spec, delay)), { delay }, spec);
   }
 });

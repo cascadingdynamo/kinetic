@@ -269,6 +269,10 @@ describe("muting a check for a clip", () => {
         "document.querySelector('[data-check-clip=c1] [data-mute]').getAttribute('aria-label')",
       ),
     ).toBe("Mute “Unknown key” for “c1”…");
+    const REASON = "document.querySelector('[data-mute-check] input')";
+    await a.ui(
+      `document.addEventListener("focusin", () => { window.reasonAtFocus ??= ${REASON}?.value; })`,
+    );
     // no reason: the dialog stays and says what is missing
     await clickOn(a, "[data-check-clip=c1] [data-mute]");
     await a.waitFor("!!document.querySelector('[data-mute-check] input')", { label: "dialog" });
@@ -301,6 +305,18 @@ describe("muting a check for a clip", () => {
     );
     await a.whenSettled(); // the row goes at once; main writes the file after
     expect(muted()).toEqual([{ check: "unknown-prop", clip: "c1", reason: "flies in later" }]);
+
+    // the next check's dialog opens empty, from its first focus on: emptied later, it drops the
+    // letters typed first
+    expect(await a.ui("window.reasonAtFocus")).toBe("");
+    await a.ui("window.reasonAtFocus = undefined");
+    await clickOn(a, "[data-check-clip=c2] [data-mute]");
+    await a.waitFor(`${REASON} && document.activeElement === ${REASON}`, {
+      label: "reason field focused again",
+    });
+    expect(await a.ui("window.reasonAtFocus")).toBe("");
+    press(a, "Escape");
+    await a.waitFor("!document.querySelector('dialog[open]')", { label: "dialog closed" });
 
     // listed when the filter asks: dimmed, with the reason, and Unmute
     await chooseFilter(a, "Muted Checks");

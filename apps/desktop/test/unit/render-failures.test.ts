@@ -1866,6 +1866,17 @@ it("tries the sound though the same video was tried without any", async () => {
   expect(page.tried).toHaveLength(2);
 });
 
+it("tries the sound again for another length of it: some encoders can't end a short one", async () => {
+  page.encoder = { sound: "works" };
+  const before = page.tried.length;
+  await host.checkExport(sounding({ durationFrames: 3 }), undefined);
+  await host.checkExport(sounding({ durationFrames: 3 }), undefined);
+  expect(page.tried).toHaveLength(before + 1);
+  await host.checkExport(sounding(), undefined);
+  expect(page.tried).toHaveLength(before + 2);
+  page.encoder = undefined;
+});
+
 it("refuses an export whose sound this computer can't encode, before a file is made", async () => {
   page.encoder = { sound: "failed", errors: ["sound: no"] };
   const out = join(page.profile, "none.mp4");

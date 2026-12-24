@@ -1238,10 +1238,17 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
       expect(await barLabels(a, "Layout")).toContain("“Mine” Layout");
       await closeMenu(a);
 
+      const NAME = "document.querySelector('[data-save-preset] input')";
+      await a.ui(
+        `document.addEventListener("focusin", () => { window.nameAtFocus ??= ${NAME}?.value; })`,
+      );
+      await chooseMenuItem(a, "Layout", "Save Layout Preset…");
+      await until(a, `${NAME} && document.activeElement === ${NAME} && ${NAME}.value === ""`);
+      // empty from the dialog's first focus on: emptied later, it drops the letters typed first
+      expect(await a.ui("window.nameAtFocus")).toBe("");
+
       // E24: the same name again turns Save into Replace and shows the hint, in place: the button
       // keeps its width and the hint its line, so nothing in the dialog moves
-      await chooseMenuItem(a, "Layout", "Save Layout Preset…");
-      await until(a, "document.activeElement?.tagName === 'INPUT'");
       const SAVE = "document.querySelector('[data-save-button]')";
       const NOTE = "document.querySelector('[data-save-preset] .k-field-error--line')";
       const look = () =>
@@ -1249,7 +1256,7 @@ export const defineLayoutTests = (sizes: readonly (readonly [number, number])[])
           `(() => { const b = ${SAVE}.getBoundingClientRect(), n = ${NOTE}.getBoundingClientRect(); return { text: ${SAVE}.innerText.trim(), hint: ${NOTE}.textContent, w: b.width, x: b.x, nh: n.height, ny: n.y }; })()`,
         ) as Promise<{ text: string; hint: string; w: number; x: number; nh: number; ny: number }>;
       typeText(a, "Min");
-      await until(a, `document.querySelector('[data-save-preset] input').value === "Min"`);
+      await until(a, `${NAME}.value === "Min"`);
       // measured once the dialog has stopped moving: its opening motion shifts every box a little
       await until(
         a,

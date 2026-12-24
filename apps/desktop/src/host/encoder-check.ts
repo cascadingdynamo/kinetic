@@ -93,24 +93,29 @@ async function tryEncoder(
   }
 }
 
-/** A short click, and the sample it starts at on the left and on the right. */
+/** A short click, and the sample it starts at on the left and on the right in a sound of `length`.
+    The first is where the sound begins: an encoder that puts no silence first loses it. */
 const CLICK = Float32Array.from({ length: 24 }, (_, i) => 0.8 * Math.sin((Math.PI * i) / 24));
-const CLICKS = [2500, 5000] as const;
+const clicksIn = (length: number) => [0, Math.min(5000, length - CLICK.length)] as const;
 const POWER = CLICK.reduce((sum, x) => sum + x * x, 0);
 
-/** The moment of sound that is tried. It ends as far into a packet as the export's `samples` do:
-    encoders differ in how they end the last one. */
+/** The moment of sound that is tried: as long as the export's `samples` where they are few, as
+    Windows' encoder can't end fewer than 1,024. Of more, a moment that ends as far into a packet as
+    they do: encoders differ in how they end the last one. */
 export function testSound(samples: number): [left: Float32Array, right: Float32Array] {
-  return CLICKS.map((at) => {
-    const side = new Float32Array(8 * AAC_PACKET + (samples % AAC_PACKET));
+  const most = 8 * AAC_PACKET;
+  const length = samples < most ? samples : most + (samples % AAC_PACKET);
+  return clicksIn(length).map((at) => {
+    const side = new Float32Array(length);
     side.set(CLICK, at);
     return side;
   }) as [Float32Array, Float32Array];
 }
 
-/** Throws unless each side has its click where it was, within a sample, about as loud. */
-export function checkSides(sides: readonly Float32Array[]): void {
-  for (const [c, expected] of CLICKS.entries()) {
+/** Throws unless each side of a sound of `length` samples has its click where it was, within a
+    sample, about as loud. */
+export function checkSides(sides: readonly Float32Array[], length: number): void {
+  for (const [c, expected] of clicksIn(length).entries()) {
     const side = sides[c] ?? new Float32Array(0);
     let [found, most] = [-1, 0];
     for (let at = 0; at + CLICK.length <= side.length; at++) {
@@ -170,7 +175,7 @@ async function trySound(
       input.dispose();
     }
     decoding = false;
-    checkSides(sides);
+    checkSides(sides, length);
   };
   try {
     await Promise.race([run(), stopped]);
