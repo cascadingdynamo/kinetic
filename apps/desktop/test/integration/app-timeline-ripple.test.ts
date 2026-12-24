@@ -3,12 +3,16 @@
  * Delete and Close Gap (Shift+Delete) and Ripple Trim Start (Q) are one Undo each; ArrowDown
  * and ArrowUp walk the clip edges; I and O set a range kept in `.kinetic/prefs.json` (project.json
  * untouched), drawn as brackets on the Timeline's ruler and the Preview's scrub bar; playing
- * with Loop stays inside it, and without Loop stops at its out point. Set KINETIC_SHOTS_DIR to
+ * with Loop stays inside it, and without Loop stops at its out point; a new frame rate keeps it
+ * on the clip it was set to. Set KINETIC_SHOTS_DIR to
  * save play-range-timeline.png and play-range-preview.png there.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { type ProjectDoc, rescaleFrames } from "@kinetic/project";
 import { describe, expect, it } from "vitest";
+import { setSetting } from "../../src/main/agent-settings.js";
+import { CORE_SETTINGS } from "../../src/shared/settings/core.js";
 import { type AppHarness, clickOn, press } from "./app-harness.js";
 import { timelineProject } from "./timeline-project.js";
 import { STORE, TL, timelineWindows } from "./timeline-window.js";
@@ -178,7 +182,7 @@ describe("the play range", () => {
     await frame(a, 50);
     press(a, "O");
     await a.waitFor(
-      `JSON.stringify(window.__kineticTest.settings.getValue(${JSON.stringify(RANGE)})) === '{"in":20,"out":50}'`,
+      `JSON.stringify(window.__kineticTest.settings.getValue(${JSON.stringify(RANGE)})) === '{"in":20,"out":50,"fps":30}'`,
     );
     // the brackets, on both rulers
     await a.waitFor(
@@ -210,7 +214,7 @@ describe("the play range", () => {
     expectRoom(await probe());
     await a.whenSettled();
     expect(JSON.parse(readFileSync(join(dir, ".kinetic", "prefs.json"), "utf8")).values).toEqual({
-      [RANGE]: { in: 20, out: 50 },
+      [RANGE]: { in: 20, out: 50, fps: 30 },
     });
     expect(readFileSync(join(dir, "project.json"), "utf8")).toBe(before);
     if (SHOTS) {
@@ -271,6 +275,64 @@ describe("the play range", () => {
     press(a, "Space");
     await a.waitFor(`!${STORE}.playback.playing && ${STORE}.playback.frame === 25`, {
       label: "stopped at the out point",
+    });
+  });
+
+  it("stays on its clip when the frame rate changes: here, by Undo and by an outside save", async () => {
+    const dir = project(PROJECT);
+    const a = await openTimeline(dir);
+    // on clip b: frames 30 to 59
+    await frame(a, 30);
+    press(a, "I");
+    await frame(a, 59);
+    press(a, "O");
+    const point = (name: string) =>
+      `document.querySelector('${TL} [aria-label="${name} Point"]')?.ariaValueNow`;
+    const at = (fps: number, first: number, last: number) =>
+      a.waitFor(
+        `${STORE}.project.fps === ${fps} && ${point("In")} === "${first}" && ${point("Out")} === "${last}"`,
+        { label: `the range at ${fps} fps` },
+      );
+    await at(30, 30, 59);
+    await a.whenSettled();
+    const text = readFileSync(join(dir, "project.json"), "utf8");
+
+    await a.ui(
+      `window.__kineticTest.history.applyBatch([{ type: "updateSettings", payload: { fps: 24 } }], { by: "you" }).then(() => 0)`,
+    );
+    await at(24, 24, 47);
+    // the playhead, on the out point, kept its time too (59 / 30 s)
+    expect(await a.ui(`${STORE}.playback.frame`)).toBe(47);
+    await undo(a);
+    await at(30, 30, 59);
+    expect(await a.ui(`${STORE}.playback.frame`)).toBe(59);
+    await a.whenSettled();
+
+    // another program changes the rate as Kinetic does: clip b is on 60 to 119
+    const r = rescaleFrames(JSON.parse(text) as ProjectDoc, 30, 60);
+    if ("problem" in r) throw new Error(r.problem.message);
+    const settings = { ...(r.doc.settings as object), fps: 60 };
+    writeFileSync(join(dir, "project.json"), JSON.stringify({ ...r.doc, settings }, null, 2));
+    await at(60, 60, 119);
+    await a.whenSettled();
+    expect(JSON.parse(readFileSync(join(dir, ".kinetic", "prefs.json"), "utf8")).values).toEqual({
+      [RANGE]: { in: 60, out: 119, fps: 60 },
+    });
+
+    // an agent sets the range beside the open window, then the rate changes: the agent's stays
+    const set = await setSetting(
+      RANGE,
+      { in: 10, out: 40 },
+      { userDataDir: dir, projectDir: dir, settings: CORE_SETTINGS },
+    );
+    expect(set).toMatchObject({ ok: true, written: true });
+    await a.ui(
+      `window.__kineticTest.history.applyBatch([{ type: "updateSettings", payload: { fps: 30 } }], { by: "you" }).then(() => 0)`,
+    );
+    await at(30, 10, 40);
+    await a.whenSettled();
+    expect(JSON.parse(readFileSync(join(dir, ".kinetic", "prefs.json"), "utf8")).values).toEqual({
+      [RANGE]: { in: 10, out: 40 },
     });
   });
 });

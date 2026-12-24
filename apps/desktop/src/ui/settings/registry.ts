@@ -226,9 +226,15 @@ function noProject(): never {
  * writes it to the setting's scope, exactly as given. Rejects, writing nothing, when it is
  * refused (`SettingRefused`). The new value is in use at once; if main can't store it, the old
  * value is back when this rejects, and the caller says so (`reportSaveFailed`, feedback.ts):
- * main's notice is only for writes nobody asked for.
+ * main's notice is only for writes nobody asked for. `over` (project-local only): the value it is
+ * to replace; if another program stored a different one since, that one stays and is in use.
  */
-export async function setValue(id: string, value: unknown, by: ChangeBy = "you"): Promise<void> {
+export async function setValue(
+  id: string,
+  value: unknown,
+  by: ChangeBy = "you",
+  over?: unknown,
+): Promise<void> {
   const def = settingOf(id);
   if (!isPlainJson(value)) throw new SettingRefused(`${id}: the value must be plain JSON`);
   const r = schemaOf(def).safeParse(value);
@@ -236,7 +242,7 @@ export async function setValue(id: string, value: unknown, by: ChangeBy = "you")
   // the write goes on in the window it was asked in, after the guard's question too (I2)
   const back = carryWindow();
   if (settingGuard(id)) await checkSettingGuard(id, value);
-  await back(() => writeTo(def.scope, id, { value }, by));
+  await back(() => writeTo(def.scope, id, { value }, by, over));
 }
 
 /** Removes the stored value, so the default applies (in the project: an undoable operation). */
@@ -331,12 +337,18 @@ export function lastWriterOf(id: string): SettingWriter | undefined {
 /** Project writes not handed to main yet (they queue in the history), for `settingsWritesHanded`. */
 const queued = new Set<Promise<unknown>>();
 
-async function writeTo(scope: Scope, id: string, next: StoredValue, by: ChangeBy = "you") {
+async function writeTo(
+  scope: Scope,
+  id: string,
+  next: StoredValue,
+  by: ChangeBy = "you",
+  over?: unknown,
+) {
   if (scope === "project-local" && !projectOpen) noProject();
   if (scope !== "project") {
     writers.set(id, { by, window: runningInWindow() ?? MAIN_WINDOW });
     // main has the request as soon as `write` is called (its IPC is sent before any wait)
-    await write(scope, id, next, by);
+    await write(scope, id, next, by, over);
     return;
   }
   const p = writeProject(id, next, by);
@@ -491,7 +503,13 @@ function showWrite(scope: Scope, id: string, next: StoredValue, by: ChangeBy) {
 }
 
 /** Puts the change in place, asks main to store it, and puts the old value back if main can't. */
-async function write(scope: DirectScope, id: string, next: StoredValue, by: ChangeBy) {
+async function write(
+  scope: DirectScope,
+  id: string,
+  next: StoredValue,
+  by: ChangeBy,
+  over: unknown,
+) {
   const finish = beginWrite(scope, id, next);
   const era = projectEra;
   let saved: unknown;
@@ -499,7 +517,10 @@ async function write(scope: DirectScope, id: string, next: StoredValue, by: Chan
     showWrite(scope, id, next, by);
     if (scope === "project-local") {
       try {
-        saved = await window.kinetic.project.setLocalPref(id, next ? next.value : undefined);
+        const { project } = window.kinetic;
+        saved = await (over === undefined
+          ? project.setLocalPref(id, next?.value)
+          : project.setLocalPref(id, next?.value, over));
       } catch (e) {
         // main's reason is a strings key (`projectWriteProblemOf`); drop Electron's wrapper
         throw new Error(ipcMessage(e));

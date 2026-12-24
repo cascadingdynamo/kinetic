@@ -334,6 +334,22 @@ describe("ProjectLocalPrefs.flushSync", () => {
     await w;
   });
 
+  it("a waiting set whose check refuses what is there isn't written", async () => {
+    const prefs = await open();
+    await prefs.set("test.view.zoom", 1);
+    const w = prefs.set("test.view.zoom", 2, () => {
+      throw new Error("changed meanwhile");
+    });
+    const other = prefs.set("test.view.grid", true);
+    expect(prefs.flushSync()).toBe(true);
+    expect(readJson(local("prefs.json")).values).toEqual({
+      "test.view.zoom": 1,
+      "test.view.grid": true,
+    });
+    await expect(w).rejects.toThrow("project.local.failed");
+    await other;
+  });
+
   it("writes nothing when nothing is waiting: no .kinetic is made", async () => {
     const prefs = await open();
     prefs.flushSync();
