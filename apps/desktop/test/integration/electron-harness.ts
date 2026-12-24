@@ -408,12 +408,13 @@ export async function startDriver(
     child = spawn(
       electron,
       [
+        // the script first, as in every dev run: the app takes it from there (Copy AI App Setup)
+        join(desktopDir, "dist", o.script ?? "test-driver.cjs"),
         "--mute-audio", // no test makes a sound
         // Chromium ends an app at the third exit, and some here are Electron's fault (gpu-exit.ts)
         ...(process.platform === "linux" ? ["--disable-gpu-process-crash-limit"] : []),
         ...(hold > 0 ? ["--gpu-startup-dialog"] : []),
         ...(o.args ?? []),
-        join(desktopDir, "dist", o.script ?? "test-driver.cjs"),
       ],
       { stdio: ["ignore", "pipe", "pipe", "ipc"], env },
     );

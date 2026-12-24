@@ -217,10 +217,14 @@ export async function closeMenus(
 }
 
 /** Ends the app's GPU process and returns once the app has a new one. */
-export async function endGpu(a: Pick<AppHarness, "gpuPid">, from?: "outside"): Promise<void> {
+export async function endGpu(
+  a: Pick<AppHarness, "gpuPid">,
+  from?: "outside",
+  signal: NodeJS.Signals = "SIGKILL",
+): Promise<void> {
   const pid = await a.gpuPid(from);
   if (!pid) throw new Error("the app has no GPU process");
-  process.kill(pid, "SIGKILL");
+  process.kill(pid, signal);
   await vi.waitFor(
     async () => {
       const now = await a.gpuPid(from);
@@ -229,6 +233,7 @@ export async function endGpu(a: Pick<AppHarness, "gpuPid">, from?: "outside"): P
     },
     { timeout: OPEN_WAIT_MS },
   );
+  await a.gpuPid("outside"); // the wait asked again: the next kill isn't the test's own
 }
 
 /**

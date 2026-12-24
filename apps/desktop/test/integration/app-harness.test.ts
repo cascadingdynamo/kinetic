@@ -64,7 +64,7 @@ it.each(["test-driver.cjs", "test-app-driver.cjs"])(
     // the test run: starts the app as the harness does and says which processes it has
     const code = `
       const [electron, script] = process.argv.slice(1);
-      const app = require("node:child_process").spawn(electron, [script], {
+      const app = require("node:child_process").spawn(electron, [script, "--mute-audio"], {
         stdio: ["ignore", "ignore", "ignore", "ipc"],
       });
       app.on("message", (m) => m.ready && console.log(JSON.stringify([...new Set([app.pid, ...m.pids])])));
@@ -605,6 +605,21 @@ describe("app harness", () => {
         timeout: INPUT_WAIT_MS,
       });
       await a.settle();
+    },
+  );
+
+  // SIGTRAP is how that fault ends it; the rule needs its exit code and the window's own event
+  it.skipIf(process.platform !== "linux")(
+    "Linux only: Electron's own crash after a change of size prints its line and fails nothing",
+    async () => {
+      const a = await start();
+      // not into the log: the lines there are counted
+      const write = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+      onTestFinished(() => write.mockRestore());
+      await a.resize(1000, 700);
+      await endGpu(a, "outside", "SIGTRAP");
+      expect(failOnGpuExits).not.toThrow();
+      expect(write).toHaveBeenCalledWith(expect.stringMatching(/^gpu exit: .*code 133/));
     },
   );
 

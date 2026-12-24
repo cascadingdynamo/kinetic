@@ -3,12 +3,15 @@ import { app } from "electron";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { gpuPid, tellGpuExits } from "../helpers/driver-start.js";
 import { failOnGpuExits, type GpuExit, isKnownGpuExit, noteGpuExit } from "../helpers/gpu-exit.js";
+import { endGpu } from "../integration/app-harness.js";
+import "../integration/test-gate-setup.js"; // its hooks run here as in every integration test
 
+const gpu = vi.hoisted(() => ({ pid: 34 }));
 vi.mock("electron", () => ({
   app: Object.assign(new EventEmitter(), {
     getAppMetrics: () => [
       { type: "Browser", pid: 12 },
-      { type: "GPU", pid: 34 },
+      { type: "GPU", pid: gpu.pid },
     ],
   }),
 }));
@@ -66,6 +69,20 @@ describe("what a test hears of an exit", () => {
   });
 });
 
+describe("a test whose result can't show an exit leaves it to the next one", () => {
+  it("one that skips itself", (ctx) => {
+    noteGpuExit({ ...known, exitCode: 139 });
+    ctx.skip("on purpose");
+  });
+  it.fails("one that is expected to fail", () => {
+    noteGpuExit({ ...known, exitCode: 134 });
+    throw new Error("as expected");
+  });
+  it("the next one", () => {
+    expect(failOnGpuExits).toThrow(/code 139.*\n.*code 134/);
+  });
+});
+
 describe("what the app's driver tells of an exit", () => {
   let told: GpuExit[];
   beforeEach(() => {
@@ -112,5 +129,20 @@ describe("what the app's driver tells of an exit", () => {
     gpuPid("outside");
     gone("killed", 15);
     expect(told.map((e) => e.exitCode)).toEqual([9, 139, 15]);
+  });
+
+  it("endGpu's kill is the test's own, however often it asks; the next one isn't", async () => {
+    const kill = vi.spyOn(process, "kill").mockImplementation(() => {
+      setTimeout(() => {
+        gpu.pid++;
+        gone("killed", 9);
+      }, 200);
+      return true;
+    });
+    await endGpu({ gpuPid: async (from) => gpuPid(from) });
+    kill.mockRestore();
+    expect(told).toEqual([]);
+    gone("killed", 9);
+    expect(told).toHaveLength(1);
   });
 });
