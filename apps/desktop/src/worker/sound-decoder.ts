@@ -156,17 +156,18 @@ async function openSound(ask: Ask) {
   checkFacts(rate, count);
   ready = true;
   const step = 1 / (await track.getTimeResolution());
+  // Apple notes the lead-in in samples as coded. Mediabunny takes them for samples of the track's
+  // rate, and only where no edit list gives the lead-in: main says whether one does.
+  const note = codec === "aac" && !edited ? (await input.getMetadataTags()).raw?.iTunSMPB : null;
+  const leadIn =
+    (typeof note === "string" && Number.parseInt(note.trim().split(/\s+/)[1] ?? "", 16)) || 0;
+  const taken = leadIn / (await track.getSampleRate());
+  // main takes them for steps of the file's times
+  const indexEnd = seconds + leadIn * step - taken;
   let late = 0;
   if (codec === "aac" && each === HE_AAC_PACKET) {
     preRoll += HE_AAC_PRE_ROLL_SECONDS;
-    late = HE_AAC_DELAY;
-    // Apple notes the lead-in in samples as coded. Mediabunny takes them for samples of the track's
-    // rate, and only where no edit list gives the lead-in: main says whether one does.
-    const note = (await input.getMetadataTags()).raw?.iTunSMPB;
-    const leadIn =
-      typeof note === "string" ? Number.parseInt(note.trim().split(/\s+/)[1] ?? "", 16) : 0;
-    if (leadIn > 0 && !edited)
-      late += (leadIn * each) / 1024 - (leadIn / (await track.getSampleRate())) * rate;
+    late = HE_AAC_DELAY + (leadIn * each) / 1024 - taken * rate;
   }
   const places = packetPlaces(packets, rate, each, step, late);
   const warmUp = Math.ceil((preRoll * rate) / each - 0.01);
@@ -249,11 +250,11 @@ async function openSound(ask: Ask) {
     const last = await packets.getPacket(until, { metadataOnly: true });
     if (last) {
       // Cut off: by its index more follows, but its bytes lie past the end of the file. Both times are
-      // the index's own, as main's length is.
+      // the index's own, so one packet missing already counts.
       const next = last.timestamp + last.duration;
       if (
         next <= until &&
-        seconds - next > LOST_END_SECONDS &&
+        indexEnd - next > each / rate / 2 &&
         !(await packets.getNextPacket(last, { metadataOnly: true }))
       )
         return true;

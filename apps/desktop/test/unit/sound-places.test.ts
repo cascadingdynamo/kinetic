@@ -21,6 +21,8 @@ function timed(o: {
   round?: (n: number) => number;
   gaps?: Gap[];
   edits?: Buffer;
+  /** Samples of lead-in, in Apple's note. */
+  leadIn?: number;
 }): Buffer {
   const { rate, scale, packets, round = Math.round, gaps = [] } = o;
   const time = (i: number) =>
@@ -28,7 +30,11 @@ function timed(o: {
       ((i * N + gaps.reduce((sum, g) => sum + (i > g.after ? g.samples : 0), 0)) * scale) / rate,
     );
   const lasts = Array.from({ length: packets }, (_, i) => time(i + 1) - time(i));
-  return m4aBoxes({ timed: { rate, scale, lasts }, ...(o.edits ? { edits: o.edits } : {}) });
+  return m4aBoxes({
+    timed: { rate, scale, lasts },
+    ...(o.edits ? { edits: o.edits } : {}),
+    ...(o.leadIn ? { leadIn: o.leadIn, apple: true } : {}),
+  });
 }
 /** With what main says of the file. */
 const read = async (file: Buffer, from: number, to: number) => {
@@ -185,6 +191,48 @@ describe("a real gap stays", () => {
       expect(second?.[1]).toBe(201 * N + 1);
       expect(Math.abs((second?.[0] ?? 0) - (201 * N - 400))).toBeLessThanOrEqual(rate / scale);
       await expectSameFromAnywhere(file, rate, whole);
+    }
+  });
+});
+
+describe("a file that lost only its last packets", () => {
+  const rate = 48_000;
+  /** `packets` packets of 4 bytes, the last `lost` of them past the end of the file. */
+  const plain =
+    (packets: number, scale: number, leadIn = 0) =>
+    (lost: number) => {
+      const file = timed({ rate, scale, packets, leadIn });
+      file.writeUInt32BE(file.length - (packets - lost) * 4, file.indexOf("stco") + 12);
+      return { file, samples: packets * N - leadIn };
+    };
+  /** Two fragments. Their packets are single bytes, counted from the start of their `moof`. */
+  const fragmented = (lost: number) => {
+    const [first, head] = [50, Buffer.concat([u32(0x020008), u32(1), u32(N)])];
+    const make = (count: number) =>
+      m4aBoxes({
+        fragments: [
+          { count: first, head, time: Buffer.concat([u32(0), u32(0)]) },
+          { count, head, time: Buffer.concat([u32(0), u32(first * N)]) },
+        ],
+      });
+    const empty = make(0);
+    const count = empty.length - empty.lastIndexOf("moof") + 4 + lost;
+    return { file: make(count), samples: (first + count) * N };
+  };
+  it.each<[what: string, make: (lost: number) => { file: Buffer; samples: number }]>([
+    ["500 packets", plain(500, rate)],
+    ["500 packets in steps of 1/600 s", plain(500, 600)],
+    ["3 packets", plain(3, rate)],
+    // main and Mediabunny count the note in different units: 20 ms apart here, almost a packet
+    ["Apple's note of a lead-in, in steps of 1/90000 s", plain(500, 90_000, 2112)],
+    ["in fragments", fragmented],
+  ])("%s: it is broken from there, and whole it isn't", async (_, make) => {
+    const whole = make(0);
+    expect(await read(whole.file, 0, rate * 60)).toHaveLength(whole.samples);
+    for (const lost of [1, 2]) {
+      const { file, samples } = make(lost);
+      const e = await read(file, 0, rate * 60).catch((e) => e);
+      expect(e, `${lost}`).toMatchObject({ problem: "broken", at: samples - lost * N });
     }
   });
 });
