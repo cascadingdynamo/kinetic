@@ -3206,6 +3206,7 @@ button.k-status-item--bad:hover {
   }
   .k-empty {
     padding-inline: 0;
+    overflow-wrap: anywhere; /* some systems' letters are wider: a word that doesn't fit breaks */
   }
   .k-empty .k-btn {
     height: auto;

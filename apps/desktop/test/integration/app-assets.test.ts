@@ -926,17 +926,22 @@ describe("Sort and Filter", () => {
     );
     press(a, "Tab");
     await a.waitFor(`document.activeElement?.textContent === "Show All Assets"`);
-    // whole in the narrowest panel too
+    // whole in the narrowest panel too, and in letters a good deal wider, as other systems have
     const cut = `(() => { const p = document.querySelector('${PANEL}');
+      const parts = [...p.querySelectorAll(".k-empty *")];
       p.style.width = "60px";
       const box = p.getBoundingClientRect();
-      const all = [...p.querySelectorAll(".k-empty *")].filter((x) => {
-        const r = x.getBoundingClientRect();
-        return r.left < box.left || r.right > box.right || x.scrollWidth > x.clientWidth;
-      }).length;
+      const all = ["", "0.2em"].map((wider) => {
+        for (const x of parts) x.style.letterSpacing = wider;
+        return parts.filter((x) => {
+          const r = x.getBoundingClientRect();
+          return r.left < box.left || r.right > box.right || x.scrollWidth > x.clientWidth;
+        }).map((x) => x.className);
+      });
+      for (const x of parts) x.style.letterSpacing = "";
       p.style.width = "";
       return all; })()`;
-    expect(await a.ui(cut)).toBe(0);
+    expect(await a.ui(cut)).toEqual([[], []]);
 
     // all means all: a search that hides any goes as well
     const field = `document.querySelector('${PANEL} input')`;
