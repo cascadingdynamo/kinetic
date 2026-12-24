@@ -120,7 +120,7 @@ describe("a row", () => {
       key: (i: number, key: string, repeat = false, onRemove = false, shiftKey = false) => {
         const target = { closest: () => (onRemove ? {} : null) };
         const e = { key, repeat, shiftKey, target, preventDefault: vi.fn() };
-        call(items[i], "onKeyDown", e);
+        call(items[i], "onKeyDown", { ...e, nativeEvent: e });
         return e.preventDefault.mock.calls.length > 0;
       },
     };

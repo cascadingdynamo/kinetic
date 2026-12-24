@@ -125,7 +125,7 @@ export const assets = {
   "assets.unused.showAll": {
     text: "Show All Assets",
     slot: "button",
-    note: "Button under 'No unused assets' (or 'No assets match') in the Assets panel: turns Unused Only off.",
+    note: "Button under 'No unused assets' (or 'No assets match') in the Assets panel: turns Unused Only off and empties the search.",
   },
   "assets.unused.found": {
     text: "{count, plural, one {# unused asset} other {# unused assets}}",
@@ -153,14 +153,14 @@ export const assets = {
     note: "Palette action line of Sort Assets by Kind.",
   },
   "command.assets.sortNewest": {
-    text: "Sort Assets by Newest",
+    text: "Sort Assets Newest First",
     slot: "menu",
     note: "Command (Ctrl+K), checked while on: orders the Assets panel's list with what came in last first.",
   },
   "command.assets.sortNewest.does": {
-    text: "Lists the asset that came in last first",
+    text: "Lists the newest assets first",
     slot: "description",
-    note: "Palette action line of Sort Assets by Newest.",
+    note: "Palette action line of Sort Assets Newest First. Newest: what came into the project last.",
   },
   "command.assets.unusedOnly": {
     text: "Show Unused Assets Only",

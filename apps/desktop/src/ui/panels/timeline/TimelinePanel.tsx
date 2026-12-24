@@ -377,6 +377,18 @@ function TimelineBody() {
   // the last drawn lanes, for a reveal a frame after the change
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
+  const nowRef = useRef({ model, view, width: 0 });
+  nowRef.current = { model, view, width: vp.size.w };
+  const { panBy } = vp;
+  /** Pans until frame `from` is in the middle, unless something up to frame `to` shows already. */
+  const panTo = useCallback(
+    (from: number, to: number) => {
+      const { view, width } = nowRef.current; // no width: a hidden tab
+      const x = frameX(view, from);
+      if (width > 0 && (frameX(view, to) < 0 || x > width)) panBy(width / 2 - x, 0);
+    },
+    [panBy],
+  );
   const focusClip = useCallback((id: string) => {
     // the clip's button: its box can't take the focus
     const el = body.current?.querySelector<HTMLElement>(`[data-clip="${CSS.escape(id)}"] button`);
@@ -384,7 +396,7 @@ function TimelineBody() {
     return !!el;
   }, []);
   const reveal = useCallback(
-    (track: string, clip?: string) => {
+    (track: string, clip?: string, focus = true) => {
       let tries = 6;
       // from the next frame on: the menu it was run from has given the focus back by then, and a
       // lane scrolled into view draws its clips a frame or two later
@@ -397,12 +409,14 @@ function TimelineBody() {
           if (lane.y < scroller.scrollTop) scroller.scrollTop = lane.y;
           else if (below > scroller.scrollTop) scroller.scrollTop = below;
         }
-        const done = lane && (clip === undefined || focusClip(clip));
+        const box = clip === undefined ? undefined : nowRef.current.model.clips.get(clip);
+        if (box) panTo(box.from, box.end);
+        const done = lane && (clip === undefined || (focus ? focusClip(clip) : box));
         if (!done && --tries > 0) hostWindow(scroller).requestAnimationFrame(step);
       };
       hostWindow(body.current).requestAnimationFrame(step);
     },
-    [focusClip],
+    [focusClip, panTo],
   );
   /** Files dragged over the lanes from outside: where they would go. */
   const [drag, setDrag] = useState<{ place: PointerPlace; what: Dragged } | null>(null);
@@ -503,8 +517,7 @@ function TimelineBody() {
           (c) => groupOf(model, c),
         ),
       );
-      const x = frameX(view, mark.frame);
-      if (x < 0 || x > vp.size.w) vp.panBy(vp.size.w / 2 - x, 0);
+      panTo(mark.frame, mark.frame);
       announce(keyAnnouncement(valueNameAt(valuesOf(box.source), path), mark.frame));
     } else return;
     event.preventDefault();

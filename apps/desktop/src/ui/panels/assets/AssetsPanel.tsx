@@ -33,6 +33,7 @@ import {
   type AssetsSort,
 } from "../../../shared/settings/core.js";
 import { t, type UiText, userText } from "../../../shared/strings/index.js";
+import { handOnFocus } from "../../busy-elsewhere.js";
 import { reportFailure } from "../../command-errors.js";
 import { eventToShortcut, formatShortcut } from "../../commands/keys.js";
 import { commandName, getCommands, runCommand } from "../../commands/registry.js";
@@ -205,15 +206,20 @@ function RowBody({ row, seen }: { row: AssetRow; seen: boolean }) {
   );
 }
 
-/** `focused`: what in the list has the keyboard, kept by the panel, which outlives the list.
+/** `all`: the project's assets, of which `rows` are those shown, in the order `sort`.
+    `focused`: what in the list has the keyboard, kept by the panel, which outlives the list.
     `reveal`: the asset to scroll to, as soon as the list is on screen; `onRevealed` says it is. */
 export function AssetList({
   rows,
+  all = rows,
+  sort,
   focused,
   reveal,
   onRevealed,
 }: {
   rows: AssetRow[];
+  all?: readonly AssetRow[];
+  sort?: AssetsSort;
   focused: RefObject<HTMLElement | null>;
   reveal?: string | undefined;
   onRevealed?: () => void;
@@ -287,13 +293,27 @@ export function AssetList({
     .map((row, i) => ({ row, i }))
     .filter(({ i }) => i === stop || (i >= view.from - SPARE && i < view.to + SPARE));
 
+  // A new order is seen from its start, or where the keyboard is.
+  const seenSort = useRef(sort);
+  useLayoutEffect(() => {
+    if (seenSort.current === sort) return;
+    seenSort.current = sort;
+    if (focused.current) focused.current.scrollIntoView({ block: "nearest" });
+    else if (scroller.current) scroller.current.scrollTop = 0;
+  }, [sort, focused]);
+
   // The keyboard moves to the tab stop's row after a key moved it, and when the row it was on goes
-  // (Remove Asset, an Undo).
+  // (Remove Asset, an Undo). One that is only hidden (Unused Only, as it got a clip) leaves it to
+  // the panel's bar: on another row, a second Enter would add an asset nobody chose.
   const moved = useRef(false);
   useLayoutEffect(() => {
     if (!list.current?.isConnected) return;
     const el = focused.current;
     const gone = el !== null && !el.isConnected;
+    if (gone && all.some((r) => r.key === current?.key)) {
+      setActive(false);
+      return;
+    }
     if (gone) focused.current = null;
     const doc = list.current.ownerDocument;
     const free = !doc.activeElement || doc.activeElement === doc.body;
@@ -382,7 +402,7 @@ export function AssetList({
                 if (!e.repeat) setMenu({ key: row.key, at: { x: r.left, y: r.bottom } });
                 return;
               }
-              if (eventToShortcut(e) === SELECT_CLIPS_KEY) {
+              if (eventToShortcut(e.nativeEvent) === SELECT_CLIPS_KEY) {
                 // here as Enter is, and never the button's own press, which would add a clip
                 e.preventDefault();
                 if (!e.repeat) selectClipsOf(row.id);
@@ -576,14 +596,20 @@ function Assets() {
   }, [hidden]);
   const root = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
-  // the last row went with the keyboard on it: the field over the list takes it
+  /** Where the keyboard goes from the list: the search, or the funnel where that has no room. */
+  const inBar = () =>
+    search.current?.checkVisibility({ visibilityProperty: true })
+      ? search.current
+      : root.current?.querySelector<HTMLElement>("[data-assets-view]");
+  // the last row went, or one was hidden, with the keyboard on it: the bar over the list takes it
   const focused = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const el = focused.current;
     if (!el || el.isConnected || !root.current?.isConnected) return;
     focused.current = null;
     const doc = root.current.ownerDocument;
-    if (!doc.activeElement || doc.activeElement === doc.body) search.current?.focus();
+    const to = inBar();
+    if (to && (!doc.activeElement || doc.activeElement === doc.body)) handOnFocus(el, to);
   });
   const searching = query.trim() !== "";
   const importing = getCommands().find((c) => c.id === "file.import");
@@ -633,7 +659,8 @@ function Assets() {
               <Button
                 onClick={() => {
                   // this button goes with the filter, so the keyboard moves on first
-                  search.current?.focus();
+                  inBar()?.focus();
+                  setQuery("");
                   void setUnusedOnly(false);
                 }}
               >
@@ -645,6 +672,8 @@ function Assets() {
       ) : (
         <AssetList
           rows={shown}
+          all={rows}
+          sort={sort}
           focused={focused}
           reveal={hidden ? undefined : fresh[0]?.id}
           onRevealed={() => setAdded([])}

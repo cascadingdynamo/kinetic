@@ -20,16 +20,26 @@ export const whereabouts = (): Whereabouts => ({
   selection: getProjectSelection(),
 });
 
+/** What took over from an element that left the page with the focus. */
+const heirs = new WeakMap<Element, Element>();
+
+/** Puts the keyboard on `to`, as `from`, which had it, left the page: the user hasn't moved, so
+    `busyElsewhere` takes the one for the other. */
+export function handOnFocus(from: Element, to: HTMLElement): void {
+  heirs.set(from, to);
+  to.focus({ preventScroll: true });
+}
+
 /** Whether the user is in the middle of something the new clips' selection would take away: a
     dialog, typing, or a control they went to or something they selected since it began (a click on
     a clip moves no focus). */
 export function busyElsewhere({ focus, selection }: Whereabouts): boolean {
   const { activeElement: now, body } = mainDocument();
   const nowhere = now === null || now === body || isParkedFocus(now);
+  const went = isTextEntry(now) || !(nowhere || now === focus);
   return (
     modalOpen() ||
-    isTextEntry(now) ||
-    !(nowhere || now === focus) ||
+    (went && now !== (focus && heirs.get(focus))) ||
     !sameSelection(getProjectSelection(), selection)
   );
 }

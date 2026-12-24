@@ -36,6 +36,8 @@ const OPT_OUTS: Record<string, OptOut> = {
     "container query conditions cannot read custom properties",
   "panels/history/history.css: @container (max-width: 240px) {":
     "container query conditions cannot read custom properties",
+  "panels/assets/assets.css: @container (max-width: 100px) {":
+    "container query conditions cannot read custom properties",
   "layout/Overlay.tsx: transform: `translate(${r.x}px, ${r.y}px)`,":
     "measured pixel geometry: the drag overlay's one boxStyle helper places every mark",
   "layout/dockview-adapter.ts: el.style.transform = `translate(${o.left - n.left}px,${o.top - n.top}px) scale(${o.width / n.width},${o.height / n.height})`;":
@@ -238,7 +240,7 @@ describe("look units", () => {
     // placement, a `style` held over several lines since its filter field, read whole since
     // review R8; a floating tip's style is use-anchored.ts's anchoredStyle now, which the scan
     // does not flag)
-    expect(Object.keys(OPT_OUTS)).toHaveLength(13);
+    expect(Object.keys(OPT_OUTS)).toHaveLength(14);
     expect(OPT_OUTS["panels/history/history.css: @container (max-width: 240px) {"]).toBe(
       "container query conditions cannot read custom properties",
     );

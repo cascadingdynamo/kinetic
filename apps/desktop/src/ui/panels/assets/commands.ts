@@ -29,7 +29,8 @@ export function setUnusedOnly(on: boolean): Promise<boolean> {
 }
 const unusedOnly = () => getValue(ASSETS_UNUSED_ONLY_ID) === true;
 
-/** Select Asset's Clips; a row matches it itself (after a mouse click no panel shortcut runs). */
+/** Select Asset's Clips, in the list; a row matches it itself (after a mouse click no panel shortcut
+    runs). */
 export const SELECT_CLIPS_KEY = "Shift+Enter";
 
 type Chosen = Pick<AssetRow, "id" | "uses">;
@@ -125,7 +126,7 @@ export function registerAssetsCommands(): () => void {
       menu: false,
       needsProject: true,
       needsPanel: "assets",
-      panelShortcut: true,
+      panelShortcut: ".k-assets-list",
       shortcut: SELECT_CLIPS_KEY,
       unavailable: () => {
         if (!chosen) return t("command.assets.selectClips.none");

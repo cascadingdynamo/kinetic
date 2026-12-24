@@ -401,10 +401,11 @@ describe("Add a component", () => {
     await runCommand("clip.addComponent.BarChart");
     const [chart] = useStore.getState().selection.clips;
     expect(takeTextFocus([chart as string], ["props", "title"])).toBeTypeOf("function");
-    expect(reveal).toHaveBeenLastCalledWith("main", undefined);
+    // in view, but without the keyboard
+    expect(reveal).toHaveBeenLastCalledWith("main", chart, false);
     await runCommand("clip.addRect");
     const [rect] = useStore.getState().selection.clips;
-    expect(reveal).toHaveBeenLastCalledWith(shown().tracks.at(-1)?.id, rect);
+    expect(reveal).toHaveBeenLastCalledWith(shown().tracks.at(-1)?.id, rect, true);
   });
 });
 

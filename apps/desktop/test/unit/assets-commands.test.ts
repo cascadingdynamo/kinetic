@@ -1,6 +1,11 @@
 /** Select Asset's Clips (panels/assets/commands.ts): which clips it takes, and when it can't run. */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { getCommands, runCommand, unavailableReason } from "../../src/ui/commands/registry.js";
+import {
+  getCommands,
+  matchShortcut,
+  runCommand,
+  unavailableReason,
+} from "../../src/ui/commands/registry.js";
 import { registerAssetsCommands, setChosenAsset } from "../../src/ui/panels/assets/commands.js";
 import { setOnScreenQuery } from "../../src/ui/panels/on-screen.js";
 import { useStore } from "../../src/ui/store.js";
@@ -48,6 +53,22 @@ describe("Select Asset's Clips", () => {
     setChosenAsset({ id: "a", uses: 3 });
     await runCommand("assets.selectClips");
     expect(useStore.getState().selection.clips).toEqual(["one", "two", "three"]);
+  });
+
+  it("has its key in the list only: on the panel's buttons it is the button's", () => {
+    setChosenAsset({ id: "a", uses: 3 });
+    const pressed = (inList: boolean) =>
+      matchShortcut({
+        key: "Enter",
+        shiftKey: true,
+        target: {
+          tagName: "LI",
+          closest: (s: string) =>
+            s === "[data-panel-body]" ? { dataset: { panelBody: "assets" } } : inList ? {} : null,
+        },
+      } as unknown as KeyboardEvent)?.id;
+    expect(pressed(true)).toBe("assets.selectClips");
+    expect(pressed(false)).toBeUndefined();
   });
 
   it("says why it can't: no asset chosen, or no clip uses it", () => {

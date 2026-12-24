@@ -67,8 +67,9 @@ export interface Command {
    */
   needsPanel?: string;
   /** The shortcut applies only inside this command's needsPanel. It takes precedence over
-      the global binding even when the panel command is unavailable. */
-  panelShortcut?: true;
+      the global binding even when the panel command is unavailable. A selector: only inside that
+      part of the panel, so the panel's other controls keep the key. */
+  panelShortcut?: true | string;
   /**
    * true: it acts on the open project (Save Layout Preset…, Play, Show {panel}: the dock sits
    * inert behind the start screen). With no project open it can't run and its key does nothing;
@@ -793,7 +794,9 @@ export function matchShortcut(
     // A pointer press can leave a transport button focused after returning
     // to the lanes. It no longer owns the panel's keyboard shortcuts.
     if (isControl(e.target) && !focusedByKeyboard(e.target)) continue;
-    const body = (e.target as Element | null)?.closest?.<HTMLElement>("[data-panel-body]");
+    const target = e.target as Element | null;
+    if (typeof c.panelShortcut === "string" && !target?.closest?.(c.panelShortcut)) continue;
+    const body = target?.closest?.<HTMLElement>("[data-panel-body]");
     if (body?.dataset?.panelBody === c.needsPanel) return isAvailable(c, windowKey) ? c : undefined;
   }
   // what an overlay does itself needs neither the command's panel nor something to play there
