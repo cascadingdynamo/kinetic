@@ -29,7 +29,7 @@ import { UI_URL } from "../../src/main/ui-window.js";
 import { startWindowApp } from "../../src/main/window-app.js";
 import { BARRIER_INPUT, barrierIds } from "../../src/ui/test-hooks.js";
 import { type AXNode, auditNames } from "../helpers/accessible-names.js";
-import { appPids, reportDriverStart } from "../helpers/driver-start.js";
+import { appPids, endWithTestRun, reportDriverStart } from "../helpers/driver-start.js";
 import type { EditCommand, NativeMenu } from "./app-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
 import { snapshotWaits, trackMainWork, trackSnapshots, workTracker } from "./main-settled.js";
@@ -127,6 +127,7 @@ type WinOp =
   | { op: "edit"; what: EditCommand };
 
 const send = (m: unknown) => process.send?.(m);
+endWithTestRun();
 reportDriverStart(send);
 /** The commands that act on the page the test built (refused once it is gone: see outsideLoss). */
 const PAGE_STEPS = new Set<Cmd["cmd"]>([
