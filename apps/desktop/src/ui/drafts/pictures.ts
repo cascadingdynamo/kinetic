@@ -6,6 +6,7 @@
  * is drawn, so `shown` may be of a version that has ended.
  */
 import type { ClipError } from "@kinetic/engine";
+import { rescaleFrame } from "@kinetic/project";
 import type { DraftChoice, DraftReview, DraftVersion } from "../../shared/bridge.js";
 import { editorTiming } from "../../shared/editor-timing.js";
 import { isSuperseded, PreviewWorker } from "../preview/worker-client.js";
@@ -26,8 +27,8 @@ export interface Side {
 export interface PicturesState {
   current?: Side;
   draft?: Side;
-  /** The last length known of each, also while it is asked for again. */
-  lengths: { [v in DraftVersion]?: number };
+  /** The last length known of each, in frames of its own rate, also while it is asked for again. */
+  timings: { [v in DraftVersion]?: { fps: number; length: number } };
   /** What is on the canvas. `errors`: its clips that failed to draw, a plain box each. */
   shown?: {
     key: string;
@@ -46,7 +47,9 @@ export interface Wanted {
   files: number;
   choices: DraftChoice[];
   version: DraftVersion;
+  /** Counted at `fps`: each version is drawn at that time, whatever its own rate. */
   frame: number;
+  fps: number;
   /** False while the draft can't be drawn or a choice is still being reviewed. */
   draft: boolean;
 }
@@ -72,7 +75,7 @@ export function draftPictures(
   const bridge = window.kinetic.project;
   const listeners = new Set<() => void>();
   const sides: { [v in DraftVersion]?: Source } = {};
-  let state: PicturesState = { lengths: {} };
+  let state: PicturesState = { timings: {} };
   let canvas: HTMLCanvasElement | null = null;
   let want: Wanted | undefined;
   /** What the review last found stale was made of: once more is a failure, never a loop. */
@@ -105,11 +108,15 @@ export function draftPictures(
     s.failed = { code, detail };
     s.ready = false;
     release(s);
-    const { [s.version]: _, ...lengths } = state.lengths;
-    set({ lengths });
+    const { [s.version]: _, ...timings } = state.timings;
+    set({ timings });
     if (s.version === "draft") on.undrawable(s.review, code, detail);
     fill();
   }
+
+  /** The frame wanted, in frames of a version. */
+  const frameIn = (v: { fps?: number }) =>
+    want ? rescaleFrame(want.frame, want.fps, v.fps ?? want.fps) : 0;
 
   async function load(s: Source, choices: DraftChoice[]) {
     // a second time only when a crash was recorded between main's answer and the start
@@ -141,10 +148,10 @@ export function draftPictures(
       if (!a.load || !timing || id === undefined)
         return fail(s, "drafts.undrawable", a.problem ?? "");
       Object.assign(s, timing);
-      set({ lengths: { ...state.lengths, [s.version]: timing.length } });
+      set({ timings: { ...state.timings, [s.version]: timing } });
       if (timing.length > 0) {
         if (a.load.recovery?.unknown === 2) return fail(s, "drafts.paused");
-        const began = await bridge.beginSnapshot(id, clampFrame(want?.frame ?? 0, timing.length));
+        const began = await bridge.beginSnapshot(id, clampFrame(frameIn(timing), timing.length));
         if (s.over) return;
         if (!began) {
           release(s);
@@ -184,8 +191,10 @@ export function draftPictures(
   /** Draws the frame wanted of the version wanted; the worker drops all but the newest ask. */
   function draw() {
     const s = want && sides[want.version];
-    if (!want || !s?.ready || !s.worker || want.frame >= (s.length ?? 0)) return;
-    const { frame, version } = want;
+    if (!want || !s?.ready || !s.worker) return;
+    const { version } = want;
+    const frame = frameIn(s);
+    if (frame >= (s.length ?? 0)) return;
     s.worker.frame(frame).then(
       ({ bitmap, clipErrors: errors }) => {
         try {
@@ -226,7 +235,10 @@ export function draftPictures(
     /** What the review shows now. A version made of something else than before starts anew. */
     show(next: Wanted) {
       const same =
-        want?.version === next.version && want.frame === next.frame && want.review === next.review;
+        want?.version === next.version &&
+        want.frame === next.frame &&
+        want.fps === next.fps &&
+        want.review === next.review;
       want = next;
       let ended = false;
       for (const v of ["current", "draft"] as const) {

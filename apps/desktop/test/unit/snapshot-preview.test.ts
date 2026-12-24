@@ -50,7 +50,12 @@ afterEach(() => {
 it("renders only the selected snapshot, at the playhead or its last frame, then releases it", async () => {
   const project = bridge();
   for (const frame of [6, 99]) {
-    const result = await previewFrame("one", frame, canvas, new AbortController().signal);
+    const result = await previewFrame(
+      "one",
+      { frame, fps: 30 },
+      canvas,
+      new AbortController().signal,
+    );
     expect(result).toEqual({ token: "chosen", drawn: true });
     expect(project.beginSnapshot).toHaveBeenLastCalledWith(7, frame === 6 ? 6 : 11);
     expect(project.endSnapshot).toHaveBeenLastCalledWith(7);
@@ -66,10 +71,27 @@ it("renders only the selected snapshot, at the playhead or its last frame, then 
   expect(project.beginSnapshot).toHaveBeenCalledBefore(testWorker.load);
   expect(testWorker.dispose).toHaveBeenCalledBefore(project.endSnapshot);
 });
+it("shows the moment the playhead is on when the snapshot has another frame rate", async () => {
+  const project = bridge();
+  for (const [frame, drawn] of [
+    [10, 5],
+    // past its end: its last frame
+    [99, 11],
+  ] as const) {
+    await previewFrame("one", { frame, fps: 60 }, canvas, new AbortController().signal);
+    expect(project.beginSnapshot).toHaveBeenLastCalledWith(7, drawn);
+    expect(testWorker.frame).toHaveBeenLastCalledWith(drawn);
+  }
+});
 it("keeps Restore available and releases the frame when no bitmap context is available", async () => {
   const project = bridge();
   const unavailable = { getContext: () => null } as unknown as HTMLCanvasElement;
-  const result = await previewFrame("one", 4, unavailable, new AbortController().signal);
+  const result = await previewFrame(
+    "one",
+    { frame: 4, fps: 30 },
+    unavailable,
+    new AbortController().signal,
+  );
   expect(result).toEqual({ token: "chosen", drawn: false });
   const frame = await testWorker.frame.mock.results[0]?.value;
   expect(frame?.bitmap.close).toHaveBeenCalledOnce();
@@ -84,7 +106,7 @@ it("does not leave a stale bitmap or token when changing rows mid-draw", async (
     stop.abort();
     return { bitmap: { width: 30, height: 10, close }, clipErrors: [], n };
   });
-  expect(await previewFrame("old", 4, canvas, stop.signal)).toBeNull();
+  expect(await previewFrame("old", { frame: 4, fps: 30 }, canvas, stop.signal)).toBeNull();
   expect(close).toHaveBeenCalledOnce();
   expect(transferFromImageBitmap).not.toHaveBeenCalled();
   expect(testWorker.dispose).toHaveBeenCalledOnce();
@@ -117,7 +139,7 @@ it.each(["read", "begin", "load"])(
         await pause();
         return { problems: [] };
       });
-    const result = previewFrame("one", 2, canvas, stop.signal);
+    const result = previewFrame("one", { frame: 2, fps: 30 }, canvas, stop.signal);
     await paused.promise;
     hold.resolve();
     if (phase !== "read") expect(project.endSnapshot).toHaveBeenCalledExactlyOnceWith(7);
@@ -139,7 +161,9 @@ it("leaves Restore available without executing a paused, superseded or untracked
   });
   project.beginSnapshot.mockResolvedValueOnce(false);
   for (const name of ["paused", "untracked", "superseded"]) {
-    expect(await previewFrame(name, 2, canvas, new AbortController().signal)).toEqual({
+    expect(
+      await previewFrame(name, { frame: 2, fps: 30 }, canvas, new AbortController().signal),
+    ).toEqual({
       token: "chosen",
       drawn: false,
     });
@@ -155,8 +179,13 @@ it("distinguishes a valid snapshot without a drawable frame from a failed read",
     .mockResolvedValueOnce({ refusal: { code: "snapshot.invalid", message: "missing" } });
   vi.stubGlobal("window", { kinetic: { project: { previewSnapshot: read } } });
   const signal = new AbortController().signal;
-  expect(await previewFrame("one", 0, canvas, signal)).toEqual({ token: "broken", drawn: false });
-  expect(await previewFrame("two", 0, canvas, signal)).toEqual({ error: "snapshot.invalid" });
+  expect(await previewFrame("one", { frame: 0, fps: 30 }, canvas, signal)).toEqual({
+    token: "broken",
+    drawn: false,
+  });
+  expect(await previewFrame("two", { frame: 0, fps: 30 }, canvas, signal)).toEqual({
+    error: "snapshot.invalid",
+  });
   expect(testWorker.load).not.toHaveBeenCalled();
 });
 
@@ -165,7 +194,9 @@ it("passes on what a copy holds that Kinetic can't use", async () => {
   bridge().previewSnapshot.mockResolvedValueOnce({
     refusal: { code: "snapshot.asar", message: "no", asar },
   });
-  expect(await previewFrame("one", 0, canvas, new AbortController().signal)).toEqual({
+  expect(
+    await previewFrame("one", { frame: 0, fps: 30 }, canvas, new AbortController().signal),
+  ).toEqual({
     error: "snapshot.asar",
     asar,
   });

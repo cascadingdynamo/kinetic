@@ -1,9 +1,10 @@
 /**
  * The picture in the draft review (#401): the project as it is (Current) or with the draft's changes
- * that are on (Draft), at one frame. It starts at the Preview's frame and zoom and never writes them
- * back; the session owns which version is shown. The words for a screen reader say when a version's
- * picture is there or can't be, never each frame.
+ * that are on (Draft), at one time: their frame rates may differ. It starts at the Preview's frame
+ * and zoom and never writes them back; the session owns which version is shown. The words for a
+ * screen reader say when a version's picture is there or can't be, never each frame.
  */
+import { rescaleFrame } from "@kinetic/project";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { DraftVersion } from "../../shared/bridge.js";
 import { t, userText } from "../../shared/strings/index.js";
@@ -59,27 +60,40 @@ export function DraftPicture({
       stale: () => void session.projectChanged(),
     }),
   );
-  const { shown, arrived, lengths, ...sides } = useSyncExternalStore(
+  const { shown, arrived, timings, ...sides } = useSyncExternalStore(
     pictures.subscribe,
     pictures.get,
   );
   const side = sides[version];
   const undrawn = undrawnOf(state);
 
-  const [frame, setFrame] = useState(start.playback.frame);
+  const fps = side?.fps ?? timings[version]?.fps ?? project?.fps ?? 30;
+  /** Where the playhead was last put, and the rate it counted at. */
+  const [place, setPlace] = useState({
+    frame: start.playback.frame,
+    fps: start.project?.fps ?? fps,
+  });
+  const setFrame = (frame: number) => setPlace({ frame, fps });
   /** 0: paused. */
   const [speed, setSpeed] = useState<Speed | 0>(0);
   const playing = speed !== 0;
   /** One more for each jump: playback goes on from there. */
   const [jumps, setJumps] = useState(0);
   /** Where Play started, for Stop and Return. */
-  const playStart = useRef<number | null>(null);
-  const frames = Math.max(1, lengths.current ?? project?.length ?? 1, lengths.draft ?? 0);
-  const at = Math.min(frame, frames - 1);
-  const fps = side?.fps ?? project?.fps ?? 30;
+  const playStart = useRef<typeof place | null>(null);
+  const both = { current: timings.current ?? project, draft: timings.draft };
+  const own = both[version];
+  /** `v`'s length in frames of the version shown; 0 when only rounding makes it the longer one. */
+  const lengthOf = (v: typeof own) =>
+    !v || (own && v !== own && v.length <= rescaleFrame(own.length, own.fps, v.fps))
+      ? 0
+      : rescaleFrame(v.length, v.fps, fps);
+  const frames = Math.max(1, lengthOf(both.current), lengthOf(both.draft));
+  const frameOf = (p: typeof place) => Math.min(rescaleFrame(p.frame, p.fps, fps), frames - 1);
+  const at = frameOf(place);
   // until the draft's length is known (or can't be) the ruler could still change its scale
   const measured = useRef(false);
-  measured.current ||= lengths.draft !== undefined || !!undrawn;
+  measured.current ||= timings.draft !== undefined || !!undrawn;
   const past = side?.length !== undefined && at >= side.length;
   const drawn = !!side && shown?.key === side.key && !past;
   const waiting = !drawn && !past && !side?.failed;
@@ -103,9 +117,10 @@ export function DraftPicture({
         choices: look.choices,
         version,
         frame: at,
+        fps,
         draft: drawable,
       });
-  }, [pictures, look, files, version, at, drawable]);
+  }, [pictures, look, files, version, at, fps, drawable]);
   // it can go while it has the keyboard (the draft ended elsewhere): the dialog keeps the focus
   useLayoutEffect(() => {
     const el = root.current;
@@ -136,7 +151,7 @@ export function DraftPicture({
         duration: frames,
         loop: false,
       });
-      setFrame(next.frame);
+      setPlace({ frame: next.frame, fps });
       if (next.ended) setSpeed(0);
       else raf = host.requestAnimationFrame(tick);
     });
@@ -151,15 +166,16 @@ export function DraftPicture({
   });
   const play = (next: Speed) => {
     if (!playing) {
-      playStart.current = playStartFrame(at, next > 0 ? 1 : -1, false, null, frames - 1);
-      setFrame(playStart.current);
+      const frame = playStartFrame(at, next > 0 ? 1 : -1, false, null, frames - 1);
+      playStart.current = { frame, fps };
+      setFrame(frame);
     }
     setSpeed(next);
   };
   const toggle = () => (playing ? setSpeed(0) : play(1));
   const step = (by: number) => {
     setSpeed(0);
-    setFrame((f) => clampFrame(Math.min(f, frames - 1) + by, frames));
+    setPlace((p) => ({ frame: clampFrame(frameOf(p) + by, frames), fps }));
   };
   const jump = (to: number) => {
     setFrame(to);
@@ -194,13 +210,13 @@ export function DraftPicture({
       "playback.stepForwardSecond": () => step(second),
       "playback.start": () => jump(0),
       // of the version shown: the longer one's last frame may have no picture here
-      "playback.end": () => jump(clampFrame(frames - 1, lengths[version] ?? frames)),
+      "playback.end": () => jump(clampFrame(frames - 1, timings[version]?.length ?? frames)),
       "playback.shuttleBack": () => play(shuttleSpeed(speed, -1)),
       "playback.shuttleStop": () => setSpeed(0),
       "playback.shuttleForward": () => play(shuttleSpeed(speed, 1)),
       "playback.stopAndReturn": () => {
         setSpeed(0);
-        setFrame(playStart.current ?? at);
+        if (playStart.current) setPlace(playStart.current);
         playStart.current = null;
       },
       "view.zoomFit": view.fit,

@@ -4,7 +4,7 @@
  * and ArrowUp walk the clip edges; I and O set a range kept in `.kinetic/prefs.json` (project.json
  * untouched), drawn as brackets on the Timeline's ruler and the Preview's scrub bar; playing
  * with Loop stays inside it, and without Loop stops at its out point; a new frame rate keeps it
- * on the clip it was set to. Set KINETIC_SHOTS_DIR to
+ * on the clip it was set to, and moves nothing on the Timeline. Set KINETIC_SHOTS_DIR to
  * save play-range-timeline.png and play-range-preview.png there.
  */
 import { readFileSync, writeFileSync } from "node:fs";
@@ -334,5 +334,138 @@ describe("the play range", () => {
     expect(JSON.parse(readFileSync(join(dir, ".kinetic", "prefs.json"), "utf8")).values).toEqual({
       [RANGE]: { in: 10, out: 40 },
     });
+  });
+});
+
+describe("the Timeline's view", () => {
+  /** Where clip b, the playhead and the project's end are (px): b is on frames 30 to 60 at 30 fps. */
+  const viewOf = async (a: AppHarness) => {
+    const [b, line, end] = [
+      await rect_(a, `${TL} [data-clip="b"]`),
+      await rect_(a, `${TL} [data-playhead]`),
+      await rect_(a, `${TL} [data-project-end]`),
+    ];
+    return [b.x, b.width, line.x, end.x];
+  };
+  const settings = async (a: AppHarness, payload: { fps?: number; durationFrames?: number }) => {
+    await a.ui(
+      `window.__kineticTest.history.applyBatch([{ type: "updateSettings", payload: ${JSON.stringify(payload)} }], { by: "you" }).then(() => 0)`,
+    );
+    if (payload.fps) await a.waitFor(`${STORE}.project.fps === ${payload.fps}`);
+    await a.settle();
+  };
+
+  it("shows the same stretch at the same place when the frame rate changes, at Fit and zoomed in", async () => {
+    const a = await openTimeline(project(PROJECT));
+    await frame(a, 40);
+    const run = (id: string) =>
+      a.ui(`window.__kineticTest.api.runCommand(${JSON.stringify(id)}).then(() => 0)`);
+    const places = () => viewOf(a);
+    const stays = async (view: string) => {
+      const before = await places();
+      // each of these rates has a frame at every edge, so only the view could move them
+      for (const fps of [60, 15, 30]) {
+        await settings(a, { fps });
+        const now = await places();
+        for (const [i, x] of before.entries())
+          expect(
+            Math.abs((now[i] ?? 0) - x),
+            `${view}, ${fps} fps: ${now} was ${before}`,
+          ).toBeLessThan(1);
+      }
+    };
+    await stays("at Fit");
+    // the whole length is in view still: zooming out goes no further
+    const fitted = await places();
+    await run("timeline.zoomOut");
+    await a.settle();
+    expect(await places()).toEqual(fitted);
+    for (let i = 0; i < 3; i++) await run("timeline.zoomIn");
+    await a.settle();
+    expect((await places())[1]).toBeGreaterThan((fitted[1] ?? 0) * 1.5);
+    await stays("zoomed in");
+    // an hour: every rate shows it whole, however few pixels a frame that is
+    await settings(a, { durationFrames: 108_000 });
+    await run("timeline.zoomFit");
+    await a.settle();
+    const lanes = await rect_(a, `${TL} .k-tl-lanes`);
+    expect((await places())[3]).toBeLessThan(lanes.x + lanes.width);
+    await stays("an hour at Fit");
+  });
+
+  it("holds still when the frame rate changes during a pan or while the Add menu is open", async () => {
+    const a = await openTimeline(project(PROJECT));
+    for (let i = 0; i < 4; i++)
+      await a.ui("window.__kineticTest.api.runCommand('timeline.zoomIn').then(() => 0)");
+    await a.settle();
+    const lanes = await rect_(a, `${TL} .k-tl-lanes`);
+    const x = Math.round(lanes.x + lanes.width / 2);
+    const y = Math.round(lanes.y + lanes.height - 6);
+    const near = (now: number[], was: number[]) => {
+      for (const [i, n] of was.entries())
+        expect(Math.abs((now[i] ?? 0) - n), `${now} was ${was}`).toBeLessThan(1);
+    };
+    const start = await viewOf(a);
+    a.input({ type: "mouseMove", x, y });
+    // raw-click: a middle-button press on the lanes, held while the rate changes
+    a.input({ type: "mouseDown", x, y, button: "middle", clickCount: 1 });
+    const pan = async (dx: number) => {
+      a.input({ type: "mouseMove", x: x + dx, y, modifiers: ["middlebuttondown"] });
+      await a.settle();
+    };
+    await pan(-20);
+    const panned = await viewOf(a);
+    // the project's end: clip b is cut at the lanes' left edge
+    expect(panned[3]).toBeCloseTo((start[3] ?? 0) - 20, 0);
+    await settings(a, { fps: 60 });
+    near(await viewOf(a), panned);
+    await pan(-40);
+    near(await viewOf(a), panned);
+    a.input({ type: "mouseUp", x: x - 40, y, button: "middle", clickCount: 1 });
+    await a.settle();
+    near(await viewOf(a), panned);
+
+    // the Add menu's outline below the lanes, where nothing pushes it aside
+    // raw-click: empty room, which is no element's centre
+    a.input({ type: "mouseDown", x, y, button: "right", clickCount: 1 });
+    a.input({ type: "mouseUp", x, y, button: "right", clickCount: 1 });
+    const ghost = `${TL} .k-tl-ghost`;
+    await a.waitFor(`!!document.querySelector('${ghost}')`);
+    const asked = await rect_(a, ghost);
+    await settings(a, { fps: 30 });
+    near([(await rect_(a, ghost)).x], [asked.x]);
+  });
+
+  it("comes back at Fit, or at the zoom you chose, when the project grew behind another tab", async () => {
+    const a = await openTimeline(project(PROJECT));
+    const run = async (id: string) => {
+      await a.ui(`window.__kineticTest.api.runCommand(${JSON.stringify(id)}).then(() => 0)`);
+      await a.settle();
+    };
+    const show = async (panel: string, lanes: boolean) => {
+      await a.ui(`window.__kineticLayout.showPanel(${JSON.stringify(panel)}), 0`);
+      await a.waitFor(`!!document.querySelector('${TL} .k-tl-lanes')?.clientWidth === ${lanes}`);
+      await a.settle();
+    };
+    const growHidden = async (id: string, from: number) => {
+      await show("output", false);
+      const clip = { type: "addClip", payload: { track: "over", clip: rect(id, from, 60) } };
+      await a.ui(
+        `window.__kineticTest.history.applyBatch([${JSON.stringify(clip)}], { by: "you" }).then(() => 0)`,
+      );
+      await a.waitFor(`${STORE}.project.length === ${from + 60}`);
+      await a.settle();
+      await show("timeline", true);
+    };
+    for (let i = 0; i < 3; i++) await run("timeline.zoomIn");
+    const [x, width] = await viewOf(a);
+    await growHidden("far", 300);
+    expect((await viewOf(a)).slice(0, 2)).toEqual([x, width]);
+
+    await run("timeline.zoomFit");
+    await growHidden("farther", 900);
+    const shown = await viewOf(a);
+    await run("timeline.zoomFit");
+    expect(shown).toEqual(await viewOf(a));
   });
 });

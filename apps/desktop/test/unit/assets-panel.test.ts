@@ -68,7 +68,7 @@ function page() {
   const off = setTimelineViewport({
     dragFiles: (at: unknown) => {
       outline.push(at);
-      return at ? { track: "main", frame: 0 } : null;
+      return at ? { track: "main", frame: 0, fps: 30 } : null;
     },
   } as never);
   const button = Object.assign(new EventTarget(), {

@@ -5,7 +5,7 @@ import type { OperationCall, OperationContext } from "@kinetic/project";
 import { MAX_SOUND_SECONDS } from "../../../../shared/readable-sounds.js";
 import type { View } from "../../../look/kit/viewport-math.js";
 import { frameUnderX } from "./frames.js";
-import { landing, laneRefuses, type NewClip, type PointerPlace } from "./landing.js";
+import { landing, laneRefuses, type NewClip, type PointerPlace, placeAt } from "./landing.js";
 import { type LaneLayout, laneAtY } from "./lanes.js";
 import type { TimelineModel } from "./model.js";
 
@@ -52,12 +52,14 @@ export function dropPlace(
   shown: Box,
   layout: LaneLayout,
   view: View,
+  fps: number,
 ): PointerPlace | null {
   if (!inBox(lanes, at) || !inBox(shown, at)) return null;
   const lane = laneAtY(layout, at.y - lanes.top);
   return {
     track: lane === undefined ? null : (layout.lanes[lane]?.track ?? null),
     frame: frameUnderX(view, at.x - lanes.left),
+    fps,
   };
 }
 
@@ -88,6 +90,7 @@ export function askedOutline(o: {
 /** Where clips go with no pointer: at the playhead, on the track with focus where it takes them. */
 export interface PlayheadPlace {
   frame: number;
+  fps: number;
   focused: string | undefined;
 }
 
@@ -105,7 +108,8 @@ export function clipsOf(
     newTrack: (id: string, kind: NewClip["kind"], made: number) => OperationCall;
   },
 ): { calls: OperationCall[]; clips: string[] } {
-  const { model, place, newId } = at;
+  const { model, newId } = at;
+  const place = placeAt(at.place, at.fps);
   const pointer = "track" in place ? place : undefined;
   const focused = "track" in place ? undefined : place.focused;
   const calls: OperationCall[] = [];
