@@ -101,7 +101,7 @@ afterEach(() => {
 });
 
 it("puts a picture where the pointer let go, fitted to the video, as one named entry", async () => {
-  expect(await placeAsset("pic", "p.png", { track: "low", frame: 7 })).toBe(true);
+  expect(await placeAsset("pic", "p.png", { track: "low", frame: 7, fps: 30 })).toBe(true);
   expect(batches.map((b) => [b.labelText, b.calls.map((c) => c.type)])).toEqual([
     ["Add p.png", ["addClip"]],
   ]);
@@ -115,6 +115,22 @@ it("with no pointer goes to the playhead: the track with focus, else the top one
   useStore.setState({ selection: replaceSelection({ track: "low" }) });
   await placeAsset("pic", "p.png");
   expect(tracks().map((x) => x.clips.map((c) => c.from))).toEqual([[40], [40]]);
+});
+
+it.each([
+  [30, 60, 80],
+  [60, 60, 40],
+  [60, 30, 20],
+])("keeps the time of the playhead when %i fps are %i after the read", async (fps, then, from) => {
+  const rate = (n: number) =>
+    useStore.setState((s) => ({ project: { ...s.project, fps: n } as never }));
+  rate(fps);
+  soundPiece.mockImplementation(async () => {
+    rate(then);
+    return { seconds: 1 };
+  });
+  await placeAsset("song", "s.wav");
+  expect(tracks()[2]?.clips).toMatchObject([{ from, duration: then }]);
 });
 
 it("gives a sound its own length and an audio track, reading none of its bytes", async () => {

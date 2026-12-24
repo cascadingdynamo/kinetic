@@ -167,7 +167,7 @@ describe("an import", () => {
 
   it("adds the clips of a drop in the same entry, selected and said, with no toast", async () => {
     imports([picture(0), picture(1)]);
-    await importFiles(2, "drop", { track: "main", frame: 3 });
+    await importFiles(2, "drop", { track: "main", frame: 3, fps: 30 });
     expect(batches).toHaveLength(1);
     const ids = tracks()[0]?.clips.map((c) => c.id);
     expect(ids).toHaveLength(2);
@@ -179,7 +179,7 @@ describe("an import", () => {
   it("makes the clips of files the project had already", async () => {
     show({ ...doc, assets: [{ id: "a0", type: "image", path: "assets/p0.png" }] });
     imports([picture(0, { already: true })]);
-    await importFiles(1, "drop", { track: null, frame: 0 });
+    await importFiles(1, "drop", { track: null, frame: 0, fps: 30 });
     expect(tracks()).toHaveLength(2);
     expect(toasts()).toEqual([]);
 
@@ -190,13 +190,13 @@ describe("an import", () => {
   it("leaves the selection to someone who is typing", async () => {
     typing = { tagName: "TEXTAREA" };
     imports([picture(0)]);
-    await importFiles(1, "drop", { track: "main", frame: 0 });
+    await importFiles(1, "drop", { track: "main", frame: 0, fps: 30 });
     expect(tracks()[0]?.clips).toHaveLength(1);
     expect(useStore.getState().selection.clips).toEqual([]);
   });
 
   it("leaves the focus and the selection where the user has gone meanwhile", async () => {
-    const at = { track: "main", frame: 0 };
+    const at = { track: "main", frame: 0, fps: 30 };
     const [button, slider] = [{ tagName: "BUTTON" }, { tagName: "DIV" }];
     typing = button;
     imports([picture(0)]);
@@ -218,7 +218,7 @@ describe("an import", () => {
   });
 
   it("leaves the selection made during the import, also with no focus moved", async () => {
-    const at = { track: "main", frame: 0 };
+    const at = { track: "main", frame: 0, fps: 30 };
     imports([picture(0), picture(1)]);
     await importFiles(2, "drop", at);
     const [one = "", two = ""] = tracks()[0]?.clips.map((c) => c.id) ?? [];
@@ -248,7 +248,7 @@ describe("an import", () => {
         asked.resolve();
         return run(...a);
       };
-      const done = importFiles(1, "drop", { track: "main", frame: 0 });
+      const done = importFiles(1, "drop", { track: "main", frame: 0, fps: 30 });
       await asked.promise;
       for (let n = 0; n < 5; n++) await Promise.resolve();
       expect(batches).toEqual([]);
@@ -365,7 +365,7 @@ describe("what is said when files are refused", () => {
 
   it("a moving picture: that only its first frame shows", async () => {
     imports([picture(0, { moving: true })]);
-    await importFiles(1, "drop", { track: "main", frame: 0 });
+    await importFiles(1, "drop", { track: "main", frame: 0, fps: 30 });
     expect(toasts()).toEqual(["1 picture shows only the first frame"]);
   });
 });

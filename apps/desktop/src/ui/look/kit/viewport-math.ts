@@ -40,7 +40,9 @@ const ZOOM_CAP_PX = 25;
 const NOTCH_STEP = ZOOM_CAP_PX * ZOOM_RATE;
 /** One notch's zoom, for the Zoom In and Zoom Out commands. */
 export const NOTCH_ZOOM = Math.exp(NOTCH_STEP);
-/** The smallest scale fit gives, so an unmeasured viewport never yields 0 or NaN. */
+/** What fit gives an unmeasured viewport or empty content, never 0 or NaN; on axis xy also the
+    smallest scale it gives. On axis x content of any length fits: a floor in pixels a frame would
+    be another one in time at each frame rate. */
 const MIN_FIT = 0.01;
 
 /** No minus zero (a test compares with 0, a style prints "-0px"). */
@@ -109,7 +111,7 @@ export function fitScale(port: Size, content: Size, pad: number, axis: Axis): nu
   const sx = (port.w - pad * 2) / content.w;
   const sy = (port.h - pad * 2) / content.h;
   const s = axis === "xy" ? Math.min(sx, sy) : sx;
-  return Number.isFinite(s) && s > MIN_FIT ? s : MIN_FIT;
+  return Number.isFinite(s) && s > (axis === "x" ? 0 : MIN_FIT) ? s : MIN_FIT;
 }
 
 /** The content fitted and centred (x: from the left edge, no pad; `fitScale`). */

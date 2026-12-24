@@ -127,9 +127,21 @@ describe("fit", () => {
     // the same scale outside Fit, with the content now bigger than the box (it grew): same place
     expect(clampView(v, port, { w: 6000, h: 1 }, "x")).toEqual(v);
   });
+  it("on axis x fits content of any length whole; both ways it stops at 0.01", () => {
+    // half an hour at 30, 60 and 120 fps: the same time in the same box
+    for (const w of [54_000, 108_000, 216_000])
+      expect(fitScale({ w: 900, h: 1 }, { w, h: 1 }, 0, "x") * w).toBeCloseTo(900, 9);
+    expect(fitScale(port, { w: 216_000, h: 216_000 }, 0, "xy")).toBe(0.01);
+  });
   it("an unmeasured viewport or empty content gives a small positive scale, never 0 or NaN", () => {
     expect(fitScale({ w: 0, h: 0 }, video, 24, "xy")).toBeGreaterThan(0);
     expect(fitScale(port, { w: 0, h: 0 }, 24, "xy")).toBeGreaterThan(0);
+    for (const [box, w] of [
+      [0, 1920],
+      [800, 0],
+      [0, 0],
+    ] as const)
+      expect(fitScale({ w: box, h: 0 }, { w, h: 1 }, 24, "x")).toBe(0.01);
   });
 });
 

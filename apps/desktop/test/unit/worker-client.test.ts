@@ -169,7 +169,7 @@ describe("PreviewWorker", () => {
     const canvas = {
       getContext: () => ({ transferFromImageBitmap: vi.fn() }),
     } as unknown as HTMLCanvasElement;
-    const shown = previewFrame("copy", 3, canvas, new AbortController().signal);
+    const shown = previewFrame("copy", { frame: 3, fps: 30 }, canvas, new AbortController().signal);
     await flush();
     const w = FakeWorker.all[0];
     if (!w) throw new Error("missing snapshot worker");

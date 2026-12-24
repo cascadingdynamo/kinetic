@@ -78,6 +78,7 @@ describe("clipsOf", () => {
     const { lanes, clips } = placed([track("v", "visual")], [picture("a"), picture("b")], {
       track: "v",
       frame: 12,
+      fps: 30,
     });
     expect(lanes).toEqual({ v: ["a@12+150", "b@162+150"] });
     expect(clips).toHaveLength(2);
@@ -87,7 +88,7 @@ describe("clipsOf", () => {
     const { lanes } = placed(
       [track("v", "visual", [rect("r", 200, 50)])],
       [picture("a"), picture("b")],
-      { track: "v", frame: 100 },
+      { track: "v", frame: 100, fps: 30 },
     );
     expect(lanes).toEqual({ v: ["r@200+50", "a@250+150", "b@400+150"] });
   });
@@ -97,14 +98,18 @@ describe("clipsOf", () => {
       const { lanes } = placed(
         [track("v", "visual", [], { locked: true })],
         [picture("a"), picture("b")],
-        { track: place, frame: 0 },
+        { track: place, frame: 0, fps: 30 },
       );
       expect(lanes).toEqual({ v: [], "Track 2": ["a@0+150", "b@150+150"] });
     }
   });
 
   it("makes no clip longer than a day of a sound that says it is", () => {
-    const { lanes } = placed([track("s", "audio")], [sound("a", 9e6)], { track: "s", frame: 0 });
+    const { lanes } = placed([track("s", "audio")], [sound("a", 9e6)], {
+      track: "s",
+      frame: 0,
+      fps: 30,
+    });
     expect(lanes).toEqual({ s: [`a@0+${86_400 * 30}`] });
   });
 
@@ -112,7 +117,7 @@ describe("clipsOf", () => {
     const { lanes } = placed(
       [track("s1", "audio"), track("s2", "audio")],
       [sound("a", 1.01), sound("b", 2), sound("c", 0.001)],
-      { track: "s2", frame: 30 },
+      { track: "s2", frame: 30, fps: 30 },
     );
     expect(lanes).toEqual({ s1: ["b@30+60"], s2: ["a@30+31"], "Track 3": ["c@30+1"] });
   });
@@ -121,13 +126,13 @@ describe("clipsOf", () => {
     const { lanes } = placed(
       [track("v", "visual")],
       [sound("a", 1), picture("p"), font, sound("b", 1)],
-      { track: "v", frame: 5 },
+      { track: "v", frame: 5, fps: 30 },
     );
     expect(lanes).toEqual({ v: ["p@5+150"], "Track 2": ["a@5+30"], "Track 3": ["b@5+30"] });
   });
 
   it("puts pictures dropped on a lane for sounds on the top track for what is seen, if free", () => {
-    const at = { track: "s", frame: 5 };
+    const at = { track: "s", frame: 5, fps: 30 };
     const lanes = (clips: Part[]) =>
       placed([track("v", "visual", clips), track("s", "audio")], [picture("a")], at).lanes;
     expect(lanes([])).toEqual({ v: ["a@5+150"], s: [] });
@@ -138,12 +143,15 @@ describe("clipsOf", () => {
     const { lanes } = placed([track("s", "audio")], [sound("a", 1), sound("b", 1)], {
       track: null,
       frame: 5,
+      fps: 30,
     });
     expect(lanes).toEqual({ s: [], "Track 2": ["a@5+30"], "Track 3": ["b@5+30"] });
   });
 
   it("makes no clip of a font", () => {
-    expect(placed([track("v", "visual")], [font], { track: "v", frame: 0 }).clips).toEqual([]);
+    expect(placed([track("v", "visual")], [font], { track: "v", frame: 0, fps: 30 }).clips).toEqual(
+      [],
+    );
   });
 });
 
@@ -178,6 +186,11 @@ const drawn = (tracks: Part[]) => {
 };
 const dragged = (o: Partial<Dragged>): Dragged => ({ pictures: 0, sounds: 0, unknown: 0, ...o });
 
+it("puts the clips at the time asked for when the frame rate has changed since", () => {
+  const at = { track: "v", frame: 60, fps: 60 };
+  expect(placed([track("v", "visual")], [picture("a")], at).lanes).toEqual({ v: ["a@30+150"] });
+});
+
 describe("dropPlace", () => {
   // five lanes, 200 px in all, of which the panel shows the 100 from the second lane's middle on
   const ids = ["a", "b", "c", "d", "e"];
@@ -185,11 +198,11 @@ describe("dropPlace", () => {
   const lanes = { left: 200, right: 1000, top: 440, bottom: 640 };
   const shown = { left: 0, right: 1010, top: 500, bottom: 600 };
   const view = { scale: 2, offset: { x: 0, y: 0 } };
-  const at = (x: number, y: number) => dropPlace({ x, y }, lanes, shown, layout, view);
+  const at = (x: number, y: number) => dropPlace({ x, y }, lanes, shown, layout, view, 30);
 
   it("is the lane and frame under the pointer", () => {
-    expect(at(300, 505)).toEqual({ track: "b", frame: 50 });
-    expect(at(300, 599)).toEqual({ track: "d", frame: 50 });
+    expect(at(300, 505)).toEqual({ track: "b", frame: 50, fps: 30 });
+    expect(at(300, 599)).toEqual({ track: "d", frame: 50, fps: 30 });
   });
 
   it("is nowhere over the part of the lanes that is scrolled out of the panel", () => {
@@ -201,9 +214,10 @@ describe("dropPlace", () => {
 
   it("is a new track below the last lane", () => {
     const tall = { ...lanes, top: 340 };
-    expect(dropPlace({ x: 300, y: 590 }, tall, shown, layout, view)).toEqual({
+    expect(dropPlace({ x: 300, y: 590 }, tall, shown, layout, view, 30)).toEqual({
       track: null,
       frame: 50,
+      fps: 30,
     });
   });
 });
@@ -218,12 +232,12 @@ describe("askedOutline", () => {
     askedOutline({ model, layout, place, what, length: 150 });
 
   it("is on the lane, at its free start, as long as the row of pictures", () => {
-    expect(outline({ track: "v", frame: 90 }, dragged({ pictures: 2 }))).toEqual({
+    expect(outline({ track: "v", frame: 90, fps: 30 }, dragged({ pictures: 2 }))).toEqual({
       from: 100,
       length: 300,
       y: 0,
     });
-    expect(outline({ track: "s", frame: 9 }, dragged({ sounds: 3 }))).toEqual({
+    expect(outline({ track: "s", frame: 9, fps: 30 }, dragged({ sounds: 3 }))).toEqual({
       from: 9,
       length: 150,
       y: 40,
@@ -231,7 +245,7 @@ describe("askedOutline", () => {
   });
 
   it("is under the last lane where a new track would come, for files and for the Add menu", () => {
-    const place = { track: null, frame: 9 };
+    const place = { track: null, frame: 9, fps: 30 };
     const under = { from: 9, length: 150, y: 120 };
     expect(outline(place)).toEqual(under);
     expect(outline(place, dragged({ sounds: 2 }))).toEqual(under);
@@ -239,8 +253,10 @@ describe("askedOutline", () => {
   });
 
   it("names the lane that refuses", () => {
-    expect(outline({ track: "no", frame: 0 })).toEqual({ refused: "no" });
-    expect(outline({ track: "s", frame: 0 })).toEqual({ refused: "s" });
-    expect(outline({ track: "v", frame: 0 }, dragged({ sounds: 1 }))).toEqual({ refused: "v" });
+    expect(outline({ track: "no", frame: 0, fps: 30 })).toEqual({ refused: "no" });
+    expect(outline({ track: "s", frame: 0, fps: 30 })).toEqual({ refused: "s" });
+    expect(outline({ track: "v", frame: 0, fps: 30 }, dragged({ sounds: 1 }))).toEqual({
+      refused: "v",
+    });
   });
 });

@@ -93,7 +93,7 @@ import { usePlayheadScrub } from "../playhead-scrub.js";
 import { AddMenu } from "./AddMenu.js";
 import { newClipLength } from "./add-clip.js";
 import { clipLabel } from "./clip-label.js";
-import { extentOf, type HeldExtent, holdExtent, lastEndOf } from "./extent.js";
+import { extentAt, extentOf, type HeldExtent, holdExtent, lastEndOf } from "./extent.js";
 import { KeyMenu, keyByArrow } from "./key-menu.js";
 import { cueLock, useLockCue } from "./lock-cue.js";
 import { useMagnet } from "./magnet.js";
@@ -101,7 +101,7 @@ import { framesPx, frameUnderX, frameX, lineX } from "./model/frames.js";
 import { hitTest } from "./model/hit-test.js";
 import { askedOutline, type Dragged, dropPlace, refusesAll } from "./model/import-clips.js";
 import { type KeyEdit, keyEditIsCurrent, resolveKeyEdit } from "./model/key-edits.js";
-import type { PointerPlace } from "./model/landing.js";
+import { type PointerPlace, placeAt } from "./model/landing.js";
 import { keyX, keyY, layoutLanes } from "./model/lanes.js";
 import { groupOf } from "./model/model.js";
 import { selectionAfterClick } from "./model/select.js";
@@ -189,12 +189,20 @@ function TimelineBody() {
   const lastEnd = useMemo(() => lastEndOf(model), [model]);
   const [refit, setRefit] = useState(0);
   const held = useRef<HeldExtent | null>(null);
-  held.current = holdExtent(held.current, extentOf({ length, lastEnd, fps }), gesturing, refit);
-  const { extent, grew } = held.current;
+  held.current = holdExtent(
+    held.current,
+    extentOf({ length, lastEnd, fps }),
+    gesturing,
+    refit,
+    fps,
+  );
+  const { grew } = held.current;
+  const extent = extentAt(held.current, fps);
 
-  // The time area's zoom and pan: this panel's own, while it is mounted.
-  const [scale, setScale] = useState<number | "fit">("fit");
-  const [center, setCenter] = useState<Point | null>(null);
+  // The time area's zoom and pan: this panel's own, while it is mounted. Kept in time and not in
+  // frames, so that a new frame rate moves nothing on the screen.
+  const [pxPerSecond, setPxPerSecond] = useState<number | "fit">("fit");
+  const [middle, setMiddle] = useState<number | null>(null); // the second at the box's centre
   // zooming out stops at the whole length (fit); MIN_PPF only until the box is measured
   const [floor, setFloor] = useState(MIN_PPF);
   const vp = useViewport({
@@ -202,10 +210,11 @@ function TimelineBody() {
     min: floor,
     max: MAX_PPF,
     content: { w: extent, h: 1 },
-    scale,
-    onScale: setScale,
-    center,
-    onCenter: setCenter,
+    unit: fps,
+    scale: pxPerSecond === "fit" ? "fit" : pxPerSecond / fps,
+    onScale: (s) => setPxPerSecond(s === "fit" ? s : s * fps),
+    center: middle === null ? null : { x: middle * fps, y: 0 },
+    onCenter: (c) => setMiddle(c && c.x / fps),
   });
   useLayoutEffect(() => {
     if (vp.fitScale > 0 && Number.isFinite(vp.fitScale)) setFloor(Math.min(vp.fitScale, MAX_PPF));
@@ -264,15 +273,23 @@ function TimelineBody() {
   // much; Zoom to Fit gives the whole again). Before paint: the rescaled view is never drawn.
   // Frame 0 sits at the box's left edge at Fit and zoomed in alike (the kit's Fit on axis x), so
   // nothing moves. With no clips there was nothing to hold still: the first one is fitted whole.
-  const shownView = useRef({ view, size: vp.size, scale, clips: model.clips.size });
+  const nowShown = {
+    view,
+    size: vp.size,
+    fps,
+    fitted: pxPerSecond === "fit",
+    clips: model.clips.size,
+  };
+  const shownView = useRef(nowShown);
   useLayoutEffect(() => {
     const was = shownView.current;
-    if (grew === 0 || was.clips === 0 || was.scale !== "fit" || !(was.view.scale > 0)) return;
-    setScale(was.view.scale);
-    setCenter({ x: (was.size.w / 2 - was.view.offset.x) / was.view.scale, y: 0 });
+    if (grew === 0 || was.clips === 0 || !was.fitted || !(was.view.scale > 0)) return;
+    if (was.size.w === 0) return; // a hidden tab: its scale is a placeholder, so Fit stays
+    setPxPerSecond(was.view.scale * was.fps);
+    setMiddle((was.size.w / 2 - was.view.offset.x) / was.view.scale / was.fps);
   }, [grew]);
   useLayoutEffect(() => {
-    shownView.current = { view, size: vp.size, scale, clips: model.clips.size };
+    shownView.current = nowShown;
   });
   // not the playhead: playing redraws only the ruler, the line and the clips it meets
   const scene = useMemo(
@@ -417,7 +434,7 @@ function TimelineBody() {
         lanes &&
         isOnScreen("timeline") &&
         what.pictures + what.sounds + what.unknown > 0
-          ? dropPlace(at, lanes, scroller.getBoundingClientRect(), layout, view)
+          ? dropPlace(at, lanes, scroller.getBoundingClientRect(), layout, view, fps)
           : null;
       if (!place) {
         setDrag(null);
@@ -427,13 +444,14 @@ function TimelineBody() {
       setDrag((d) =>
         d?.place.track === place.track &&
         d.place.frame === place.frame &&
+        d.place.fps === place.fps &&
         JSON.stringify(d.what) === JSON.stringify(what)
           ? d
           : { place, what },
       );
       return lane && refusesAll(lane, what) ? "refused" : place;
     },
-    [layout, model, view],
+    [layout, model, view, fps],
   );
   useLayoutEffect(
     () =>
@@ -538,6 +556,7 @@ function TimelineBody() {
         place: {
           track: hit.kind === "lane" ? hit.track : null,
           frame: frameUnderX(view, p.x),
+          fps,
         },
       });
     else return;
@@ -554,7 +573,13 @@ function TimelineBody() {
   const askedShow = useMemo(() => {
     if (!asked) return null;
     const length = newClipLength(fps);
-    const o = askedOutline({ model, layout, place: asked, what: drag?.what, length });
+    const o = askedOutline({
+      model,
+      layout,
+      place: placeAt(asked, fps),
+      what: drag?.what,
+      length,
+    });
     if ("refused" in o) return { ghost: null, snapX: null, refused: o.refused };
     const ghost = { x: frameX(view, o.from), w: framesPx(view, o.length), y: o.y };
     return { ghost, snapX: null, refused: null };

@@ -116,7 +116,7 @@ describe("importing files", () => {
   }, async () => {
     const rect = { id: "r", component: "Rect", from: 0, duration: 300, props: {} };
     const track = (id: string, clips: object[]) => ({ id, name: id, kind: "visual", clips });
-    const dir = project(timelineProject([track("low", [rect]), track("top", [])]));
+    const dir = project(timelineProject([track("low", [rect]), track("top", [])], { fps: 60 }));
     const files = outside({
       "one.png": pngFile(30, 20),
       "two.png": pngFile(60, 40),
@@ -151,16 +151,16 @@ describe("importing files", () => {
     expect(Math.abs(from - frame)).toBeLessThan(3);
     // one after another, five seconds each, at their own size
     expect(pictures).toMatchObject([
-      { component: "Image", from, duration: 150, props: { asset: ids[0], w: 30, h: 20 } },
+      { component: "Image", from, duration: 300, props: { asset: ids[0], w: 30, h: 20 } },
       {
         component: "Image",
-        from: from + 150,
-        duration: 150,
+        from: from + 300,
+        duration: 300,
         props: { asset: ids[1], w: 60, h: 40 },
       },
     ]);
     expect(tracks.filter((x) => x.kind === "audio").map((x) => x.clips)).toMatchObject([
-      [{ asset: ids[2], from, duration: 30 }],
+      [{ asset: ids[2], from, duration: 60 }],
     ]);
     // a sound's clip reads as its file, not its asset's id
     const shown = `[...document.querySelectorAll('${TL} .k-tlclip-name')].map((x) => x.textContent)`;
