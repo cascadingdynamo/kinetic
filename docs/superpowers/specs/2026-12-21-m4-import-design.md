@@ -1,6 +1,6 @@
 # M4 group 2: bring files in and place them
 
-**Status:** approved (owner, 2026-12-21), with the conditions under [Decisions](#decisions-owner-2026-12-21). No product code is written yet. Covers #436, #437, #438, #439 and #62 of the [approved scope](2026-12-16-m4-scope.md). Code facts were read at `e2caffc1`.
+**Status:** approved (owner, 2026-12-21), with the conditions under [Decisions](#decisions-owner-2026-12-21). Tasks 1 to 7 are built and released, except `starter_fonts` for agents, which goes with task 9, and the checks that are [still open](#required-before-import-is-called-complete); 8 (a missing file) and 10 (the rest of the Assets panel) are being built, and 9 (more starter fonts) is not started. Covers #436, #437, #438, #439 and #62 of the [approved scope](2026-12-16-m4-scope.md). Code facts were read at `e2caffc1`, before any of it was built.
 
 ## In short
 
@@ -249,17 +249,32 @@ So a stream costs nothing over `copyFile`, which gives neither progress nor canc
 
 ## Required before import is called complete
 
-These are requirements, not optional follow-ups (owner, 2026-12-21):
+These are requirements, not optional follow-ups (owner, 2026-12-21). Where each stands (2026-12-24):
 
-- **Memory with realistic large images,** measured in task 4 with 10, 20 and 40 photos of 12 and 48 MP. Report four numbers separately: during import, while editing idle, in the Preview and during export. The results decide whether an improvement is needed at once or deeper optimization belongs in M6.
-- **Photos from a real iPhone,** with their HDR layer and wide color.
-- **Windows and Linux:** import run there, and the HEIC explanation seen there.
+- **Memory with realistic large images,** measured in task 4 with 10, 20 and 40 photos of 12 and 48 MP. Report four numbers separately: during import, while editing idle, in the Preview and during export. The results decide whether an improvement is needed at once or deeper optimization belongs in M6. **Measured, except an export from the app, and 40 photos of 48 MP** ([below](#memory-with-large-photos)).
+- **Photos from a real iPhone,** with their HDR layer and wide color. **Open:** it needs a person with such photos ([the list for M4](2026-12-16-m4-scope.md#what-needs-a-person)).
+- **Windows and Linux:** import run there, and the HEIC explanation seen there. **Met by the window tests:** on every pull request that changes the app they run it on Windows and Linux, bring files in with the menu and by dropping them, and read the explanation for a dropped HEIC photo from the window. Not covered: the system's own file dialog and a drag from its file manager, as the tests stand in for both. They are on [the list for M4](2026-12-16-m4-scope.md#what-needs-a-person).
+
+### Memory with large photos
+
+The highest memory seen, in MB, as Activity Monitor counts it: of the whole app, and under Export of `kinetic export` with the app closed. Where there were three runs, their median. The pictures are JPEGs that the test makes, with the grain of a photo (2.6 MB a file for 12 MP, 10.4 MB for 48 MP), on one Mac with 24 GB: `npm run measure:import-memory`.
+
+| Photos | Import | Idle editing | Preview | Export, app closed | Runs |
+|---|---|---|---|---|---|
+| 10 of 12 MP | 1,174 | 1,274 | 1,412 | 1,316 | 3, on 2026-12-22 |
+| 20 of 12 MP | 1,702 | 1,795 | 2,094 | 1,959 | 3, on 2026-12-22 |
+| 40 of 12 MP | 2,864 | 3,306 | 3,209 | 3,108 | 3, on 2026-12-22 |
+| 10 of 48 MP | 2,866 | 3,176 | 3,262 | 3,102 | 3, on 2026-12-24 |
+| 20 of 48 MP | 5,126 | 5,956 | 5,421 | 5,601 | 1, on 2026-12-24 |
+
+- **An export from the app wasn't measured.** It draws in a process of its own, which holds the pictures a second time ([export design](2026-12-21-m4-export-design.md)). With 20 photos of 48 MP that would be about 10 GB.
+- **40 photos of 48 MP weren't run.** Going on from the last two rows they would need about 9.5 to 11.5 GB, close to half of that Mac's memory, so the owner is asked first.
+- **What was needed at once is in** ([#764](https://github.com/cascadingdynamo/kinetic/pull/764)): before it, each edit decoded every picture again. The numbers above are from after it.
+- **What is left is for M6, unless the two missing measurements say otherwise:** every picture is decoded at its full size and stays decoded, so memory grows with each photo, by 52 to 76 MB for 12 MP and 216 to 278 MB for 48 MP. On this Mac 20 photos of 48 MP worked, with 6 GB at the most. By the estimate above, forty wouldn't fit on a computer with 8 GB, and hardly on one with 16. Decoding at the size that is needed touches exact rendering.
 
 ## Not tested
 
-- **Memory with many large photos. This matters most.** The renderer keeps every picture decoded, at 4 bytes a pixel: 49 MB for 12 MP and 195 MB for 48 MP. By that arithmetic forty 48 MP photos need 7.8 GB. Task 4 measures it (see above). If an improvement is needed at once, decoding at a smaller size is its own task, as it touches exact rendering.
 - HEIC from a real iPhone (required, see above). Only generated files were used.
-- Anything on Windows or Linux (required, see above).
 - `libheif-js`, and slow, network or nearly full drives.
 - Which picture formats really open in the app's worker. The table follows the [HTML standard](https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html) and [MDN](https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Image_types).
 - Dragging, focus and screen readers: this design was made without opening a window. The mockup wasn't rendered either.
