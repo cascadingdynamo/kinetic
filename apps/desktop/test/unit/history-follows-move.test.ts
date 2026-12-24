@@ -7,6 +7,7 @@
  * from another process (`kinetic apply`) is told the way main tells it (`outsideChangeOf`).
  */
 
+import { Session } from "node:inspector";
 import { isDeepStrictEqual } from "node:util";
 import {
   applyBatchToText,
@@ -20,7 +21,6 @@ import { outsideChangeOf } from "../../src/main/project-write.js";
 import type { ProjectBatchMeta, ProjectPayload } from "../../src/shared/bridge.js";
 import {
   CALIBRATION_DECK_MS,
-  calibrationLoop,
   RELATIVE_COST_HANG_MS,
   relativeCost,
 } from "./helpers/relative-time.js";
@@ -91,6 +91,35 @@ beforeEach(async () => {
   );
 });
 afterEach(() => vi.unstubAllGlobals());
+
+/**
+ * Counts the calls of the app's own functions and callbacks, as V8 counts them for coverage: the
+ * same work gives the same count on a busy machine. Loops that call nothing and copies the
+ * engine makes itself aren't seen.
+ */
+function callCounter() {
+  const session = new Session();
+  session.connect();
+  session.post("Profiler.enable");
+  // `detailed` (counts per block) misses functions compiled before this
+  session.post("Profiler.startPreciseCoverage", { callCount: true, detailed: false });
+  return {
+    /** The calls since the last take. */
+    take(): number {
+      let calls = 0;
+      // answered before `post` returns: the session is on this thread
+      session.post("Profiler.takePreciseCoverage", (err, { result }) => {
+        if (err) throw err;
+        for (const script of result) {
+          if (!/[\\/]src[\\/]/.test(script.url) || script.url.includes("node_modules")) continue;
+          for (const f of script.functions) calls += f.ranges[0]?.count ?? 0;
+        }
+      });
+      return calls;
+    },
+    stop: () => session.disconnect(),
+  };
+}
 
 // ---- the title clip and its calls ----
 
@@ -1602,9 +1631,10 @@ describe("any sequence undoes back to where it started (#282)", () => {
 /**
  * What an undo costs as the history grows (re-review 1, N1): the steps stay until the project
  * closes, so a long agent session reaches thousands of writes, and planning an undo must not
- * read every write for every entry. Measured against the calibration loop (helpers/relative-time),
- * so a busy machine slows both alike; the plan an undo makes is `undoToReach`'s (the same
- * `closure` Undo runs before it writes).
+ * read every write for every entry. One undo's budget is measured against the calibration loop
+ * (helpers/relative-time), so a busy machine slows both alike; how the cost grows is counted in
+ * calls (`callCounter`). The plan an undo makes is `undoToReach`'s (the same `closure` Undo runs
+ * before it writes).
  */
 describe("undo cost after many writes (#282 fix round 2)", () => {
   /** The spec's budget for one undo, as calibration loops. */
@@ -1663,20 +1693,18 @@ describe("undo cost after many writes (#282 fix round 2)", () => {
         await longSession(n);
         const first = h.historyEntries()[0];
         if (!first) throw new Error("no entry");
+        const counter = callCounter();
         const reach = h.undoToReach(first.id);
+        const calls = counter.take();
+        counter.stop();
         expect(reach.chosen.size + reach.others.size).toBe(h.historyEntries().length);
-        const cost = relativeCost(
-          () => first.id,
-          (id) => h.undoToReach(id),
-          { rounds: 5, warmUp: 2 },
-        );
-        console.log(`undo-all plan, ${n} writes: ${cost.toFixed(2)} calibration loops`);
-        return cost;
+        console.log(`undo-all plan, ${n} writes: ${calls} calls`);
+        return calls;
       };
       const small = await costAt(WRITES / 4);
       const large = await costAt(WRITES);
-      // four times the writes: about four times the cost (the square would be sixteen)
-      expect(large / small).toBeLessThan(7);
+      // four times the writes: about four times the calls (the square would be sixteen)
+      expect(large / small).toBeLessThan(4.5);
       chooser(true);
       const first = h.historyEntries()[0];
       await h.undoTo(first?.id ?? 0);
@@ -1744,50 +1772,48 @@ describe("long histories while an agent saves (#282 fix round 4)", () => {
       if (c) c.props.h = v;
     });
 
+  /** The plan of all 2,000 writes at once took 27.5 calibration loops (2026-12-23): in a Steam
+      Deck's ms. It reads the clock about 3,500 times. */
+  const PLAN_MS = 27.5 * CALIBRATION_DECK_MS;
+  /** The spec's 50 ms for a page that stays responsive, as a share of that plan. */
+  const BLOCK_BUDGET = 50 / PLAN_MS;
+
   /**
-   * Measure each stretch of work, including setup and the final publication (#314). A timer
-   * gap includes however long the OS kept the process waiting after a yield, and a timer chain
-   * misses the last stretch. Wrap the real yield, excluding only the wait for its timer.
+   * The longest stretch of work between two turns of the page, as a share of all the work in
+   * `run`, setup and the final publication included (#314). Work is counted in calls
+   * (`callCounter`) and the clock moves only when the plan reads it, so the slices end at the
+   * same places on every machine. Wrap the real yield, leaving out what runs while it waits.
    */
   async function longestBlock(run: () => Promise<unknown>): Promise<number> {
     // beforeEach resets modules: spy on the same scheduler this history imported.
     const turns = await import("../../src/ui/history-turn.js");
     const next = turns.nextTurn;
-    let longest = 0;
-    let last = 0;
-    const measure = () => {
-      longest = Math.max(longest, performance.now() - last);
-    };
+    const counter = callCounter();
+    const stretches: number[] = [];
     const turn = vi.spyOn(turns, "nextTurn").mockImplementation(async () => {
-      measure();
+      stretches.push(counter.take());
       await next();
-      last = performance.now();
+      counter.take();
     });
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => (now += PLAN_MS / 3500));
     // An independent timer must run beyond the initial deferral of makePreview. Merely
     // awaiting resolved promises between slices would still starve the page.
     let beats = 0;
     const timer = setInterval(() => beats++, 0);
     try {
-      last = performance.now();
+      counter.take();
       await run();
-      measure();
+      stretches.push(counter.take());
       expect(beats).toBeGreaterThan(1);
     } finally {
       clearInterval(timer);
+      clock.mockRestore();
       turn.mockRestore();
+      counter.stop();
     }
-    const loops: number[] = [];
-    for (let i = 0; i < 9; i++) {
-      const t0 = performance.now();
-      calibrationLoop();
-      loops.push(performance.now() - t0);
-    }
-    loops.sort((a, b) => a - b);
-    return longest / (loops[4] as number);
+    return Math.max(...stretches) / stretches.reduce((a, b) => a + b);
   }
-  /** The spec's budget for a page that stays responsive, as calibration loops. */
-  const BLOCK_BUDGET_LOOPS = 50 / CALIBRATION_DECK_MS;
-
   const previewReady = (id: number) =>
     new Promise<void>((done) => {
       if (h.undoToPreview(id).others) return done();
@@ -1811,9 +1837,10 @@ describe("long histories while an agent saves (#282 fix round 4)", () => {
         h.aimUndoPreview(first.id);
         await previewReady(first.id);
       });
-      console.log(`preview of the first row, ${WRITES} writes: ${block.toFixed(2)} loops at most`);
-      // timing-budget: a ratio against the calibration loop, run in the same process
-      expect(block).toBeLessThan(BLOCK_BUDGET_LOOPS);
+      console.log(
+        `preview of the first row, ${WRITES} writes: ${(block * 100).toFixed(1)} % of it at most`,
+      );
+      expect(block).toBeLessThan(BLOCK_BUDGET);
       // the same rows the undo takes
       expect(h.undoToPreview(first.id).others).toEqual(h.undoToReach(first.id).others);
       // an agent's save of something the plan doesn't reach: still ready, nothing planned again
@@ -1826,8 +1853,8 @@ describe("long histories while an agent saves (#282 fix round 4)", () => {
         h.aimUndoPreview(first.id);
         await previewReady(first.id);
       });
-      // timing-budget: a ratio against the calibration loop, run in the same process
-      expect(again).toBeLessThan(BLOCK_BUDGET_LOOPS);
+      console.log(`planned again after a save it reaches: ${(again * 100).toFixed(1)} % at most`);
+      expect(again).toBeLessThan(BLOCK_BUDGET);
       h.aimUndoPreview(null);
     },
     RELATIVE_COST_HANG_MS,
