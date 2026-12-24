@@ -51,13 +51,15 @@ it("differs only in the graphics hardware when it encodes in software", async ()
   expect(soft).toEqual({ ...(plain as object), hardwareAcceleration: "prefer-software" });
 });
 
-it("gives the sound's encoder left and right as they are, each block after the last", async () => {
+it("gives the computer's own sound encoder a packet of silence, then left and right as they are, each block after the last", async () => {
   heard.samples = [];
   const { add } = soundSource();
   await add(Float32Array.of(0.25, 0.5, 0.75), Float32Array.of(-0.25, -0.5, -0.75));
   await add(Float32Array.of(1, 0), Float32Array.of(0, -1));
   await add(Float32Array.of(0.5), Float32Array.of(0));
+  const silence = Array(1024).fill(0);
   expect(heard.samples).toEqual([
+    { at: -1024, sides: [silence, silence] },
     {
       at: 0,
       sides: [
@@ -76,6 +78,12 @@ it("gives the sound's encoder left and right as they are, each block after the l
   ]);
 });
 
+it("gives Kinetic's own no silence: it puts its own first", async () => {
+  heard.samples = [];
+  await soundSource(true).add(new Float32Array(10), new Float32Array(10));
+  expect(heard.samples.map(({ at, sides }) => [at, sides[0]?.length])).toEqual([[0, 10]]);
+});
+
 it.each([false, true])(
   "leaves sound that waits in the encoder's queue as it was",
   async (addOn) => {
@@ -84,6 +92,7 @@ it.each([false, true])(
     const { add } = soundSource(addOn);
     for (const x of [0.25, 0.5, -0.75])
       await add(new Float32Array(2000).fill(x), new Float32Array(2000).fill(-x));
+    if (!addOn) for (const all of [heard.queue, heard.samples]) all.shift(); // the silence first
     for (const [i, sample] of heard.queue.entries())
       for (const planeIndex of [0, 1]) {
         const side = new Float32Array(2000);
@@ -117,8 +126,9 @@ it("puts the same faint noise under the sound of Kinetic's own encoder, however 
     expect(noise.slice(0, 1000).filter((x) => x > 0).length).toBeGreaterThan(900);
     expect(Math.max(...side.map(Math.abs))).toBe(1);
   }
-  // the computer's own encoder gets the sound as it is
-  expect(await made(3000, false)).toEqual([[...given], [...given]]);
+  // the computer's own encoder gets the sound as it is, after its packet of silence
+  const own = (await made(3000, false)).map((side) => side.slice(1024));
+  expect(own).toEqual([[...given], [...given]]);
 });
 
 const LC = [0x11, 0x90];

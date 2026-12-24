@@ -93,9 +93,10 @@ async function tryEncoder(
   }
 }
 
-/** A short click, and the sample it starts at on the left and on the right. */
+/** A short click, and the sample it starts at on the left and on the right. The first is where the
+    sound begins: an encoder that puts no silence first loses it. */
 const CLICK = Float32Array.from({ length: 24 }, (_, i) => 0.8 * Math.sin((Math.PI * i) / 24));
-const CLICKS = [2500, 5000] as const;
+const CLICKS = [0, 5000] as const;
 const POWER = CLICK.reduce((sum, x) => sum + x * x, 0);
 
 /** The moment of sound that is tried. It ends as far into a packet as the export's `samples` do:

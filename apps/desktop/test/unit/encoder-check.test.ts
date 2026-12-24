@@ -144,6 +144,12 @@ it("takes sound only when each side's click is in its place and as loud", () => 
   const moved = (by: number, level = 1) =>
     testSound(300).map((side) => side.map((_, i) => (side[i - by] ?? 0) * level));
   expect(testSound(300)[0]).toHaveLength(8 * 1024 + 300);
+  // what an encoder without a lead-in loses (Windows' own): the start of the sound
+  expect(
+    testSound(300)[0]
+      .subarray(0, 24)
+      .some((x) => x > 0.7),
+  ).toBe(true);
   for (const sides of [moved(0), moved(1), moved(-1, 0.9)]) checkSides(sides);
   for (const sides of [moved(2), moved(-1024), moved(0, 0.3), moved(0, 0), moved(0).reverse(), []])
     expect(() => checkSides(sides)).toThrow("The sound came back wrong");

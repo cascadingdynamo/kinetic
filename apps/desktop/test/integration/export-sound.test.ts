@@ -17,6 +17,7 @@ import {
 import { build } from "esbuild";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { wavFile } from "../helpers/sound-bytes.js";
+import { INTEGRATION_TIMEOUT_MS } from "../helpers/test-timeouts.js";
 import { type Driver, removeTestDir, startDriver } from "./electron-harness.js";
 
 const root = mkdtempSync(join(tmpdir(), "kinetic-export-sound-"));
@@ -133,16 +134,42 @@ window.result = (async () => {
     found.push(sides.map((side) => [...side]));
   }
   return { tracks: 2, found, end: await track.computeDuration(),
+    lead: -${SOUND_RATE} * (await track.getFirstTimestamp()),
     videoEnd: await video.computeDuration() };
 })();`,
     },
   });
   writeFileSync(join(dir, "decode.js"), script.outputFiles[0]?.text ?? "");
   writeFileSync(join(dir, "decode.html"), '<script src="./decode.js"></script>');
-  return driver.call<{ tracks: number; found: number[][][]; end: number; videoEnd: number }>({
+  return driver.call<{
+    tracks: number;
+    found: number[][][];
+    end: number;
+    lead: number;
+    videoEnd: number;
+  }>({
     cmd: "test-video",
     page: pathToFileURL(join(dir, "decode.html")).href,
   });
+}
+
+/** For the log, also when the test fails: what the encoder puts first, and the level of each 10 ms
+    after the start and after second 1, which hold the same beat. An encoder can lose the start. */
+async function tellStart(made: Made, r: Exported & { out: string }) {
+  const { found, lead } = await heard(made, r.out, [
+    [0, 9600],
+    [SOUND_RATE, 9600],
+  ]);
+  const levels = found.map(([left = []]) =>
+    Array.from({ length: 20 }, (_, i) => {
+      const part = left.slice(480 * i, 480 * (i + 1));
+      return Math.round(10 * Math.log10(part.reduce((sum, x) => sum + x * x, 0) / 480 + 1e-12));
+    }).join(" "),
+  );
+  const encoder = r.encoderCheck?.soundAddOn ? "Kinetic's own" : "the computer's";
+  console.info(
+    `export sound start, ${process.platform}, ${encoder} encoder: ${Math.round(lead)} samples of silence first; dB of each 10 ms from 0 s: ${levels[0]}; from 1 s: ${levels[1]}`,
+  );
 }
 
 /** Compares the file with the engine's mix of its `beats` around sample `at` of the video. */
@@ -200,6 +227,7 @@ it.each([
   ]);
   const whole = first === 0 && last === 10 * fps - 1;
   const r = await exportIt(made, whole ? {} : { range: { first, last } });
+  if (whole && r.ok) await tellStart(made, r);
   expect(r, JSON.stringify(r)).toMatchObject({
     ok: true,
     sound: { clips: 1, cut: 0, broken: [], heard: RIGHT },
@@ -248,36 +276,43 @@ it("makes a video without a sound track when nothing is heard", async () => {
   expect((await heard(made, r.out, [])).tracks).toBe(1);
 });
 
+/** A hang bound: with the encoder that comes with Kinetic, exporting half an hour and reading it back
+    took 82 s on a Linux CI runner, and the plain tests take up to twice as long on a busy one. */
+const HALF_HOUR_MS = 4 * INTEGRATION_TIMEOUT_MS;
 it.each([
   { fps: 1, seconds: 1800 },
   { fps: 60, seconds: 60 },
-])("keeps the last beat of $seconds s at $fps fps in place, adding under 350 MB", async (o) => {
-  const { fps, seconds } = o;
-  // a fresh app: one that has exported before uses that memory again, and little growth would show
-  await driver.quit();
-  driver = await startDriver();
-  const made = projectOf(fps, seconds * fps, { beat: beats(seconds, SOUND_RATE, 2) }, [
-    { asset: "beat", from: 0, duration: seconds * fps, volume: 1.4 },
-  ]);
-  const r = await exportIt(made, { measure: "left" });
-  expect(r, JSON.stringify(r).slice(0, 2000)).toMatchObject({
-    ok: true,
-    sound: { clips: 1, heard: RIGHT },
-  });
-  // for the log, also when it passes: each system and encoder has numbers of its own
-  const grown = (bytes: number) => Math.round((bytes - r.initial) / 1024 / 1024);
-  const encoder = r.encoderCheck?.soundAddOn ? "Kinetic's own" : "the computer's";
-  console.info(
-    `export memory, ${seconds} s at ${fps} fps: ${grown(r.peak)} MB more at the peak, ${grown(r.left)} MB left, ${r.looks} looks, ${encoder} sound encoder, ${process.platform}`,
-  );
-  // Half an hour of this sound takes 690 MB, decoded as well as mixed; a minute, too little to notice.
-  // What the export uses at any look, garbage and all.
-  expect.soft(r.peak - r.initial).toBeLessThan(350 * 1024 * 1024);
-  expect(r.looks).toBeGreaterThan(10);
-  // What is left near the end, once the page's garbage is collected.
-  expect.soft(r.left - r.initial).toBeLessThan(250 * 1024 * 1024);
-  await expectAsMixed(made, r.out, 0, [SOUND_RATE, (seconds - 1) * SOUND_RATE]);
-});
+])(
+  "keeps the last beat of $seconds s at $fps fps in place, adding under 350 MB",
+  async (o) => {
+    const { fps, seconds } = o;
+    // a fresh app: one that has exported before uses that memory again, and little growth would show
+    await driver.quit();
+    driver = await startDriver();
+    const made = projectOf(fps, seconds * fps, { beat: beats(seconds, SOUND_RATE, 2) }, [
+      { asset: "beat", from: 0, duration: seconds * fps, volume: 1.4 },
+    ]);
+    const r = await exportIt(made, { measure: "left" });
+    expect(r, JSON.stringify(r).slice(0, 2000)).toMatchObject({
+      ok: true,
+      sound: { clips: 1, heard: RIGHT },
+    });
+    // for the log, also when it passes: each system and encoder has numbers of its own
+    const grown = (bytes: number) => Math.round((bytes - r.initial) / 1024 / 1024);
+    const encoder = r.encoderCheck?.soundAddOn ? "Kinetic's own" : "the computer's";
+    console.info(
+      `export memory, ${seconds} s at ${fps} fps: ${grown(r.peak)} MB more at the peak, ${grown(r.left)} MB left, ${r.looks} looks, ${encoder} sound encoder, ${process.platform}`,
+    );
+    // Half an hour of this sound takes 690 MB, decoded as well as mixed; a minute, too little to notice.
+    // What the export uses at any look, garbage and all.
+    expect.soft(r.peak - r.initial).toBeLessThan(350 * 1024 * 1024);
+    expect(r.looks).toBeGreaterThan(10);
+    // What is left near the end, once the page's garbage is collected.
+    expect.soft(r.left - r.initial).toBeLessThan(250 * 1024 * 1024);
+    await expectAsMixed(made, r.out, 0, [SOUND_RATE, (seconds - 1) * SOUND_RATE]);
+  },
+  HALF_HOUR_MS,
+);
 
 it("mixes 40 sounds at once", async () => {
   const ids = Array.from({ length: 40 }, (_, i) => `s${i}`);
