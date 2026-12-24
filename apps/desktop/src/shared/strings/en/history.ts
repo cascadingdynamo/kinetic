@@ -151,6 +151,26 @@ export const history = {
     slot: "label",
     note: "History row: an effect (modifier: shadow, blur...) was added to a clip.",
   },
+  "history.op.addMarker": {
+    text: "Add Marker",
+    slot: "label",
+    note: "History row: a marker, a named moment on the Timeline, was added.",
+  },
+  "history.op.moveMarker": {
+    text: "Move Marker",
+    slot: "label",
+    note: "History row: a marker was put at another time.",
+  },
+  "history.op.removeMarker": {
+    text: "Remove Marker",
+    slot: "label",
+    note: "History row: a marker was removed.",
+  },
+  "history.op.setMarkerName": {
+    text: "Rename Marker",
+    slot: "label",
+    note: "History row: a marker got another name, or none.",
+  },
   "history.op.addTrack": {
     text: "Add Track",
     slot: "label",

@@ -158,6 +158,16 @@ function maker(next: () => number) {
       durationFrames: pick(["fit", 200]),
       background: "#101018",
     },
+    ...(chance(0.5)
+      ? {
+          markers: Array.from({ length: int(3) }, (_, i) => ({
+            ...extra(0.4),
+            id: `mk${i}`,
+            ...(chance(0.7) ? { name: text() } : {}),
+            frame: int(60),
+          })),
+        }
+      : {}),
     assets: [{ ...extra(0.4), id: "s1", type: "audio", path: `assets/${text()}.mp3` }],
     tracks: Array.from({ length: 1 + int(2) }, (_, t) => {
       const visual = chance(0.7);

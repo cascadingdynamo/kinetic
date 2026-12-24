@@ -179,6 +179,57 @@ describe("entry names use titles, never keys or ids (copy round, fix 1: I1, M1, 
   });
 });
 
+describe("markers in the conflict question", () => {
+  const doc = {
+    settings: { fps: 30 },
+    tracks: [],
+    markers: [
+      { id: "mk_goal", name: "Goal", frame: 212 },
+      { id: "mk_1", frame: 45 },
+    ],
+  };
+  const of = (...path: string[]) => ({ path: ["markers", ...path] });
+
+  it("a named one by its name in quotes, one without a name by its time, the list as all", () => {
+    expect(touchedName(of("mk_goal"), { doc })).toBe("Marker “Goal”");
+    expect(touchedName(of("mk_1", "frame"), { doc })).toBe("Marker at 1.50s");
+    expect(touchedName(of("mk_1"), { doc, timeFormat: "timecode" })).toBe("Marker at 00:00:01:15");
+    expect(touchedName(of(), { doc })).toBe("Markers");
+    expect(valuesText([of(), of("#order")], { doc })).toBe("Markers");
+    expect(valuesText([of("mk_goal", "frame"), of("mk_1")], { doc })).toBe(
+      "Marker “Goal” and Marker at 1.50s",
+    );
+  });
+
+  it("a long name is cut and a line break is a space, as in the draft review", () => {
+    const named = (name: string) => ({
+      doc: { ...doc, markers: [{ id: "mk_1", name, frame: 45 }] },
+    });
+    expect(touchedName(of("mk_1"), named("Big\n  goal"))).toBe("Marker “Big goal”");
+    expect(touchedName(of("mk_1"), named("a".repeat(300)))).toBe(`Marker “${"a".repeat(60)}…”`);
+  });
+
+  it("two of one name are told apart by their ids, as clips are", () => {
+    const markers = [...doc.markers, { id: "mk_2", name: "Goal", frame: 9 }];
+    expect(valuesText([of("mk_goal"), of("mk_2", "frame")], { doc: { ...doc, markers } })).toBe(
+      "Marker “mk_goal” and Marker “mk_2”",
+    );
+    // two values of one marker are one
+    expect(valuesText([of("mk_goal", "name"), of("mk_goal", "frame")], { doc })).toBe(
+      "Marker “Goal”",
+    );
+  });
+
+  it("one removed since keeps what it was called, at the frame rate it had then", () => {
+    const before = namesBefore(doc, [], [of("mk_goal"), of("mk_1")]);
+    const src = { doc: { ...doc, settings: { fps: 60 }, markers: [] }, earlier: [before] };
+    expect(touchedName(of("mk_goal"), src)).toBe("Marker “Goal”");
+    expect(touchedName(of("mk_1"), src)).toBe("Marker at 1.50s");
+    // nothing has it: its id, as for a track
+    expect(touchedName(of("mk_gone"), src)).toBe("Marker “mk_gone”");
+  });
+});
+
 describe("History names clips as the Timeline does (#552)", () => {
   it.each([
     [{ name: "Title", component: "Badge" }, "Title"],

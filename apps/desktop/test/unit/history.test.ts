@@ -1788,6 +1788,26 @@ describe("the conflict question names both edits (copy round, release 3)", () =>
     });
   });
 
+  it("a marker without a name is told by where it was last, in the user's time format", async () => {
+    const open = () => {
+      file = JSON.stringify({ ...DOC, markers: [{ id: "mk_1", frame: 45 }] });
+      h.gatePayload(payload({ reason: "open", writes: 0 }), deliver);
+    };
+    const move = (frame: number) => ({ type: "moveMarker", payload: { marker: "mk_1", frame } });
+    const body = (time: string) =>
+      `Claude changed Marker at ${time} after you. Undoing yours also undoes Claude's.`;
+    open();
+    await h.applyOp(move(90), "you");
+    await h.applyOp({ type: "removeMarker", payload: { marker: "mk_1" } }, "agent:Claude");
+    expect((await question("you"))?.body).toBe(body("3.00s"));
+    const format = await import("../../src/ui/settings/time-format.js");
+    vi.spyOn(format, "currentTimeFormat").mockReturnValue("timecode");
+    open();
+    await h.applyOp(move(90), "you");
+    await h.applyOp(move(120), "agent:Claude");
+    expect((await question("you"))?.body).toBe(body("00:00:04:00"));
+  });
+
   it("an agent's, then yours: Undo Agent Change names the agent's first", async () => {
     await h.applyOp(opacity(0.5), "agent:Claude");
     await h.applyOp(opacity(0.2), "you");

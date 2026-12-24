@@ -90,6 +90,17 @@ describe("serializeProject", () => {
     expect(Object.keys(o.prefs["acme.z.z"])).toEqual(["a", "b"]);
   });
 
+  it("writes markers between tracks and prefs, each one's keys in order", () => {
+    const j = {
+      prefs: { "acme.a.a": true },
+      markers: [{ note: 1, frame: 3, name: "Goal", id: "mk_1" }],
+      ...minimal(),
+    };
+    const o = JSON.parse(serializeProject(load(JSON.stringify(j))));
+    expect(Object.keys(o).slice(-3)).toEqual(["tracks", "markers", "prefs"]);
+    expect(Object.keys(o.markers[0])).toEqual(["id", "name", "frame", "note"]);
+  });
+
   it("keeps an own __proto__ key in prefs", () => {
     const text = JSON.stringify(minimal()).replace(
       /}$/,

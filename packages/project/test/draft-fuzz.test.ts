@@ -29,7 +29,14 @@ import { seeded } from "./random-edits.js";
 type Obj = Record<string, unknown>;
 type Clip = Obj & { id: string; from: number; duration: number; modifiers?: Obj[]; props?: Obj };
 type Track = Obj & { id: string; kind: string; clips: Clip[] };
-type Doc = { settings: Obj; assets: (Obj & { id: string })[]; tracks: Track[]; checks?: unknown };
+type Marker = Obj & { id: string };
+type Doc = {
+  markers?: Marker[];
+  settings: Obj;
+  assets: (Obj & { id: string })[];
+  tracks: Track[];
+  checks?: unknown;
+};
 type Step = { call: OperationCall; ids?: readonly string[]; choice?: "skip" };
 
 const docOf = (d: ProjectDoc) => d as unknown as Doc;
@@ -49,6 +56,7 @@ function anyCall(doc: Doc, rnd: () => number, n: number): OperationCall | null {
   const inside = v.from + int(0, v.duration - 1);
   const mod = v.modifiers?.length ? pick(v.modifiers).id : undefined;
   const two = [...new Set([one.id, pick(clips).id])];
+  const marker = doc.markers?.length ? pick(doc.markers).id : undefined;
   const key = pick(["x", "anchorX", "opacity", "rotation", "scale"]);
   const keyed = visual.flatMap((c) =>
     Object.entries({ ...(c.transform as Obj) }).flatMap(([name, value]) =>
@@ -136,6 +144,10 @@ function anyCall(doc: Doc, rnd: () => number, n: number): OperationCall | null {
     removeModifier: () => (mod ? { clip, modifier: mod } : null),
     moveModifier: () => (mod ? { clip, modifier: mod, index: 0 } : null),
     setModifierEnabled: () => (mod ? { clip, modifier: mod, enabled: false } : null),
+    addMarker: () => ({ marker: { name: `M${n}`, frame: int(0, 400) } }),
+    setMarkerName: () => (marker ? { marker, name: pick([`R${n}`, null]) } : null),
+    moveMarker: () => (marker ? { marker, frame: int(0, 400) } : null),
+    removeMarker: () => (marker ? { marker } : null),
     addAsset: () => ({ asset: { type: "image", path: `x${n}.png` } }),
     removeAsset: () => ({ asset: pick(doc.assets).id }),
     updateSettings: () =>
@@ -235,6 +247,16 @@ function unlike(seen: [Doc, Doc], written: [Doc, Doc]): string[] {
     if (sameDocument(a.settings[k], b.settings[k])) continue;
     same(`settings.${k}`, b.settings[k], y.settings[k]);
     if (k === "durationFrames") same("the clips a length is for", placesOf(b), placesOf(y));
+  }
+  const markers = (d: Doc) => new Map((d.markers ?? []).map((m) => [m.id, m]));
+  const [ma, mb, my] = [markers(a), markers(b), markers(y)];
+  for (const id of new Set([...ma.keys(), ...mb.keys()])) {
+    const [old, now, there] = [ma.get(id), mb.get(id), my.get(id)];
+    if (!rate || a.settings.fps !== b.settings.fps || sameDocument(old, now)) continue;
+    if (!old || !now) same(`marker ${id}`, now, there);
+    else
+      for (const k of ["name", "frame"])
+        if (!sameDocument(old[k], now[k])) same(`marker ${id}.${k}`, now[k], there?.[k]);
   }
   if (!sameDocument(a.checks, b.checks)) {
     same("checks", b.checks, y.checks);

@@ -71,13 +71,24 @@ function track(t: Track): Obj {
     trailing newline. For projects Kinetic makes (templates), which hold no -0: JSON.stringify
     writes it as 0. Changes to a file go through the text writer, which keeps it (#264). */
 export function serializeProject(proj: Project): string {
-  const out = ordered(proj, ["schemaVersion", "settings", "assets", "tracks", "prefs"], (k, v) => {
-    if (k === "settings")
-      return ordered(v as object, ["width", "height", "fps", "durationFrames", "background"], same);
-    if (k === "assets") return (v as object[]).map((a) => ordered(a, ["id", "type", "path"], same));
-    if (k === "tracks") return (v as Track[]).map(track);
-    if (k === "prefs") return sortedKeys(v as object);
-    return v;
-  });
+  const out = ordered(
+    proj,
+    ["schemaVersion", "settings", "assets", "tracks", "markers", "prefs"],
+    (k, v) => {
+      if (k === "settings")
+        return ordered(
+          v as object,
+          ["width", "height", "fps", "durationFrames", "background"],
+          same,
+        );
+      if (k === "assets")
+        return (v as object[]).map((a) => ordered(a, ["id", "type", "path"], same));
+      if (k === "markers")
+        return (v as object[]).map((m) => ordered(m, ["id", "name", "frame"], same));
+      if (k === "tracks") return (v as Track[]).map(track);
+      if (k === "prefs") return sortedKeys(v as object);
+      return v;
+    },
+  );
   return `${JSON.stringify(out, null, 2)}\n`;
 }

@@ -211,6 +211,11 @@ export const REBASE: Readonly<Record<string, Rule>> = {
   addAsset: "frameless",
   removeAsset: "frameless",
   restoreAsset: "frameless",
+  // a marker is on the project's time: a clip's move leaves it where it is
+  addMarker: "frameless",
+  setMarkerName: "frameless",
+  moveMarker: "frameless",
+  removeMarker: "frameless",
   muteCheck: "frameless",
   unmuteCheck: "frameless",
   // forward edits (an undo never holds them; #248's replay of a draft will): their frame moves

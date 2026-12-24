@@ -11,6 +11,7 @@ import type { NameSource } from "./history-names.js";
 import { pageComponents } from "./page-components.js";
 import { listSettings } from "./settings/registry.js";
 import { keyText, valueText } from "./settings/text.js";
+import { currentTimeFormat } from "./settings/time-format.js";
 import { useStore } from "./store.js";
 
 /** A project setting's title in the current language, or undefined for an id nothing declares. */
@@ -39,5 +40,6 @@ export function pageNames(
     settingValue,
     checkTitle: titleOfCheck,
     keyText: extensionText,
+    timeFormat: currentTimeFormat(),
   };
 }
