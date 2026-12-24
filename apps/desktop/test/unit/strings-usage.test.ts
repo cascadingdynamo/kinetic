@@ -2,7 +2,7 @@
 /**
  * The key-usage check (#21, docs/guide/strings.md): every key the code uses is in the English
  * strings file, and every key there is used. A key is used by a `t("…")` call (`api.t(`,
- * `t?.(` and `t("…" as StringKey)` too) or as a key-shaped value of a text object key
+ * `t?.(`, `t("…" as StringKey)` and `ownText("…")` too) or as a key-shaped value of a text object key
  * (`title: "settings.section.video"`: registries keep keys and `t` reads them later). A raw key in
  * a JSX attribute is not a use: it would show the key itself, and the literal-text guard reports it. It reads every script under `src/ui` and `src/shared`.
  * A computed key (`t(key)`) names no key here; the literal-text guard reports it.
@@ -31,6 +31,7 @@ export function usedKeys(src: string): string[] {
   return [
     ...new Set([
       ...keyCalls(src).flatMap((c) => (c.key === null ? [] : [c.key])),
+      ...[...src.matchAll(/\bownText\(\s*"([^"]+)"/g)].map((m) => m[1] as string),
       ...textLiterals(src)
         .filter((h) => h.where === "key" && KEY_SHAPE.test(h.text))
         .map((h) => h.text),
@@ -58,6 +59,7 @@ describe("usedKeys", () => {
     expect(usedKeys('<b title={t?.("a.b")} />')).toEqual(["a.b"]);
     expect(usedKeys('t("a.b" as StringKey)')).toEqual(["a.b"]);
     expect(usedKeys("t(`a.b`)")).toEqual(["a.b"]);
+    expect(usedKeys('ownText("a.b", { n })')).toEqual(["a.b"]);
   });
 
   it("counts no raw key in a JSX attribute as used: the guard reports it", () => {

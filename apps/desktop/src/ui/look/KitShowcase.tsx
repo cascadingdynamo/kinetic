@@ -36,7 +36,9 @@ import {
   FileMissingIcon,
   FilterIcon,
   FolderIcon,
+  FontIcon,
   HistoryIcon,
+  ImageIcon,
   InfoIcon,
   KeepOnTopIcon,
   KeyframeIcon,
@@ -63,6 +65,7 @@ import {
   SettingsIcon,
   ShieldAlertIcon,
   SoloIcon,
+  SoundIcon,
   SpeakerIcon,
   SpeakerOffIcon,
   StepBackIcon,
@@ -108,7 +111,7 @@ import { Select } from "./kit/Select.js";
 import { Slider } from "./kit/Slider.js";
 import { StatusItem } from "./kit/StatusItem.js";
 import { TextField } from "./kit/TextField.js";
-import { TimelineClip } from "./kit/TimelineClip.js";
+import { TimelineClip, Wave } from "./kit/TimelineClip.js";
 import { TimelineLane } from "./kit/TimelineLane.js";
 import { Toast, type ToastAction, ToastStack } from "./kit/Toast.js";
 import { Toggle } from "./kit/Toggle.js";
@@ -970,6 +973,10 @@ export function KitShowcase({
         <div className="k-kit-row">
           <FoldDemo />
         </div>
+        {/* a sound's waveform in a row's small place (the Assets panel) */}
+        <div className="k-kit-wave">
+          <Wave fill heights={[0.1, 0.5, 0.9, 0.6, 0.3, 0.7, 0.4, 0.8, 0.2, 0.05]} span={10} />
+        </div>
       </section>
 
       <section className="k-kit-panel" aria-label="Menu and toasts">
@@ -1297,6 +1304,15 @@ export function KitShowcase({
           </Tile>
           <Tile name="PinIcon">
             <PinIcon />
+          </Tile>
+          <Tile name="ImageIcon">
+            <ImageIcon />
+          </Tile>
+          <Tile name="SoundIcon">
+            <SoundIcon />
+          </Tile>
+          <Tile name="FontIcon">
+            <FontIcon />
           </Tile>
           <Tile name="FileMissingIcon">
             <FileMissingIcon />

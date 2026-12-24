@@ -542,7 +542,13 @@ describe("release workflow", () => {
     expect(jobs.dryRun["runs-on"]).toBe("ubuntu-24.04");
     expect(buildAction.runs.using).toBe("composite");
     const run = runOf(buildAction.runs.steps);
-    const order = ["wine", "npm ci", "npm run package", "scripts/package/verify.mjs"];
+    const order = [
+      "wine",
+      "npm ci",
+      "npm run package",
+      "scripts/package/verify.mjs",
+      "scripts/package/aac-source.mjs make apps/desktop/release/source",
+    ];
     const at = order.map((w) => run.indexOf(w));
     for (const i of at) expect(i).toBeGreaterThan(-1);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
@@ -556,6 +562,10 @@ describe("release workflow", () => {
     const upload = jobs.package.steps.find((s) => /gh release upload/.test(s.run ?? ""))?.run ?? "";
     expect(upload).toContain('"$OUT/latest.yml"');
     expect(upload).toContain('"$OUT/latest-linux.yml"');
+    // the sound encoder's source, which publishing requires
+    expect(upload).toContain(
+      '"apps/desktop/release/source/Kinetic-$VERSION-aac-encoder-source.tar.gz"',
+    );
     expect(upload).not.toMatch(/\[ -f /);
   });
 

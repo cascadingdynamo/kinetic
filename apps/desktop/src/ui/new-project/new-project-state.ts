@@ -6,6 +6,7 @@
  * chosen while the query hides its card, and Create still makes it. A name error never disables
  * Create: pressing it goes to the name field instead (`pressCreate`).
  */
+import { fold } from "../../shared/fold.js";
 import { t, type UiText } from "../../shared/strings/index.js";
 import {
   type CreateResult,
@@ -138,11 +139,6 @@ export function setParent(
   const set = new Set(taken);
   const name = def && !f.nameTyped ? defaultNameOf(def, set) : f.name;
   return { ...f, parent, taken: set, name };
-}
-
-/** Text for matching: no accents, lower case, trimmed. */
-function fold(s: string): string {
-  return s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
 }
 
 /** The templates whose title holds `query` (any case, any accents); all for an empty query. */

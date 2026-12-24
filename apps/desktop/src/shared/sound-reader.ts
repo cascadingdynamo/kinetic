@@ -15,8 +15,12 @@ import { takeTurns } from "./take-turns.js";
 
 /** Decoded sound kept, over all files: about 170 stretches of 48 kHz stereo. */
 const MAX_DECODED = 64 * 1_048_576;
-/** Files kept open, each with a worker (a few MB) and 1 MB undecoded. Asks for more wait their turn. */
-const MAX_OPEN = 16;
+/** Files kept open unless who makes a `SoundFiles` says otherwise, each with a worker (a few MB) and
+    1 MB undecoded. Asks for more wait their turn. */
+export const MAX_OPEN = 16;
+/** Bytes of all open files together, from which on no more than `MAX_OPEN` stay open: a long MP3 takes
+    memory by its size. 40 of 17 MB took 2.5 GB at the peak, measured in Node. */
+const MAX_OPEN_BYTES = 700_000_000;
 /** Asks to main at a time for one file. */
 const MAX_ASKS = 2;
 /** The worker's own computing for one answer, in ticks of 0.1 s: 5 s, and one more for each MB of
@@ -28,9 +32,10 @@ const STUCK_TICKS = 100;
 
 /**
  * `missing`: no file there. `changed`: not the file the project was read with. `unreadable`: it
- * can't be opened as a sound. `broken`: it opened, but can't be read from sample `at` on.
+ * can't be opened as a sound. `broken`: it opened, but can't be read from sample `at` on. `slow`: its
+ * disk gives nothing any more (main says so to an export only).
  */
-export type SoundProblem = "missing" | "changed" | "unreadable" | "broken";
+export type SoundProblem = "missing" | "changed" | "unreadable" | "broken" | "slow";
 
 export class SoundError extends Error {
   constructor(
@@ -51,11 +56,28 @@ export interface SoundFacts {
   channels: number;
 }
 
+const { port1: nobody, port2: gone } = new MessageChannel();
+gone.close();
+/**
+ * Gives the memory of arrays back at once, by sending them to nobody: they are empty from then on.
+ * An export makes hundreds of MB of them within seconds, and the collector comes late. Their own
+ * `transfer(0)` isn't enough: the browser keeps what came in a message until it collects.
+ *
+ * Never listen on `nobody` or close it: Chromium then sends nothing and empties nothing, without an
+ * error. Each array needs a buffer of its own and is released once.
+ */
+export function release(arrays: readonly Float32Array[]): void {
+  nobody.postMessage(
+    null,
+    arrays.map(({ buffer }) => buffer as ArrayBuffer),
+  );
+}
+
 export type AskSound = (sound: string, position: number, length: number) => Promise<SoundPiece>;
 
 /** The page's end of a file's worker. */
 export interface SoundWorker {
-  postMessage(m: ToSoundWorker): void;
+  postMessage(m: ToSoundWorker, transfer?: Transferable[]): void;
   terminate(): void;
   onmessage: ((e: MessageEvent<FromSoundWorker>) => void) | null;
   onerror: ((e: ErrorEvent) => void) | null;
@@ -65,7 +87,7 @@ const startWorker = (): SoundWorker => new Worker("sound-worker.js", { type: "mo
 
 /** Why main gave no bytes. */
 class NoPiece extends Error {
-  constructor(readonly problem: "missing" | "changed" | "unreadable") {
+  constructor(readonly problem: Exclude<SoundProblem, "broken">) {
     super(`No piece: ${problem}`);
   }
 }
@@ -88,7 +110,8 @@ class SoundFile {
   private started = false;
   /** Pieces the worker waits for. */
   private wanted = 0;
-  private size = 0;
+  /** Its bytes, once main gave the first piece. */
+  size = 0;
   private clock: ReturnType<typeof setInterval> | undefined;
   private ticks = 0;
   /** Ticks in which someone waited, since main last gave a piece. */
@@ -165,7 +188,8 @@ class SoundFile {
       this.size = piece.size;
       this.wanted--;
       this.unanswered = 0;
-      this.worker.postMessage({ type: "piece", id, piece });
+      // handed over, not copied: nobody here reads it again
+      this.worker.postMessage({ type: "piece", id, piece }, [piece.bytes.buffer as ArrayBuffer]);
       return;
     }
     const reason = piece && "reason" in piece ? piece.reason : "changed";
@@ -281,6 +305,9 @@ export class SoundFiles {
   constructor(
     private readonly ask: AskSound,
     private readonly start: () => SoundWorker = startWorker,
+    private readonly places = MAX_OPEN,
+    /** Decoded seconds kept, over all files, where `MAX_DECODED` allows more. */
+    private readonly seconds = Number.POSITIVE_INFINITY,
   ) {}
 
   /** Opens a sound and decodes its first packet: `missing`, `changed` or `unreadable` otherwise. */
@@ -384,8 +411,7 @@ export class SoundFiles {
   private fileOf(sound: string): SoundFile | undefined {
     let file = this.files.get(sound);
     if (!file) {
-      const open = [...this.files.values()].filter((other) => other.open);
-      if (open.length >= MAX_OPEN) {
+      for (let open = this.opened(); !this.hasPlace(open); open = this.opened()) {
         const [idle, stuck] = [open.find((other) => other.idle), open.find((other) => other.stuck)];
         if (idle) this.drop(idle);
         else if (stuck) stuck.giveWay();
@@ -396,6 +422,16 @@ export class SoundFiles {
     this.files.delete(sound);
     this.files.set(sound, file);
     return file;
+  }
+
+  private opened(): SoundFile[] {
+    return [...this.files.values()].filter((file) => file.open);
+  }
+
+  /** Whether one more may be opened beside these. */
+  private hasPlace(open: readonly SoundFile[]): boolean {
+    if (open.length >= this.places) return false;
+    return open.length < MAX_OPEN || open.reduce((n, { size }) => n + size, 0) < MAX_OPEN_BYTES;
   }
 
   /** A place may be free: those who wait look again, first come, first served. */
@@ -423,10 +459,16 @@ export class SoundFiles {
       });
     }
     this.stretches.set(key, kept);
-    for (const [old, { bytes: size }] of this.stretches) {
-      if (this.decoded <= MAX_DECODED || old === key) break;
+    for (const [old, { promise, bytes: size }] of this.stretches) {
+      const fits = this.decoded <= MAX_DECODED && this.stretches.size <= this.seconds;
+      if (fits || old === key) break;
       this.stretches.delete(old);
       this.decoded -= size;
+      // `samples` copies as soon as it is there: whoever waits for it already comes before this
+      promise.then(
+        ({ channels }) => release(channels),
+        () => {},
+      );
     }
     return kept.promise;
   }

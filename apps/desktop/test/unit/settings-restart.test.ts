@@ -315,7 +315,7 @@ describe("restartKinetic", () => {
       notes: [],
       failedClips: 0,
       unlikeFrames: null,
-      soundsLeftOut: 0,
+      sound: null,
     });
     expect(toasts.splice(0).map(([text]) => text)).toEqual(["Exported a.mp4"]);
     await restartKinetic();

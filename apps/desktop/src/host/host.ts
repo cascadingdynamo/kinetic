@@ -6,10 +6,13 @@
  * file whose own code doesn't end makes the project unrenderable, with that file named. Any other phase that makes no
  * progress for `stallTimeoutMs` fails the job. A heartbeat tells main this page itself is alive.
  */
-import { type ClipError, quoted, say } from "@kinetic/engine";
+import { type ClipError, quoted, sampleAtFrame, say } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import { PRINT_BYTES, PRINT_CANVAS } from "../shared/frame-prints.js";
 import { SlowDraw } from "../shared/render-recovery.js";
+import { SoundPrinter, unlikeMoments } from "../shared/sound-prints.js";
+import { release, SoundFiles } from "../shared/sound-reader.js";
+import { exportSoundProblems } from "../shared/sound-words.js";
 import {
   type Expected,
   pictureOf,
@@ -32,7 +35,8 @@ import {
 } from "../worker/protocol.js";
 import { type VideoEncoderBackend, WebCodecsMp4Encoder } from "./encoder.js";
 import { checkEncoder } from "./encoder-check.js";
-import { exportSamples, printer } from "./export-comparison.js";
+import { exportSamples, exportSound, printer } from "./export-comparison.js";
+import { BadSoundsError, ExportMix, placesFor, secondsFor } from "./export-mix.js";
 import type { HostApi } from "./host-api.js";
 
 const api = (window as unknown as { hostApi: HostApi }).hostApi;
@@ -83,7 +87,7 @@ function log(
   api.diagnostics({ type: "log", payload, jobId });
 }
 
-type Job = Exclude<HostJob, { type: "cancel" | "strip" | "compare" | "try-encoder" }>;
+type Job = Exclude<HostJob, { type: "cancel" | "strip" | "compare" | "listen" | "try-encoder" }>;
 
 /** The render host's rule for its skips (`skipsFor` in `main/render-host.ts`). */
 const until = say`its code or project.json changes`;
@@ -98,6 +102,11 @@ class Run {
   private readonly watchdogErrors: ClipError[] = [];
   private problems: Problem[] | undefined;
   private encoder: VideoEncoderBackend | undefined;
+  private mix: ExportMix | undefined;
+  /** The export waits for a sound now. */
+  private hearing = false;
+  /** Pieces of sounds that main hasn't answered yet. */
+  private asked = 0;
   private drawn: OffscreenCanvasRenderingContext2D | undefined;
   /** The prints of the frames drawn so far, for main's check of every frame of the file. */
   private prints: { print: ReturnType<typeof printer>; bytes: Uint8Array } | undefined;
@@ -164,7 +173,28 @@ class Run {
     this.arm(ms, () => this.fatal(`rendering made no progress for ${ms} ms while ${phase}`));
   }
 
+  /** The same for one sound, but not while main reads: it limits each read from the disk itself. */
+  private soundGuard(): void {
+    if (this.asked > 0) this.disarm();
+    else this.stallGuard("reading a sound");
+    this.hearing = true;
+  }
+
+  private async askSound(asset: string, position: number, length: number) {
+    // it can also be for a sound that nobody waits for any more: then other work has the timer
+    const guard = () => this.hearing && this.soundGuard();
+    this.asked++;
+    guard();
+    try {
+      return await api.sound(this.job.jobId, asset, position, length);
+    } finally {
+      this.asked--;
+      guard();
+    }
+  }
+
   private disarm(): void {
+    this.hearing = false;
     clearTimeout(this.timer);
     this.timer = undefined;
     this.notice.clear();
@@ -173,6 +203,7 @@ class Run {
   private end(): void {
     if (this.ended) return;
     void this.encoder?.cancel().catch(() => {});
+    this.mix?.close();
     this.disarm();
     this.worker?.terminate();
     this.worker = undefined;
@@ -180,13 +211,14 @@ class Run {
     this.onEnd();
   }
 
-  private fatal(message: string, blocked = false, problem?: Problem): void {
+  private fatal(message: string, blocked = false, problems?: Problem[], sounds = false): void {
     this.reply({
       type: "fatal",
       jobId: this.job.jobId,
       message,
       ...(blocked ? { blocked } : {}),
-      ...(problem ? { problem } : {}),
+      ...(problems ? { problems } : {}),
+      ...(sounds ? { sounds } : {}),
     });
     this.end();
   }
@@ -197,13 +229,9 @@ class Run {
     this.arm(ms, () => {
       const message = say`${quoted(file)} didn't finish loading in ${ms / 1000} s: a loop that never ends, or slow code outside draw`;
       log(this.job.jobId, "warn", "stopped a component that didn't finish loading", { file });
-      this.fatal(message, true, {
-        severity: "error",
-        code: "component-build",
-        message,
-        path: [],
-        file,
-      });
+      this.fatal(message, true, [
+        { severity: "error", code: "component-build", message, path: [], file },
+      ]);
     });
   }
 
@@ -320,6 +348,16 @@ class Run {
   }
 
   private encoderFailed(error: unknown) {
+    if (error instanceof BadSoundsError) {
+      const { assets } = this.job.load.project as { assets: { id: string; path: string }[] };
+      this.fatal(
+        error.message,
+        true,
+        exportSoundProblems(assets, error.sounds, this.job.stallTimeoutMs / 1000),
+        true,
+      );
+      return;
+    }
     this.fatal(
       say`The video encoder failed (${quoted(describe(error).message)}). Try the export again.`,
     );
@@ -364,7 +402,26 @@ class Run {
         throw new Error("The export was stopped");
     });
     try {
-      await this.encoder.start(job.video, job.software);
+      if (job.sound) {
+        this.mix = new ExportMix(
+          job.sound,
+          new SoundFiles(
+            (asset, at, length) => this.askSound(asset, at, length),
+            undefined,
+            placesFor(job.sound),
+            secondsFor(job.sound),
+          ),
+          () => this.soundGuard(),
+        );
+        await this.mix.open();
+        this.stallGuard("starting the encoder");
+      }
+      const samples = job.sound?.length;
+      await this.encoder.start(job.video, {
+        ...(job.software ? { software: true } : {}),
+        ...(samples === undefined ? {} : { samples }),
+        ...(job.soundAddOn ? { soundAddOn: true } : {}),
+      });
       if (!this.ended) this.draw(job);
     } catch (error) {
       this.encoderFailed(error);
@@ -402,6 +459,18 @@ class Run {
         }
       }
       await encoder.addFrame(m.bitmap, this.next - job.first);
+      if (job.sound && this.mix) {
+        const { fps } = job.video;
+        const until = sampleAtFrame(this.next + 1, fps) - job.sound.start;
+        for (let more = true; more && !this.ended; ) {
+          this.stallGuard("mixing the sound");
+          const block = await this.mix.next(until);
+          this.stallGuard("encoding the sound");
+          if (block && !this.ended) await encoder.addSound(block.left, block.right);
+          if (block) release([block.left, block.right]);
+          more = block !== null;
+        }
+      }
     } catch (error) {
       this.encoderFailed(error);
       return;
@@ -418,7 +487,7 @@ class Run {
     }
     this.stallGuard("finishing the file");
     try {
-      await encoder.finish();
+      const { delay } = await encoder.finish();
       this.encoder = undefined;
       let drawn: Uint8Array | undefined;
       if (!this.ended && job.pairs && this.drawn) {
@@ -435,6 +504,17 @@ class Run {
         jobId: job.jobId,
         frames: done,
         clipErrors: [...this.errors.values()],
+        ...(this.mix
+          ? {
+              sound: {
+                delay,
+                cut: this.mix.cut,
+                silent: this.mix.print.silent,
+                broken: this.mix.brokenOff(job.video.fps),
+              },
+              mixed: this.mix.print.bytes,
+            }
+          : {}),
         ...(drawn ? { drawn } : {}),
         ...(this.prints ? { prints: this.prints.bytes } : {}),
       });
@@ -603,6 +683,34 @@ async function drawStrip({ width, height, crop, cells }: StripPicture): Promise<
   return stripPng(ctx);
 }
 
+/** Reads a checked export through the job's own channel. */
+const readerOf = (jobId: number) => async (position: number, length: number) => {
+  const bytes = await api.sample(jobId, position, length);
+  if (!bytes) throw new Error("The export sample is unavailable");
+  return bytes;
+};
+
+async function listenTo(
+  { jobId, size, samples, mixed }: Extract<HostJob, { type: "listen" }>,
+  signal: AbortSignal,
+) {
+  const print = new SoundPrinter(samples);
+  await exportSound({ size, samples, signal, read: readerOf(jobId) }, (left, right) =>
+    print.add(left, right),
+  );
+  const unlike: number[] = [];
+  let rested = performance.now();
+  for (const moments of unlikeMoments(mixed, print.bytes)) {
+    unlike.push(...moments);
+    if (performance.now() - rested < 100) continue;
+    // a long sound takes seconds: the page must stay alive for main, and hear a cancel
+    await new Promise((done) => setTimeout(done));
+    signal.throwIfAborted();
+    rested = performance.now();
+  }
+  return { silent: print.silent, unlike };
+}
+
 async function compareExport(
   { jobId, every, pairs, drawn, first, video, size }: Extract<HostJob, { type: "compare" }>,
   signal: AbortSignal,
@@ -620,11 +728,7 @@ async function compareExport(
         ? Array.from({ length: video.total }, (_, i) => i)
         : (pairs?.frames.map((f) => f - first) ?? []),
       signal,
-      async read(position, length) {
-        const bytes = await api.sample(jobId, position, length);
-        if (!bytes) throw new Error("The export sample is unavailable");
-        return bytes;
-      },
+      read: readerOf(jobId),
     },
     async (at, sample) => {
       if (print && prints)
@@ -649,7 +753,12 @@ api.onJob((job) => {
     runs.get(job.jobId)?.cancel();
     return;
   }
-  if (job.type === "strip" || job.type === "compare" || job.type === "try-encoder") {
+  if (
+    job.type === "strip" ||
+    job.type === "compare" ||
+    job.type === "listen" ||
+    job.type === "try-encoder"
+  ) {
     const { jobId } = job;
     const stop = new AbortController();
     runs.set(jobId, {
@@ -660,11 +769,17 @@ api.onJob((job) => {
     });
     const answer: Promise<HostReply> =
       job.type === "try-encoder"
-        ? checkEncoder(job.video, stop.signal).then((r) => ({ type: "encoder", jobId, ...r }))
-        : (job.type === "strip"
-            ? drawStrip(job.strip).then((png) => ({ png }))
-            : compareExport(job, stop.signal)
-          ).then((r) => ({ type: "strip", jobId, ...r }));
+        ? checkEncoder(job.video, stop.signal, undefined, job.sound?.length).then((r) => ({
+            type: "encoder",
+            jobId,
+            ...r,
+          }))
+        : job.type === "listen"
+          ? listenTo(job, stop.signal).then((r) => ({ type: "heard", jobId, ...r }))
+          : (job.type === "strip"
+              ? drawStrip(job.strip).then((png) => ({ png }))
+              : compareExport(job, stop.signal)
+            ).then((r) => ({ type: "strip", jobId, ...r }));
     answer.then(
       (r) => {
         if (runs.delete(jobId)) api.reply(r);

@@ -9,7 +9,14 @@ import { setTimeout as pause } from "node:timers/promises";
 import type { WaveformKey } from "../shared/bridge.js";
 import type { SoundPiece } from "../shared/sound-piece.js";
 import { MAX_WAVEFORM_MB } from "../shared/waveform-limits.js";
-import { diskOf, inTurn as diskTurn, lookInTurn, noteDisk } from "./disk-turns.js";
+import {
+  diskOf,
+  inTurn as diskTurn,
+  gave,
+  lookInTurn,
+  noteDisk,
+  unlessSilent,
+} from "./disk-turns.js";
 import type { LoadedProject } from "./project-folder.js";
 import {
   audioFilesOf,
@@ -22,6 +29,9 @@ import {
 const MAX_BYTES = MAX_WAVEFORM_MB * 1_000_000;
 /** Bytes of a waveform's file read in one turn. */
 const CHUNK = 1_048_576;
+/** Bytes of a sound that an export reads in one go: so little that only a disk that is as good as
+    gone gives none of them within the export's limit. */
+const SMALL_READ = 65_536;
 /** Longer than one step of the clock that files get their times from: 15.6 ms on Windows, up to 10 on
     Linux. Two writes within a step leave the same times, so a version counts once it is this old. */
 const CLOCK_STEP_MS = 20;
@@ -39,7 +49,11 @@ export class WaveformFiles {
   private readonly ended = new AbortController();
   private closed = false;
 
-  async refresh(files: ReadonlyMap<string, WaveformSource>): Promise<Record<string, string>> {
+  /** The token of each file. `limit`: as in `lookInTurn`; a file that wasn't looked at has none. */
+  async refresh(
+    files: ReadonlyMap<string, WaveformSource>,
+    limit?: number,
+  ): Promise<Record<string, string>> {
     const paths = new Map<string, string | null>();
     const sources = new Map<string, string>();
     const disks = new Map<string, string>();
@@ -58,7 +72,7 @@ export class WaveformFiles {
     let look = plain;
     for (let looks = 1; look.length > 0; looks++) {
       const young: typeof plain = [];
-      await lookInTurn(look, on, true, async ([id, file]) => {
+      const lookAt = async ([id, file]: [string, string]) => {
         if (this.closed) return;
         const token = await stat(file, { bigint: true }).then(
           (s) => {
@@ -75,12 +89,16 @@ export class WaveformFiles {
           () => createHash("sha256").update(file).digest("hex"),
         );
         sources.set(id, token);
-      });
+      };
+      await lookInTurn(look, on, true, lookAt, limit);
       if (this.closed || looks === MOST_LOOKS) break;
       look = young;
       if (look.length > 0) await pause(CLOCK_STEP_MS);
     }
-    for (const [id, file] of plain) paths.set(sources.get(id) as string, file);
+    for (const [id, file] of plain) {
+      const token = sources.get(id);
+      if (token !== undefined) paths.set(token, file);
+    }
     if (this.closed) return {};
     this.files = paths;
     this.disks = disks;
@@ -163,16 +181,42 @@ export class WaveformFiles {
   }
 
   /** Part of a sound for playing or exporting it, without the waveform's limits on the whole file.
-      `root` is the project's folder. A token that isn't one of its current files' has changed. */
-  piece(root: string, token: unknown, position: unknown, length: unknown): Promise<SoundPiece> {
+      `root` is the project's folder. A token that isn't one of its current files' has changed.
+      `limit`: the milliseconds after which a disk that gives nothing makes the answer `slow`. Left
+      out (the Preview, which goes on without a late sound), it waits without an end. */
+  async piece(
+    root: string,
+    token: unknown,
+    position: unknown,
+    length: unknown,
+    limit?: number,
+  ): Promise<SoundPiece> {
     const disk = (typeof token === "string" && this.disks.get(token)) || "none";
+    const most = limit === undefined ? Number.POSITIVE_INFINITY : SMALL_READ;
+    const how = { most, gave: () => gave(disk) };
+    const read = async (): Promise<{ piece: SoundPiece }> => ({
+      piece: await this.pieceInTurn(disk, root, token, position, length, how),
+    });
+    const answer = limit === undefined ? await read() : await unlessSilent(disk, limit, read);
+    return answer ? answer.piece : { reason: "slow" };
+  }
+
+  private pieceInTurn(
+    disk: string,
+    root: string,
+    token: unknown,
+    position: unknown,
+    length: unknown,
+    how: Parameters<typeof readSoundPiece>[7],
+  ): Promise<SoundPiece> {
     return inTurn(disk, async () => {
       if (this.closed) return null;
       const file = typeof token === "string" ? this.files.get(token) : undefined;
       if (file === undefined) return { reason: "changed" };
       if (file === null) return { reason: "read" };
       const [key, { checks, ended }] = [token as string, this];
-      const piece = await readSoundPiece(root, file, key, checks, ended.signal, position, length);
+      const { signal } = ended;
+      const piece = await readSoundPiece(root, file, key, checks, signal, position, length, how);
       if (this.closed) return null;
       return this.files.has(key) ? piece : { reason: "changed" };
     });
@@ -180,16 +224,27 @@ export class WaveformFiles {
 }
 
 /** The sounds of one export, by asset id: the files of its own read of the project, as they are
-    when this is called. */
-export async function exportSounds(p: LoadedProject) {
+    when this is called. `limit`: a disk that gives nothing for so many milliseconds is waited for no
+    more, and its sounds are `slow`. */
+export async function exportSounds(p: LoadedProject, limit: number) {
   const files = new WaveformFiles();
-  const tokens = new Map(Object.entries(await files.refresh(audioFilesOf(p))));
+  const sounds = audioFilesOf(p);
+  const tokens = new Map(Object.entries(await files.refresh(sounds, limit)));
+  const silent = new Set(
+    [...(p.silentSounds ?? []), ...sounds.keys()].filter((id) => !tokens.has(id)),
+  );
   return {
-    async piece(asset: unknown, position: unknown, length: unknown): Promise<SoundPiece> {
+    /** `limit`: as in `WaveformFiles.piece`. */
+    async piece(
+      asset: unknown,
+      position: unknown,
+      length: unknown,
+      limit: number,
+    ): Promise<SoundPiece> {
       const token = tokens.get(asset as string);
       return token === undefined
-        ? { reason: "missing" }
-        : files.piece(p.dir, token, position, length);
+        ? { reason: silent.has(asset as string) ? "slow" : "missing" }
+        : files.piece(p.dir, token, position, length, limit);
     },
     close: () => files.close(),
   };

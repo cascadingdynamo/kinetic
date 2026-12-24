@@ -16,6 +16,7 @@ import {
   readlinkSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
@@ -141,6 +142,7 @@ vi.mock("electron", () => {
 });
 
 import { type AppExportHost, registerAppExport, videoName } from "../../src/main/app-export.js";
+import { inTurn } from "../../src/main/disk-turns.js";
 import { PARTIAL_TAG } from "../../src/main/export-partial.js";
 import { createJobs } from "../../src/main/jobs.js";
 import { RenderHost } from "../../src/main/render-host.js";
@@ -153,6 +155,7 @@ import {
   SOUND_CHANNEL,
 } from "../../src/worker/protocol.js";
 import { wavFile } from "../helpers/sound-bytes.js";
+import { fakeTimeIo } from "./helpers/fake-time-io.js";
 
 const SESSION = 7;
 const FRAMES = 4;
@@ -291,8 +294,8 @@ afterEach(async () => {
 });
 
 describe("room for the video", () => {
-  const room = (total = 1800) =>
-    call("exports:room", SESSION, { width: 1080, height: 1920, fps: 30, total });
+  const room = (total = 1800, sound = false) =>
+    call("exports:room", SESSION, { width: 1080, height: 1920, fps: 30, total, sound });
   it("is said for the folder shown: enough, maybe short, or too little to start", async () => {
     expect(await room()).toBeNull(); // no folder shown yet
     await place();
@@ -304,6 +307,10 @@ describe("room for the video", () => {
     const short = (await room()) as { missing: number; refused: boolean };
     expect(short.refused).toBe(true);
     expect(short.missing).toBeGreaterThan(100e6);
+    const missing = async (sound: boolean) =>
+      ((await room(1800, sound)) as { missing: number }).missing;
+    // a minute at 192 kbit/s
+    expect((await missing(true)) - (await missing(false))).toBeCloseTo(1.44e6, -1);
     await expect(call("exports:room", SESSION, { width: 1080 })).rejects.toThrow("expects");
   });
 });
@@ -324,7 +331,7 @@ describe("a first export", () => {
         warnings: [],
         notes: [],
         failedClips: 0,
-        soundsLeftOut: 0,
+        sound: null,
       },
       bytes: video("My Film.mp4").length,
     });
@@ -337,21 +344,60 @@ describe("a first export", () => {
     expect(noted()).toEqual([]);
   });
 
-  it("counts the sounds that the video lacks", async () => {
-    writeFileSync(join(dir, "a.wav"), wavFile(100));
-    const clips = [0, 1].map((n) => ({ id: `c${n}`, asset: "a", from: n, duration: 1 }));
-    save(
-      dir,
-      {},
-      {
-        assets: [{ id: "a", type: "audio", path: "a.wav" }],
-        tracks: [{ id: "t", name: "Sound", kind: "audio", clips }],
-      },
-    );
+  it("tells what is wrong with the sound apart from how the video was made", async () => {
     await place();
-    expect(await exported()).toMatchObject({ state: "done", soundsLeftOut: 2 });
-    const range = { first: 1, last: 2 };
-    expect(await exported({ name: "part", range })).toMatchObject({ soundsLeftOut: 1 });
+    const video = { fps: 30, first: 0, last: 3, frames: 4, seconds: 1, bytes: 9 };
+    const broken = [{ clipId: "a", asset: "x", frame: 2 }];
+    const unlike = [{ first: 1, last: 2 }];
+    const HEARD = { silent: false, wronglySilent: false };
+    const LOST = { silent: true, wronglySilent: true };
+    const cases = [
+      [{ software: true, space: { free: 6e8, estimate: 2e8 } }, [], [/Space/, /graphics/], null],
+      [
+        { sound: { clips: 1, cut: 7, broken: [], heard: null } },
+        ...[[], [/couldn't be read back/], { cut: 7, broken: 0, ...HEARD, unlike: null }],
+      ],
+      [
+        { soundUnchecked: true, sound: { clips: 1, cut: 0, broken: [], heard: null } },
+        ...[[], [/no clear answer/], { cut: 0, broken: 0, ...HEARD, unlike: null }],
+      ],
+      [
+        // as silent as the project: nothing is wrong with the video
+        {
+          sound: {
+            clips: 1,
+            cut: 0,
+            broken: [],
+            heard: { silent: true, wronglySilent: false, unlike: [] },
+          },
+        },
+        ...[
+          [],
+          [/Nothing can be heard/],
+          { cut: 0, broken: 0, silent: true, wronglySilent: false, unlike: 0 },
+        ],
+      ],
+      [
+        // the comparison missed it, but the mix can be heard
+        { sound: { clips: 1, cut: 0, broken: [], heard: { ...LOST, unlike: [] } } },
+        ...[[/Nothing can be heard/], [], { cut: 0, broken: 0, ...LOST, unlike: 0 }],
+      ],
+      [
+        { sound: { clips: 1, cut: 0, broken, heard: { ...LOST, unlike } } },
+        [/Nothing can be heard/, /isn't what was mixed/, /silent in the video from frame 2/],
+        ...[[], { cut: 0, broken: 1, ...LOST, unlike: 1 }],
+      ],
+    ] as const;
+    for (const [n, [found, warnings, notes, sound]] of cases.entries()) {
+      const answer = { problems: [], clipErrors: [], unlikeFrames: [], video, ...found };
+      const made = vi
+        .spyOn(RenderHost.prototype, "exportMp4")
+        .mockResolvedValueOnce(answer as never);
+      const end = await exported({ name: `v${n}` });
+      made.mockRestore();
+      const like = (all: readonly RegExp[]) => all.map((w) => expect.stringMatching(w));
+      expect(end).toMatchObject({ warnings: like(warnings), notes: like(notes), sound });
+    }
   });
 
   it("remembers the folder and name for that project, while the folder is there", async () => {
@@ -423,6 +469,11 @@ describe("what doesn't start", () => {
     save(dir, { background: "black" });
     expect(await start()).toMatchObject({
       problem: { code: "export.blocked", message: expect.stringContaining("#RRGGBB") },
+    });
+    const gone = ["a", "b"].map((id) => ({ id, type: "audio", path: `${id}.wav` }));
+    save(dir, {}, { assets: gone });
+    expect(await start()).toMatchObject({
+      problem: { message: expect.stringMatching(/a\.wav.*; .*b\.wav/) },
     });
   });
 
@@ -889,6 +940,57 @@ export default defineComponent({ name: "dot-${word}", props: {}, draw() {} });`;
     host.loads = async () => {};
     await exported({ name: "b" });
     expect(pieces[1]).toMatchObject({ seconds: 200 / 8000 });
+  });
+
+  it("doesn't wait for ever for a sound whose disk is dead: it goes on, and the sound is slow", async () => {
+    writeFileSync(join(dir, "a.wav"), wavFile(100));
+    save(dir, {}, { assets: [{ id: "a", type: "audio", path: "a.wav" }] });
+    await place();
+    let piece: unknown;
+    const run = host.run as (job: Extract<HostJob, { type: "export" }>) => void;
+    host.run = async (job: Extract<HostJob, { type: "export" }>) => {
+      piece = await host.sound(job.jobId, "a", 0, 10);
+      run(job);
+    };
+    const { promise, resolve: back } = Promise.withResolvers<void>();
+    void inTurn(String(statSync(dir, { bigint: true }).dev), true, () => promise);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      expect(await fakeTimeIo().run(start(), 60_000)).toMatchObject({ ok: true });
+    } finally {
+      vi.useRealTimers();
+      await vi.waitFor(() => expect(now()?.state).not.toBe("running"));
+      back();
+    }
+    expect(piece).toEqual({ reason: "slow" });
+  });
+
+  it("names every sound that stops it, within a limit", async () => {
+    await place();
+    const say = (n: number) => async (job: Extract<HostJob, { type: "export" }>) => {
+      const { jobId } = job;
+      host.says({ type: "loaded", jobId, components: {}, problems: [] });
+      const problems = Array.from({ length: n }, (_, i) => ({
+        severity: "error",
+        code: "unreadable-asset-file",
+        message: `Sound ${i} ${"is slow".repeat(10)}`,
+        path: [],
+      }));
+      host.says({ type: "fatal", jobId, message: "no", blocked: true, sounds: true, problems });
+    };
+    host.run = say(40);
+    const failed = async () => {
+      const end = await exported();
+      expect.assert(end.state === "failed");
+      expect(end.problem.code).toBe("export.badSounds");
+      return end.problem.message;
+    };
+    const all = await failed();
+    for (let i = 0; i < 40; i++) expect(all).toContain(`Sound ${i} `);
+    host.run = say(400);
+    const some = await failed();
+    expect(some.length).toBeLessThanOrEqual(8000);
+    expect(some).toMatch(/; and \d+ more$/);
   });
 
   it("is one version of it, also when another program saves it while it is read", async () => {

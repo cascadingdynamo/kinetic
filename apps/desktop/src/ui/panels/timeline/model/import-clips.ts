@@ -2,7 +2,6 @@
     and the clips they become (`clipsOf`), placed by the Add menu's landing rule: the pictures one
     after another on one track, each sound on a track of its own. A font is no clip. */
 import type { OperationCall, OperationContext } from "@kinetic/project";
-import type { ImportedAsset } from "../../../../shared/imports.js";
 import { MAX_SOUND_SECONDS } from "../../../../shared/readable-sounds.js";
 import type { View } from "../../../look/kit/viewport-math.js";
 import { frameUnderX } from "./frames.js";
@@ -34,6 +33,12 @@ export function refusesAll(lane: TimelineModel["tracks"][number], d: Dragged): b
   const takes = (kind: NewClip["kind"], count: number) => count > 0 && !laneRefuses(lane, kind);
   return !takes("visual", d.pictures + d.unknown) && !takes("audio", d.sounds + d.unknown);
 }
+
+/** What placing needs to know of an asset. */
+export type PlacedAsset =
+  | { kind: "image"; asset: string; width: number; height: number }
+  | { kind: "audio"; asset: string; seconds: number }
+  | { kind: "font"; asset: string };
 
 type Box = Pick<DOMRect, "left" | "right" | "top" | "bottom">;
 const inBox = (b: Box, p: { x: number; y: number }) =>
@@ -80,11 +85,17 @@ export function askedOutline(o: {
   return { from, length, y: layout.lanes.find((l) => l.track === lane?.id)?.y ?? layout.height };
 }
 
+/** Where clips go with no pointer: at the playhead, on the track with focus where it takes them. */
+export interface PlayheadPlace {
+  frame: number;
+  focused: string | undefined;
+}
+
 export function clipsOf(
-  files: readonly ImportedAsset[],
+  files: readonly PlacedAsset[],
   at: {
     model: TimelineModel;
-    place: PointerPlace;
+    place: PointerPlace | PlayheadPlace;
     fps: number;
     video: { width: number; height: number };
     /** A picture's length, in frames. */
@@ -95,17 +106,20 @@ export function clipsOf(
   },
 ): { calls: OperationCall[]; clips: string[] } {
   const { model, place, newId } = at;
+  const pointer = "track" in place ? place : undefined;
+  const focused = "track" in place ? undefined : place.focused;
   const calls: OperationCall[] = [];
   const clips: string[] = [];
   let made = 0;
   const used = new Set<string>();
   /** At the pointer, but where a clip without a pointer goes from a lane of the other kind, and
       from one that has a sound of this drop. */
-  const spotFor = (clip: NewClip) => {
-    const lane = model.tracks.find((t) => t.id === place.track);
+  const spotFor = (asked: NewClip) => {
+    const clip = { ...asked, focused };
+    const lane = pointer && model.tracks.find((t) => t.id === pointer.track);
     const elsewhere = lane && (used.has(lane.id) || laneRefuses(lane, clip.kind) === "kind");
     const free = { ...model, tracks: model.tracks.filter((t) => !used.has(t.id)) };
-    return landing(free, clip, elsewhere ? undefined : place);
+    return landing(free, clip, elsewhere ? undefined : pointer);
   };
   const trackFor = (track: string | null, kind: NewClip["kind"]): string => {
     if (track !== null) return track;

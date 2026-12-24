@@ -255,7 +255,7 @@ describe.each([
   /** The Edit preset as laid out in this window (every test starts from it). */
   let home = "";
   const reset = async () => {
-    await a.ui(`${L}.reset(); true`);
+    await a.ui(`${L}.reset(); ${L}.closePanel("assets"); true`); // one panel in each group
     await a.settle();
   };
   beforeAll(async () => {
@@ -593,7 +593,7 @@ describe.each([
   });
 
   it("Compact: Timeline into the Live Checks strip, after its last tab", async () => {
-    await a.ui(`${L}.applyPreset("Compact"); true`);
+    await a.ui(`${L}.applyPreset("Compact"); ${L}.closePanel("assets"); true`);
     await settled();
     const ck = await ui<string>(GROUP_OF("checks"));
     const strip = await ui<(Rect & { panel: string })[]>(STRIP_TABS("checks"));
@@ -621,7 +621,7 @@ describe.each([
   });
 
   it("Compact: Timeline into the Live Checks strip at index 1: Inspector makes room and is drawn whole", async () => {
-    await a.ui(`${L}.applyPreset("Compact"); true`);
+    await a.ui(`${L}.applyPreset("Compact"); ${L}.closePanel("assets"); true`);
     await settled();
     type Tab = Rect & { panel: string; room: boolean; shown: number };
     const strip = await ui<Tab[]>(STRIP_TABS("checks"));
@@ -1503,7 +1503,7 @@ describe.each([
     await a?.quit("cleanup");
   });
   beforeEach(async () => {
-    await a.ui(`${L}.reset(); true`);
+    await a.ui(`${L}.reset(); ${L}.closePanel("assets"); true`); // one panel in each group
     await settled();
     await a.ui("document.activeElement?.blur(); true");
   });
@@ -1615,7 +1615,7 @@ describe("unmounting the dock mid-drag", () => {
   beforeAll(async () => {
     a = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800] });
     await a.waitFor(READY, { label: "dock ready" });
-    await a.ui(`${L}.reset(); true`);
+    await a.ui(`${L}.reset(); ${L}.closePanel("assets"); true`); // one panel in each group
     await a.settle();
   });
   afterAll(async () => {

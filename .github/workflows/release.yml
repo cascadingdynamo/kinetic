@@ -182,6 +182,8 @@ jobs:
             "$OUT/kinetic_${VERSION}_amd64.deb"
             "$OUT/latest.yml"
             "$OUT/latest-linux.yml"
+            # the source of the sound encoder in the packages; publish checks the draft's copy
+            "apps/desktop/release/source/Kinetic-$VERSION-aac-encoder-source.tar.gz"
           )
           # Never upload to a published release.
           DRAFT_ID="$(gh release view "v$VERSION" --json databaseId,isDraft --jq 'select(.isDraft) | .databaseId')"

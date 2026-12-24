@@ -86,8 +86,8 @@ export interface StoreState {
   /** Problems main found (JSON syntax, bundling, asset files). */
   problems: Problem[];
   /** Problems the preview worker found loading the current project (schema, props, unknown
-      components, fonts/images that don't decode). Cleared by every payload. Show
-      `allProblems(state)`, not either list alone. */
+      components, fonts/images that don't decode). Every payload clears them but those of a file with
+      the same bytes (`stillSo`). Show `allProblems(state)`, not either list alone. */
   workerProblems: Problem[];
   /** Sounds the Preview can't play (`ui/preview/sound/preview-sound.ts`), kept over a reload until
       it has looked again. */
@@ -261,6 +261,18 @@ export function allProblems(
   return all;
 }
 
+/** What the worker found of the files that are the same in `load`: true until it answers again, so
+    their badges don't blink at each edit. */
+function stillSo({ project, workerProblems }: StoreState, load: LoadPayload): Problem[] {
+  const files = ({ assets }: LoadPayload) =>
+    new Map(assets.map((a) => [a.id, `${a.kind} ${a.contentHash}`]));
+  if (!project || !workerProblems.some((p) => p.asset !== undefined)) return [];
+  const [was, now] = [files(project.load), files(load)];
+  return workerProblems.filter(
+    ({ asset }) => asset !== undefined && was.has(asset) && was.get(asset) === now.get(asset),
+  );
+}
+
 /** Whether there is anything to play: an open project longer than 0 frames (#273). The Play
     button, Space and the Play commands all ask this. */
 export const canPlay = (s: Pick<StoreState, "project">): boolean =>
@@ -333,7 +345,10 @@ export const useStore = create<StoreState>()((set, get) => ({
         opens: p.reason === "open" ? s.opens + 1 : s.opens,
         ...(p.reason === "open" ? { soundProblems: [] } : {}),
         problems: p.problems,
-        workerProblems: crashProblems(load.recovery, []),
+        workerProblems: [
+          ...crashProblems(load.recovery, []),
+          ...(p.reason === "open" ? [] : stillSo(s, load)),
+        ],
         clipErrors: withCrashes([], heldClips(load)),
         checksSettled:
           load.readOnly !== undefined ||
@@ -377,10 +392,13 @@ export const useStore = create<StoreState>()((set, get) => ({
       });
     }
     if (p.reason === "gone") extra.push(gone());
-    set({
+    set((s) => ({
       problems: [...p.problems, ...extra],
-      workerProblems: crashProblems(get().project?.load.recovery, []),
-    });
+      workerProblems: [
+        ...crashProblems(s.project?.load.recovery, []),
+        ...(s.project ? stillSo(s, s.project.load) : []),
+      ],
+    }));
   },
 
   setRenderState(previewId, recovery) {
@@ -389,7 +407,7 @@ export const useStore = create<StoreState>()((set, get) => ({
     const load = { ...project.load, recovery };
     set({
       project: { ...project, load },
-      workerProblems: crashProblems(recovery, []),
+      workerProblems: [...crashProblems(recovery, []), ...stillSo(get(), load)],
       clipErrors: withCrashes(
         clipErrors.filter((e) => e.kind !== "crashed"),
         heldClips(load),

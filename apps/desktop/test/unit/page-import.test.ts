@@ -292,6 +292,18 @@ describe("an import", () => {
     await done;
   });
 
+  it("tells who asked which assets are new, and opens no dialog without a project", async () => {
+    choose.mockResolvedValue(2);
+    imports([picture(0), picture(1, { already: true })]);
+    expect(await chooseAndImport()).toEqual(["a0"]);
+    made = false;
+    expect(await chooseAndImport()).toEqual([]);
+    choose.mockClear();
+    useStore.setState({ project: null });
+    expect(await chooseAndImport()).toEqual([]);
+    expect(choose).not.toHaveBeenCalled();
+  });
+
   it("starts nothing in a read-only project, nor after a canceled dialog", async () => {
     choose.mockResolvedValue(0);
     await chooseAndImport();

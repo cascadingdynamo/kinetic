@@ -28,6 +28,7 @@ import { StatusItem } from "../look/kit/StatusItem.js";
 import { Tooltip } from "../look/kit/Tooltip.js";
 import {
   doneWords,
+  factLines,
   failureWords,
   percentText,
   problemLines,
@@ -200,9 +201,11 @@ function Done({ run }: { run: Of<"done"> }) {
       <div className="k-export-facts">
         {problems.length > 0 ? t("export.done.facts.flawed", facts) : t("export.done.facts", facts)}
       </div>
-      {run.unlikeFrames === null && (
-        <div className="k-export-facts">{t("export.done.frames.unchecked")}</div>
-      )}
+      {factLines(run).map((fact) => (
+        <div key={fact} className="k-export-facts">
+          {fact}
+        </div>
+      ))}
       {notes.map((n) => (
         <Notice key={n} tone="warn" icon={<AlertIcon />} text={n} live={false} as="div" />
       ))}

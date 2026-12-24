@@ -979,6 +979,10 @@ textarea {
 .k-rowbtn:active:not([aria-disabled="true"]) {
   background: var(--k-press);
 }
+/* The row a list's keys act on (`treeItem.selected`), pointed at or not. */
+.k-rowbtn[role="treeitem"][aria-selected="true"] {
+  background: var(--k-press);
+}
 /* Nothing to choose now: no hover, and the pointer says so; the row's words keep their colour. */
 .k-rowbtn[aria-disabled="true"] {
   cursor: default;
@@ -2104,6 +2108,11 @@ textarea {
   height: calc(100% - var(--k-tlclip-keys-top) - var(--k-tlclip-wave-gap));
   overflow: visible;
   pointer-events: none;
+}
+.k-tlclip-wave-fill {
+  width: 100%;
+  height: calc(100% - 2 * var(--k-space-1));
+  overflow: visible;
 }
 .k-tlclip-wave-mid {
   stroke: var(--k-tlclip-wave);
@@ -3265,6 +3274,10 @@ button.k-status-item--bad:hover {
 .k-kit-tlclips {
   position: relative;
   height: calc(var(--k-tl-lane-h) * 2);
+}
+.k-kit-wave {
+  width: var(--k-asset-pic-w);
+  height: var(--k-asset-pic-h);
 }
 .k-kit-scrubbers {
   display: grid;
