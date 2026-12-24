@@ -1183,6 +1183,20 @@ textarea {
   color: var(--k-faint);
   background: var(--k-panel);
 }
+/* A text of several lines (TextField `multiline`): one line is as tall as any field and its words
+   sit where a one-line field's do; it grows with the lines to four, then scrolls inside. The
+   scrollbar's room is always held and takes the place of the end padding. */
+.k-input--lines {
+  field-sizing: content;
+  height: auto;
+  min-height: var(--k-control-h);
+  max-height: calc(var(--k-control-h) + 3lh);
+  padding-block: calc((var(--k-control-h) - 1lh) / 2 - var(--k-line-w));
+  padding-right: 0;
+  resize: none;
+  overflow: hidden auto;
+  scrollbar-gutter: stable;
+}
 /* A field with a prefix (TextField `prefix`, the palette's ask stage): the box draws the field's
    frame, the same border, fill and focus ring as `.k-input`, and the prefix, the text and the end
    sit in one row inside it. */

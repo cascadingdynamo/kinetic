@@ -28,7 +28,7 @@ const twoWrites = { timeoutMs: INPUT_WAIT_MS + slowWritesMs(2, slow) };
 const { project, openTimeline } = timelineWindows();
 const EMPTY = timelineProject([{ id: "main", name: "Main", kind: "visual", clips: [] }]);
 const DOC = `${STORE}.project.load.project`;
-const TEXT_FIELD = `document.querySelector('[data-inspector-section="inspector.content"] input[type="text"]')`;
+const TEXT_FIELD = `document.querySelector('[data-inspector-section="inspector.content"] textarea')`;
 const NO_CLIPS = `${TL} .k-tl-empty`;
 const run = (a: AppHarness, id: string) =>
   a.ui(`window.__kineticTest.api.runCommand(${JSON.stringify(id)}).then(() => 0)`);
