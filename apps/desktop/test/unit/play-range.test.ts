@@ -156,7 +156,7 @@ describe("the range's commands", () => {
     await runCommand("playback.setIn");
     useStore.getState().setFrame(60);
     await runCommand("playback.setOut");
-    expect(local.get(PLAY_RANGE_ID)).toEqual({ in: 20, out: 60 });
+    expect(local.get(PLAY_RANGE_ID)).toEqual({ in: 20, out: 60, fps: 30 });
     expect(activeRange()).toEqual({ in: 20, out: 60 });
     expect(isAvailable(command("playback.clearRange") as never)).toBe(true);
     await runCommand("playback.clearRange");

@@ -299,7 +299,7 @@ const bridge: KineticBridge = {
     cacheRead: (name, owner) => ipcRenderer.invoke("project:cacheRead", name, owner),
     cacheWrite: (name, bytes, owner) =>
       ipcRenderer.invoke("project:cacheWrite", name, bytes, owner),
-    setLocalPref: (id, value) => ipcRenderer.invoke("project:setLocalPref", id, value),
+    setLocalPref: (id, value, over) => ipcRenderer.invoke("project:setLocalPref", id, value, over),
   },
   code: {
     list: () => ipcRenderer.invoke("code:list"),

@@ -292,7 +292,8 @@ describe("errors", () => {
 
   it("an M4A that lost its end is broken from there, and good before it", async () => {
     const file = soundFixture("tone.m4a");
-    const { sounds } = soundsOf({ a: file.subarray(0, Math.round(file.length * 0.7)) });
+    const cut = file.subarray(0, Math.round(file.length * 0.7));
+    const { sounds } = soundsOf({}, async (_, at, length) => pieceOf(cut, at, length, 3.5));
     const e = (await failure(sounds.samples("a", 0, RATE * 5))) as { at: number };
     expect(e).toMatchObject({ problem: "broken" });
     expect(e.at).toBeGreaterThan(RATE);

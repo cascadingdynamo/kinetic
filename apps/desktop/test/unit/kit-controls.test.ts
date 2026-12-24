@@ -589,6 +589,25 @@ describe("MoreButton", () => {
     expect(rule(".k-morebtn .k-badge-slot")).toMatch(/width:\s*auto/);
     expect(more(3)).toContain('aria-label="3 more tabs"');
   });
+
+  it("marks a state of what it lists beside its chevron, not as a warning", () => {
+    const html = renderToStaticMarkup(
+      h(MoreButton, {
+        count: 3,
+        label: u("3 more, muted"),
+        state: h("i", { id: "off" }),
+        expanded: false,
+        onOpen: () => {},
+      }),
+    );
+    expect(html).toContain(
+      '<span class="k-morebtn-state" aria-hidden="true"><i id="off"></i></span>',
+    );
+    // the button's own face is as it is without a state
+    expect(html).toContain("k-badge--dim");
+    expect(html).toMatch(/<svg.*<span class="k-badge-count">3<\/span>/);
+    expect(more(3)).not.toContain("k-morebtn-state");
+  });
 });
 
 describe("Menu height", () => {

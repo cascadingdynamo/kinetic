@@ -169,6 +169,11 @@ export const preview = {
     slot: "aria",
     note: "Name and tooltip for the Preview menu of controls that do not fit under the picture.",
   },
+  "preview.more.muted": {
+    text: "{count, plural, one {# More Control, Muted} other {# More Controls, Muted}}",
+    slot: "aria",
+    note: "The same menu's name and tooltip while the Preview's sound is off and Mute Preview Sound is in the menu: its button then has a small crossed-out speaker over its corner.",
+  },
   "preview.play": {
     text: "Play",
     slot: "button",

@@ -778,6 +778,7 @@ it("keeps folded controls reachable and follows keyboard focus through resize (#
     "Forward 1 Frame",
     "Go to Start",
     "Go to End",
+    "Mute Preview Sound",
     "Loop Playback",
     "Safe Zones",
     "Zoom",
@@ -786,9 +787,9 @@ it("keeps folded controls reachable and follows keyboard focus through resize (#
   ]);
   expect(
     await a.ui(
-      `document.querySelector('${menu} [role=menuitemcheckbox]')?.getAttribute('aria-checked')`,
+      `Object.fromEntries([...document.querySelectorAll('${menu} [role=menuitemcheckbox]')].map(e=>[e.querySelector('.k-menu-label').textContent,e.getAttribute('aria-checked')]))`,
     ),
-  ).toBe("true");
+  ).toMatchObject({ "Mute Preview Sound": "false", "Loop Playback": "true" });
   press(a, "Escape");
   await a.waitFor(focused(more), { label: "Escape returns to More" });
   press(a, "Enter");

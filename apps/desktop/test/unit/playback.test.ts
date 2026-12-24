@@ -5,8 +5,13 @@
  */
 import { type ClipError, defaultTransform, quoted, say } from "@kinetic/engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PLAY_RANGE_ID, TIMELINE_SOLO_ID } from "../../src/shared/settings/core.js";
-import { setLocalValues } from "../../src/ui/settings/registry.js";
+import {
+  PLAY_RANGE_ID,
+  PREVIEW_MUTED_ID,
+  TIMELINE_SOLO_ID,
+} from "../../src/shared/settings/core.js";
+import { registerPlaybackCommands } from "../../src/ui/panels/preview/commands.js";
+import { loadSettings, setLocalValues } from "../../src/ui/settings/registry.js";
 
 interface Pending {
   frame: number;
@@ -849,6 +854,55 @@ describe("the project's sound", () => {
     expect(setSound.mock.calls).toHaveLength(times);
   });
 
+  it("Mute Preview Sound silences only the output: no edit, no new mix, kept on this computer", async () => {
+    const { runCommand, getCommands } = await import("../../src/ui/commands/registry.js");
+    const { historyEntries } = await import("../../src/ui/history.js");
+    const kept: Record<"user" | "machine", Record<string, unknown>> = { user: {}, machine: {} };
+    const set = vi.fn(async (scope: "user" | "machine", id: string, value: unknown) => {
+      kept[scope][id] = value;
+    });
+    const settings = { all: async () => structuredClone(kept), set, onChanged: () => () => {} };
+    vi.stubGlobal("window", {
+      kinetic: { settings, window: { setZoom: async () => {} }, project: window.kinetic.project },
+    });
+    await loadSettings();
+    const off = registerPlaybackCommands();
+    const muted = vi.spyOn(sound.player, "setMuted").mockImplementation(() => {});
+    const { setSound } = await withSound(audio("a"));
+    const before = {
+      doc: st().project?.load.project,
+      mixes: setSound.mock.calls.length,
+      history: historyEntries().length,
+    };
+    const checked = () =>
+      getCommands()
+        .find((c) => c.id === "playback.mute")
+        ?.checked?.();
+    const tell = (sound.player as unknown as { tell: (f: unknown, no: boolean) => void }).tell;
+    const codes = () => st().soundProblems.map((p) => p.code);
+    try {
+      expect(checked()).toBe(false);
+      tell(new Map(), true);
+      expect(codes()).toEqual(["no-sound-output"]);
+      await runCommand("playback.mute");
+      expect(checked()).toBe(true);
+      expect(muted).toHaveBeenLastCalledWith(true);
+      expect(kept).toEqual({ user: {}, machine: { [PREVIEW_MUTED_ID]: true } });
+      // nothing would be heard, so a missing output is no news
+      expect(codes()).toEqual([]);
+      expect(st().project?.load.project).toBe(before.doc);
+      expect(setSound.mock.calls).toHaveLength(before.mixes);
+      expect(historyEntries()).toHaveLength(before.history);
+      await runCommand("playback.mute");
+      expect(checked()).toBe(false);
+      expect(muted).toHaveBeenLastCalledWith(false);
+      expect(codes()).toEqual(["no-sound-output"]);
+    } finally {
+      tell(new Map(), false);
+      off();
+    }
+  });
+
   it("checks each sound a clip uses, heard or not, and none that is on no clip", async () => {
     const other = (id: string, asset: string) => ({
       ...audio(id),
@@ -883,13 +937,13 @@ describe("the project's sound", () => {
     expect(wrong()).toEqual([]);
   });
 
-  it("starts anew where it is when the frame rate changes while it plays", async () => {
+  it("starts anew at the same time when the frame rate changes while it plays", async () => {
     const { anchor } = await withSound(audio("a"));
     st().play();
     await step(1000);
     anchor.mockClear();
     st().showDocument({ settings: { fps: 60, durationFrames: 450 }, tracks: [audio("a")] });
-    expect(anchor).toHaveBeenLastCalledWith({ frame: 30, lo: 0, hi: 449, loop: false, fps: 60 });
+    expect(anchor).toHaveBeenLastCalledWith({ frame: 60, lo: 0, hi: 449, loop: false, fps: 60 });
   });
 
   it("no output is told in Live Checks, as long as there is something to hear", async () => {

@@ -47,6 +47,8 @@ export type AssetsSort = (typeof ASSETS_SORTS)[number];
 /** Whether the Assets panel lists only what no clip uses (project-local, so that it never hides
     files in another project). */
 export const ASSETS_UNUSED_ONLY_ID = "kinetic.assets.unusedOnly";
+/** Mute Preview Sound: the Preview's sound is off on this computer (machine). */
+export const PREVIEW_MUTED_ID = "kinetic.preview.muted";
 
 /** Runs Kept: how many runs of the app keep their Output log (user; read when a run starts). */
 export const RUNS_KEPT_ID = "kinetic.output.runsKept";
@@ -88,10 +90,15 @@ const LastSetSchema = z.string().min(1).max(200).nullable();
 /** Track ids; a long list stays bounded. */
 const SoloSchema = z.array(z.string().min(1).max(200)).max(1000);
 
-/** A play range: whole frames, the in point before the out point; null: none. Loose, so a field
-    a newer build adds survives a write-back. */
+/** A play range: whole frames, the in point before the out point, and the frame rate they count
+    at (none: the project's); null: none. Loose, so a field a newer build adds survives a
+    write-back. */
 const PlayRangeSchema = z
-  .looseObject({ in: z.number().int().min(0), out: z.number().int().min(1) })
+  .looseObject({
+    in: z.number().int().min(0),
+    out: z.number().int().min(1),
+    fps: z.number().int().min(1).optional(),
+  })
   .refine((r) => r.in < r.out)
   .nullable();
 
@@ -350,7 +357,7 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     title: "settings.assets.sort.title",
     applies: "live",
     agent: "blocked",
-    since: "0.73.0",
+    since: "0.74.0",
   }),
   defineSetting({
     // for this project on this computer; no row (json): the same menu
@@ -363,7 +370,21 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     title: "settings.assets.unusedOnly.title",
     applies: "live",
     agent: "blocked",
-    since: "0.73.0",
+    since: "0.74.0",
+  }),
+  defineSetting({
+    // the Preview's speaker button changes it too. Never in the project or an export; agents
+    // can't touch it, as with solo.
+    id: PREVIEW_MUTED_ID,
+    section: "preview",
+    scope: "machine",
+    kind: { type: "boolean" },
+    default: false,
+    title: "settings.preview.muted.title",
+    keywords: ["unmute", "audio", "volume"],
+    applies: "live",
+    agent: "blocked",
+    since: "0.74.0",
   }),
   defineSetting({
     id: SNAPSHOTS_KEPT_ID,

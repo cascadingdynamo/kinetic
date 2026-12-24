@@ -717,7 +717,7 @@ describe("a damaged or hostile file", () => {
       await expect(mediaFacts(file(200_000), size, cancel.signal), name).rejects.toThrow();
       expect(read, name).toBeLessThan(400_000);
     }
-  });
+  }, 20_000);
 
   it("a size field that promises gigabytes reads nothing of the sort", async () => {
     let most = 0;

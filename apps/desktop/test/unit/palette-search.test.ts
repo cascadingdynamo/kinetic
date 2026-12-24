@@ -34,6 +34,10 @@ it("finds Export Video by the words people use for it", () => {
     expect(find(q).slice(0, 3), q).toContain("Export Video…");
 });
 
+it("finds Mute Preview Sound by what someone who can't hear it looks for", () => {
+  for (const q of ["unmute", "audio", "volume"]) expect(find(q), q).toContain("Mute Preview Sound");
+});
+
 it("finds Copy Frame by the words people use for it", () => {
   for (const q of ["copy frame", "copy picture", "copy", "clipboard", "screenshot"])
     expect(find(q).slice(0, 3), q).toContain("Copy Frame as Picture");

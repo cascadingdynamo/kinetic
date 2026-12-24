@@ -326,6 +326,11 @@ export const appSettings = {
     slot: "label",
     note: "Name of the setting that remembers, per project on this computer, whether the Assets panel lists only the assets no clip uses; listed in the settings doc, changed only with the panel's Sort and Filter menu.",
   },
+  "settings.preview.muted.title": {
+    text: "Mute Preview Sound",
+    slot: "label",
+    note: "Settings row label (a switch), the same words as the command and the speaker button under the Preview: the Preview plays without sound on this computer. Also in the message when it can't be saved.",
+  },
   "settings.preview.safeZones.lastSet.title": {
     text: "Chosen Safe Zones",
     slot: "label",

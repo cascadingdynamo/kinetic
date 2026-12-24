@@ -92,7 +92,7 @@ export function serveSound(port: SoundPort): void {
 
 /** Decodes its first packets: only that shows that it can be, and at what rate. */
 async function openSound(ask: Ask) {
-  const { size, seconds, format, track: which, edited } = await ask(0, 0);
+  const { size, seconds, format, track: which, edited, noted = 0 } = await ask(0, 0);
   let header = 0;
   let ready = false;
   const input = new Input({
@@ -156,17 +156,18 @@ async function openSound(ask: Ask) {
   checkFacts(rate, count);
   ready = true;
   const step = 1 / (await track.getTimeResolution());
+  // Apple notes the lead-in in samples as coded. Mediabunny takes them for samples of the track's
+  // rate, and only where no edit list gives the lead-in: main says whether one does.
+  const note = codec === "aac" && !edited ? (await input.getMetadataTags()).raw?.iTunSMPB : null;
+  const said = typeof note === "string" ? note.trim().split(/\s+/)[1] : undefined;
+  const leadIn = Math.max(0, Number.parseInt(said ?? "", 16) || 0);
+  const taken = leadIn / (await track.getSampleRate());
+  // main counts the note in other units, and can't read every note that Mediabunny can
+  const indexEnd = seconds + noted - taken;
   let late = 0;
   if (codec === "aac" && each === HE_AAC_PACKET) {
     preRoll += HE_AAC_PRE_ROLL_SECONDS;
-    late = HE_AAC_DELAY;
-    // Apple notes the lead-in in samples as coded. Mediabunny takes them for samples of the track's
-    // rate, and only where no edit list gives the lead-in: main says whether one does.
-    const note = (await input.getMetadataTags()).raw?.iTunSMPB;
-    const leadIn =
-      typeof note === "string" ? Number.parseInt(note.trim().split(/\s+/)[1] ?? "", 16) : 0;
-    if (leadIn > 0 && !edited)
-      late += (leadIn * each) / 1024 - (leadIn / (await track.getSampleRate())) * rate;
+    late = HE_AAC_DELAY + (leadIn * each) / 1024 - taken * rate;
   }
   const places = packetPlaces(packets, rate, each, step, late);
   const warmUp = Math.ceil((preRoll * rate) / each - 0.01);
@@ -245,14 +246,24 @@ async function openSound(ask: Ask) {
   async function goesOn(from: number, to: number): Promise<boolean> {
     if (format !== "M4A") return Math.min(seconds, to) - from > LOST_END_SECONDS;
     // an M4A may have pauses, so its index is asked
-    const last = await packets.getPacket(places.before(to * rate), { metadataOnly: true });
+    const until = places.before(to * rate);
+    const last = await packets.getPacket(until, { metadataOnly: true });
     if (last) {
+      // Cut off: by its index more follows, but its bytes lie past the end of the file. Both times are
+      // the index's own, so one packet missing already counts.
+      const next = last.timestamp + last.duration;
+      if (
+        next <= until &&
+        indexEnd - next > each / rate / 2 &&
+        !(await packets.getNextPacket(last, { metadataOnly: true }))
+      )
+        return true;
       // one before a pause is said to last until the end of the pause
       const lasts = Math.min(last.duration, each / rate);
       const end = places.of(last.timestamp) / rate + lasts;
       return Math.min(end, to) - from > LOST_END_SECONDS;
     }
-    // none: they all come later, or its bytes lie past the end of the file
+    // none: they all come later
     const next = await packets.getFirstPacket({ metadataOnly: true });
     return next !== null && places.of(next.timestamp) / rate < to;
   }

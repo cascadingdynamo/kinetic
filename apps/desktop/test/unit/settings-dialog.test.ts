@@ -162,9 +162,10 @@ describe("sections and rows", () => {
       "kinetic.appearance.paletteRows",
       LANGUAGE.id,
     ]);
-    // the remembered safe-zone set is json (no row): Preview shows Show Optional Areas and Show Time Ruler
+    // the remembered safe-zone set is json (no row): Preview shows its three switches
     expect(app.find((v) => v.section.id === "preview")?.rows.map((d) => d.id)).toEqual([
       "kinetic.preview.safeZones.showOptional",
+      "kinetic.preview.muted",
       "kinetic.preview.scrubBar.show",
     ]);
   });

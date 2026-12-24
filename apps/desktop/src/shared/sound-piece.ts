@@ -8,7 +8,8 @@ export const MAX_SOUND_PIECE = 1_048_576;
  * the facts). They are the file's, without what isn't sound in an MP3 or a WAV. `seconds`: how
  * long it should play, by main's own check of its header; a file that was cut off has less. Main
  * also says which kind of sound it is, which of its sound tracks to play (from 0), and whether an
- * edit list says where in it the sound starts (`edited`).
+ * edit list says where in it the sound starts (`edited`). `noted`: the seconds it took off for
+ * Apple's note of the lead-in, if it could read one.
  * `read`: the file is there but isn't a sound Kinetic can read, or that part can't or may not be
  * read. `slow`, for an export only: its disk gives nothing any more. Null: the project was closed or
  * the job has ended.
@@ -20,6 +21,7 @@ export type SoundPiece =
       format: ReadableSound;
       track: number;
       edited?: true;
+      noted?: number;
       bytes: Uint8Array;
     }
   | { reason: "missing" | "changed" | "read" | "slow" }

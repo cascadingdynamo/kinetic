@@ -727,6 +727,7 @@ textarea {
 /* A badge (chevron and count) as a menu button: one badge slot wide, the control's height. Hidden
    with nothing to list, in the same place. */
 .k-morebtn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   height: var(--k-control-h-sm);
@@ -757,6 +758,19 @@ textarea {
 .k-morebtn--empty {
   visibility: hidden;
   pointer-events: none;
+}
+/* something in the list that is on: a mark over the corner, below the chevron, where a list that
+   opens above leaves it in view. Its own ground keeps it clear of the hover fill and of the focus
+   ring, which has the same colour */
+.k-morebtn-state {
+  position: absolute;
+  inset-block-start: calc(50% + var(--k-space-1));
+  inset-inline-end: 0;
+  display: flex;
+  border-radius: var(--k-radius-sm);
+  outline: var(--k-focus-offset) solid var(--k-panel);
+  background: var(--k-panel);
+  color: var(--k-accent);
 }
 
 /* ---------- Dialog ---------- */
