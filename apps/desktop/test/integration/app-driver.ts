@@ -94,6 +94,7 @@ type Cmd =
   | { id: number; cmd: "crashRenderer" }
   | { id: number; cmd: "focusMain" }
   | { id: number; cmd: "rendererPid" }
+  | { id: number; cmd: "gpuPid" }
   | { id: number; cmd: "frames" }
   | { id: number; cmd: "reload"; timeoutMs: number }
   | { id: number; cmd: "windows" }
@@ -1127,6 +1128,8 @@ startWindowApp({
         return { ok: true };
       case "rendererPid":
         return wc.getOSProcessId();
+      case "gpuPid":
+        return electronApp.getAppMetrics().find((m) => m.type === "GPU")?.pid ?? null;
       case "windows":
         return app.windows.keys();
       case "allWindows":

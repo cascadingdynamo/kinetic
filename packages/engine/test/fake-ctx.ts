@@ -21,6 +21,7 @@ export function fakeCtx(): {
     textBaseline: "alphabetic",
     globalCompositeOperation: "source-over",
     filter: "none",
+    isContextLost: () => false,
   };
   const stack: Record<string, unknown>[] = [];
   const rec = (op: string, args: unknown[]): void => {
