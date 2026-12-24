@@ -32,7 +32,8 @@ export function fitThumb(size: { width: number; height: number }): [number, numb
 
 function canvasOf(w: number, h: number) {
   const canvas = new OffscreenCanvas(w, h);
-  const ctx = canvas.getContext("2d");
+  // in ordinary memory, so a kept thumbnail outlasts a GPU process that ends
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) throw new Error("no 2D canvas");
   return { canvas, ctx };
 }

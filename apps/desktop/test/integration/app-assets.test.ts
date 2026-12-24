@@ -16,6 +16,7 @@ import {
   type AppHarness,
   clickOn,
   INPUT_WAIT_MS,
+  OPEN_WAIT_MS,
   press,
   stepSelect,
   typeText,
@@ -558,6 +559,49 @@ describe("the rows' pictures", () => {
     ];
     expect(high).toBeCloseTo(1, 1);
     expect(wide).toBeCloseTo(0.5, 1);
+  });
+
+  it("are there again after the GPU process ended, on screen and kept, with nothing decoded", {
+    timeout: room(0),
+  }, async () => {
+    const a = await open(
+      [
+        { id: "photo", type: "image", path: "assets/images/photo.png" },
+        { id: "flat", type: "image", path: "assets/images/flat.jpg" },
+        { id: "inter", type: "font", path: "assets/fonts/own.ttf" },
+      ],
+      [],
+      { "images/flat.jpg": JPEG, "fonts/own.ttf": INTER },
+    );
+    const ids = ["photo", "flat", "inter"];
+    const all = `[${ids.map(shown).join()}].every(Boolean)`;
+    await a.waitFor(all, wait);
+    /** Which of the pictures have anything drawn on them. */
+    const drawn = `[${ids.map(shown).join()}].map((c) => c.getContext("2d")
+      .getImageData(0, 0, c.width, c.height).data.some((v, i) => i % 4 === 3 && v > 128)).join()`;
+    expect(await a.ui(drawn)).toBe("true,true,true");
+    await countDecodes(a);
+    // heard after the panel hears it: until then a canvas can still hold the old picture
+    await a.ui(`(window.__restored = 0, [${ids.map(shown).join()}].forEach((c) =>
+      c.addEventListener("contextrestored", () => { window.__restored++; })), 0)`);
+
+    const pid = await a.gpuPid();
+    if (!pid) throw new Error("the app has no GPU process");
+    process.kill(pid, "SIGKILL");
+    await a.waitFor("window.__restored === 3", {
+      timeoutMs: OPEN_WAIT_MS,
+      label: "a new GPU process",
+    });
+    expect(await a.ui(drawn), "the rows in view").toBe("true,true,true");
+    expect(await a.ui("window.__decodes"), "from the kept ones").toBe(0);
+
+    // the rows go and come back, and take the kept ones
+    await a.ui(`(document.querySelector('${PANEL} input').focus(), 0)`);
+    typeText(a, "nothing");
+    await a.waitFor(`!${row("photo")}`);
+    press(a, "Escape");
+    await a.waitFor(all, wait);
+    expect(await a.ui(drawn), "rows that come back").toBe("true,true,true");
   });
 
   it("of a long list decodes only what shows, and nothing again after a scroll or a reload", {

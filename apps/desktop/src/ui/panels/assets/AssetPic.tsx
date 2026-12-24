@@ -51,16 +51,27 @@ function Thumbnail({
   // before the row is painted, so one that is kept shows no icon first; on a reload what was drawn
   // stays until the new one is there
   useLayoutEffect(() => {
-    if (!seen || !asset) return;
-    return wantThumb(asset, (thumb) => {
-      const c = canvas.current;
-      if (c && thumb) {
-        c.width = thumb.width;
-        c.height = thumb.height;
-        c.getContext("2d")?.drawImage(thumb, 0, 0);
-      }
-      setDrawn(thumb !== null);
-    });
+    const c = canvas.current;
+    if (!seen || !asset || !c) return;
+    let takeBack = () => {};
+    const ask = () => {
+      takeBack();
+      takeBack = wantThumb(asset, (thumb) => {
+        if (thumb) {
+          c.width = thumb.width;
+          c.height = thumb.height;
+          c.getContext("2d")?.drawImage(thumb, 0, 0);
+        }
+        setDrawn(thumb !== null);
+      });
+    };
+    ask();
+    // a GPU process that ended took along what the canvas showed
+    c.addEventListener("contextrestored", ask);
+    return () => {
+      c.removeEventListener("contextrestored", ask);
+      takeBack();
+    };
   }, [asset, seen]);
   return (
     <>
