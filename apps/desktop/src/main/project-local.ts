@@ -193,9 +193,10 @@ export class ProjectLocalPrefs {
     // the sets the file already has are in its own pending list
     const later: PlannedWrite[] = this.waiting
       .filter((w) => !w.given)
-      .map(
-        (w) => () => (w.value === undefined ? { removed: [w.id] } : { patch: { [w.id]: w.value } }),
-      );
+      .map((w) => (found) => {
+        w.check?.(found);
+        return w.value === undefined ? { removed: [w.id] } : { patch: { [w.id]: w.value } };
+      });
     return this.file.flushSync(later);
   }
 

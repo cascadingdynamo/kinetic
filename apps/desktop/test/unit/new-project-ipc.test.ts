@@ -75,6 +75,7 @@ let home: string;
 let docs: string;
 let service: InstanceType<typeof SettingsService>;
 let dispose: () => void;
+let finishSnapshots: () => Promise<void>;
 const mainFrame = {};
 const wc = { mainFrame, isDestroyed: () => false, send: () => {} };
 const ui = { sender: wc, senderFrame: mainFrame };
@@ -109,8 +110,10 @@ beforeEach(async () => {
     packaged: false,
   });
   dispose = () => h.dispose();
+  finishSnapshots = h.finishSnapshots;
 });
 afterEach(async () => {
+  await finishSnapshots(); // the opening copy may still be at work in the folder
   dispose();
   await whenBackupsWritten();
   rmSync(home, { recursive: true, force: true });
@@ -315,6 +318,7 @@ describe("project:create while the app ends", () => {
       }),
     });
     dispose = () => h.dispose();
+    finishSnapshots = h.finishSnapshots;
     return { creates, release, atGate };
   }
   const parent = () => join(docs, "Kinetic");

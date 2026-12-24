@@ -144,7 +144,10 @@ interface FrameLimit {
 
 type ReportLimit = (limit: FrameLimit) => void;
 
-const roundHalfUp = (x: number) => Math.floor(x + 0.5);
+/** The frame a frame point at `fromFps` lands on at `toFps`: the one rounding rule (above), also
+    for what a window keeps in frames beside the project (the play range, the playhead). */
+export const rescaleFrame = (frame: number, fromFps: number, toFps: number): number =>
+  Math.floor((frame * toFps) / fromFps + 0.5);
 
 /** A clip as a refusal people read names it: by its name, else by what it is and where it
     starts (never by its id). */
@@ -254,7 +257,7 @@ export function rescaleFrames(
   schema: z.ZodType = projectSchema,
   tables?: PropTables,
 ): { doc: ProjectDoc } | { problem: Refusal } {
-  const atRate = (fps: number) => (f: number) => roundHalfUp((f * fps) / fromFps);
+  const atRate = (fps: number) => (f: number) => rescaleFrame(f, fromFps, fps);
   const at = atRate(toFps);
   const found: Findings = { shortest: Number.POSITIVE_INFINITY };
   // the clip the walk is in: refusals name it

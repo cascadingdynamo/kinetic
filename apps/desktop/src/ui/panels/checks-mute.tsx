@@ -54,9 +54,12 @@ export function MuteCheckDialog({
 
   useEffect(() => {
     if (!entry) return;
-    setReason("");
-    setEmpty(false);
     focusReason(win);
+    // Cleared as it closes: cleared after it opens, it would drop the first letters typed.
+    return () => {
+      setReason("");
+      setEmpty(false);
+    };
   }, [entry, win]);
 
   const mute = () => {
