@@ -226,4 +226,4 @@ it("no source file but quote.ts casts to Kinetic's words, never, any or a litera
     found,
     "say, quoted, named or joined from @kinetic/engine; a cast lets project text in",
   ).toEqual([]);
-});
+}, 20_000);

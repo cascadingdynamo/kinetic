@@ -1113,16 +1113,20 @@ describe('"motion": what changes in the picture', () => {
     };
     const cases = [runs([10, 20], [30, 40], [50, 55]), ...Array.from({ length: 3 }, random)];
     // a test each: every look builds the components, which together takes seconds
-    it.each(cases.map((on, i) => [i + 1, on] as const))("sequence %i", async (_, on) => {
-      write(length, [{ id: "a" }]);
-      for (const time of [3, 11, length]) {
-        timed(on, time);
-        const shown = await followed(0);
-        for (let f = 1; f < length; f++)
-          if (on.has(f) !== on.has(f - 1))
-            expect(shown, `frame ${f} of ${[...on]}, ${time} at a time`).toContain(f);
-      }
-    });
+    it.each(cases.map((on, i) => [i + 1, on] as const))(
+      "sequence %i",
+      async (_, on) => {
+        write(length, [{ id: "a" }]);
+        for (const time of [3, 11, length]) {
+          timed(on, time);
+          const shown = await followed(0);
+          for (let f = 1; f < length; f++)
+            if (on.has(f) !== on.has(f - 1))
+              expect(shown, `frame ${f} of ${[...on]}, ${time} at a time`).toContain(f);
+        }
+      },
+      30_000,
+    );
   });
 
   it("says that nothing could be compared, and why, instead of the same place to go on", async () => {

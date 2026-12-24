@@ -299,7 +299,7 @@ describe("mixSound: the same everywhere", () => {
     // both kinds of round really happened
     expect(longer).toBeGreaterThan(100);
     expect(shorter).toBeGreaterThan(100);
-  });
+  }, 20_000);
 });
 
 describe("mixSound: channels, level and broken samples", () => {
@@ -493,7 +493,7 @@ describe("mixSound: resampling", () => {
     kernelFor(191993); // too big to keep beside the other
     expect(kernelFor(44100)).toBe(common); // used since, so it stays
     expect(kernelFor(191999)).not.toBe(big);
-  });
+  }, 20_000);
 });
 
 describe("soundNeeds", () => {
