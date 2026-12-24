@@ -455,6 +455,16 @@ describe("the Assets panel", () => {
     await a.waitFor(GHOST);
     const left = `document.querySelector('${TL} .k-tl-ghost').getBoundingClientRect().left`;
     const shown = (await a.ui(left)) as number;
+    // the row's keys do nothing meanwhile, and Enter isn't the app's Stop and Return either
+    await a.ui(`(${STORE}.setFrame(10), 0)`);
+    press(a, "Enter");
+    press(a, "Enter", ["shift"]);
+    press(a, "F10", ["shift"]);
+    await a.settle();
+    await a.whenSettled();
+    expect(
+      await a.ui(`[${CLIPS}.length, ${STORE}.playback.frame, ${MENU_CLOSED}, ${GHOST}]`),
+    ).toEqual([1, 10, true, true]);
     a.release(to);
     await a.waitFor(`${CLIPS}.length === 2`, wait);
     const clip = `document.querySelector('${TL} [data-clip]:not([data-clip="a"])')`;
@@ -539,12 +549,22 @@ describe("the Assets panel", () => {
   it("a dragged row that goes away takes the outline and the cursor with it", {
     timeout: room(1),
   }, async () => {
-    const a = await open();
+    let file = "";
+    const a = await open(FILES, [], {}, async (_, dir) => {
+      file = join(dir, "project.json");
+    });
     const to = await onLane(a, "main");
     a.press(await centre(a, button("photo")));
     a.moveHeld(to, { steps: 5 });
     await a.waitFor(GHOST);
+    // not by its own Delete, which does nothing meanwhile
     press(a, "Delete");
+    await a.settle();
+    await a.whenSettled();
+    expect(await a.ui(`[!!${row("photo")}, ${GHOST}]`)).toEqual([true, true]);
+    // another program's edit
+    const doc = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify({ ...doc, assets: FILES.slice(1) }, null, 2));
     await a.waitFor(`!${row("photo")}`, wait);
     await a.waitFor(`!(${GHOST})`);
     expect(await a.ui(`!!document.querySelector('${PANEL} [data-asset-drag]')`)).toBe(false);

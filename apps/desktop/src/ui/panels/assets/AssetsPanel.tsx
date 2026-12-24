@@ -155,7 +155,7 @@ function wireDrag(
 export function useRowDrag() {
   const [drag, setDrag] = useState<{ key: string; lands: boolean } | null>(null);
   const pressed = useRef<{ button: HTMLElement; stop: () => void } | null>(null);
-  // a button that left the page (an agent's edit, a search, Delete during the drag) hears no release
+  // a button that left the page (an agent's edit, an Undo, a search) hears no release
   useLayoutEffect(() => {
     if (pressed.current?.button.isConnected !== false) return;
     pressed.current.stop();
@@ -342,10 +342,16 @@ export function AssetList({
             }}
             // on the whole row: a press on Remove Asset leaves the keyboard there
             onKeyDown={(e) => {
+              const forMenu = e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey);
+              // a dragged row is the pointer's: these do nothing, here or in the app; Esc ends the drag
+              if (drag && (forMenu || ["Enter", "Delete", "Backspace"].includes(e.key))) {
+                e.preventDefault();
+                return;
+              }
               // a held Enter adds one clip, not one for each repeat
               if (e.key === "Enter" && e.repeat) e.preventDefault();
               if (e.ctrlKey || e.metaKey || e.altKey) return;
-              if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+              if (forMenu) {
                 e.preventDefault();
                 const r = e.currentTarget.getBoundingClientRect();
                 if (!e.repeat) setMenu({ key: row.key, at: { x: r.left, y: r.bottom } });
