@@ -1062,10 +1062,10 @@ describe("sounds in Live Checks", () => {
       ["file-c", { problem: "broken", at: 72_000, rate: RATE }],
     ]);
     const all = soundProblems(assets, sources, failures, []);
-    expect(all.map((p) => [p.code, p.severity, p.path])).toEqual([
-      ["missing-asset-file", "error", ["assets", 0, "path"]],
-      ["unreadable-asset-file", "error", ["assets", 1, "path"]],
-      ["unreadable-asset-file", "warning", ["assets", 2, "path"]],
+    expect(all.map((p) => [p.code, p.severity, p.path, p.asset])).toEqual([
+      ["missing-asset-file", "error", ["assets", 0, "path"], "a"],
+      ["unreadable-asset-file", "error", ["assets", 1, "path"], "b"],
+      ["unreadable-asset-file", "warning", ["assets", 2, "path"], "c"],
     ]);
     expect(all[2]?.message).toContain("nothing can be read from second 1.5 on");
     const [said] = all;

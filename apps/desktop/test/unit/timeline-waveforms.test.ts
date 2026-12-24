@@ -16,11 +16,13 @@ import { PEAKS_PER_SECOND, writePeaksFile } from "../../src/ui/panels/timeline/w
 import {
   audioDuration,
   beginWaveSession,
+  knownWave,
   resetWaveforms,
   setWaveIo,
   subscribeWaveforms,
   type WaveIo,
   waveformOf,
+  wishWave,
 } from "../../src/ui/panels/timeline/waveform/waveforms.js";
 import { useStore } from "../../src/ui/store.js";
 
@@ -390,5 +392,57 @@ describe("waveforms", () => {
     expect(w.kind).toBe("flat");
     expect(decodes).toBe(0);
     expect(listOutput().length).toBe(lines);
+  });
+});
+
+describe("a wish of the Assets panel", () => {
+  /** What was decoded, in order; the first decode waits for `go`. */
+  function slowWorld() {
+    const order: string[] = [];
+    let go = () => {};
+    const first = new Promise<void>((r) => {
+      go = r;
+    });
+    for (const s of ["1", "2", "3", "4"]) files.set(s, Uint8Array.from([Number(s)]));
+    setWaveIo({
+      ...world,
+      decode: async (bytes) => {
+        order.push(String(bytes[0]));
+        if (order.length === 1) await first;
+        return decode(bytes);
+      },
+    });
+    return { order, go };
+  }
+  const ready = (source: string) => () => expect(knownWave(source, 1)?.kind).toBe("ready");
+
+  it("has its turn after every clip's, also one asked for later", async () => {
+    const { order, go } = slowWorld();
+    waveformOf("1", "a", 1);
+    await vi.waitFor(() => expect(order).toEqual(["1"]));
+    wishWave("2", "b", 1);
+    wishWave("3", "c", 1);
+    waveformOf("4", "d", 1);
+    waveformOf("3", "c", 1); // a clip shows it now
+    go();
+    await vi.waitFor(ready("2"));
+    expect(order).toEqual(["1", "3", "4", "2"]);
+  });
+
+  it("taken back before its turn it isn't made, unless a clip or another row wants it", async () => {
+    const { order, go } = slowWorld();
+    waveformOf("1", "a", 1);
+    await vi.waitFor(() => expect(order).toEqual(["1"]));
+    const drops = ["2", "3", "4"].map((s) => wishWave(s, s, 1));
+    wishWave("3", "again", 1);
+    waveformOf("4", "clip", 1);
+    for (const drop of drops) drop();
+    expect(knownWave("2", 1)).toBeUndefined();
+    go();
+    await vi.waitFor(ready("3"));
+    expect(order).toEqual(["1", "4", "3"]);
+    // wished for again, it is made
+    wishWave("2", "b", 1);
+    await vi.waitFor(ready("2"));
   });
 });

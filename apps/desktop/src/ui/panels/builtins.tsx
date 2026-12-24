@@ -1,10 +1,11 @@
 /**
- * The built-in panels. Preview is the viewer, Live Checks lists what is wrong, the Timeline shows
- * the tracks and clips, the Inspector the selected clips' values, Code the selected clip's
+ * The built-in panels. Preview is the viewer, Live Checks lists what is wrong, Assets the files
+ * the project has, the Timeline shows the tracks and clips, the Inspector the selected clips' values, Code the selected clip's
  * component code (read only).
  */
 import { t } from "../../shared/strings/index.js";
 import { OutputPanel } from "../output/OutputPanel.js";
+import { AssetsPanel } from "./assets/AssetsPanel.js";
 import { ChecksPanel } from "./Checks.js";
 import { CodeViewerPanel } from "./code/CodeViewerPanel.js";
 import { HistoryPanel } from "./history/HistoryPanel.js";
@@ -30,6 +31,14 @@ export function registerBuiltInPanels(): void {
       return t("panel.checks.title");
     },
     component: ChecksPanel,
+    defaultPlacement: "left",
+  });
+  registerPanel({
+    id: "assets",
+    get title() {
+      return t("panel.assets.title");
+    },
+    component: AssetsPanel,
     defaultPlacement: "left",
   });
   registerPanel({

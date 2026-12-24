@@ -101,7 +101,8 @@ describe("switching tabs keeps every panel's scroll position", () => {
         );
         await a.ui(`${L}.showPanel(${JSON.stringify(id)}), 0`);
       }
-      await until(`!!${HOST(id)}`);
+      // the drop made the hosts anew, and React's first render clears whatever is in one
+      await until(`!!${HOST(id)}?.hasChildNodes()`);
       // A probe scroller over the panel, plus the panel's own scrollers that overflow.
       await a.ui(`(() => {
         const host = ${HOST(id)};

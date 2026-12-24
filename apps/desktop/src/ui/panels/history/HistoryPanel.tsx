@@ -66,6 +66,7 @@ import {
 } from "../../look/icons.js";
 import { Badge } from "../../look/kit/Badge.js";
 import { EmptyState } from "../../look/kit/EmptyState.js";
+import { useEnteredRow } from "../../look/kit/entered-row.js";
 import { focusedByKeyboard, giveFocusBack } from "../../look/kit/focus-modality.js";
 import { IconButton } from "../../look/kit/IconButton.js";
 import { RowButton, type TreeItem } from "../../look/kit/RowButton.js";
@@ -202,17 +203,14 @@ export function HistoryPanel() {
   useLayoutEffect(() => {
     shown.current = { era, rows };
   });
-  // The row the pointer entered last (review r3 R-I3): a pointer's click on any other row landed
-  // where a row moved under the resting pointer, so it is ignored. No time window: a click right
-  // after an arrival, on the row the pointer came to, is the user's.
-  const entered = useRef<string | null>(null);
+  const entered = useEnteredRow();
   // An emptied list (another project opened) goes from under the pointer with no leave event.
   const empty = rows.length === 0;
   useLayoutEffect(() => {
     if (!empty) return;
     setPointerIn(false);
-    entered.current = null;
-  }, [empty]);
+    entered.enter(null);
+  }, [empty, entered]);
 
   const root = useRef<HTMLDivElement>(null);
   // The row with the list's one tab stop (by `rowKey`): the one the keyboard was on, else the
@@ -265,7 +263,7 @@ export function HistoryPanel() {
         data-done={row.done ? "true" : "false"}
         data-struck={reach ? rowStruck(row, reach) : undefined}
         onPointerEnter={() => {
-          entered.current = key;
+          entered.enter(key);
           if (row.done && usable) setAim(row.id);
         }}
         onPointerLeave={() => leave(row.id)}
@@ -292,8 +290,7 @@ export function HistoryPanel() {
           treeItem={tree}
           onKeyDown={(e) => onRowKey(e, row)}
           onClick={(e) => {
-            // a pointer's click (detail > 0) on a row it didn't enter; Enter has none
-            if (e.detail > 0 && entered.current !== key) return;
+            if (entered.missed(e, key)) return;
             // the keyboard stays on the row, so Redo shows its preview again
             if (e.detail > 0) setAim(null);
             void undoTo(row.id);
@@ -318,7 +315,7 @@ export function HistoryPanel() {
                 if (row.done && usable) setAim(row.id);
               }}
               onClick={(e) => {
-                if (e.detail > 0 && entered.current !== key) return;
+                if (entered.missed(e, key)) return;
                 fold(row.id, !opened);
               }}
             />
@@ -360,7 +357,7 @@ export function HistoryPanel() {
         onPointerEnter={() => setPointerIn(true)}
         onPointerLeave={() => {
           setPointerIn(false);
-          entered.current = null;
+          entered.enter(null);
         }}
         onFocus={(e) => setKeysIn(focusedByKeyboard(e.target))}
         onBlur={(e) => {

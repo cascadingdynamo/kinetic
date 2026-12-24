@@ -71,6 +71,7 @@ async function stacked(): Promise<AppHarness> {
   const a = await launchApp({ folder: EXAMPLE_PROJECT, size: [1400, 900] });
   apps.push(a);
   await a.waitFor(READY);
+  await a.ui(`${L}.closePanel("assets")`); // four tabs, whatever the preset has
   await a.ui(`${L}.showPanel("output")`); // not open by default
   await a.waitFor(`${L}.openPanels().includes("output")`);
   const g = (await a.ui(GROUP_OF("checks"))) as string;

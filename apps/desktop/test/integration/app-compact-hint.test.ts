@@ -7,6 +7,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { groupOf } from "../../src/ui/layout/dock-tree.js";
+import { presetTree } from "../../src/ui/layout/presets.js";
 import { type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 import { chooseMenuItem } from "./menu-bar.js";
@@ -34,8 +36,10 @@ const HINT = "This window is under 1,400 px wide; Compact fits it";
 /** On screen now / ever raised on this page (a toast can time out before the test looks). */
 const SHOWN = `[...document.querySelectorAll('.k-toasts .k-toast-text')].filter(t => t.textContent === ${JSON.stringify(HINT)}).length`;
 const RAISED = `window.__kineticTest.toasts().filter(t => t === ${JSON.stringify(HINT)}).length`;
-const STACKED = `(() => { const g = document.querySelector('[data-dock] .k-tab[data-panel="checks"]')?.closest('.dv-groupview');
-  return g ? [...g.querySelectorAll('.k-tab')].length : 0; })()`;
+/** The panels with a tab in the dock, and those in Live Checks' group. */
+const TABS = `[...document.querySelectorAll('[data-dock] .k-tab')].map((x) => x.dataset.panel)`;
+const STACKED = `[...(document.querySelector('[data-dock] .k-tab[data-panel="checks"]')
+  ?.closest('.dv-groupview').querySelectorAll('.k-tab') ?? [])].map((x) => x.dataset.panel)`;
 
 async function closeProject(a: AppHarness) {
   await chooseMenuItem(a, "File", "Close Project");
@@ -79,12 +83,15 @@ describe("the Compact layout suggestion", () => {
     await openRecent(a);
     await a.waitFor(`!${START} && ${SHOWN} === 1`);
     expect(await a.ui(RAISED)).toBe(1);
-    const before = await a.ui(STACKED);
+    // Edit, which holds the same panels as Compact, in other groups
+    const compact = presetTree("Compact", (await a.ui(TABS)) as string[]);
+    const stacked = compact && groupOf(compact, "checks")?.tabs;
+    expect(stacked).toContain("inspector");
+    expect(await a.ui(STACKED)).not.toEqual(stacked);
     await clickToastButton(a, "Use Compact");
     await a.waitFor(`${SHOWN} === 0`);
     await a.settle();
-    expect(await a.ui(STACKED)).toBe(2);
-    expect(before).not.toBe(2);
+    expect(await a.ui(STACKED)).toEqual(stacked);
   });
 
   it("a resize on the start screen asks nothing; the open project then gets the one suggestion", async (ctx) => {
