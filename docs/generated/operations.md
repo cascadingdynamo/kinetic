@@ -52,6 +52,13 @@ Every example and refusal below runs on this project (a check proves each exampl
       "path": "fonts/Heading.ttf"
     }
   ],
+  "markers": [
+    {
+      "id": "mk_drop",
+      "name": "Drop",
+      "frame": 120
+    }
+  ],
   "tracks": [
     {
       "id": "background",
@@ -756,6 +763,98 @@ Refused, for example, when:
 
 - a clip uses the asset: `{"asset":"music"}` gives `Asset "music" is used by clip "song". Change or remove that clip first.`
 - there is no such asset: `{"asset":"nope"}` gives `There is no asset "nope". Assets: "logo", "music", "inter", "heading".`
+
+## addMarker
+
+Adds a marker: a frame of the video with a name, such as the moment of a goal. Without an id it gets a new one. Undo removes it.
+
+When to use it: To keep a moment that clips or keys are timed to, so it can be found by name. To move it later use moveMarker; to rename it use setMarkerName.
+
+To check the result (verify `none`): A marker draws nothing: nothing to render.
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `marker` | object | yes | The marker as project.json holds it: frame at least (a frame of the video, 0 or more; it may be past the end), and name. Several markers may share a frame or a name. |
+
+Example:
+
+```json
+{"type":"addMarker","payload":{"marker":{"name":"Goal","frame":212}}}
+```
+
+Refused, for example, when:
+
+- the frame is below 0: `{"marker":{"name":"Goal","frame":-1}}` gives `marker.frame must be a whole number of frames (0 or more)`
+- the id is taken: `{"marker":{"id":"title","frame":212}}` gives `The id "title" is already used in this project. Give another, or leave it out.`
+
+## setMarkerName
+
+Names a marker, or takes its name out. Undo puts the old name back.
+
+When to use it: To rename a marker. Its id stays, so whatever names it by id still finds it. To put it at another frame use moveMarker.
+
+To check the result (verify `none`): A marker draws nothing: nothing to render.
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `marker` | text | yes | The id of the marker. |
+| `name` | text or null | yes | Its new name; null takes it out. |
+
+Example:
+
+```json
+{"type":"setMarkerName","payload":{"marker":"mk_drop","name":"Impact"}}
+```
+
+Refused, for example, when:
+
+- there is no such marker: `{"marker":"nope","name":"Impact"}` gives `There is no marker "nope". Markers: "mk_drop" ("Drop").`
+
+## moveMarker
+
+Puts a marker at another frame. No clip or key moves with it. Undo puts it back.
+
+When to use it: When the moment a marker stands for is at another frame. To move the clips timed to it too, use moveClips in the same batch, by the same frames.
+
+To check the result (verify `none`): A marker draws nothing: nothing to render.
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `marker` | text | yes | The id of the marker. |
+| `frame` | whole number 0 or more | yes | Its new frame, a frame of the video (0 or more). It may be past the end. |
+
+Example:
+
+```json
+{"type":"moveMarker","payload":{"marker":"mk_drop","frame":130}}
+```
+
+Refused, for example, when:
+
+- there is no such marker: `{"marker":"nope","frame":130}` gives `There is no marker "nope". Markers: "mk_drop" ("Drop").`
+- the frame is not whole: `{"marker":"mk_drop","frame":12.5}` gives `Bad moveMarker payload: frame must be a whole number of frames (0 or more)`
+
+## removeMarker
+
+Removes a marker. No clip or key changes. Undo puts it back.
+
+When to use it: To take out a marker nothing is timed to any more. To put it at another frame use moveMarker.
+
+To check the result (verify `none`): A marker draws nothing: nothing to render.
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `marker` | text | yes | The id of the marker. |
+
+Example:
+
+```json
+{"type":"removeMarker","payload":{"marker":"mk_drop"}}
+```
+
+Refused, for example, when:
+
+- there is no such marker: `{"marker":"nope"}` gives `There is no marker "nope". Markers: "mk_drop" ("Drop").`
 
 ## updateSettings
 

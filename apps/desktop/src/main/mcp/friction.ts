@@ -44,7 +44,7 @@ const CODES = new Set(
   look.cropTooLarge look.noFullSize
   look.motionBefore look.noChanges look.noClip look.noMotion look.notAlike
   look.notThere look.oneCrop look.oneList look.oneWay look.stalled look.tooMany look.zoneNotForSize
-  modifier.notFound modifier.unknownType moveClips.beforeZero moveClips.indexes moveClips.noTrack
+  marker.notFound modifier.notFound modifier.unknownType moveClips.beforeZero moveClips.indexes moveClips.noTrack
   moveClips.repeated moveClips.unreadableTrack operation.internal operation.unknown path.outside
   path.unusable project.gone project.linksOut project.needed project.notJson project.notObject
   project.notReachable project.tooDeep project.unreadable project.writeFailed read.expired

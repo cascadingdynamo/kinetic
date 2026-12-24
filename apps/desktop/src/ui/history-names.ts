@@ -32,8 +32,8 @@ export interface Named {
   /** The values it changed: what names a save from another process (`kinetic apply`), which
       has no calls. */
   readonly touched?: readonly Touched[];
-  /** What names it, kept when the entry was recorded (`namesBefore`): the clips, tracks and
-      assets it refers to as they were before the change, so a clip removed later (or by this
+  /** What names it, kept when the entry was recorded (`namesBefore`): the clips, tracks,
+      assets and markers it refers to as they were before the change, so a clip removed later (or by this
       change) or renamed since keeps its name, component, asset and modifiers. Absent: names come from
       the `NameSource`'s document. */
   readonly before?: unknown;
@@ -119,7 +119,7 @@ function clipOf(src: NameSource, id: string | undefined): Obj | undefined {
   return undefined;
 }
 
-/** The item with this id in the list `key` (tracks, assets) of the first document that has it. */
+/** The item with this id in the list `key` (tracks, assets, markers) of the first document that has it. */
 function itemOf(src: NameSource, key: string, id: string): Obj | undefined {
   for (const doc of docsOf(src)) {
     const item = isObj(doc) ? byId(doc[key], id) : undefined;
@@ -240,8 +240,10 @@ const OP_NAMES: Record<
   addAsset: () => t("history.op.addAsset"),
   addClip: () => t("history.op.addClip"),
   addModifier: () => t("history.op.addModifier"),
+  addMarker: () => t("history.op.addMarker"),
   addTrack: () => t("history.op.addTrack"),
   moveClip: () => t("history.op.moveClip"),
+  moveMarker: () => t("history.op.moveMarker"),
   moveModifier: () => t("history.op.moveModifier"),
   muteCheck: () => t("history.op.muteCheck"),
   unmuteCheck: () => t("history.op.unmuteCheck"),
@@ -259,6 +261,7 @@ const OP_NAMES: Record<
       ? t("history.op.removeKeyframeOf", { value, count: calls.length })
       : t("history.op.removeKeyframe");
   },
+  removeMarker: () => t("history.op.removeMarker"),
   removeModifier: () => t("history.op.removeModifier"),
   removeTrack: () => t("history.op.removeTrack"),
   reorderTracks: () => t("history.op.reorderTracks"),
@@ -278,6 +281,7 @@ const OP_NAMES: Record<
       ? t("history.op.setKeyframeOf", { value, count: calls.length })
       : t("history.op.setKeyframe");
   },
+  setMarkerName: () => t("history.op.setMarkerName"),
   setModifierEnabled: (calls, src) => {
     const ids = new Set(
       calls.map((c) => (isObj(c.payload) ? `${clipIdOf(c)}/${str(c.payload.modifier)}` : "")),
@@ -431,6 +435,9 @@ export const clipNameIn = (src: NameSource, clip: Obj): string =>
 /** A track's name; undefined when no document of `src` has one for it. */
 export const knownTrack = (src: NameSource, id: string): string | undefined =>
   str(itemOf(src, "tracks", id)?.name) || undefined;
+/** A marker's name; undefined when no document of `src` has one for it. */
+export const knownMarker = (src: NameSource, id: string): string | undefined =>
+  str(itemOf(src, "markers", id)?.name) || undefined;
 /** An asset's path; undefined when no document of `src` has the asset. */
 export const knownAsset = (src: NameSource, id: string): string | undefined =>
   str(itemOf(src, "assets", id)?.path) || undefined;
@@ -483,6 +490,12 @@ export function touchedName(touched: Touched, src: NameSource = {}, useClipId = 
     return t("history.value.pref", { setting: settingName(src, second) });
   if (first === "assets" && second !== undefined)
     return t("history.value.asset", { asset: knownAsset(src, second) ?? second });
+  if (first === "markers") {
+    const marker = second === undefined ? undefined : knownMarker(src, second);
+    return marker === undefined
+      ? t("history.value.markers")
+      : t("history.value.marker", { marker });
+  }
   // the whole file: its name, never translated
   return userText("project.json");
 }

@@ -544,6 +544,7 @@ describe("whatever nobody thought of", () => {
         "title",
       ),
       ...of(top.checks.unwrap().shape, ["checks"]),
+      ...of(top.markers.unwrap().element.shape, ["markers", "mk_drop"]),
     ]).toEqual([]);
     // the entries of a list without ids are one value: each of their members is known too
     const { muted, mutedFiles } = top.checks.unwrap().shape;
@@ -557,7 +558,7 @@ describe("whatever nobody thought of", () => {
         for (const path of [["checks"], ["checks", name]])
           expect(!lost(doc, { path }), `${path}: ${members}`).toBe(known);
       }
-    expect(Object.keys(top).sort()).toEqual(["checks", "schemaVersion"]);
+    expect(Object.keys(top).sort()).toEqual(["checks", "markers", "schemaVersion"]);
     // and one that isn't is none
     for (const t of [
       { path: ["colorSpace"] },
@@ -565,6 +566,7 @@ describe("whatever nobody thought of", () => {
       { path: ["assets", "logo", "x"] },
       { path: ["tracks", "main", "x"] },
       { path: ["checks", "x"] },
+      { path: ["markers", "mk_drop", "x"] },
       { clip: "title", path: ["x"] },
       { clip: "title", path: ["transform", "z"] },
       { clip: "title", path: ["modifiers", "blur", "x"] },

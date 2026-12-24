@@ -11,7 +11,7 @@
  *   of two tracks that changed places overlap, as far as both are drawn.
  * - Settings (size, frame rate, length, background), the whole document: the project.
  * - Audio clips, assets, code files and members Kinetic doesn't draw from: a read back.
- * - Prefs and muted checks: nothing.
+ * - Prefs, muted checks and markers: nothing.
  *
  * Ranges are inclusive (`to` is the last frame), merged where they touch, and kept inside the
  * project's length. When the project got shorter and none is left inside it, its new last frame.
@@ -47,7 +47,7 @@ const CLIP_META = new Set(["name", "label", "group"]);
 /** Track members that draw nothing. */
 const TRACK_META = new Set(["name", "locked"]);
 /** Top-level members that draw nothing. */
-const SILENT = new Set(["prefs", "checks", "#order"]);
+const SILENT = new Set(["prefs", "checks", "markers", "#order"]);
 
 interface Placed {
   visual: boolean;

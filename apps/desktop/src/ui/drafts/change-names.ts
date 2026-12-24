@@ -16,6 +16,7 @@ import {
   entryName,
   knownAsset,
   knownClip,
+  knownMarker,
   knownModifier,
   knownTrack,
   type NameSource,
@@ -128,6 +129,17 @@ function modifierOf(p: Obj, src: ChangeSource) {
 const trackOf = (p: Obj, src: ChangeSource) => {
   const id = str(p.track);
   return short((id !== undefined && knownTrack(src.names, id)) || "") || undefined;
+};
+
+/** The marker a call names, else its time: one without a name is told by where it is. */
+const markerOf = (p: Obj, src: ChangeSource): string | undefined => {
+  const id = String(p.marker);
+  const name = short(knownMarker(src.names, id) ?? "");
+  if (name) return name;
+  const { doc } = src.names;
+  const all = isObj(doc) && Array.isArray(doc.markers) ? doc.markers : [];
+  const marker = all.find((m) => isObj(m) && m.id === id);
+  return marker && timeOf(marker.frame, { ...src, fps: rateOf(doc) ?? src.fps });
 };
 
 /** The keyframe a call names, in the project and as the draft had it, each with its frame rate. */
@@ -291,6 +303,31 @@ const PARTS: Record<string, Parts> = {
   removeAsset: (p, src) => {
     const name = knownAsset(src.names, String(p.asset));
     return one(name !== undefined && t("drafts.change.remove", { name }));
+  },
+  addMarker: (p, src) => {
+    const added = isObj(p.marker) ? p.marker : {};
+    if (added.frame === undefined) return undefined;
+    const time = timeOf(added.frame, src);
+    const marker = short(str(added.name) ?? "");
+    return one(
+      marker
+        ? t("drafts.change.addMarker", { marker, time })
+        : t("drafts.change.addMarkerAt", { time }),
+    );
+  },
+  moveMarker: (p, src) => {
+    const marker = markerOf(p, src);
+    return one(!!marker && t("drafts.change.moveMarker", { marker, time: timeOf(p.frame, src) }));
+  },
+  setMarkerName: (p, src) => {
+    const marker = markerOf(p, src);
+    const to = short(str(p.name) ?? "");
+    if (!marker) return undefined;
+    return [to ? t("drafts.change.renameMarker", { marker, to }) : noName(marker)];
+  },
+  removeMarker: (p, src) => {
+    const marker = markerOf(p, src);
+    return one(!!marker && t("drafts.change.removeMarker", { marker }));
   },
   addModifier: (p, src) => {
     const clip = knownClip(src.names, str(p.clip));

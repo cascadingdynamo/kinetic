@@ -87,6 +87,12 @@ describe("a change's name", () => {
     ["setTrackMeta", { track: "main", locked: false }, "Turn Lock Track Off on Main"],
     ["addAsset", { asset: { type: "image", path: "images/a.png" } }, "Add images/a.png"],
     ["removeAsset", { asset: "logo" }, "Remove images/logo.png"],
+    ["addMarker", { marker: { name: "Goal", frame: 60 } }, "Add Marker Goal at 2.00s"],
+    ["addMarker", { marker: { frame: 60 } }, "Add Marker at 2.00s"],
+    ["moveMarker", { marker: "mk_drop", frame: 60 }, "Move Marker Drop to 2.00s"],
+    ["setMarkerName", { marker: "mk_drop", name: "Hit" }, "Rename Marker Drop to Hit"],
+    ["setMarkerName", { marker: "mk_drop", name: null }, "Clear Name of Drop"],
+    ["removeMarker", { marker: "mk_drop" }, "Remove Marker Drop"],
     ["addModifier", { clip, modifier: { type: "Glow" } }, "Add Glow to Text"],
     [
       "addModifier",
@@ -410,6 +416,22 @@ const CHANGES: Record<string, { call: object; members: Members } | string> = {
       enabled: to(false),
     },
   },
+  addMarker: {
+    call: { marker: { name: "Goal", frame: 60 } },
+    members: { marker: to({ name: "Hit", frame: 60 }, { name: "Goal", frame: 90 }) },
+  },
+  setMarkerName: {
+    call: { marker: "mk_drop", name: "Hit" },
+    members: { marker: "its own test says one without a name by its time", name: to("End") },
+  },
+  moveMarker: {
+    call: { marker: "mk_drop", frame: 60 },
+    members: { marker: "its own test says one without a name by its time", frame: to(90) },
+  },
+  removeMarker: {
+    call: { marker: "mk_drop" },
+    members: { marker: "its own test says one without a name by its time" },
+  },
   addAsset: {
     call: { asset: { type: "image", path: "a.png" } },
     members: { asset: to({ type: "image", path: "b.png" }), index: PLACE },
@@ -460,6 +482,14 @@ describe("every operation an agent can propose", () => {
       const all = other.to.map((value) => say(type, { ...row.call, [member]: value }));
       expect(new Set([words, ...all]).size, member).toBe(all.length + 1);
     }
+  });
+
+  it("says a marker without a name by its time, at the project's frame rate", () => {
+    const names = { doc: { ...doc, markers: [{ id: "mk_1", frame: 45 }] } };
+    expect(say("removeMarker", { marker: "mk_1" }, { names })).toBe("Remove Marker 1.50s");
+    expect(say("moveMarker", { marker: "mk_1", frame: 60 }, { names })).toBe(
+      "Move Marker 1.50s to 2.00s",
+    );
   });
 
   it("says which component's file a check is muted for, and which setting changes", () => {

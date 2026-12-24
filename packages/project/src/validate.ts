@@ -213,6 +213,7 @@ function salvage(
       if (Array.isArray(t.clips)) for (const c of t.clips) if (isJson(c)) reserved.add(c.id);
     }
   for (const a of doc.assets) if (isJson(a)) reserved.add(a.id);
+  if (Array.isArray(doc.markers)) for (const m of doc.markers) if (isJson(m)) reserved.add(m.id);
   if (isJson(doc.checks) && Array.isArray(doc.checks.muted))
     for (const m of doc.checks.muted) if (isJson(m)) reserved.add(m.clip);
   const standIn = (ti: number, ci?: number) => {
@@ -540,6 +541,10 @@ function validateOnce(
           cuts.map((f) => ({ what: `frame ${f}` })),
         );
     });
+  });
+
+  project.markers?.forEach((m, i) => {
+    checkId(m.id, ["markers", i, "id"]);
   });
 
   for (const [group, members] of groups) {

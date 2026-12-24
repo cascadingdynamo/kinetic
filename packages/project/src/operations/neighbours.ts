@@ -1,6 +1,6 @@
 /**
  * Where an item goes back into a list with ids (tracks, a track's clips, a clip's modifiers,
- * assets): next to the items it sat between, named by id. An undo runs on a list
+ * assets, markers): next to the items it sat between, named by id. An undo runs on a list
  * that may have changed since, another track's change taken out or put back an item before it; an
  * index then puts it in the wrong place, the neighbours don't (#78 P2). The history asks before
  * such an undo once a neighbour was taken out or moved away since, or the list reordered
@@ -79,6 +79,8 @@ export function placedAsIn(doc: ProjectDoc, call: OperationCall): OperationCall 
     }
     case "addTrack":
       return among(doc.tracks, p.track);
+    case "addMarker":
+      return among(doc.markers, p.marker);
     case "moveClip":
       // one that names no neighbours keeps its place
       if (p.after === undefined && p.before === undefined) return call;
@@ -127,7 +129,7 @@ export function neighbourProblem(
   n: Neighbours & { index?: number },
   self: unknown,
   taken: ReadonlySet<string>,
-  what: "clip" | "track" | "modifier",
+  what: "clip" | "track" | "modifier" | "marker",
   where: Sentence,
 ): Refusal | null {
   if (
