@@ -69,7 +69,7 @@ export function eventToShortcut(e: {
   metaKey: boolean;
   altKey: boolean;
   shiftKey: boolean;
-  getModifierState?: (key: string) => boolean;
+  getModifierState?(key: string): boolean;
 }): string | undefined {
   if (["Control", "Shift", "Alt", "Meta", "AltGraph", "Dead"].includes(e.key)) return undefined;
   const mods = new Set<string>();

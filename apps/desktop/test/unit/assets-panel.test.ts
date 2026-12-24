@@ -117,9 +117,9 @@ describe("a row", () => {
       click: (i: number, detail: number, x?: number) => click(buttons[i], detail, x),
       remove: (i: number, detail: number) => click(removes[i], detail),
       /** A key heard by the row, whatever in it has the focus. */
-      key: (i: number, key: string, repeat = false, onRemove = false) => {
+      key: (i: number, key: string, repeat = false, onRemove = false, shiftKey = false) => {
         const target = { closest: () => (onRemove ? {} : null) };
-        const e = { key, repeat, target, preventDefault: vi.fn() };
+        const e = { key, repeat, shiftKey, target, preventDefault: vi.fn() };
         call(items[i], "onKeyDown", e);
         return e.preventDefault.mock.calls.length > 0;
       },
@@ -180,6 +180,38 @@ describe("a row", () => {
     expect(r.key(0, "Enter", true)).toBe(true);
     expect(r.key(1, "Enter")).toBe(true);
     expect(placeAsset.mock.calls).toEqual([["a", "a.png", undefined]]);
+  });
+
+  it("has its clips selected by Shift+Enter, and is never added by it", () => {
+    const at = { from: 0, duration: 10 };
+    const clips = [
+      { id: "one", component: "Image", props: { asset: "a" }, ...at },
+      { id: "other", component: "Image", props: { asset: "b" }, ...at },
+      { id: "two", component: "Image", props: { asset: "a" }, ...at, from: 20 },
+    ];
+    const project = {
+      settings: { width: 10, height: 10, fps: 30, durationFrames: "fit", background: "#000000" },
+      assets: ["a", "b", "c"].map((id) => ({ id, type: "image", path: `assets/${id}.png` })),
+      tracks: [{ id: "v", name: "V", kind: "visual", clips }],
+    };
+    useStore.setState({ project: { fps: 30, load: { project } } as never });
+    const reveal = vi.fn();
+    const off = setTimelineViewport({ reveal } as never);
+    try {
+      const r = rows({ ...picture("a"), uses: 2 }, "c");
+      const shiftEnter = (i: number, held = false) => r.key(i, "Enter", held, false, true);
+      expect(shiftEnter(0)).toBe(true);
+      expect(shiftEnter(0, true)).toBe(true);
+      expect(useStore.getState().selection.clips).toEqual(["one", "two"]);
+      expect(reveal.mock.calls).toEqual([["v", "two"]]);
+      // no clip uses it: the selection stays, and the row's button doesn't hear the key either
+      expect(shiftEnter(1)).toBe(true);
+      expect(useStore.getState().selection.clips).toEqual(["one", "two"]);
+      expect(placeAsset).not.toHaveBeenCalled();
+    } finally {
+      off();
+      useStore.setState({ project: null });
+    }
   });
 
   it("has Enter on its Remove Asset press that, and nothing else", () => {

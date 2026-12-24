@@ -3,7 +3,8 @@
  * fonts the project has, each a row of one height with its picture (`AssetPic`), or a badge there
  * when its file is missing or unreadable, its name, and at the end the number of clips using it, or Remove
  * Asset while none does. Enter, a double-click or a drag puts one on the Timeline (`placeAsset`).
- * A row's menu (right-click, Shift+F10 or the Menu key) does what Enter and Delete do.
+ * A row's menu (right-click, Shift+F10 or the Menu key) does what Enter, Shift+Enter and Delete do.
+ * The bar's Sort and Filter menu orders the list and can show only what no clip uses.
  *
  * The list is one tab stop (arrows, Home and End move in it), and only the rows in view are drawn.
  * A drag is the pointer's, never native drag and drop: the page keeps which asset it is of, and
@@ -26,13 +27,18 @@ import {
   useSyncExternalStore,
 } from "react";
 import { flushSync } from "react-dom";
-import { t, userText } from "../../../shared/strings/index.js";
+import {
+  ASSETS_SORT_ID,
+  ASSETS_UNUSED_ONLY_ID,
+  type AssetsSort,
+} from "../../../shared/settings/core.js";
+import { t, type UiText, userText } from "../../../shared/strings/index.js";
 import { reportFailure } from "../../command-errors.js";
-import { formatShortcut } from "../../commands/keys.js";
-import { commandName, getCommands } from "../../commands/registry.js";
+import { eventToShortcut, formatShortcut } from "../../commands/keys.js";
+import { commandName, getCommands, runCommand } from "../../commands/registry.js";
 import { applyOp, awaitedAssets } from "../../history.js";
 import { chooseAndImport } from "../../import-files.js";
-import { CloseIcon, PlusIcon, SelectClipIcon } from "../../look/icons.js";
+import { CloseIcon, FilterIcon, PlusIcon, SelectClipIcon } from "../../look/icons.js";
 import { Badge, BadgeSlot } from "../../look/kit/Badge.js";
 import { Button } from "../../look/kit/Button.js";
 import { EmptyState } from "../../look/kit/EmptyState.js";
@@ -46,6 +52,7 @@ import { SearchField } from "../../look/kit/SearchField.js";
 import { Tooltip } from "../../look/kit/Tooltip.js";
 import { Announce, VisuallyHidden } from "../../look/kit/VisuallyHidden.js";
 import { pageComponents, subscribePageComponents } from "../../page-components.js";
+import { useSetting } from "../../settings/use-setting.js";
 import { allProblems, useStore } from "../../store.js";
 import type { Dragged } from "../timeline/model/import-clips.js";
 import type { PointerPlace } from "../timeline/model/landing.js";
@@ -60,8 +67,10 @@ import {
   placeable,
   rowForKey,
   rowsInView,
+  sorted,
   whyNotPlaceable,
 } from "./assets-view.js";
+import { SELECT_CLIPS_KEY, selectClipsOf, setChosenAsset, setUnusedOnly } from "./commands.js";
 
 /** Rows drawn above and below those in view. */
 const SPARE = 4;
@@ -86,6 +95,12 @@ function menuItems(row: AssetRow): MenuEntry[] {
       shortcut: formatShortcut("Enter"),
       ...(why ? { disabled: true, hint: why } : {}),
       onSelect: () => place(row),
+    },
+    {
+      label: t("command.assets.selectClips"),
+      shortcut: formatShortcut(SELECT_CLIPS_KEY),
+      ...(row.uses === 0 ? { disabled: true, hint: t("command.assets.selectClips.unused") } : {}),
+      onSelect: () => selectClipsOf(row.id),
     },
     {
       label: t("assets.remove"),
@@ -250,6 +265,9 @@ export function AssetList({
   const [current, setCurrent] = useState<{ key: string; at: number } | null>(null);
   const found = rows.findIndex((r) => r.key === current?.key);
   const stop = found >= 0 ? found : Math.min(current?.at ?? 0, count - 1);
+  const chosen = rows[found] ?? null;
+  useLayoutEffect(() => setChosenAsset(chosen), [chosen]);
+  useLayoutEffect(() => () => setChosenAsset(null), []);
   // while the list has the focus that row is marked: Delete and Enter act on it
   const [active, setActive] = useState(false);
   // a press on the Timeline's lanes moves no focus: without this, Delete on a clip just clicked
@@ -364,6 +382,12 @@ export function AssetList({
                 if (!e.repeat) setMenu({ key: row.key, at: { x: r.left, y: r.bottom } });
                 return;
               }
+              if (eventToShortcut(e) === SELECT_CLIPS_KEY) {
+                // here as Enter is, and never the button's own press, which would add a clip
+                e.preventDefault();
+                if (!e.repeat) selectClipsOf(row.id);
+                return;
+              }
               if (e.shiftKey) return;
               if (e.key === "Enter") {
                 // here, not by the button's click: after a mouse click the app's own Enter would
@@ -450,6 +474,75 @@ export function AssetList({
   );
 }
 
+/** The menu of the list's order and Unused Only, under its button; tinted while assets are hidden. */
+function ViewButton({ sort, unusedOnly }: { sort: AssetsSort; unusedOnly: boolean }) {
+  const [at, setAt] = useState<{ x: number; y: number; opener: HTMLElement } | null>(null);
+  const describedBy = useId();
+  const by = (id: string, value: AssetsSort, label: UiText<"menu">) => ({
+    label,
+    checked: sort === value,
+    onSelect: () => void runCommand(id),
+  });
+  return (
+    <>
+      {unusedOnly && (
+        <VisuallyHidden id={describedBy} describes>
+          {t("assets.view.narrowed")}
+        </VisuallyHidden>
+      )}
+      <IconButton
+        size="sm"
+        icon={<FilterIcon />}
+        label={t("assets.view")}
+        on={unusedOnly}
+        aria-describedby={unusedOnly ? describedBy : undefined}
+        aria-haspopup="menu"
+        aria-expanded={at !== null}
+        data-assets-view
+        onClick={(e) => {
+          const opener = e.currentTarget;
+          const r = opener.getBoundingClientRect();
+          setAt((was) => (was ? null : { x: r.right, y: r.bottom + 4, opener }));
+        }}
+      />
+      {at && (
+        <Menu
+          at={{ x: at.x, y: at.y }}
+          align="end"
+          fixedSide
+          label={t("assets.view")}
+          opener={at.opener}
+          items={[
+            {
+              group: t("assets.view.sortBy"),
+              items: [
+                by("assets.sortName", "name", t("assets.view.name")),
+                by("assets.sortKind", "kind", t("assets.view.kind")),
+                by("assets.sortNewest", "newest", t("assets.view.newest")),
+              ],
+            },
+            { separator: true },
+            {
+              label: t("assets.view.unusedOnly"),
+              toggle: true,
+              checked: unusedOnly,
+              onSelect: () => void runCommand("assets.unusedOnly"),
+            },
+          ]}
+          onClose={() => setAt(null)}
+        />
+      )}
+    </>
+  );
+}
+
+/** What a screen reader hears of a list that a search or Unused Only made shorter. */
+function said(count: number, searching: boolean, unusedOnly: boolean): string {
+  if (searching) return count ? t("assets.search.found", { count }) : t("assets.noMatch");
+  if (!unusedOnly) return "";
+  return count ? t("assets.unused.found", { count }) : t("assets.unused.none");
+}
+
 /** A project's assets; made afresh for each project opened, so a search doesn't outlive it. */
 function Assets() {
   const project = useStore((s) => s.project);
@@ -467,16 +560,24 @@ function Assets() {
       }),
     [project, components, problems, workerProblems],
   );
+  const sort = useSetting<AssetsSort>(ASSETS_SORT_ID);
+  const unusedOnly = useSetting<boolean>(ASSETS_UNUSED_ONLY_ID);
+  const ordered = useMemo(() => sorted(rows, sort), [rows, sort]);
   const [query, setQuery] = useState("");
-  const shown = matching(rows, query);
-  // what the import started here added: a search that hides any of it goes, then the list scrolls
-  // to the first
+  const found = matching(ordered, query);
+  const shown = unusedOnly ? found.filter((r) => r.uses === 0) : found;
+  // what the import started here added: a search or a filter that hides any of it goes, then the
+  // list scrolls to the first
   const [added, setAdded] = useState<string[]>([]);
-  const fresh = rows.filter((r) => added.includes(r.id));
-  const hidden = fresh.length > matching(fresh, query).length;
+  const fresh = ordered.filter((r) => added.includes(r.id));
+  const searchHides = fresh.length > matching(fresh, query).length;
+  const filterHides = unusedOnly && fresh.some((r) => r.uses > 0);
   useLayoutEffect(() => {
-    if (hidden) setQuery("");
-  }, [hidden]);
+    if (searchHides) setQuery("");
+  }, [searchHides]);
+  useLayoutEffect(() => {
+    if (filterHides) void setUnusedOnly(false);
+  }, [filterHides]);
   const root = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   // the last row went with the keyboard on it: the field over the list takes it
@@ -488,6 +589,7 @@ function Assets() {
     const doc = root.current.ownerDocument;
     if (!doc.activeElement || doc.activeElement === doc.body) search.current?.focus();
   });
+  const searching = query.trim() !== "";
   const importing = getCommands().find((c) => c.id === "file.import");
   const runImport = () =>
     void chooseAndImport().then(setAdded, (e: unknown) =>
@@ -509,6 +611,7 @@ function Assets() {
             root.current?.querySelector<HTMLElement>("[data-asset-stop] button")?.focus();
           }}
         />
+        <ViewButton sort={sort} unusedOnly={unusedOnly} />
         {importing && (
           <IconButton
             size="sm"
@@ -519,25 +622,34 @@ function Assets() {
           />
         )}
       </div>
-      <Announce>
-        {query.trim() === ""
-          ? ""
-          : shown.length === 0
-            ? t("assets.noMatch")
-            : t("assets.search.found", { count: shown.length })}
-      </Announce>
+      <Announce>{said(shown.length, searching, unusedOnly)}</Announce>
       {rows.length === 0 ? (
         <EmptyState
           title={t("assets.empty")}
           actions={<Button onClick={runImport}>{t("command.file.import")}</Button>}
         />
       ) : shown.length === 0 ? (
-        <EmptyState title={t("assets.noMatch")} />
+        <EmptyState
+          title={searching ? t("assets.noMatch") : t("assets.unused.none")}
+          actions={
+            found.length > 0 && (
+              <Button
+                onClick={() => {
+                  // this button goes with the filter, so the keyboard moves on first
+                  search.current?.focus();
+                  void setUnusedOnly(false);
+                }}
+              >
+                {t("assets.unused.showAll")}
+              </Button>
+            )
+          }
+        />
       ) : (
         <AssetList
           rows={shown}
           focused={focused}
-          reveal={hidden ? undefined : fresh[0]?.id}
+          reveal={searchHides || filterHides ? undefined : fresh[0]?.id}
           onRevealed={() => setAdded([])}
         />
       )}

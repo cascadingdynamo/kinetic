@@ -912,6 +912,8 @@ const NAME_OPT_OUTS: Record<string, OptOut> = {
     "names the project check list",
   'panels/Checks.tsx: aria-label={t("checks.group", { group: userText(g.title) })}':
     "names a clip check list",
+  "panels/assets/AssetsPanel.tsx: aria-describedby={unusedOnly ? describedBy : undefined}":
+    "Sort and Filter adds its active state to the kit button via a VisuallyHidden description",
   'panels/assets/AssetsPanel.tsx: aria-label={t("assets.list")}': "names the Assets tree",
   'panels/history/HistoryPanel.tsx: <div className="k-history-bar" role="toolbar" aria-label={t("history.toolbar")}>':
     "names the History toolbar",

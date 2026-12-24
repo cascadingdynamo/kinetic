@@ -316,6 +316,16 @@ export const appSettings = {
     slot: "label",
     note: "Name of the setting that remembers, per project on this computer, which tracks are soloed (the Preview draws or plays only those of their kind); listed in the settings doc, changed only with the Solo Track toggles in the Timeline's track headers.",
   },
+  "settings.assets.sort.title": {
+    text: "Assets Order",
+    slot: "label",
+    note: "Name of the setting that remembers how the Assets panel's list is sorted (by name, by kind or newest first); listed in the settings doc, changed only with the panel's Sort and Filter menu.",
+  },
+  "settings.assets.unusedOnly.title": {
+    text: "Unused Assets Only",
+    slot: "label",
+    note: "Name of the setting that remembers, per project on this computer, whether the Assets panel lists only the assets no clip uses; listed in the settings doc, changed only with the panel's Sort and Filter menu.",
+  },
   "settings.preview.safeZones.lastSet.title": {
     text: "Chosen Safe Zones",
     slot: "label",

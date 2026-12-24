@@ -159,6 +159,12 @@ const TABLE: Readonly<Record<string, Row>> = {
   "timeline.zoomFit": { project: "needs", panel: "timeline" },
   "timeline.panLeft": { project: "needs", panel: "timeline" },
   "timeline.panRight": { project: "needs", panel: "timeline" },
+  // the Assets panel's list (panels/assets/commands.ts)
+  "assets.sortName": { project: "needs", panel: "assets" },
+  "assets.sortKind": { project: "needs", panel: "assets" },
+  "assets.sortNewest": { project: "needs", panel: "assets" },
+  "assets.unusedOnly": { project: "needs", panel: "assets" },
+  "assets.selectClips": { project: "needs", panel: "assets" },
   "preview.nudgeLeft": { project: "needs", panel: "preview" },
   "preview.nudgeRight": { project: "needs", panel: "preview" },
   "preview.nudgeUp": { project: "needs", panel: "preview" },
