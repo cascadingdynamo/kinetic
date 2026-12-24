@@ -19,6 +19,8 @@ Most of the hard part exists. The command line and agents already export to disk
 
 ## What exists
 
+As it was on 2026-12-21, before tasks 2 to 7. How it works now: [Rendering](../../guide/rendering.md) and [the app](../../guide/app-shell.md).
+
 | Part | Where | State |
 |---|---|---|
 | Export of a whole project | `apps/desktop/src/main/render-host.ts:1182` `exportMp4` | Used by the CLI and MCP only. Always from frame 0 to the last |
