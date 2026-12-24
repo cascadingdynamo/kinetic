@@ -137,7 +137,9 @@ function keepRate(): void {
     trail.last = next;
     if (!stored.fps) unsaved = was;
     setValue(PLAY_RANGE_ID, next, "you", stored).then(
-      () => (unsaved = null),
+      () => {
+        if (unsaved === was) unsaved = null;
+      },
       () => {},
     );
   }

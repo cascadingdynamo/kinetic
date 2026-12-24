@@ -265,6 +265,25 @@ describe("the play range at a new frame rate", () => {
     },
   );
 
+  it("without a rate, its failed first save outlives the answer to a later one", async () => {
+    await settings.setValue(PLAY_RANGE_ID, { in: 32, out: 76 }, "agent:test");
+    const { project } = window.kinetic;
+    const save = project.setLocalPref;
+    let fail = () => {};
+    project.setLocalPref = () => {
+      project.setLocalPref = save;
+      return new Promise((_, no) => {
+        fail = () => no(new Error("disk full"));
+      });
+    };
+    await video.setVideoValue("fps", 24);
+    await video.setVideoValue("fps", 60);
+    fail();
+    await settle();
+    expect(prefs[PLAY_RANGE_ID]).toEqual({ in: 32, out: 76 });
+    expect(playRange.activeRange()).toEqual({ in: 64, out: 153 });
+  });
+
   it("dragged back to the rate it was set at, it doesn't move on release", async () => {
     await video.setVideoValue("fps", 24);
     const drag = video.startVideoScrub("fps");
