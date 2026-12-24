@@ -30,8 +30,8 @@ type Cmd =
       dir: string;
       out: string;
       abortAt?: number;
-      /** Looks at the memory in use several times a second; "held": after collecting the page's
-          garbage each time, so what is left is what the export keeps. */
+      /** Looks at the memory in use several times a second; "held": after collecting the page's own
+          garbage each time. That of main and of the workers still counts. */
       measure?: boolean | "held";
       compare?: number[];
       range?: { first: number; last: number };
@@ -54,8 +54,9 @@ type Cmd =
 /**
  * The memory the main and the page process use now, in bytes. On Linux and Windows that is
  * Electron's `workingSetSize` (VmRSS and WorkingSetSize). On macOS that also counts pages given
- * back long ago, so there it is the footprint, Activity Monitor's "Memory". Electron tells that
- * of the main process alone (`process.getProcessMemoryInfo`), so macOS's own tool is asked.
+ * back long ago, so there it is the footprint, Activity Monitor's "Memory". Electron tells a
+ * process only its own (`process.getProcessMemoryInfo`), and a page only in its preload. The one
+ * that ships has no use for that, so macOS's own tool is asked.
  */
 async function memoryInUse(): Promise<number> {
   const used = app.getAppMetrics().filter((m) => m.type === "Browser" || m.type === "Tab");
