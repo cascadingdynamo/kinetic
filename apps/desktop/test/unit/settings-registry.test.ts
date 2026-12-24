@@ -311,6 +311,7 @@ describe("the core settings", () => {
       expect(s.since, s.id).toBe(
         {
           "kinetic.editing.timeFormat": "0.11.0",
+          "kinetic.preview.muted": "0.74.0",
           "kinetic.appearance.paletteRows": "0.19.0",
           "kinetic.codeEditor.tabPosition": "0.29.0",
           "kinetic.preview.playRange": "0.27.0",
@@ -347,6 +348,7 @@ describe("the core settings", () => {
       ["kinetic.preview.safeZones.lastSet", "project-local", "json", null, "live", "allowed"],
       ["kinetic.preview.playRange", "project-local", "json", null, "live", "allowed"],
       ["kinetic.timeline.solo", "project-local", "json", [], "live", "blocked"],
+      ["kinetic.preview.muted", "machine", "boolean", false, "live", "blocked"],
       ["kinetic.project.snapshotsKept", "project-local", "number", 30, "live", "ask"],
       ["kinetic.preview.scrubBar.show", "user", "boolean", false, "live", "allowed"],
       ["kinetic.agents.editing", "user", "enum", "allowed", "live", "blocked"],
@@ -389,6 +391,7 @@ describe("the core settings", () => {
       "kinetic.preview.safeZones.showOptional": ["safe zones", "hatching", "overlay"],
       "kinetic.preview.safeZones.lastSet": undefined,
       "kinetic.timeline.solo": undefined,
+      "kinetic.preview.muted": ["unmute", "audio", "volume"],
       "kinetic.project.snapshotsKept": ["backup", "history", "restore"],
       "kinetic.preview.scrubBar.show": ["scrub bar", "time ruler", "timeline", "playhead"],
       "kinetic.agents.editing": ["ai", "access", "permission"],

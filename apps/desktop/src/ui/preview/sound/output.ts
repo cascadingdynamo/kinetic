@@ -15,6 +15,9 @@ export interface SoundOutput {
   play(at: number, left: Float32Array<ArrayBuffer>, right: Float32Array<ArrayBuffer>): void;
   /** Nothing given before sounds from sample `at` on. */
   cut(at: number): void;
+  /** Silent (or heard again) from sample `at` on, whatever plays: done within 25 ms, without a
+      click. Time goes on as before. */
+  mute(on: boolean, at: number): void;
   /** Gives the device back until `wake`. */
   rest(): void;
   wake(): void;
@@ -52,6 +55,15 @@ export function blocksTo(context: BaseAudioContext) {
         block.end = Math.max(block.at, at);
         source.stop((block.end - 0.25) / SOUND_RATE);
       }
+    },
+    mute(on: boolean, at: number): void {
+      const { gain } = speaker;
+      const when = at / SOUND_RATE;
+      gain.cancelScheduledValues(when);
+      // this curve starts from whatever the gain is then, so a second press doesn't click either;
+      // it never quite arrives, so the end is set once it is too close to hear
+      gain.setTargetAtTime(on ? 0 : 1, when, 0.0025);
+      gain.setValueAtTime(on ? 0 : 1, when + 0.025);
     },
   };
 }

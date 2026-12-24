@@ -43,6 +43,7 @@
     "app-panel-scroll.test.ts": 4,
     "app-playback.test.ts": 328,
     "app-preview-handles.test.ts": 305,
+    "app-preview-mute.test.ts": 90,
     "app-preview-render.test.ts": 34,
     "app-preview-sound.test.ts": 119,
     "app-project-length.test.ts": 45,

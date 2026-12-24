@@ -1,7 +1,7 @@
 /**
  * The Preview's transport: a scrub bar (only while the Show Time Ruler setting is on, off by
  * default; drag or click anywhere on it, the playhead follows) and a row with the time, the play
- * controls, loop, safe zones, zoom and full screen. Buttons run the same commands as the keys,
+ * controls, mute, loop, safe zones, zoom and full screen. Buttons run the same commands as the keys,
  * and their tooltips show those keys. Buttons do not take focus on a mouse click, so Space after
  * clicking one still plays (Tab still reaches them).
  */
@@ -17,7 +17,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { SAFE_ZONES_SHOW_OPTIONAL_ID, SCRUB_BAR_ID } from "../../../shared/settings/core.js";
+import {
+  PREVIEW_MUTED_ID,
+  SAFE_ZONES_SHOW_OPTIONAL_ID,
+  SCRUB_BAR_ID,
+} from "../../../shared/settings/core.js";
 import { currentLocale, t, type UiText, userText } from "../../../shared/strings/index.js";
 import { formatTime, readoutFrame, timeChars } from "../../../shared/time-format.js";
 import { CommandButton } from "../../commands/CommandButton.js";
@@ -37,6 +41,8 @@ import {
   PauseIcon,
   PlayIcon,
   SafeZonesIcon,
+  SpeakerIcon,
+  SpeakerOffIcon,
   StepBackIcon,
   StepForwardIcon,
   ToEndIcon,
@@ -391,6 +397,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
   const safeZones = useStore((s) => s.view.safeZones);
   const showOptional = useSetting<boolean>(SAFE_ZONES_SHOW_OPTIONAL_ID);
   const showScrub = useSetting<boolean>(SCRUB_BAR_ID);
+  const muted = useSetting<boolean>(PREVIEW_MUTED_ID);
   const zoneApps = useZoneApps();
   // The chooser's list is fixed while it is open: a library read that ends later (slower than
   // its wait, FRESH_WAIT_MS or FIRST_WAIT_MS) shows on the next open, so no row moves under the
@@ -449,6 +456,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
   if (!fit.steps)
     overflow.push(commandItem("playback.stepBack"), commandItem("playback.stepForward"));
   if (!fit.ends) overflow.push(commandItem("playback.start"), commandItem("playback.end"));
+  if (!fit.mute) overflow.push(commandItem("playback.mute"));
   if (!fit.tools) {
     overflow.push(
       commandItem("playback.loop"),
@@ -464,7 +472,11 @@ export function Transport({ fitScale }: { fitScale: number }) {
     );
   }
   if (fit.export === "menu") overflow.push(commandItem("file.export"));
-  const moreName = t("preview.more", { count: overflow.length });
+  // someone who hears nothing sees why, also where the button itself had no room
+  const mutedInMore = muted && !fit.mute;
+  const moreName = mutedInMore
+    ? t("preview.more.muted", { count: overflow.length })
+    : t("preview.more", { count: overflow.length });
   useLayoutEffect(() => {
     if (at && at.fit !== fit) setAt(null);
   }, [fit, at]);
@@ -533,6 +545,12 @@ export function Transport({ fitScale }: { fitScale: number }) {
           <TransportButton id="playback.end" out={!fit.ends} icon={<ToEndIcon />} />
         </div>
         <div className="k-transport-tools">
+          <TransportButton
+            id="playback.mute"
+            out={!fit.mute}
+            icon={muted ? <SpeakerOffIcon /> : <SpeakerIcon />}
+            pressed={muted}
+          />
           <div className="k-transport-options" data-out={!fit.tools || undefined}>
             <TransportButton id="playback.loop" icon={<LoopIcon />} pressed={loop} />
             {zones.view}
@@ -554,6 +572,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
               ref={more}
               count={overflow.length}
               label={moreName}
+              {...(mutedInMore ? { state: <SpeakerOffIcon /> } : {})}
               expanded={at !== null}
               onOpen={() => {
                 const r = more.current?.getBoundingClientRect();

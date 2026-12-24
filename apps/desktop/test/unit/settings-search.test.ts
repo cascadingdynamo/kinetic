@@ -220,6 +220,7 @@ describe("a palette entry per setting", () => {
         INCLUDE,
         SYSTEM,
         SHOW_OPTIONAL,
+        "kinetic.preview.muted",
         SNAPSHOTS_KEPT,
         SHOW_RULER,
         "kinetic.agents.editing",

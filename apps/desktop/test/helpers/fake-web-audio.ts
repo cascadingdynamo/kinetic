@@ -28,7 +28,32 @@ class FakeSource {
   }
 }
 
+/** A gain's automation: the last event before a sample says what it is there. */
+class FakeGain {
+  private events: { at: number; to: number; slow?: number; from: number }[] = [];
+  private put(at: number, to: number, slow?: number): void {
+    const from = this.at(at);
+    this.events.push({ at, to, from, ...(slow ? { slow } : {}) });
+    this.events.sort((a, b) => a.at - b.at);
+  }
+  setTargetAtTime(to: number, when: number, slow: number): void {
+    this.put(when * SOUND_RATE, to, slow * SOUND_RATE);
+  }
+  setValueAtTime(to: number, when: number): void {
+    this.put(when * SOUND_RATE, to);
+  }
+  cancelScheduledValues(when: number): void {
+    this.events = this.events.filter((e) => e.at < when * SOUND_RATE);
+  }
+  at(sample: number): number {
+    const e = this.events.findLast((x) => x.at <= sample);
+    if (!e) return 1;
+    return e.slow ? e.to + (e.from - e.to) * Math.exp((e.at - sample) / e.slow) : e.to;
+  }
+}
+
 export class FakeWebAudio {
+  readonly gain = new FakeGain();
   readonly destination = {};
   /** Samples rendered so far. */
   rendered = 0;
@@ -38,7 +63,7 @@ export class FakeWebAudio {
     this.done = [new Float32Array(length), new Float32Array(length)];
   }
   createGain() {
-    return { connect() {} };
+    return { connect() {}, gain: this.gain };
   }
   createBuffer(_channels: number, length: number) {
     const sides: Sides = [new Float32Array(length), new Float32Array(length)];
@@ -73,7 +98,7 @@ export class FakeWebAudio {
         if (!own) continue;
         const end = Math.min(to, s.end(), this.length);
         for (let i = Math.max(this.rendered, s.start_); i < end; i++)
-          (line[i] as number) += own[i - s.start_] as number;
+          (line[i] as number) += (own[i - s.start_] as number) * this.gain.at(i);
       }
   }
 }

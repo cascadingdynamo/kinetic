@@ -40,6 +40,9 @@ export const PLAY_RANGE_ID = "kinetic.preview.playRange";
 /** The soloed tracks of a project on this computer (project-local; #55, `shared/solo.ts`). */
 export const TIMELINE_SOLO_ID = "kinetic.timeline.solo";
 
+/** Mute Preview Sound: the Preview's sound is off on this computer (machine). */
+export const PREVIEW_MUTED_ID = "kinetic.preview.muted";
+
 /** Runs Kept: how many runs of the app keep their Output log (user; read when a run starts). */
 export const RUNS_KEPT_ID = "kinetic.output.runsKept";
 
@@ -334,6 +337,20 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     applies: "live",
     agent: "blocked",
     since: SINCE,
+  }),
+  defineSetting({
+    // the Preview's speaker button changes it too. Never in the project or an export; agents
+    // can't touch it, as with solo.
+    id: PREVIEW_MUTED_ID,
+    section: "preview",
+    scope: "machine",
+    kind: { type: "boolean" },
+    default: false,
+    title: "settings.preview.muted.title",
+    keywords: ["unmute", "audio", "volume"],
+    applies: "live",
+    agent: "blocked",
+    since: "0.74.0",
   }),
   defineSetting({
     id: SNAPSHOTS_KEPT_ID,

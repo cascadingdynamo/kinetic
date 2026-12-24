@@ -12,10 +12,14 @@
  * An attribute on an ancestor, so a row that measures itself can set it without a render.
  * Set it on the button's nearest holder only, never on a whole region: every MoreButton under
  * it goes compact.
+ * `state`: the icon of something in the list that is on and must be seen (the Preview is muted): a
+ * small mark over the lower corner, in the colour of a pressed button. It takes no room, and the
+ * chevron stays, so the button still reads as a menu; `label` says it too. It reaches a little
+ * below the button, so not in a strip that clips there or over a list that opens downward.
  * `className` is for placement only.
  */
-import type { Ref } from "react";
-import { ChevronDownIcon } from "../icons.js";
+import type { ReactNode, Ref } from "react";
+import { ChevronDownIcon, IconSizeProvider } from "../icons.js";
 import { Badge, BadgeSlot } from "./Badge.js";
 import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
@@ -30,11 +34,20 @@ export interface MoreButtonProps {
   /** the list is open */
   expanded: boolean;
   onOpen: () => void;
+  state?: ReactNode;
   ref?: Ref<HTMLButtonElement>;
   className?: string;
 }
 
-export function MoreButton({ count, label, expanded, onOpen, ref, className }: MoreButtonProps) {
+export function MoreButton({
+  count,
+  label,
+  expanded,
+  onOpen,
+  state,
+  ref,
+  className,
+}: MoreButtonProps) {
   const empty = count === 0;
   const cls = ["k-morebtn", empty && "k-morebtn--empty", className].filter(Boolean).join(" ");
   const button = (
@@ -57,6 +70,11 @@ export function MoreButton({ count, label, expanded, onOpen, ref, className }: M
       <BadgeSlot>
         <Badge tone="dim" icon={<ChevronDownIcon />} count={count} name="more" />
       </BadgeSlot>
+      {state && (
+        <span className="k-morebtn-state" aria-hidden="true">
+          <IconSizeProvider size="xs">{state}</IconSizeProvider>
+        </span>
+      )}
     </button>
   );
   return empty ? button : <Tooltip title={label}>{button}</Tooltip>;
