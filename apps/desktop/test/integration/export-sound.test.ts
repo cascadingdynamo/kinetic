@@ -29,15 +29,18 @@ afterAll(async () => {
   removeTestDir(root);
 });
 
-/** A mono sound with a short click at the start of every second. */
-function beats(seconds: number, rate: number) {
-  const samples = new Float32Array(seconds * rate);
+/** A sound with a short click at the start of every second, on each channel. `samples`: one second. */
+function beats(seconds: number, rate: number, channels = 1) {
+  const samples = new Float32Array(rate);
   const n = Math.round(rate / 2000);
-  for (let s = 0; s < seconds; s++)
-    for (let i = 0; i < n; i++)
-      samples[s * rate + i] = Math.round(0.5 * Math.sin((Math.PI * i) / n) * 32768) / 32768;
-  const file = wavFile(samples.length, { rate });
-  for (const [i, x] of samples.entries()) file.writeInt16LE(x * 32768, 44 + 2 * i);
+  for (let i = 0; i < n; i++)
+    samples[i] = Math.round(0.5 * Math.sin((Math.PI * i) / n) * 32768) / 32768;
+  const one = wavFile(rate, { rate, channels });
+  for (const [i, x] of samples.entries())
+    for (let c = 0; c < channels; c++) one.writeInt16LE(x * 32768, 44 + 2 * (i * channels + c));
+  const file = Buffer.concat([one.subarray(0, 44), ...Array(seconds).fill(one.subarray(44))]);
+  file.writeUInt32LE(file.length - 8, 4);
+  file.writeUInt32LE(file.length - 44, 40);
   return { file, samples, rate };
 }
 type Sound = { file: Buffer; samples?: Float32Array; rate?: number };
@@ -140,13 +143,18 @@ window.result = (async () => {
   });
 }
 
-/** Compares the file with the engine's mix around sample `at` of the video. */
+/** Compares the file with the engine's mix of its `beats` around sample `at` of the video. */
 async function expectAsMixed(made: Made, out: string, first: number, places: number[]) {
   const { json, sounds } = made;
   const readers = new Map(
     Object.entries(sounds).map(([id, { samples = new Float32Array(), rate = 0 }]) => [
       id,
-      { rate, read: (a, b) => [samples.subarray(a, Math.max(a, b))] } satisfies SoundReader,
+      {
+        rate,
+        read: (a, b) => [
+          Float32Array.from({ length: Math.max(0, b - a) }, (_, i) => samples[(a + i) % rate] ?? 0),
+        ],
+      } satisfies SoundReader,
     ]),
   );
   const start = sampleAtFrame(first, json.settings.fps);
@@ -243,7 +251,7 @@ it.each([
   { fps: 60, seconds: 60 },
 ])("keeps the last beat of $seconds s at $fps fps in place, adding under 350 MB", async (o) => {
   const { fps, seconds } = o;
-  const made = projectOf(fps, seconds * fps, { beat: beats(seconds, 8000) }, [
+  const made = projectOf(fps, seconds * fps, { beat: beats(seconds, SOUND_RATE, 2) }, [
     { asset: "beat", from: 0, duration: seconds * fps, volume: 1.4 },
   ]);
   const r = await exportIt(made, { measure: "held" });
@@ -251,8 +259,8 @@ it.each([
     ok: true,
     sound: { clips: 1, heard: RIGHT },
   });
-  // Half an hour of this sound decoded takes 690 MB. Garbage isn't counted: how much of it lies
-  // there depends on when the collector comes, not on what the export keeps.
+  // Half an hour of this sound takes 690 MB, decoded as well as mixed. The page's own garbage isn't
+  // counted: how much of it lies there depends on when the collector comes.
   expect(r.peak - r.initial).toBeLessThan(350 * 1024 * 1024);
   await expectAsMixed(made, r.out, 0, [SOUND_RATE, (seconds - 1) * SOUND_RATE]);
 });
