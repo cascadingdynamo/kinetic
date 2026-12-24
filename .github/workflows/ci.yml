@@ -143,6 +143,7 @@ jobs:
           # (npm run test:integration:durations -- --run <run id>)
           REPORT: ${{ matrix.shard && '--reporter=default --reporter=json --outputFile.json=integration-timing.json' || '' }}
         run: |
+          echo "TESTS_STARTED=$(date +%s)" >> "$GITHUB_ENV"
           if [[ "${{ matrix.editing }}" == "true" ]]; then
             files=$(git grep -l 'M3 acceptance' -- 'apps/desktop/test/integration/*.test.ts')
             npm run test:integration -- $files -t "M3 acceptance"
@@ -150,12 +151,13 @@ jobs:
             npm run test:integration -- --silent=false $SHARD $REPORT
           fi
       # Fails a job that used over 90% of its timeout, warns above 75%. Runs after a failed test
-      # run too (not when the job was cancelled, as it would be at the timeout itself).
+      # run too (not when the job was cancelled, as it would be at the timeout itself). At most a
+      # minute of the setup before the tests counts towards the 90%.
       - name: Check the job's time against the job timeout
         if: ${{ !matrix.editing && !cancelled() && steps.scope.outputs.docs_only != 'true' }}
         env:
           TIMEOUT_MIN: ${{ matrix.timeout || 30 }} # the job's timeout-minutes (scripts/test/test-shards.test.ts checks they match)
-        run: node scripts/test-shards.mjs guard --started "$JOB_STARTED" --timeout-min "$TIMEOUT_MIN"
+        run: node scripts/test-shards.mjs guard --started "$JOB_STARTED" --timeout-min "$TIMEOUT_MIN" --tests-started "$TESTS_STARTED"
       - uses: actions/upload-artifact@v7
         if: ${{ matrix.shard && !cancelled() && steps.scope.outputs.docs_only != 'true' }}
         with:
