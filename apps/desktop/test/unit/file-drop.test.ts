@@ -85,7 +85,7 @@ afterEach(() => {
 it("imports files, with their place on the lanes if they have one, within the drop", () => {
   drag("drop", [photo, photo]);
   expect(importFiles).toHaveBeenLastCalledWith(2, "drop", undefined);
-  place = { track: "t", frame: 3 };
+  place = { track: "t", frame: 3, fps: 30 };
   drag("drop", [photo]);
   expect(importFiles).toHaveBeenLastCalledWith(1, "drop", place);
   expect(dragFiles).toHaveBeenCalledWith(
@@ -113,7 +113,7 @@ it("counts a HEIC photo as a picture where the system knows its type", () => {
 it("shows the files over the window, but not where the lanes show them", () => {
   expect(drag("dragenter", [photo])).toBe("copy");
   expect(shown).toHaveBeenLastCalledWith({ files: 1 }, false);
-  place = { track: "t", frame: 3 };
+  place = { track: "t", frame: 3, fps: 30 };
   drag("dragover", [photo]);
   expect(shown).toHaveBeenLastCalledWith({ files: 1 }, true);
   place = "refused";
@@ -124,7 +124,7 @@ it("shows the files over the window, but not where the lanes show them", () => {
 });
 
 it("opens one folder as a project, wherever it is dropped", () => {
-  place = { track: "t", frame: 3 };
+  place = { track: "t", frame: 3, fps: 30 };
   drag("dragover", [folder]);
   expect(shown).toHaveBeenLastCalledWith({ either: true }, true);
   drag("drop", [folder]);

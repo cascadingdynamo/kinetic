@@ -15,6 +15,7 @@ import {
 } from "../../src/ui/look/kit/viewport-math.js";
 import { type Drag, dragStep, startDrag } from "../../src/ui/panels/timeline/drag.js";
 import {
+  extentAt,
   extentOf,
   type HeldExtent,
   holdExtent,
@@ -95,6 +96,47 @@ describe("the Timeline's extent", () => {
     // not a growth: the panel keeps Fit and fits the project again
     expect(h.grew).toBe(1);
     expect(holdExtent(h, 300, false, 1)).toBe(h);
+  });
+
+  describe("at a new frame rate", () => {
+    const at30 = holdExtent(null, 500, false, 0, 30);
+
+    it("holds the same time, which is no growth", () => {
+      for (const [fps, live] of [
+        [60, 1000],
+        // the clips' ends are rounded, and so is the tail: up to a few frames are no growth either
+        [24, 402],
+        [15, 250],
+      ] as const) {
+        const h = holdExtent(at30, live, false, 0, fps);
+        expect(h).toMatchObject({ extent: (500 * fps) / 30, live, grew: 0, fps });
+        // a change that needs no more room is none either
+        expect(holdExtent(h, live, false, 0, fps)).toBe(h);
+        expect(holdExtent(h, live + 1, false, 0, fps)).toMatchObject({ extent: live + 1, grew: 1 });
+      }
+    });
+
+    it("keeps the room a clip left behind", () => {
+      const roomy = holdExtent(at30, 300, false, 0, 30);
+      expect(holdExtent(roomy, 600, false, 0, 60)).toMatchObject({ extent: 1000, grew: 0 });
+    });
+
+    it("grows when the same save also needs more room", () => {
+      const h = holdExtent(at30, 1500, false, 0, 60);
+      expect(h).toMatchObject({ extent: 1500, from: 1000, grew: 1, fps: 60 });
+    });
+
+    it("follows a scrub of the rate only at its end, counted from the rate before it", () => {
+      const held = holdExtent(at30, 17, true, 0, 1);
+      expect(extentAt(held, 1)).toBeCloseTo(500 / 30, 9);
+      expect(extentAt(holdExtent(held, 1000, true, 0, 60), 60)).toBe(1000);
+      expect(holdExtent(held, 1000, false, 0, 60)).toMatchObject({
+        extent: 1000,
+        grew: 0,
+        fps: 60,
+      });
+      expect(holdExtent(held, 500, false, 0, 30)).toMatchObject({ extent: 500, grew: 0, fps: 30 });
+    });
   });
 
   it("a cancelled gesture leaves the extent as it was", () => {

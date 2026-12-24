@@ -13,6 +13,8 @@
  *   or while an agent or another program edits the project (re-review I1). It shrinks to the
  *   project's own only when Zoom to Fit asks (`refit`), or with a fresh panel (a remount; opening
  *   a project remounts it).
+ * - It is a time: at a new frame rate it is as many frames as that time then has, not rounded, so
+ *   that at Fit nothing moves; the project's own rounding is no growth.
  * - It grows whenever the project needs more room, outside a gesture (a gesture's end, a key's
  *   edit, an undo, an agent's edit, an outside save). `grew` counts the growths, so the panel can
  *   keep the view's scale and place at Fit (`from` is the extent before).
@@ -37,9 +39,15 @@ export function lastEndOf(m: TimelineModel): number {
   return end;
 }
 
+/** How many frames rounding can add to an extent at a new frame rate: under 1 for the project's
+    end, a quarter of that and under 1 for the tail. */
+const ROUNDING = 3;
+
 export interface HeldExtent {
-  /** The extent the lanes use. */
+  /** The extent the lanes use, in frames of `fps`. */
   readonly extent: number;
+  /** The project's frame rate when this was last followed (outside a gesture). */
+  readonly fps: number;
   /** The extent the project asked for when this was last followed (outside a gesture). */
   readonly live: number;
   readonly gesture: boolean;
@@ -51,22 +59,30 @@ export interface HeldExtent {
   readonly refit: number;
 }
 
-/** The extent after the project asks for `live`, with a gesture in progress or not, and the
-    panel's Zoom to Fit count. Gives back `prev` itself when nothing changed, so a second render
-    with the same inputs is a no-op. */
+/** The held extent in frames of `fps`: the same time while a gesture changes the frame rate. */
+export const extentAt = (h: HeldExtent, fps: number): number => (h.extent * fps) / h.fps;
+
+/** The extent after the project asks for `live` (frames of `fps`), with a gesture in progress or
+    not, and the panel's Zoom to Fit count. Gives back `prev` itself when nothing changed, so a
+    second render with the same inputs is a no-op. */
 export function holdExtent(
   prev: HeldExtent | null,
   live: number,
   gesture: boolean,
   refit = 0,
+  fps = 30,
 ): HeldExtent {
   // a fresh panel, or Zoom to Fit: the project's own extent (not a growth: Fit fits it)
   if (!prev || prev.refit !== refit)
-    return { extent: live, live, gesture, grew: prev?.grew ?? 0, from: live, refit };
+    return { extent: live, live, gesture, grew: prev?.grew ?? 0, from: live, refit, fps };
   // a gesture: hold still, whatever its preview does to the length
   if (gesture) return prev.gesture ? prev : { ...prev, gesture };
+  if (prev.fps !== fps) {
+    const extent = extentAt(prev, fps);
+    prev = { ...prev, extent, fps, live: live - extent < ROUNDING ? live : 0 };
+  }
   // outside a gesture (or at its end): grow if needed, never shrink
-  if (live > prev.extent)
-    return { extent: live, live, gesture, grew: prev.grew + 1, from: prev.extent, refit };
+  if (live > Math.max(prev.extent, prev.live))
+    return { extent: live, live, gesture, grew: prev.grew + 1, from: prev.extent, refit, fps };
   return live === prev.live && !prev.gesture ? prev : { ...prev, live, gesture };
 }

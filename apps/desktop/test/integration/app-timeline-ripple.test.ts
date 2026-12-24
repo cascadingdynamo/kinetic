@@ -4,7 +4,7 @@
  * and ArrowUp walk the clip edges; I and O set a range kept in `.kinetic/prefs.json` (project.json
  * untouched), drawn as brackets on the Timeline's ruler and the Preview's scrub bar; playing
  * with Loop stays inside it, and without Loop stops at its out point; a new frame rate keeps it
- * on the clip it was set to. Set KINETIC_SHOTS_DIR to
+ * on the clip it was set to, and moves nothing on the Timeline. Set KINETIC_SHOTS_DIR to
  * save play-range-timeline.png and play-range-preview.png there.
  */
 import { readFileSync, writeFileSync } from "node:fs";
@@ -334,5 +334,49 @@ describe("the play range", () => {
     expect(JSON.parse(readFileSync(join(dir, ".kinetic", "prefs.json"), "utf8")).values).toEqual({
       [RANGE]: { in: 10, out: 40 },
     });
+  });
+});
+
+describe("the Timeline's view", () => {
+  it("shows the same stretch at the same place when the frame rate changes, at Fit and zoomed in", async () => {
+    const a = await openTimeline(project(PROJECT));
+    await frame(a, 40);
+    const run = (id: string) =>
+      a.ui(`window.__kineticTest.api.runCommand(${JSON.stringify(id)}).then(() => 0)`);
+    /** Where clip b and the playhead are (px): b is on frames 30 to 60 at 30 fps. */
+    const places = async () => {
+      const [b, line] = [
+        await rect_(a, `${TL} [data-clip="b"]`),
+        await rect_(a, `${TL} [data-playhead]`),
+      ];
+      return [b.x, b.width, line.x];
+    };
+    const stays = async (view: string) => {
+      const before = await places();
+      // each of these rates has a frame at every edge, so only the view could move them
+      for (const fps of [60, 15, 30]) {
+        await a.ui(
+          `window.__kineticTest.history.applyBatch([{ type: "updateSettings", payload: { fps: ${fps} } }], { by: "you" }).then(() => 0)`,
+        );
+        await a.waitFor(`${STORE}.project.fps === ${fps}`);
+        await a.settle();
+        const now = await places();
+        for (const [i, x] of before.entries())
+          expect(
+            Math.abs((now[i] ?? 0) - x),
+            `${view}, ${fps} fps: ${now} was ${before}`,
+          ).toBeLessThan(1);
+      }
+    };
+    await stays("at Fit");
+    // the whole length is in view still: zooming out goes no further
+    const fitted = await places();
+    await run("timeline.zoomOut");
+    await a.settle();
+    expect(await places()).toEqual(fitted);
+    for (let i = 0; i < 3; i++) await run("timeline.zoomIn");
+    await a.settle();
+    expect((await places())[1]).toBeGreaterThan((fitted[1] ?? 0) * 1.5);
+    await stays("zoomed in");
   });
 });

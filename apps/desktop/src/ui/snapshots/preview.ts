@@ -1,5 +1,6 @@
-import { projectLength } from "@kinetic/engine";
+import { rescaleFrame } from "@kinetic/project";
 import type { SnapshotAsar } from "../../shared/bridge.js";
+import { editorTiming } from "../../shared/editor-timing.js";
 import { PreviewWorker } from "../preview/worker-client.js";
 import { clampFrame } from "../store.js";
 
@@ -7,11 +8,12 @@ export type PreviewResult =
   | { token: string; drawn: boolean }
   | { error: string; asar?: SnapshotAsar };
 
-/** A snapshot can be restored even when one of its components fails to draw. A stale
- * request can neither paint the next selection nor enable its Restore button. */
+/** Draws the snapshot at the time of `frame`, which counts at the open project's rate `fps`: the
+ * snapshot may have another. It can be restored even when one of its components fails to draw. A
+ * stale request can neither paint the next selection nor enable its Restore button. */
 export async function previewFrame(
   name: string,
-  frame: number,
+  { frame, fps }: { frame: number; fps: number },
   canvas: HTMLCanvasElement,
   signal: AbortSignal,
 ): Promise<PreviewResult | null> {
@@ -36,9 +38,9 @@ export async function previewFrame(
   signal.addEventListener("abort", dispose, { once: true });
   try {
     if (!load || id === undefined || load.readOnly || load.recovery?.unknown === 2) return missing;
-    const length = projectLength(load.project);
-    if (!length) return missing;
-    const at = clampFrame(frame, length);
+    const timing = editorTiming(load);
+    if (!timing?.length) return missing;
+    const at = clampFrame(rescaleFrame(frame, fps, timing.fps), timing.length);
     if (!(await bridge.beginSnapshot(id, at))) return signal.aborted ? null : missing;
     if (signal.aborted) return null;
     worker = new PreviewWorker({ snapshotId: id });

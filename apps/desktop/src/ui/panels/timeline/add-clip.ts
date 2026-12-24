@@ -31,7 +31,7 @@ import { carryWindow } from "../../window-scope.js";
 import { askTextFocus } from "../inspector/text-focus.js";
 import { isOnScreen } from "../on-screen.js";
 import { sayClipAdded, sayTrackAdded } from "./clip-added.js";
-import { landing, type PointerPlace } from "./model/landing.js";
+import { landing, type PointerPlace, placeAt } from "./model/landing.js";
 import type { TimelineModel } from "./model/model.js";
 import { currentTimelineModel } from "./use-model.js";
 import { timelineViewport } from "./viewport-handle.js";
@@ -164,7 +164,7 @@ export async function addComponent(component: string, place?: PointerPlace): Pro
   const asked = useStore.getState();
   const opened = asked.project;
   if (!opened) return;
-  const playhead = asked.playback.frame;
+  const playhead = { frame: asked.playback.frame, fps: opened.fps };
   const focused = getProjectSelection().track;
   const askedIn = carryWindow();
 
@@ -205,7 +205,12 @@ export async function addComponent(component: string, place?: PointerPlace): Pro
     calls.push({ type: "addAsset", payload: { asset: { id: font, type: "font", path: copied } } });
   }
   const duration = newClipLength(project.fps);
-  const at = landing(m, { kind: "visual", from: playhead, length: duration, focused }, place);
+  const from = placeAt(playhead, project.fps).frame;
+  const at = landing(
+    m,
+    { kind: "visual", from, length: duration, focused },
+    place && placeAt(place, project.fps),
+  );
   let track = at.track;
   if (track === null) {
     track = newId("t");

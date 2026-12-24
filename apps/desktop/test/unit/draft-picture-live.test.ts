@@ -92,11 +92,11 @@ vi.mock("../../src/ui/look/kit/host-window.js", () => ({
 }));
 vi.mock("../../src/ui/settings/time-format.js", () => ({ useTimeFormat: () => "frames" }));
 
-const side = (key: string, length: number) => ({ key, length, fps: 30, ready: true });
+const side = (key: string, length: number, fps = 30) => ({ key, length, fps, ready: true });
 const both: PicturesState = {
   current: side("c", 100),
   draft: side("d", 150),
-  lengths: { current: 100, draft: 150 },
+  timings: { current: { fps: 30, length: 100 }, draft: { fps: 30, length: 150 } },
 };
 const doc = { settings: { fps: 30, durationFrames: 100 }, tracks: [] };
 const read = (over: Partial<ProjectPayload> = {}) =>
@@ -182,6 +182,68 @@ it("keeps its frame, zoom and Play to itself", () => {
   expect(asked().at(-1)?.frame).toBe(75);
   expect(useStore.getState().playback).toEqual(playback);
   expect(useStore.getState().view).toEqual(before);
+});
+
+describe("a draft of another frame rate", () => {
+  /** Current: 100 frames at 30 fps; the draft at `fps`, `length` frames long. */
+  const draftAt = (fps: number, length: number) => {
+    page.pictures = {
+      current: side("c", 100),
+      draft: side("d", length, fps),
+      timings: { current: { fps: 30, length: 100 }, draft: { fps, length } },
+    };
+  };
+  const show = (version: string) => {
+    state.version = version;
+    return ruler();
+  };
+  afterEach(() => {
+    state.version = "draft";
+  });
+
+  it("shows the moment the playhead is on, in both versions, however often it changes", () => {
+    draftAt(24, 80);
+    for (const frame of [40, 41, 42]) {
+      page.hooks = [];
+      useStore.getState().setFrame(frame);
+      for (let i = 0; i < 3; i++) {
+        expect(show("draft")).toMatchObject({
+          value: Math.round(frame * 0.8),
+          fps: 24,
+          frames: 80,
+        });
+        expect(show("current")).toMatchObject({ value: frame, fps: 30, frames: 100 });
+      }
+    }
+  });
+
+  it("stays on the moment when the draft's rate gets known after its first ask", () => {
+    page.pictures = { timings: {} };
+    expect(ruler()).toMatchObject({ value: 40, fps: 30 });
+    draftAt(60, 200);
+    expect(ruler()).toMatchObject({ value: 80, fps: 60 });
+  });
+
+  it("has the last frame of both, and is as long as the longer one", () => {
+    // 104 frames at 60 fps are as long as 42 at 24, though 42 back at 60 are 105
+    page.pictures = {
+      current: side("c", 104, 60),
+      draft: side("d", 42, 24),
+      timings: { current: { fps: 60, length: 104 }, draft: { fps: 24, length: 42 } },
+    };
+    expect(show("current").frames).toBe(104);
+    expect(show("draft").frames).toBe(42);
+    // Current's 3.3 s last on the ruler of a 2 s draft at 60 fps
+    draftAt(60, 120);
+    expect(show("draft").frames).toBe(200);
+    // a draft one second longer
+    draftAt(60, 260);
+    expect(show("current").frames).toBe(130);
+    page.hooks = [];
+    useStore.getState().setFrame(99);
+    draftAt(15, 50);
+    expect(show("draft")).toMatchObject({ value: 49, frames: 50 });
+  });
 });
 
 it.each([

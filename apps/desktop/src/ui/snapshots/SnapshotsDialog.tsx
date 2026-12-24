@@ -141,7 +141,8 @@ function SnapshotsDialog() {
     if (!name || !el) return;
     const controller = new AbortController();
     setReady(null);
-    void previewFrame(name, opened.playback.frame, el, controller.signal).then(
+    const at = { frame: opened.playback.frame, fps: opened.project?.fps ?? 30 };
+    void previewFrame(name, at, el, controller.signal).then(
       (value) => {
         if (value && !controller.signal.aborted) setReady({ name, result: value });
       },
@@ -150,7 +151,7 @@ function SnapshotsDialog() {
       },
     );
     return () => controller.abort();
-  }, [name, opened.playback.frame]);
+  }, [name, opened]);
 
   async function restore(button: HTMLButtonElement) {
     if (!selected || !token || running.current || !active) return;

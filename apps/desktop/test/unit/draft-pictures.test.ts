@@ -71,6 +71,7 @@ const canvas = {
 let ids: number;
 let held: Set<number>;
 let lengths: Record<DraftVersion, number>;
+let rates: Record<DraftVersion, number>;
 let asked: DraftVersion[];
 /** What main answers instead of the version asked for. */
 let answer: (version: DraftVersion) => Partial<DraftPreview> | { refusal: { code: string } };
@@ -88,7 +89,7 @@ const bridge = {
     const load = {
       previewId,
       project: {
-        settings: { fps: 30, durationFrames: lengths[version] || "fit" },
+        settings: { fps: rates[version], durationFrames: lengths[version] || "fit" },
         tracks,
       },
     };
@@ -113,6 +114,7 @@ beforeEach(() => {
   tracks = [];
   held = new Set();
   lengths = { current: 100, draft: 150 };
+  rates = { current: 30, draft: 30 };
   asked = [];
   answer = () => ({});
   begins = [];
@@ -122,7 +124,15 @@ beforeEach(() => {
   vi.stubGlobal("window", { kinetic: { project: bridge } });
   pictures = draftPictures({ agent: "Agent", id: "a" }, { undrawable, stale } as never);
   pictures.attach(canvas);
-  shownNow = { review: review(), files: 1, choices: [], version: "draft", frame: 40, draft: true };
+  shownNow = {
+    review: review(),
+    files: 1,
+    choices: [],
+    version: "draft",
+    frame: 40,
+    fps: 30,
+    draft: true,
+  };
 });
 afterEach(() => {
   pictures.end();
@@ -137,7 +147,10 @@ it("starts one worker for each version, the one shown first, and none for a fram
   await show();
   await tick();
   expect(asked).toEqual(["draft", "current"]);
-  expect(pictures.get().lengths).toEqual({ current: 100, draft: 150 });
+  expect(pictures.get().timings).toEqual({
+    current: { fps: 30, length: 100 },
+    draft: { fps: 30, length: 150 },
+  });
   await workers[0]?.frames[0]?.answer();
   expect(on()).toMatchObject({ version: "draft", frame: 40, width: 20, height: 10 });
   await show({ version: "current" });
@@ -240,6 +253,19 @@ it("draws no frame past a version's end, and none of an empty video", async () =
   expect(workers[0]?.frames).toEqual([]);
   // it began with a frame it has
   expect(bridge.beginSnapshot).toHaveBeenCalledWith(expect.anything(), 120);
+});
+
+it("draws the moment asked for in a version of another frame rate, from its first picture on", async () => {
+  lengths = { current: 100, draft: 300 };
+  rates = { current: 30, draft: 60 };
+  await show();
+  expect(bridge.beginSnapshot).toHaveBeenNthCalledWith(1, expect.anything(), 80);
+  await workers[0]?.frames[0]?.answer();
+  expect(on()).toMatchObject({ version: "draft", frame: 80 });
+  await tick();
+  // the same moment, now in the draft's own frames
+  await show({ version: "current", frame: 80, fps: 60 });
+  expect(workers.map((w) => w.frames.map((f) => f.n))).toEqual([[80], [40]]);
 });
 
 it("says why the draft can't be drawn, and draws Current", async () => {
