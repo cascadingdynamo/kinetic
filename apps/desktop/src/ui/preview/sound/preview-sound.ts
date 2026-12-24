@@ -1,6 +1,7 @@
 /** The Preview's sound: what the store's project has to hear, given to the one player. */
 import { resolveSound, type SoundItem } from "@kinetic/engine";
 import { audioTrackSchema } from "@kinetic/project";
+import { soundIn } from "../../../shared/export-sound.js";
 import { SoundFiles } from "../../../shared/sound-reader.js";
 import { noOutputProblem, type SoundFailure, soundProblems } from "../../../shared/sound-words.js";
 import { type StoreState, useStore } from "../../store.js";
@@ -39,6 +40,10 @@ function itemsOf(doc: unknown, fps: number): SoundItem[] {
   const settings = isObj(doc) && isObj(doc.settings) ? doc.settings : {};
   return resolveSound({ settings: { ...settings, fps }, tracks });
 }
+
+/** Whether an export of these frames of `doc` gets a sound track. */
+export const hasSound = (doc: unknown, fps: number, range: { first: number; last: number }) =>
+  soundIn(itemsOf(doc, fps), fps, range) !== undefined;
 
 /** The names of the sounds that clips use, heard or not. */
 function sourcesOf(doc: unknown, names: Readonly<Record<string, string>>): Record<string, string> {

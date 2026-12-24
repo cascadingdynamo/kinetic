@@ -102,7 +102,7 @@ it("names the cause and a way out; main's words go to Output", async () => {
     ["export.noSpace", "Not enough space. Free some space."],
     ["export.cannotWrite", "Can't write to this folder. Choose another."],
     ["export.noFolder", "The folder isn't there. Choose another folder."],
-    ["export.blocked", "The project has errors. See Live Checks."],
+    ["export.blocked", "The project has errors. See why in Output."],
     ["export.nameTooLong", "This name is too long. Try a shorter one."],
     ["export.failed", "The frame wasn't saved. See why in Output."],
   ] as const) {

@@ -43,4 +43,7 @@ for f in LICENSE THIRD_PARTY_NOTICES.md LICENSE.electron.txt LICENSES.chromium.h
 done
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# the sound encoder is byte for byte the one whose source is on the release page
+node "$repo/scripts/package/aac-source.mjs" packaged "$app/Contents/Resources/app.asar" \
+  "$app/Contents/Resources/THIRD_PARTY_NOTICES.md" || fail "the sound encoder or its notices"
 bash "$repo/scripts/package/smoke.sh" --sandbox true -- "$app/Contents/MacOS/Kinetic"

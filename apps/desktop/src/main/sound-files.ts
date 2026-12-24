@@ -49,11 +49,24 @@ export function audioFilesOf(
   return out;
 }
 
+/** How a file is read: at most `most` bytes in one go, and `gave` is told after each step on the disk. */
+interface Reading {
+  most: number;
+  gave: () => void;
+}
+
 /** Fills `into` from `position`; fewer bytes only at the end of the file. */
-async function fill(handle: FileHandle, into: Uint8Array, position: number): Promise<number> {
+async function fill(
+  handle: FileHandle,
+  into: Uint8Array,
+  position: number,
+  { most, gave }: Reading,
+): Promise<number> {
   let n = 0;
   while (n < into.length) {
-    const { bytesRead } = await handle.read(into, n, into.length - n, position + n);
+    const length = Math.min(into.length - n, most);
+    const { bytesRead } = await handle.read(into, n, length, position + n);
+    gave();
     if (!bytesRead) break;
     n += bytesRead;
   }
@@ -62,8 +75,8 @@ async function fill(handle: FileHandle, into: Uint8Array, position: number): Pro
 
 /** What import would say of the file: its length and kind, or null when it isn't a sound Kinetic
     can read. */
-async function checkSound(handle: FileHandle, size: number, signal: AbortSignal) {
-  const file = { read: (into: Uint8Array, position: number) => fill(handle, into, position) };
+async function checkSound(handle: FileHandle, size: number, signal: AbortSignal, how: Reading) {
+  const file = { read: (into: Uint8Array, position: number) => fill(handle, into, position, how) };
   try {
     const found = await soundLength(new Header(file, size, signal));
     return found !== null && typeof found === "object" ? found : null;
@@ -95,22 +108,28 @@ export async function readSoundPiece(
   signal: AbortSignal,
   position: unknown,
   length: unknown,
+  how: Reading,
 ): Promise<Exclude<SoundPiece, null>> {
   if (!isCount(position) || !isCount(length) || length > MAX_SOUND_PIECE) return { reason: "read" };
   try {
-    const place = await traceLinks(await realpath(root), file, { also: resolve(root) });
+    const real = await realpath(root);
+    how.gave();
+    const place = await traceLinks(real, file, { also: resolve(root) });
+    how.gave();
     if (place.outside) return { reason: "read" };
     const handle = await open(place.path, PLAIN_READ_FLAGS);
+    how.gave();
     try {
       const same = async () => {
         const s = await handle.stat({ bigint: true });
+        how.gave();
         return s.isFile() && identity(file, s) === token ? Number(s.size) : null;
       };
       const size = await same();
       if (size === null) return { reason: "changed" };
       let check = checks.get(token);
       if (!check) {
-        check = checkSound(handle, size, signal);
+        check = checkSound(handle, size, signal, how);
         checks.set(token, check);
         check.catch(() => checks.delete(token));
       }
@@ -131,7 +150,7 @@ export async function readSoundPiece(
           }
           start += to - from;
         }
-        if ((await fill(handle, bytes.subarray(at, at + most), start)) < most)
+        if ((await fill(handle, bytes.subarray(at, at + most), start, how)) < most)
           return { reason: "changed" };
         at += most;
       }

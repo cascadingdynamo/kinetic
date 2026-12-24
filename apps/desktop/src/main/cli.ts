@@ -12,7 +12,6 @@ import {
   BUILTIN_COMPONENTS,
   BUILTIN_MODIFIERS,
   type ClipError,
-  exportWarnings,
   FIT_TO_CLIPS,
   fileNamed,
   joined,
@@ -73,7 +72,14 @@ import {
 import { importJson, importText, runImport } from "./cli-import.js";
 import { runSettings } from "./cli-settings.js";
 import { readDraftView, readViewOf } from "./draft-view.js";
-import { checkWarnings, ExportRefusedError, type LowSpace } from "./export-checks.js";
+import {
+  checkWarnings,
+  ExportRefusedError,
+  SOUNDS_STOPPED,
+  STALL_MS,
+  soundFacts,
+  soundLine,
+} from "./export-checks.js";
 import { CannotWriteError } from "./export-partial.js";
 import { KeptHost } from "./kept-host.js";
 import { userPath } from "./launch-args.js";
@@ -695,7 +701,7 @@ class Cli {
       throw new UsageError(say`--as must be ${AGENT_NAME_RULE}`);
     const [from_frame, to_frame] = ["from", "to"].map((n) => wholeNumbers(o, n, 1)?.[0]);
     const outFile = userPath(o.out as string);
-    const loaded = await loadProjectFolder(userPath(pos.dir as string));
+    const loaded = await loadProjectFolder(userPath(pos.dir as string), { limit: STALL_MS });
     const shape = structure(loaded);
     // a project that can't be exported at all is refused for that, by exportMp4
     const range =
@@ -706,7 +712,7 @@ class Cli {
     // Ctrl+C, a kill or a closed terminal (SIGHUP; on Windows, closing the console window)
     // stops the export: exportMp4 then removes <out>.partial (only if it is still its own).
     const stop = untilStopped();
-    let r: { problems: Problem[]; clipErrors: ClipError[]; space?: LowSpace; software?: true };
+    let r: { problems: Problem[]; clipErrors: ClipError[] } & Parameters<typeof checkWarnings>[0];
     try {
       r = await (await this.renderHost()).exportMp4(
         loaded,
@@ -729,7 +735,13 @@ class Cli {
         } else await err(message);
         return STOP_EXIT[stop.by];
       }
-      if (e instanceof RenderBlockedError) return this.blocked(e.problems, o, { type: "error" });
+      if (e instanceof RenderBlockedError)
+        return this.blocked(
+          e.problems,
+          o,
+          { type: "error" },
+          e.sounds ? SOUNDS_STOPPED : undefined,
+        );
       if (e instanceof ExportRefusedError) return this.refusedByTool(e.refusal, o);
       if (e instanceof NothingToExportError || e instanceof CannotWriteError)
         throw new CommandError(e.said);
@@ -741,10 +753,8 @@ class Cli {
     const renderSeconds = Math.round((Date.now() - started) / 100) / 10;
     const frames = range ? range.last - range.first + 1 : shape ? projectLength(shape) : 0;
     const seconds = shape ? frames / shape.settings.fps : null;
-    const warnings = [
-      ...(shape ? exportWarnings(shape, range ?? undefined) : []),
-      ...checkWarnings(r),
-    ];
+    const warnings = checkWarnings(r);
+    const sound = soundFacts(r.sound);
     const code = exitFor(r.problems, r.clipErrors);
     if (o.json) {
       await outJson({
@@ -753,6 +763,7 @@ class Cli {
         problems: r.problems,
         clipErrors: r.clipErrors,
         warnings,
+        sound,
         out: outFile,
         seconds,
         ...(range ? { fromFrame: range.first, toFrame: range.last } : {}),
@@ -766,6 +777,7 @@ class Cli {
         await out(
           say`It holds ${span(range.first, range.last)} of the project: frame 0 of the file is frame ${range.first}.`,
         );
+      await out(soundLine(sound));
       for (const w of warnings) await out(say`warning: ${w}`);
       await report(r.problems, r.clipErrors);
     }
@@ -1133,10 +1145,11 @@ class Cli {
     problems: Problem[],
     o: Options,
     extra: Record<string, unknown> = {},
+    title = say`The project cannot be rendered:`,
   ): Promise<number> {
     if (o.json) await outJson({ ...extra, ok: false, problems, clipErrors: [] });
     else {
-      await err(say`The project cannot be rendered:`);
+      await err(title);
       await report(problems);
     }
     return EXIT.problems;

@@ -12,13 +12,11 @@ import { basename, dirname, join, sep } from "node:path";
 import {
   BUILTIN_COMPONENTS,
   BUILTIN_MODIFIERS,
-  exportWarnings,
   projectLength,
   quoted,
   renamed,
   type Sentence,
   say,
-  soundsLeftOut,
 } from "@kinetic/engine";
 import { isRefusal, type Project, type Refusal, validateProject } from "@kinetic/project";
 import { BrowserWindow, dialog, type IpcMainInvokeEvent, type WebContents } from "electron";
@@ -33,13 +31,23 @@ import type {
 import { isDeviceName } from "../shared/file-name.js";
 import type { AppState } from "../shared/state-schema.js";
 import type { LoadPayload } from "../worker/protocol.js";
-import { checkSpace, checkWarnings, ExportRefusedError, estimatedBytes } from "./export-checks.js";
+import {
+  checkSpace,
+  ExportRefusedError,
+  estimatedBytes,
+  madeHow,
+  STALL_MS,
+  soundOf,
+  soundWrong,
+} from "./export-checks.js";
 import { CannotWriteError, exportNameFits, removeLeftover } from "./export-partial.js";
 import { freeBytes, RESERVE } from "./free-space.js";
 import type { createJobs } from "./jobs.js";
 import { buildLoadPayload } from "./load-payload.js";
+import { MAX_REFUSAL } from "./mcp/budgets.js";
 import {
   blocked,
+  errorsOf,
   exportRange,
   failureOf,
   NOTHING_TO_EXPORT,
@@ -48,6 +56,7 @@ import {
 import { isAbsent, outputRefusal, whyNotWrite } from "./output-guard.js";
 import { loadProjectFolder } from "./project-folder.js";
 import type { RenderHost } from "./render-host.js";
+import { unlessStopped } from "./unless-stopped.js";
 import { type ExportSounds, exportSounds } from "./waveform-files.js";
 
 /** The page hears of progress at most this often. */
@@ -134,11 +143,15 @@ const told = ({
   code,
   message,
   wrong = [],
-}: Refusal & { message: Sentence; wrong?: string[] }): ExportProblem => ({
-  code,
+}: Refusal & { message: Sentence; wrong?: string[] }): ExportProblem => {
   // the agents' word for it
-  message: [renamed(message, { out_file: "the video" }), ...wrong].join(" "),
-});
+  const said = renamed(message, { out_file: "the video" });
+  let [text, n] = [`${said} ${wrong[0] ?? ""}`.trimEnd(), 1];
+  // as long as an agent's refusal, with room for the count
+  while (n < wrong.length && text.length + (wrong[n]?.length ?? 0) < MAX_REFUSAL - 50)
+    text += `; ${wrong[n++]}`;
+  return { code, message: n < wrong.length ? `${text}; and ${wrong.length - n} more` : text };
+};
 /** `message` without the folder of the file `out`, since agents can read Output. */
 function withoutFolder(message: string, out: string): string {
   const folder = dirname(out);
@@ -178,14 +191,14 @@ export const sameVideo = (a: BigIntStats, b: BigIntStats) =>
 
 async function copyOf(project: Awaited<ReturnType<typeof loadProjectFolder>>) {
   const load = await buildLoadPayload(project);
-  const sounds = await exportSounds(project);
+  const sounds = await exportSounds(project, STALL_MS);
   return load && { load, sounds };
 }
 
 /** The project in `dir` with everything an export draws, or null while its files keep changing. All
     of it is one version: whatever another program saves during the read shows in a second look. */
 async function readProject(dir: string) {
-  const look = () => loadProjectFolder(dir, { trackAssets: true });
+  const look = () => loadProjectFolder(dir, { trackAssets: true, limit: STALL_MS });
   let project = await look();
   for (let n = 0; n < MOST_READS; n++) {
     // a file that is gone for a moment while it is saved fails this: judged after the second look
@@ -213,12 +226,10 @@ export async function readToDraw(dir: string) {
     project.json === null
       ? { project: null, problems: [] }
       : validateProject(project.json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
-  const wrong = [...project.problems, ...(shape ? [] : problems)].find(
-    (p) => p.severity === "error",
-  );
-  if (!saved || !shape || wrong) {
-    const why = blocked(wrong?.message ?? say`Its files have errors.`);
-    return { ok: false as const, problem: told(why) };
+  const wrong = errorsOf([...project.problems, ...(shape ? [] : problems)]);
+  if (!saved || !shape || wrong.length > 0) {
+    const why = wrong.length > 0 ? wrong : [say`Its files have errors.`];
+    return { ok: false as const, problem: told(blocked(why)) };
   }
   const length = projectLength(shape);
   if (length === 0) return problem(NOTHING_TO_EXPORT.code, NOTHING_TO_EXPORT.message);
@@ -275,19 +286,6 @@ const rangeIn = (range: unknown): { first: number; last: number } | undefined =>
   if (!frame(first) || !frame(last)) throw new Error("exports:start: range expects two frames");
   return { first, last };
 };
-
-/** `work`, or an AbortError as soon as `signal` stops it. */
-async function unlessStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
-  const stopped = Promise.withResolvers<never>();
-  const stop = () => stopped.reject(signal.reason);
-  signal.throwIfAborted();
-  signal.addEventListener("abort", stop, { once: true });
-  try {
-    return await Promise.race([work, stopped.promise]);
-  } finally {
-    signal.removeEventListener("abort", stop);
-  }
-}
 
 /** Registers the handlers, and removes what an export left that a crash cut off. */
 export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } {
@@ -378,14 +376,14 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
   // only what the dialog warns of: the start checks for itself
   h.handle("exports:room", async (e, sessionId, video): Promise<ExportRoom | null> => {
     h.requireUi(e, "exports:room");
-    const { width, height, fps, total } = (video ?? {}) as Record<string, unknown>;
+    const { width, height, fps, total, sound } = (video ?? {}) as Record<string, unknown>;
     const size = (n: unknown): n is number => Number.isFinite(n) && (n as number) > 0;
     if (!size(width) || !size(height) || !size(fps) || !size(total))
       throw new Error("exports:room expects a video's size, rate and frames");
     const folder = folderFor(sessionId);
     const free = folder === undefined ? undefined : await freeBytes(folder);
     if (free === undefined) return null;
-    const missing = estimatedBytes({ width, height, fps, total }) + RESERVE - free;
+    const missing = estimatedBytes({ width, height, fps, total }, sound === true) + RESERVE - free;
     return missing > 0 ? { missing, refused: free < RESERVE } : null;
   });
 
@@ -461,7 +459,11 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
     }
     asked = undefined;
     const { width, height, fps } = shape.settings;
-    await checkSpace(out, { width, height, fps, total: range.last - range.first + 1 });
+    await checkSpace(
+      out,
+      { width, height, fps, total: range.last - range.first + 1 },
+      soundOf(shape, range) !== undefined,
+    );
 
     const id = ++last;
     const by = new AbortController();
@@ -582,11 +584,19 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
         frames: total,
         ...{ fps, width, height },
         bytes: r.video?.bytes ?? 0,
-        warnings: exportWarnings(o.shape, range),
-        notes: checkWarnings(r),
+        warnings: soundWrong(r),
+        notes: madeHow(r),
         failedClips: new Set(r.clipErrors.map((c) => c.clipId)).size,
         unlikeFrames: r.unlikeFrames?.length ?? null,
-        soundsLeftOut: soundsLeftOut(o.shape, range),
+        sound: r.sound
+          ? {
+              cut: r.sound.cut,
+              broken: r.sound.broken.length,
+              silent: r.sound.heard?.silent ?? false,
+              wronglySilent: r.sound.heard?.wronglySilent ?? false,
+              unlike: r.sound.heard?.unlike.length ?? null,
+            }
+          : null,
       };
     } catch (error) {
       if (stopped.aborted)

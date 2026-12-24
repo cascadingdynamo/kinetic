@@ -95,7 +95,11 @@ describe("an export", () => {
   const done = (o: object = {}): ExportState => ({
     ...of,
     ...{ state: "done", frames: 300, fps: 30, width: 2, height: 2, bytes: 7.6e6 },
-    ...{ warnings: [], notes: [], failedClips: 0, unlikeFrames: 0, soundsLeftOut: 0 },
+    ...{ warnings: [], notes: [], failedClips: 0, unlikeFrames: 0, sound: null },
+    ...o,
+  });
+  const sound = (o: object) => ({
+    ...{ cut: 0, broken: 0, silent: false, wronglySilent: false, unlike: 0 },
     ...o,
   });
   beforeEach(() => {
@@ -134,21 +138,76 @@ describe("an export", () => {
   it("offers the finished video, and says what isn't as asked", () => {
     expect(shown(done())).toContain("Exported, 10 s, 7.6 MB|Show in Folder|Play Video|");
     const odd = shown(
-      done({ asked: "a.mp4", failedClips: 1, unlikeFrames: 2, soundsLeftOut: 2, warnings: ["No"] }),
+      done({
+        asked: "a.mp4",
+        failedClips: 1,
+        unlikeFrames: 2,
+        sound: sound({ broken: 2 }),
+        warnings: ["No"],
+      }),
     );
     expect(odd).toContain("Exported with problems, 10 s, 7.6 MB");
     expect(odd).toContain("The name a.mp4 was taken");
     expect(odd).toContain("1 clip couldn't be drawn".replace("'", "&#x27;"));
     expect(odd).toContain("2 frames don't match the project".replace("'", "&#x27;"));
-    expect(odd).toContain("2 sounds are left out");
+    expect(odd).toContain("2 audio clips go silent partway");
     expect(odd).toContain("More about this video is in Output");
   });
 
   it("names the problem when it is the only one", () => {
-    expect(shown(done({ soundsLeftOut: 1 }))).toContain(
-      "with problems, 10 s, 7.6 MB|1 sound is left out|",
-    );
     expect(shown(done({ failedClips: 2 }))).toContain("2 clips couldn&#x27;t be drawn|");
+  });
+
+  it.each([
+    [{ unlike: 1 }, "The sound doesn&#x27;t match the project in 1 place"],
+    [{ unlike: 3 }, "The sound doesn&#x27;t match the project in 3 places"],
+    [{ broken: 1 }, "1 audio clip goes silent partway: its file can&#x27;t be read to the end"],
+    // 10 s have 960,000 samples, both sides together
+    [{ cut: 961 }, "The sound is too loud and distorted"],
+  ])("names what is wrong with the sound alone: %o", (o, words) => {
+    expect(shown(done({ sound: sound(o) }))).toContain(`with problems, 10 s, 7.6 MB|${words}|Show`);
+    expect(html()).toContain("k-badge--warn");
+  });
+
+  it.each([
+    [{ unlike: null }, "The sound wasn&#x27;t compared with the project"],
+    [{ cut: 960 }, "The loudest parts of the sound were cut off at full level"],
+    [{ silent: true }, "Nothing can be heard, as in the project"],
+  ])("states what is no problem of the sound: %o", (o, words) => {
+    expect(shown(done({ sound: sound(o) }))).toContain(`|Exported, 10 s, 7.6 MB|${words}|Show`);
+    expect(html()).toContain("k-badge--ok");
+    expect(html()).not.toContain("k-notice");
+  });
+
+  it("finds a badly distorted moment in a long video, whatever its share", () => {
+    const tenMinutes = (cut: number) => shown(done({ frames: 18_000, sound: sound({ cut }) }));
+    // a tenth of a second, both sides together; 1 in 1,000 would be 57,600
+    expect(tenMinutes(9600)).toContain(
+      "|The loudest parts of the sound were cut off at full level|Show",
+    );
+    expect(tenMinutes(9601)).toContain("|The sound is too loud and distorted|Show");
+    expect(html()).toContain("k-badge--warn");
+  });
+
+  it("names a silence that isn't the project's as a problem, not as a fact", () => {
+    // the comparison can miss it: 0 places
+    for (const unlike of [0, 1]) {
+      const both = shown(done({ sound: sound({ silent: true, wronglySilent: true, unlike }) }));
+      expect(both).toContain("with problems, 10 s, 7.6 MB|Nothing can be heard in the video|");
+      expect(both).not.toContain("as in the project");
+      expect(html()).toContain("k-badge--warn");
+    }
+  });
+
+  it("doesn't blame the project for a silence that a broken sound made", () => {
+    // its only sound can't be read from the first sample on, so the mix is silent too
+    const broken = shown(done({ sound: sound({ silent: true, broken: 1 }) }));
+    expect(broken).toContain("with problems, 10 s, 7.6 MB|1 audio clip goes silent partway");
+    expect(broken).not.toContain("as in the project");
+  });
+
+  it("says nothing of a sound that is as it should be", () => {
+    expect(shown(done({ sound: sound({}) }))).toContain("|Exported, 10 s, 7.6 MB|Show");
   });
 
   it("says that the frames weren't compared, which is no problem", () => {
@@ -201,7 +260,7 @@ describe("an export", () => {
       ...of,
       ...{ state: "failed", problem: { code: "export.noSpace", message: "`out_file` is full" } },
     });
-    expect(words).toContain("The drive is full. Free up space, then export again.");
+    expect(words).toContain("The drive has too little space. Free up space, then export again.");
     expect(words).toContain("Export Again…");
     expect(words).not.toContain("out_file");
   });

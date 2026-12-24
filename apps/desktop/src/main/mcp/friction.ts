@@ -29,9 +29,10 @@ const CODES = new Set(
   arguments.wrongType asset.badPath asset.notFound asset.path batch.badLabel batch.empty
   batch.noPayload batch.notCall batch.notJson batch.notList call.stopped check.badRange
   clip.notFound clip.overlap conflict.baseUnknown conflict.changedSince export.badFrames export.badName
-  export.badRange export.blocked export.cannotWrite export.cantShow export.exists export.inUse
-  export.noEncoder export.noFolder export.noSpace export.notMp4 export.notYours export.nothing
-  find.badRange find.clipsOnly find.cursorElse find.cursorGone find.leftOut find.whichClip
+  export.badRange export.badSounds export.blocked export.cannotWrite export.cantShow export.exists
+  export.inUse export.noEncoder export.noFolder export.noSoundEncoder export.noSpace export.notMp4
+  export.notYours export.nothing find.badRange find.clipsOnly find.cursorElse
+  find.cursorGone find.leftOut find.whichClip
   import.asar import.badPath import.canceled import.cantShow import.changed import.damaged
   import.disk import.diskFull import.empty import.folder import.folderOutside
   import.fontCollection import.heic import.heicFailed import.none import.notFile import.notFound

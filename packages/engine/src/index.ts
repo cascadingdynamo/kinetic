@@ -26,7 +26,6 @@ export {
   clipModifierSections,
 } from "./content-sections.js";
 export { EASING_NAMES, type Easing, type EasingName, ease } from "./easing.js";
-export { exportWarnings, NO_SOUND_YET, soundsLeftOut } from "./export-sound.js";
 export {
   copyJson,
   jsonBytes,

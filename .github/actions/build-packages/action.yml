@@ -1,7 +1,8 @@
 name: Build the release packages
 description: >-
   Installs wine and the npm dependencies, builds the Windows installer, AppImage and .deb into
-  apps/desktop/release/out with their update metadata, and verifies them. Shared by the release
+  apps/desktop/release/out with their update metadata, and verifies them. Puts the source of the
+  sound encoder they carry into apps/desktop/release/source. Shared by the release
   job and the dry run, so the dry run builds exactly what a release builds. Needs a checkout with
   tags (fetch-depth 0).
 inputs:
@@ -73,3 +74,7 @@ runs:
       env:
         KIND: ${{ inputs.kind }}
       run: node scripts/package/verify.mjs apps/desktop/release/out --kind "$KIND"
+    # LGPL: fetched by commit from FFmpeg's and Mediabunny's repositories, and checked.
+    - name: Make the archive with the sound encoder's source
+      shell: bash
+      run: node scripts/package/aac-source.mjs make apps/desktop/release/source

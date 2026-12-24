@@ -558,10 +558,11 @@ export interface KineticBridge {
     place(sessionId: number): Promise<ExportPlace | null>;
     /** The system's folder dialog; the folder chosen, which `start` then uses, or null. */
     chooseFolder(sessionId: number, title: string): Promise<string | null>;
-    /** Whether the folder last shown has room for such a video (`total`: its frames). */
+    /** Whether the folder last shown has room for such a video (`total`: its frames; `sound`: it
+        gets a sound track). */
     room(
       sessionId: number,
-      video: { width: number; height: number; fps: number; total: number },
+      video: { width: number; height: number; fps: number; total: number; sound: boolean },
     ): Promise<ExportRoom | null>;
     /** Starts an export of the project as it is on disk, once its pending saves have landed. The
         page asks through `startExport` (ui/export-job.ts), which waits for its own changes. */
