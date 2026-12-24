@@ -1,9 +1,11 @@
 /**
  * Importing in the app, the page's side (`ui/import-files.ts`): the change main asks for is one
  * entry with the clips of a drop in it, waits for a drag to end and never goes to another project;
- * the selection isn't taken from someone typing; and what is said afterwards.
+ * the selection isn't taken from someone typing; and what is said afterwards. Find File… is the
+ * same import for an asset whose file is missing.
  */
-import type { OperationCall } from "@kinetic/project";
+import { quoted, say } from "@kinetic/engine";
+import type { OperationCall, Problem } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 let dragging = false;
@@ -38,9 +40,12 @@ import type {
   ShownJob,
 } from "../../src/shared/imports.js";
 import { EMPTY_SELECTION } from "../../src/shared/selection.js";
+import { missingFiles } from "../../src/ui/checks/missing-file.js";
 import {
   chooseAndImport,
   connectImports,
+  findFile,
+  findFileCommand,
   importFiles,
   SHOW_JOB_AFTER_MS,
   shownJobs,
@@ -78,21 +83,30 @@ const adds = (files: ImportedAsset[]): OperationCall[] =>
     type: "addAsset",
     payload: { asset: { id: f.asset, type: f.kind, path: `assets/${f.name}` } },
   }));
+const gives = (files: ImportedAsset[]): OperationCall[] =>
+  files.map((f) => ({
+    type: "setAssetPath",
+    payload: { asset: f.asset, path: `assets/${f.name}` },
+  }));
 
 let askPage: (w: ImportWrite) => void;
 let tellJobs: (jobs: ShownJob[]) => void;
 let answers: Map<number, (made: boolean) => void>;
 const choose = vi.fn();
-/** Main's part: copies `files` and has the page add them, then answers `more`. */
+/** Main's part: copies `files` and has the page add them (`calls`), then answers `more`. */
 let main: (run: number, sessionId: number) => Promise<ImportAnswer>;
-const imports = (files: ImportedAsset[], refused: { name: string; code: string }[] = []) => {
+const imports = (
+  files: ImportedAsset[],
+  refused: { name: string; code: string }[] = [],
+  calls = adds,
+) => {
   const no = refused.map((r) => ({ ...r, message: `Couldn't import ${r.name}. English.` }));
   main = async (run, sessionId) => {
     const fresh = files.filter((f) => !f.already);
     const ok = await new Promise<boolean>((settle) => {
       if (fresh.length === 0) return settle(true);
       answers.set(1, settle);
-      askPage({ id: 1, run, sessionId, calls: adds(fresh), files });
+      askPage({ id: 1, run, sessionId, calls: calls(fresh), files });
     });
     return ok
       ? { ok: true, files, refused: no }
@@ -350,7 +364,7 @@ describe("what is said when files are refused", () => {
     refuses({ problem: full, short: 1.15e9, refused: [] });
     await importFiles(3, "drop");
     expect(toasts()).toEqual([
-      "Couldn't import 3 files. The disk is full. Free 1.2 GB, then import again.",
+      "Couldn't import 3 files. The disk is full. Free 1.2 GB, then try again.",
     ]);
     useStore.setState({ toasts: [] });
     refuses({ problem: { code: "import.canceled", message: "x" }, refused: [] });
@@ -367,6 +381,162 @@ describe("what is said when files are refused", () => {
     imports([picture(0, { moving: true })]);
     await importFiles(1, "drop", { track: "main", frame: 0, fps: 30 });
     expect(toasts()).toEqual(["1 picture shows only the first frame"]);
+  });
+});
+
+describe("Find File…", () => {
+  const lost = (asset: string, index: number): Problem => ({
+    severity: "error",
+    code: "missing-asset-file",
+    message: say`${quoted(asset)} is missing`,
+    path: ["assets", index, "path"],
+    asset,
+  });
+  const listed = [
+    { id: "logo", type: "image", path: "images/logo.png" },
+    { id: "song", type: "audio", path: "music/song.wav" },
+    { id: "type", type: "font", path: "fonts/Title.ttf" },
+  ];
+  /** The missing file of an asset, as Live Checks has it. */
+  const missing = (asset: string) => {
+    const file = [...missingFiles(useStore.getState()).values()].find((m) => m.asset === asset);
+    if (!file) throw new Error(`${asset} isn't missing`);
+    return file;
+  };
+  /** Main has read the project again: only these are missing now. */
+  const readAgain = (...assets: string[]) =>
+    useStore.setState({
+      problems: listed.flatMap(({ id }, n) => (assets.includes(id) ? [lost(id, n)] : [])),
+    });
+  beforeEach(() => {
+    show({ ...doc, assets: listed });
+    readAgain("logo", "song", "type");
+    choose.mockResolvedValue(1);
+  });
+  afterEach(() => readAgain());
+
+  it("asks for the file by its name, and gives all that were found as one entry", async () => {
+    imports(
+      [
+        picture(0, { asset: "logo", name: "logo-2.png" }),
+        { index: 1, name: "song.wav", asset: "song", already: false, kind: "audio", seconds: 2 },
+      ],
+      [],
+      gives,
+    );
+    const found = findFile(missing("logo"));
+    await vi.waitFor(() => expect(toasts()).toEqual(["2 files found"]));
+    expect(choose.mock.calls).toEqual([["Find “logo.png”", { asset: "logo", missing: true }]]);
+    expect(batches.map((b) => [b.label, b.calls.map((c) => c.type)])).toEqual([
+      ["command.file.find", ["setAssetPath", "setAssetPath"]],
+    ]);
+    // true once Live Checks has the row no more: the keyboard waits for that
+    const settled = vi.fn();
+    void found.then(settled);
+    readAgain("logo", "type");
+    await Promise.resolve();
+    expect(settled).not.toHaveBeenCalled();
+    readAgain("type");
+    expect(await found).toBe(true);
+    expect(useStore.getState().selection.clips).toEqual([]);
+  });
+
+  it("says one file found, and nothing when the file had come back", async () => {
+    imports([picture(0, { asset: "logo" })], [], gives);
+    const one = findFile(missing("logo"));
+    await vi.waitFor(() => expect(toasts()).toEqual(["1 file found"]));
+    readAgain("song");
+    expect(await one).toBe(true);
+
+    useStore.setState({ toasts: [] });
+    imports([]);
+    const back = findFile(missing("song"));
+    await vi.waitFor(() => expect(window.kinetic.imports.run).toHaveBeenCalledTimes(2));
+    readAgain();
+    expect(await back).toBe(true);
+    expect(toasts()).toEqual([]);
+    expect(batches).toHaveLength(1);
+  });
+
+  it("does nothing after a canceled dialog, or when another project opened behind it", async () => {
+    const file = missing("logo");
+    choose.mockResolvedValue(0);
+    expect(await findFile(file)).toBe(false);
+    choose.mockImplementation(async () => {
+      show({ ...doc, assets: listed }, { sessionId: 2 });
+      return 1;
+    });
+    expect(await findFile(file)).toBe(false);
+    expect(window.kinetic.imports.run).not.toHaveBeenCalled();
+    expect(toasts()).toEqual([]);
+  });
+
+  it("names the picked file that can't be used and says what to do, by the kind it needs", async () => {
+    const refusal = (name: string, code: string) => {
+      const refused = { name, code, message: `Couldn't import ${name}. English for ${code}.` };
+      refuses({ problem: refused, refused: [refused] });
+    };
+    const says: [string, string, string, string][] = [
+      ["logo", "song.wav", "import.otherKind", "Couldn't use song.wav. Choose a picture."],
+      ["song", "logo.png", "import.otherKind", "Couldn't use logo.png. Choose a sound."],
+      ["type", "logo.png", "import.otherKind", "Couldn't use logo.png. Choose a font."],
+      [
+        "logo",
+        "a.svg",
+        "import.svg",
+        "Couldn't use a.svg. Kinetic can't read SVG. Save it as PNG.",
+      ],
+    ];
+    for (const [asset, name, code, said] of says) {
+      useStore.setState({ toasts: [] });
+      refusal(name, code);
+      expect(await findFile(missing(asset))).toBe(false);
+      expect(toasts()).toEqual([said]);
+      expect(listOutput().at(-1)).toMatchObject({
+        level: "warn",
+        text: expect.stringMatching(code),
+      });
+    }
+    expect(batches).toEqual([]);
+  });
+
+  it("a full disk, a cancel and the change's own refusal are said as in an import", async () => {
+    const file = missing("logo");
+    refuses({ problem: { code: "import.diskFull", message: "Full." }, short: 2e6, refused: [] });
+    expect(await findFile(file)).toBe(false);
+    refuses({ problem: { code: "import.canceled", message: "x" }, refused: [] });
+    expect(await findFile(file)).toBe(false);
+    made = false;
+    imports([picture(0, { asset: "logo" })], [], gives);
+    expect(await findFile(file)).toBe(false);
+    expect(toasts()).toEqual([
+      "Couldn't import the file. The disk is full. Free 2 MB, then try again.",
+      "Import canceled",
+    ]);
+  });
+
+  it("stops waiting for the row when the project is closed", async () => {
+    imports([picture(0, { asset: "logo" })], [], gives);
+    const found = findFile(missing("logo"));
+    await vi.waitFor(() => expect(toasts()).toHaveLength(1));
+    useStore.setState({ project: null });
+    expect(await found).toBe(false);
+  });
+
+  it("the palette's command asks for the first missing file, and is there only while one is", async () => {
+    const command = findFileCommand();
+    expect([command.when?.(), command.does]).toEqual([
+      true,
+      "Asks for the missing file “logo.png” in the file picker",
+    ]);
+    readAgain("song");
+    choose.mockResolvedValue(0);
+    await command.run();
+    expect(choose.mock.calls).toEqual([["Find “song.wav”", { asset: "song", missing: true }]]);
+    readAgain();
+    expect(command.when?.()).toBe(false);
+    await command.run();
+    expect(choose).toHaveBeenCalledTimes(1);
   });
 });
 

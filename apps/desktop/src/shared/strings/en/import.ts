@@ -12,10 +12,25 @@ export const importing = {
     slot: "description",
     note: "The line under the command palette's list: what Enter does on Import Files….",
   },
+  "command.file.find": {
+    text: "Find File…",
+    slot: "menu",
+    note: "Command, in the command palette only while a file of the project is missing, and the History row: asks for the missing file in the system's file dialog. Other missing files that moved along with it are found too.",
+  },
+  "command.file.find.does": {
+    text: "Asks for the missing file “{file}” in the file picker",
+    slot: "description",
+    note: "The line under the command palette's list: what Enter does on Find File…. {file}: the name of the project's first missing file, such as logo.png.",
+  },
   "import.choose": {
     text: "Import Files",
     slot: "title",
     note: "Title of the system's file dialog that Import Files… opens.",
+  },
+  "import.find.title": {
+    text: "Find “{file}”",
+    slot: "title",
+    note: "Title of the system's file dialog that Find File… opens (on a Mac, the line at its top). {file}: the missing file's name, such as logo.png.",
   },
   "import.drop.title": {
     text: "Import {count, plural, one {File} other {# Files}}",
@@ -87,6 +102,11 @@ export const importing = {
     slot: "toast",
     note: "Toast after an import that added nothing, as the project has every file. {count}: how many.",
   },
+  "import.found": {
+    text: "{count, plural, one {# file found} other {# files found}}",
+    slot: "toast",
+    note: "Toast after Find File…. {count}: how many missing files are back, the one the user picked and those Kinetic found where they moved along with it.",
+  },
   "import.canceled": {
     text: "Import canceled",
     slot: "toast",
@@ -106,6 +126,26 @@ export const importing = {
     text: "Couldn't import {count, plural, one {the file} other {# files}}.",
     slot: "errorWhat",
     note: "Error toast, first sentence: files couldn't be imported. {count}: how many. The next sentence says why or what to do.",
+  },
+  "import.find.failed": {
+    text: "Couldn't use {file}.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: the file picked for a missing one (Find File…) can't take its place. {file}: the picked file's name, shortened when long. The next sentence says why or what to do.",
+  },
+  "import.otherKind.image": {
+    text: "Choose a picture.",
+    slot: "errorFix",
+    note: "Follows “Couldn't use song.wav.”: the missing file is a picture.",
+  },
+  "import.otherKind.audio": {
+    text: "Choose a sound.",
+    slot: "errorFix",
+    note: "Follows “Couldn't use logo.png.”: the missing file is a sound.",
+  },
+  "import.otherKind.font": {
+    text: "Choose a font.",
+    slot: "errorFix",
+    note: "Follows “Couldn't use logo.png.”: the missing file is a font.",
   },
   "import.mixed.fix": {
     text: "Output has the reason for each.",
@@ -128,7 +168,7 @@ export const importing = {
     note: "Follows “Couldn't import 3 files.”: the user closed the project, or opened another, during the import.",
   },
   "import.folder.fix": {
-    text: "It's a folder. Import the files in it.",
+    text: "It's a folder. Choose the files in it.",
     slot: "errorFix",
     note: "Follows “Couldn't import Photos.”: a folder was dropped together with files.",
   },
@@ -143,7 +183,7 @@ export const importing = {
     note: "Follows “Couldn't import photo.jpg.”: the system refused to open or read it.",
   },
   "import.changed.fix": {
-    text: "Another program was still writing. Import again.",
+    text: "Another program was still writing. Try again.",
     slot: "errorFix",
     note: "Follows “Couldn't import photo.jpg.”: the file, or its copy in the project, changed during the import.",
   },
@@ -178,7 +218,7 @@ export const importing = {
     note: "Follows “Couldn't import clip.mp4.”",
   },
   "import.fontCollection.fix": {
-    text: "It is a font collection. Import a file with one font.",
+    text: "It is a font collection. Choose a file with one font.",
     slot: "errorFix",
     note: "Follows “Couldn't import Helvetica.ttc.”",
   },
@@ -193,17 +233,17 @@ export const importing = {
     note: "Follows “Couldn't import notes.txt.”: a kind of file Kinetic can't use.",
   },
   "import.diskFull.fix": {
-    text: "The disk is full. Free some space, then import again.",
+    text: "The disk is full. Free some space, then try again.",
     slot: "errorFix",
     note: "Follows “Couldn't import 3 files.”: how much is missing isn't known.",
   },
   "import.diskFull.fixGB": {
-    text: "The disk is full. Free {gb} GB, then import again.",
+    text: "The disk is full. Free {gb} GB, then try again.",
     slot: "errorFix",
     note: "Follows “Couldn't import 3 files.” {gb}: how many gigabytes are missing, such as 1.2.",
   },
   "import.diskFull.fixMB": {
-    text: "The disk is full. Free {mb} MB, then import again.",
+    text: "The disk is full. Free {mb} MB, then try again.",
     slot: "errorFix",
     note: "Follows “Couldn't import 3 files.” {mb}: how many megabytes are missing.",
   },

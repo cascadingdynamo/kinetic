@@ -83,6 +83,7 @@ const TABLE: Readonly<Record<string, Row>> = {
   "file.close": needs,
   "file.revealFolder": needs,
   "file.snapshots": needs,
+  "file.find": needs, // a missing file of the open project
   "file.openRecent.*": free,
   "project.retrySave": needs, // writes the open project's unsaved changes
   // Playback and the Preview's view (panels/preview/commands.ts): all act on the project's video

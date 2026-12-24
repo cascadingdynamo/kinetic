@@ -1,10 +1,17 @@
-import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, type ClipError, say } from "@kinetic/engine";
+import {
+  BUILTIN_COMPONENTS,
+  BUILTIN_MODIFIERS,
+  type ClipError,
+  quoted,
+  say,
+} from "@kinetic/engine";
 import { CURRENT_SCHEMA_VERSION, type Problem, validateProject } from "@kinetic/project";
 import { act, createElement, createRef, type Ref, useImperativeHandle } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openSource, registerBuiltInCheckSources } from "../../src/ui/checks/builtin-sources.js";
 import { codeLocation } from "../../src/ui/checks/code-location.js";
+import { missingFileOf } from "../../src/ui/checks/missing-file.js";
 import { checkCounts, listChecks, subscribeChecks } from "../../src/ui/checks/registry.js";
 import { createKineticApi } from "../../src/ui/extension-api/host.js";
 import { clearOutput, listOutput } from "../../src/ui/output/log.js";
@@ -96,6 +103,33 @@ describe("built-in check sources", () => {
     });
     const build = listChecks().find((check) => check.code === "component-build");
     expect(build && codeLocation(build)).toMatchObject({ file, line: 2 });
+  });
+  it("knows which rows are a file that is missing, and whose: main's and the sound's, not one that is there", () => {
+    const lost = (asset: string, n: number): Problem => ({
+      severity: "error",
+      code: "missing-asset-file",
+      message: say`${quoted(asset)} isn't there`,
+      path: ["assets", n, "path"],
+      asset,
+    });
+    const assets = [
+      { id: "pic", type: "image", path: "images/logo.png" },
+      { id: "song", type: "audio", path: "song.wav" },
+      { id: "broken", type: "image", path: "broken.png" },
+    ];
+    useStore.setState({
+      project: { load: { project: { assets } } } as never,
+      problems: [lost("pic", 0), lost("removed", 9)],
+      workerProblems: [lost("broken", 2)], // its file is there, and can't be drawn
+      soundProblems: [lost("song", 1)],
+      clipErrors: [],
+    });
+    expect(listChecks().map((row) => missingFileOf(row))).toEqual([
+      { asset: "pic", type: "image", name: "logo.png" },
+      undefined,
+      undefined,
+      { asset: "song", type: "audio", name: "song.wav" },
+    ]);
   });
   it("names the imported helper's source address as well as the clip and frame", () => {
     const location = { file: "components/lib/helper.ts", line: 4, column: 8 };

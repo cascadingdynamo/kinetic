@@ -4,14 +4,23 @@
  * entry of the history, with the clips it makes where a place on the Timeline was pointed at.
  * It waits for a drag to end first: another change would end the drag. Afterwards a toast says
  * what the Timeline doesn't show, and Output names each refused file and why.
+ * Find File… is an import too: main gives the files to assets whose own are missing.
  */
 import { createOperationContext } from "@kinetic/project";
 import { roomToFree } from "../shared/disk-room.js";
-import type { ImportAnswer, ImportSource, ImportWrite, ShownJob } from "../shared/imports.js";
+import type {
+  ImportAnswer,
+  ImportedAsset,
+  ImportSource,
+  ImportWrite,
+  Relink,
+  ShownJob,
+} from "../shared/imports.js";
 import { oneLine } from "../shared/one-line.js";
 import { replaceSelection } from "../shared/selection.js";
 import { t, type UiText, userText } from "../shared/strings/index.js";
 import { busyElsewhere, type Whereabouts, whereabouts } from "./busy-elsewhere.js";
+import { type MissingFile, missingFiles } from "./checks/missing-file.js";
 import { reportFailure } from "./command-errors.js";
 import type { Command } from "./commands/registry.js";
 import { applyBatch } from "./history.js";
@@ -29,9 +38,11 @@ import { useStore } from "./store.js";
 import { videoSizeOf } from "./video-size.js";
 import { whenQuiet } from "./when-quiet.js";
 
-/** An import the page asked for. `place`: where its clips go; none are made without one. */
+/** An import the page asked for. `place`: where its clips go; none are made without one. `find`:
+    the missing file it is to bring back. */
 interface Run extends Whereabouts {
   place?: PointerPlace | undefined;
+  find?: MissingFile;
   /** The change was made. */
   added: boolean;
   /** How many clips it made. */
@@ -40,15 +51,41 @@ interface Run extends Whereabouts {
 let lastRun = 0;
 const runs = new Map<number, Run>();
 
+/** Asks for files in the system's file dialog. How many: none when it was canceled, or another
+    project opened behind it. */
+async function choose(title: UiText<"title">, relink?: Relink): Promise<number> {
+  const asked = useStore.getState().project?.sessionId;
+  if (asked === undefined) return 0;
+  const count = await window.kinetic.imports.choose(title, relink);
+  return useStore.getState().project?.sessionId === asked ? count : 0;
+}
+
 /** Import Files…: the system's file dialog, then the import. Returns the ids of the assets it
     added. */
 export async function chooseAndImport(place?: PointerPlace): Promise<string[]> {
-  const asked = useStore.getState().project?.sessionId;
-  if (asked === undefined) return [];
-  const count = await window.kinetic.imports.choose(t("import.choose"));
-  // canceled, or another project opened behind the dialog
-  if (count === 0 || useStore.getState().project?.sessionId !== asked) return [];
-  return importFiles(count, "dialog", place);
+  const count = await choose(t("import.choose"));
+  return count === 0 ? [] : importFiles(count, "dialog", place);
+}
+
+/** Find File…: asks for a missing file and gives it to its asset, and main finds the others that
+    moved along with it (main/moved-files.ts). True once Live Checks has it as missing no more. */
+export async function findFile(file: MissingFile): Promise<boolean> {
+  const name = userText(oneLine(file.name, 64));
+  const relink = { asset: file.asset, missing: true };
+  const count = await choose(t("import.find.title", { file: name }), relink);
+  if (count === 0 || !(await start(count, "dialog", { find: file }))) return false;
+  const session = useStore.getState().project?.sessionId;
+  return new Promise((settle) => {
+    const look = () => {
+      const s = useStore.getState();
+      const open = session !== undefined && s.project?.sessionId === session;
+      if (open && [...missingFiles(s).values()].some((m) => m.asset === file.asset)) return;
+      off();
+      settle(open);
+    };
+    const off = useStore.subscribe(look);
+    look();
+  });
 }
 
 /** Imports the `count` files just chosen or dropped into the open project. Of a drop, call it
@@ -58,15 +95,26 @@ export async function importFiles(
   from: ImportSource,
   place?: PointerPlace,
 ): Promise<string[]> {
+  const files = (await start(count, from, { place })) ?? [];
+  return files.flatMap((f) => (f.already ? [] : [f.asset]));
+}
+
+/** Has main import them. The files of the assets that were added or changed, and of those the
+    project had already; undefined when nothing came of it, which was said. */
+async function start(
+  count: number,
+  from: ImportSource,
+  o: Pick<Run, "place" | "find">,
+): Promise<readonly ImportedAsset[] | undefined> {
   const project = useStore.getState().project;
-  if (project?.sessionId === undefined) return [];
+  if (project?.sessionId === undefined) return;
   if (project.load.readOnly) {
     failed(count, undefined, t("import.readOnly.fix"));
-    return [];
+    return;
   }
   const id = ++lastRun;
   const run: Run = {
-    place,
+    ...o,
     ...whereabouts(),
     added: false,
     clips: 0,
@@ -75,16 +123,21 @@ export async function importFiles(
   try {
     const r = await window.kinetic.imports.run(id, project.sessionId, from);
     // all of them were in the project already: only their clips are new
-    if (r.ok && !run.added && place) await addImported(run, project.sessionId, [], r.files);
+    if (r.ok && !run.added && o.place) await addImported(run, project.sessionId, [], r.files);
     report(r, run, count);
-    return r.ok ? r.files.flatMap((f) => (f.already ? [] : [f.asset])) : [];
+    return r.ok ? r.files : undefined;
   } catch (e) {
-    reportFailure({ id: "file.import", title: t("command.file.import") }, e);
-    return [];
+    reportFailure(commandOf(run), e);
+    return;
   } finally {
     runs.delete(id);
   }
 }
+
+const commandOf = (run: Run | undefined) =>
+  run?.find
+    ? { id: "file.find", title: t("command.file.find") }
+    : { id: "file.import", title: t("command.file.import") };
 
 /** Adds what was copied (`calls`) and the clips, as one change. False when it wasn't made. */
 async function addImported(
@@ -111,7 +164,8 @@ async function addImported(
   const all = [...calls, ...made.calls];
   if (all.length === 0) return true;
   // a refusal has its own toast
-  if (!(await applyBatch(all, { by: "you", label: "command.file.import" }))) return false;
+  const label = run?.find ? "command.file.find" : "command.file.import";
+  if (!(await applyBatch(all, { by: "you", label }))) return false;
   if (run) {
     Object.assign(run, { added: true, clips: made.clips.length });
     showClips(made.clips, run);
@@ -137,8 +191,11 @@ function showClips(ids: string[], run: Run): void {
 
 /** What to do about a file or an import that was refused, by its code (main/import-files.ts,
     main/media-header.ts). */
-function fixFor(code: string): UiText<"errorFix"> {
+function fixFor(code: string, find?: MissingFile): UiText<"errorFix"> {
   switch (code) {
+    case "import.otherKind":
+      if (find?.type === "image") return t("import.otherKind.image");
+      return find?.type === "audio" ? t("import.otherKind.audio") : t("import.otherKind.font");
     case "import.folder":
       return t("import.folder.fix");
     case "import.notFound":
@@ -181,11 +238,18 @@ function amount(bytes: number): UiText<"errorFix"> {
   return "gb" in room ? t("import.diskFull.fixGB", room) : t("import.diskFull.fixMB", room);
 }
 
-function failed(count: number, name: string | undefined, fix: UiText<"errorFix">): void {
+function failed(
+  count: number,
+  name: string | undefined,
+  fix: UiText<"errorFix">,
+  find?: MissingFile,
+): void {
+  const one = (file: string) =>
+    find
+      ? t("import.find.failed", { file: userText(file) })
+      : t("import.failed.whatOne", { file: userText(file) });
   const what =
-    count === 1 && name !== undefined
-      ? t("import.failed.whatOne", { file: userText(oneLine(name, 32)) })
-      : t("import.failed.what", { count });
+    count === 1 && name !== undefined ? one(oneLine(name, 32)) : t("import.failed.what", { count });
   useStore.getState().toast(t("app.error.toast", { what, fix }), "bad");
 }
 
@@ -205,7 +269,8 @@ function report(r: ImportAnswer, run: Run, asked: number): void {
     if (!r.refused.some((f) => f.message === message))
       appendOutput({ level: "error", source: "Import", text: message });
     if (code !== "import.none") {
-      failed(asked, r.refused[0]?.name, r.short === undefined ? fixFor(code) : amount(r.short));
+      const fix = r.short === undefined ? fixFor(code, run.find) : amount(r.short);
+      failed(asked, r.refused[0]?.name, fix, run.find);
       return;
     }
   }
@@ -217,12 +282,12 @@ function report(r: ImportAnswer, run: Run, asked: number): void {
   }
   if (!r.ok) return;
   const fresh = r.files.filter((f) => !f.already).length;
+  const done = () =>
+    run.find ? t("import.found", { count: fresh }) : t("import.done", { count: fresh });
   // clips show themselves; an asset alone shows only in the Assets panel, which may be closed
   if (run.clips === 0 && r.files.length > 0)
     toast(
-      fresh > 0
-        ? t("import.done", { count: fresh })
-        : t("import.already", { count: r.files.length }),
+      fresh > 0 ? done() : t("import.already", { count: r.files.length }),
       fresh > 0 ? "ok" : "info",
     );
   const moving = r.files.filter((f) => f.kind === "image" && f.moving).length;
@@ -277,11 +342,12 @@ export function cancelImports(list: readonly ShownJob[]): void {
 export function connectImports(): () => void {
   const { imports } = window.kinetic;
   const offWrite = imports.onWrite((w) => {
-    void addImported(runs.get(w.run), w.sessionId, w.calls, w.files).then(
+    const run = runs.get(w.run);
+    void addImported(run, w.sessionId, w.calls, w.files).then(
       (made) => imports.written(w.id, made),
       (e: unknown) => {
         imports.written(w.id, false);
-        reportFailure({ id: "file.import", title: t("command.file.import") }, e);
+        reportFailure(commandOf(run), e);
       },
     );
   });
@@ -319,3 +385,27 @@ export const importCommand = (): Command => ({
   needsProject: true,
   run: async () => void (await chooseAndImport()),
 });
+
+/** Find File… for the first missing file. In no menu: there it couldn't say which one it means. */
+export const findFileCommand = (): Command => {
+  const first = () => missingFiles(useStore.getState()).values().next().value;
+  return {
+    id: "file.find",
+    get title() {
+      return t("command.file.find");
+    },
+    get does() {
+      return t("command.file.find.does", { file: userText(first()?.name ?? "") });
+    },
+    category: "File",
+    keywords: ["missing", "locate", "relink"],
+    menu: false,
+    opens: true,
+    needsProject: true,
+    when: () => first() !== undefined,
+    run: async () => {
+      const file = first();
+      if (file) await findFile(file);
+    },
+  };
+};

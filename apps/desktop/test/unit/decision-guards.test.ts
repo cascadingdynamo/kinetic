@@ -140,6 +140,7 @@ const DISK_USERS: Record<string, string> = {
   "mcp/powers.ts": CHECKED,
   "mcp/projects.ts": CHECKED,
   "mcp/seen.ts": FIXED,
+  "moved-files.ts": CHECKED,
   "mp4-check.ts": GIVEN,
   "output-guard.ts": CHECKED,
   "output-log.ts": OWN,

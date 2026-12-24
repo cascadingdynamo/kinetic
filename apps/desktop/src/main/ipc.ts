@@ -1514,6 +1514,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     jobs,
     folderOf: (id) => (!leaving && ownsSession(id) ? session?.dir : undefined),
     writesDone: () => projectWrites,
+    lookAgain: () => session?.lookAgain(),
     io: services.io,
     testHooks: services.testHooks,
   });
