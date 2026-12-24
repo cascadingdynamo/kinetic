@@ -210,6 +210,7 @@ function TimelineBody() {
     min: floor,
     max: MAX_PPF,
     content: { w: extent, h: 1 },
+    unit: fps,
     scale: pxPerSecond === "fit" ? "fit" : pxPerSecond / fps,
     onScale: (s) => setPxPerSecond(s === "fit" ? s : s * fps),
     center: middle === null ? null : { x: middle * fps, y: 0 },
@@ -442,6 +443,7 @@ function TimelineBody() {
       setDrag((d) =>
         d?.place.track === place.track &&
         d.place.frame === place.frame &&
+        d.place.fps === place.fps &&
         JSON.stringify(d.what) === JSON.stringify(what)
           ? d
           : { place, what },

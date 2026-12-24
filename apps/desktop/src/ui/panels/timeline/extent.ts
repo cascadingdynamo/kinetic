@@ -39,8 +39,8 @@ export function lastEndOf(m: TimelineModel): number {
   return end;
 }
 
-/** How many frames rounding can add to an extent at a new frame rate: under 1 for the project's
-    end, a quarter of that and under 1 for the tail. */
+/** How many frames rounding can add to what the project asks for at a new frame rate: under 1 for
+    its end, a quarter of that and under 1 for the tail. */
 const ROUNDING = 3;
 
 export interface HeldExtent {
@@ -79,7 +79,8 @@ export function holdExtent(
   if (gesture) return prev.gesture ? prev : { ...prev, gesture };
   if (prev.fps !== fps) {
     const extent = extentAt(prev, fps);
-    prev = { ...prev, extent, fps, live: live - extent < ROUNDING ? live : 0 };
+    const asked = Math.max(extent, (prev.live * fps) / prev.fps);
+    prev = { ...prev, extent, fps, live: live - asked < ROUNDING ? live : 0 };
   }
   // outside a gesture (or at its end): grow if needed, never shrink
   if (live > Math.max(prev.extent, prev.live))

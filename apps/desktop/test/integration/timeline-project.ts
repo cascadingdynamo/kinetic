@@ -5,14 +5,14 @@
  */
 export function timelineProject(
   tracks: readonly Record<string, unknown>[],
-  o: { durationFrames?: number | "fit" } = {},
+  o: { durationFrames?: number | "fit"; fps?: number } = {},
 ): Record<string, unknown> {
   return {
     schemaVersion: 3,
     settings: {
       width: 1080,
       height: 1920,
-      fps: 30,
+      fps: o.fps ?? 30,
       durationFrames: o.durationFrames ?? "fit",
       background: "#0b0820",
     },

@@ -12,9 +12,9 @@
  * it as a Ctrl+wheel) zoom around the pointer; a plain wheel or two-finger scroll pans (Shift+wheel
  * sideways); the middle button drags to pan, and so does the left one (touch, pen) where the caller
  * turns `leftDrag` on; two touch fingers pinch and pan at once. A drag is one gesture through
- * `wireScrub`: Esc, a lost pointer or unmounting put the view back where the drag started. An
- * inner part keeps a press (and a double-click) for itself by handling it first
- * (preventDefault) or by sitting inside `[data-viewport-nodrag]`.
+ * `wireScrub`: Esc, a lost pointer or unmounting put the view back where the drag started; a new
+ * `unit` ends it (and a pinch) where the view is. An inner part keeps a press (and a double-click)
+ * for itself by handling it first (preventDefault) or by sitting inside `[data-viewport-nodrag]`.
  *
  * No keys: the caller's commands call `zoomBy` and `stepBy` (the command registry holds the keys),
  * and Space is never taken (the owner's Space rule: no Space-drag pan). Fit leaves
@@ -29,6 +29,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -64,6 +65,9 @@ export interface ViewportOptions {
   max: number;
   /** The content's size in its own units (video pixels, frames): fit and the pan limits use it. */
   content: Size;
+  /** What a content unit stands for, where that can change (the Timeline's frame rate): when it
+      does, a running pan or pinch ends where the view is, as it counts from a view in the old one. */
+  unit?: number;
   /** The scale: screen pixels per content unit, or "fit" (follow the box, centred). */
   scale: number | "fit";
   /** A gesture changed the scale; `fit()` hands back "fit". */
@@ -240,6 +244,16 @@ export function useViewport(o: ViewportOptions): ViewportApi {
     },
     [],
   );
+  const endPan = () => {
+    keepOnAbort.current = true;
+    abort.current?.();
+    keepOnAbort.current = false;
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new unit is what ends them
+  useLayoutEffect(() => {
+    endPan();
+    pinch.current = null;
+  }, [o.unit]);
 
   const local = (x: number, y: number): Point => {
     const r = el.current?.getBoundingClientRect();
@@ -260,9 +274,7 @@ export function useViewport(o: ViewportOptions): ViewportApi {
       touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (touches.current.size === 2) {
         // the one-finger pan ends where it is; the pinch starts from the view as it is now
-        keepOnAbort.current = true;
-        abort.current?.();
-        keepOnAbort.current = false;
+        endPan();
         const f = twoFingers();
         if (f) pinch.current = { view: model.current, ...f };
         // both fingers, the first's capture having gone with its pan

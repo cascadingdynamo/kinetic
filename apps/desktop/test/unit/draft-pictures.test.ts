@@ -266,6 +266,10 @@ it("draws the moment asked for in a version of another frame rate, from its firs
   // the same moment, now in the draft's own frames
   await show({ version: "current", frame: 80, fps: 60 });
   expect(workers.map((w) => w.frames.map((f) => f.n))).toEqual([[80], [40]]);
+  // the same number at another rate is another moment
+  await workers[1]?.frames[0]?.answer();
+  await show({ frame: 80, fps: 30 });
+  expect(workers[1]?.frames.map((f) => f.n)).toEqual([40, 80]);
 });
 
 it("says why the draft can't be drawn, and draws Current", async () => {

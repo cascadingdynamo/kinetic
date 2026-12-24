@@ -391,6 +391,26 @@ describe("the app's keys in the review", () => {
     expect(view().scale).toBe(1);
   });
 
+  it("steps and returns to where Play started in frames of the version shown", () => {
+    page.pictures = {
+      current: side("c", 100),
+      draft: side("d", 80, 24),
+      timings: { current: { fps: 30, length: 100 }, draft: { fps: 24, length: 80 } },
+    };
+    // frame 40 at 30 fps is 32 at 24
+    expect(press("ArrowRight")).toBe(33);
+    expect(press("ArrowLeft")).toBe(32);
+    press("Space");
+    expect(after(500)).toBe(44);
+    state.version = "current";
+    try {
+      expect(press("ArrowRight")).toBe(56);
+      expect(press("Enter")).toBe(40);
+    } finally {
+      state.version = "draft";
+    }
+  });
+
   it("does nothing for what the picture hasn't got: loop, edit points, the Timeline's view", () => {
     render();
     const before = useStore.getState();

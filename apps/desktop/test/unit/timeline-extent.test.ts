@@ -5,6 +5,7 @@
  * project's length (a length that fits the final clip, the default) never rescales the lanes under
  * the pointer.
  */
+import { rescaleFrame } from "@kinetic/project";
 import { describe, expect, it } from "vitest";
 import {
   centerOf,
@@ -113,6 +114,21 @@ describe("the Timeline's extent", () => {
         // a change that needs no more room is none either
         expect(holdExtent(h, live, false, 0, fps)).toBe(h);
         expect(holdExtent(h, live + 1, false, 0, fps)).toMatchObject({ extent: live + 1, grew: 1 });
+      }
+    });
+
+    it("takes no way there and back for a growth, whatever each step rounds", () => {
+      const rates = [120, 24, 60, 15, 30, 120, 1, 24, 120];
+      for (let end = 900; end < 1100; end++) {
+        let length = end;
+        let h: HeldExtent | null = null;
+        let was = 120;
+        for (const fps of rates) {
+          length = rescaleFrame(length, was, fps);
+          was = fps;
+          h = holdExtent(h, extentOf({ length, lastEnd: length, fps }), false, 0, fps);
+          expect(h.grew, `${end} frames, at ${fps} fps`).toBe(0);
+        }
       }
     });
 
