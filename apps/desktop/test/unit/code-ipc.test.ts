@@ -57,6 +57,7 @@ const call = (e: unknown, channel: string, ...args: unknown[]) => {
 let home: string;
 let project: string;
 let dispose: () => void;
+let finishSnapshots: () => Promise<void>;
 /** Hold only the code write, never the snapshot publication that close must drain. */
 let hold: Promise<void> | undefined;
 let writing: (() => void) | undefined;
@@ -86,8 +87,10 @@ beforeEach(async () => {
     },
   });
   dispose = () => h.dispose();
+  finishSnapshots = h.finishSnapshots;
 });
-afterEach(() => {
+afterEach(async () => {
+  await finishSnapshots(); // the opening copy may still be at work in the folder
   dispose();
   rmSync(home, { recursive: true, force: true });
   rmSync(project, { recursive: true, force: true });

@@ -18,6 +18,7 @@ These fail in `npm run check:fast`, each with the rule, the reason and the fix. 
 | Only the project writer writes project.json; every other change is an operation | [decision-guards.test.ts](../../../apps/desktop/test/unit/decision-guards.test.ts) | a path handed in from another file |
 | The Inspector asks the clip source what a clip's content is (ADR 0015) | the same file | a read outside the Inspector |
 | Shortcuts live in commands; a control handles only its own keys (ADR 0005) | the same file | a key compared inside a helper; the kit's own controls |
+| A dialog clears its own state as it closes, never in an effect after it opened, which loses the first letters typed | [dialog-reset-guard.test.ts](../../../apps/desktop/test/unit/dialog-reset-guard.test.ts) | an effect that doesn't start with `if (!open) return;`; a clear to anything but an empty value |
 
 ## Hand off one task
 

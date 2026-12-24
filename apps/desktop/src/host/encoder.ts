@@ -16,6 +16,7 @@ import {
 } from "mediabunny";
 
 import {
+  AAC_PACKET,
   isPlainAac,
   MAX_SOUND_DELAY,
   SOUND_BITRATE,
@@ -54,7 +55,9 @@ function noiseAt(n: number): number {
 /**
  * The sound of every export: AAC-LC in stereo. `checkEncoder` tries it and the export uses it, so
  * its settings are here and only here. `addOn`: with the encoder that comes with Kinetic, not the
- * computer's own. An encoder whose first packet couldn't pass the file's own
+ * computer's own, which gets a packet of silence before the sound: Windows' puts none first, and no
+ * decoder can rebuild the first packet alone, so the first 21 ms would be lost. Players skip it with
+ * the encoder's own silence (`seen.delay`). An encoder whose first packet couldn't pass the file's own
  * check (`checkMp4`) fails at once, not after a long export.
  */
 export function soundSource(addOn = false) {
@@ -84,10 +87,10 @@ export function soundSource(addOn = false) {
         );
     },
   });
-  let at = 0;
+  let at = addOn ? 0 : -AAC_PACKET;
   // used again for each block: `AudioSample` takes a copy at once
   let data = new Float32Array(0);
-  const add = async (left: Float32Array, right: Float32Array) => {
+  const give = async (left: Float32Array, right: Float32Array) => {
     const { length } = left;
     if (data.length !== 2 * length) data = new Float32Array(2 * length);
     data.set(left);
@@ -114,6 +117,10 @@ export function soundSource(addOn = false) {
     } finally {
       sample.close();
     }
+  };
+  const add = async (left: Float32Array, right: Float32Array) => {
+    if (at < 0) await give(new Float32Array(AAC_PACKET), new Float32Array(AAC_PACKET));
+    await give(left, right);
   };
   return { source, seen, add };
 }

@@ -10,6 +10,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs script
+import { AAC_ENCODER } from "../package/aac-source.mjs";
+// @ts-expect-error plain .mjs script
 import * as verifier from "../package/verify.mjs";
 import { asar, ENCODER, encoder, notices, UI_PRODUCTION } from "./fake-app.js";
 
@@ -264,7 +266,7 @@ describe.skipIf(process.platform !== "linux")("verify", () => {
       }),
     );
     expect(problems).toEqual([
-      `Kinetic-1.2.3-windows-x64-setup.exe: ${ENCODER} is not the one of @mediabunny/aac-encoder 1.66.5`,
+      `Kinetic-1.2.3-windows-x64-setup.exe: ${ENCODER} is not the one of @mediabunny/aac-encoder ${AAC_ENCODER.version}`,
       `Kinetic-1.2.3-linux-x64.AppImage: app.asar has no ${ENCODER}`,
       "kinetic_1.2.3_amd64.deb: THIRD_PARTY_NOTICES.md is not the repo's",
       "kinetic_1.2.3_amd64.deb: THIRD_PARTY_NOTICES.md has no text of Emscripten's LICENSE",

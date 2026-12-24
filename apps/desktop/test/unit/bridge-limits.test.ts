@@ -66,6 +66,7 @@ const ui = { sender: wc, senderFrame: mainFrame };
 let home: string;
 let project: string;
 let dispose: () => void;
+let finishSnapshots: () => Promise<void>;
 let logger: SessionLogger;
 const logLines = async () => {
   await logger.flush();
@@ -99,8 +100,10 @@ beforeEach(async () => {
   cpSync(join(__dirname, "../fixtures/ok"), project, { recursive: true });
   const h = await register();
   dispose = () => h.dispose();
+  finishSnapshots = h.finishSnapshots;
 });
-afterEach(() => {
+afterEach(async () => {
+  await finishSnapshots(); // the opening copy may still be at work in the folder
   dispose();
   rmSync(home, { recursive: true, force: true });
   rmSync(project, { recursive: true, force: true });

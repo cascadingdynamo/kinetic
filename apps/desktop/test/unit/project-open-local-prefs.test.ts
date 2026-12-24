@@ -59,6 +59,7 @@ const { SettingsService, SettingsStores } = await import("../../src/main/setting
 let home: string;
 let project: string;
 let dispose: () => void;
+let finishSnapshots: () => Promise<void>;
 let sent: { channel: string; data: unknown }[];
 const mainFrame = {};
 const wc = {
@@ -95,8 +96,10 @@ beforeEach(async () => {
     getWindow: () => ({ isDestroyed: () => false, webContents: wc }) as never,
   });
   dispose = () => h.dispose();
+  finishSnapshots = h.finishSnapshots;
 });
 afterEach(async () => {
+  await finishSnapshots(); // the opening copy may still be at work in the folder
   dispose();
   await whenBackupsWritten();
   rmSync(home, { recursive: true, force: true });

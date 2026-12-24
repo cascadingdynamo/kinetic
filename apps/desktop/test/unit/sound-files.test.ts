@@ -147,6 +147,16 @@ describe("a piece of a sound", () => {
     expect(Buffer.from(piece.bytes).equals(only.subarray(12))).toBe(true);
   });
 
+  it("of an M4A comes with the lead-in that its length is without, and who gives it", async () => {
+    const m4a = async (apple: boolean) => {
+      writeFileSync(file, m4aBoxes({ seconds: 3, leadIn: 2112, apple }));
+      return ask(await tokenOf(), 0, 0);
+    };
+    const facts = { size: expect.any(Number), format: "M4A", track: 0, bytes: new Uint8Array() };
+    expect(await m4a(true)).toEqual({ ...facts, seconds: 3, noted: 2112 / 48_000 });
+    expect(await m4a(false)).toEqual({ ...facts, seconds: 3, edited: true });
+  });
+
   it("is at most a megabyte, whatever the file holds", async () => {
     grow(MAX_SOUND_PIECE * 2);
     const token = await tokenOf();
