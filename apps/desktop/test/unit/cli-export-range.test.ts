@@ -19,7 +19,7 @@ vi.mock("../../src/main/render-host.js", () => {
     NothingToExportError,
   };
 });
-const { NothingToExportError } = await import("../../src/main/render-host.js");
+const { NothingToExportError, RenderBlockedError } = await import("../../src/main/render-host.js");
 const { runCli } = await import("../../src/main/cli.js");
 const { noSpace } = await import("../../src/main/export-checks.js");
 
@@ -93,14 +93,36 @@ it.each([
   expect(exportMp4).not.toHaveBeenCalled();
 });
 
-it("warns only of the sound left out in the range", async () => {
-  const clip = { id: "c", asset: "a", from: 0, duration: 12, volume: 1 };
-  const tracks = [{ id: "t", name: "T", kind: "audio", clips: [clip] }];
-  expect(await run(["--from", "11"], { tracks })).toBe(0);
-  expect(printed).toContain("1 audio clip is left out");
-  await run(["--from", "12"], { tracks });
-  expect(printed).toContain("Wrote");
-  expect(printed).not.toContain("audio clip");
+it("says what went into the sound, in text and in --json, and warns where a clip breaks", async () => {
+  expect(await run([])).toBe(0);
+  expect(printed).toContain("\nIt has no sound track");
+  await run(["--json"]);
+  expect(JSON.parse(printed.trim())).toMatchObject({ ok: true, sound: null, warnings: [] });
+  const broken = [{ clipId: "c", asset: "a", frame: 7 }];
+  exportMp4.mockResolvedValue({
+    problems: [],
+    clipErrors: [],
+    sound: {
+      ...{ clips: 3, cut: 12, broken },
+      heard: { silent: false, wronglySilent: false, unlike: [{ first: 5, last: 9 }] },
+    },
+  });
+  expect(await run([])).toBe(0);
+  expect(printed).toContain("\nIt has the sound of 3 audio clips. 12 samples were too loud");
+  expect(printed).toMatch(/\nwarning: Audio clip "c" is silent .* frame 7 on/);
+  expect(printed).toMatch(/\nwarning: The video's sound isn't what was mixed .* frame 5/);
+  expect(printed).not.toContain("nothing unlike");
+  expect(await run(["--json"])).toBe(0);
+  expect(JSON.parse(printed.trim())).toMatchObject({
+    ok: true,
+    sound: {
+      clips: 3,
+      cut_samples: 12,
+      silent: false,
+      unlike_mix: [{ from_frame: 5, to_frame: 9 }],
+    },
+    warnings: [expect.stringContaining("frame 5"), expect.stringContaining("frame 7")],
+  });
 });
 
 it("hands on Ctrl+C, and says that no file was written", async () => {
@@ -138,6 +160,9 @@ it("warns when room was short, and when the graphics hardware was left out", asy
   exportMp4.mockResolvedValue({ problems: [], clipErrors: [], software: true });
   await run([]);
   expect(printed).toContain("warning: The graphics hardware");
+  exportMp4.mockResolvedValue({ problems: [], clipErrors: [], soundUnchecked: true });
+  expect(await run([])).toBe(0);
+  expect(printed).toContain("warning: The video's sound wasn't checked");
 });
 
 it("says an empty project has nothing to export, not that the range is wrong", async () => {
@@ -145,4 +170,25 @@ it("says an empty project has nothing to export, not that the range is wrong", a
   expect(await run(["--from", "5"], { durationFrames: "fit" })).toBe(1);
   expect(printed).toContain("nothing to export");
   expect(printed).not.toContain("range");
+});
+
+it("names every sound that stops it, and doesn't say the project can't be drawn", async () => {
+  const problems = ["a", "b"].map((name) => ({
+    severity: "error",
+    code: "unreadable-asset-file",
+    message: `Sound ${name} is slow`,
+    path: [],
+  }));
+  const stopped = Object.assign(new (RenderBlockedError as unknown as new () => Error)(), {
+    problems,
+  });
+  exportMp4.mockRejectedValue(stopped);
+  expect(await run([])).toBe(1);
+  expect(printed).toContain("The project cannot be rendered:");
+  Object.assign(stopped, { sounds: true });
+  expect(await run([])).toBe(1);
+  expect(printed).toMatch(/can't use.*\n[\s\S]*Sound a is slow[\s\S]*Sound b is slow/);
+  expect(printed).not.toContain("cannot be rendered");
+  await run(["--json"]);
+  expect(JSON.parse(printed.trim())).toMatchObject({ type: "error", ok: false, problems });
 });

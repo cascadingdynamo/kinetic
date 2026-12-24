@@ -607,6 +607,20 @@ describe("limits", () => {
   const names = (n: number) => Array.from({ length: n }, (_, i) => `s${i}`);
   const many = (n: number) => Object.fromEntries(names(n).map((name) => [name, wavFile(10)]));
 
+  /** Up to 64 open files, which main says have so many MB. */
+  const sized = (mb: (name: string) => number) =>
+    soundsOf(
+      {},
+      async (name, at, length) => {
+        const size = mb(name) * 1_000_000;
+        const bytes = new Uint8Array(length);
+        bytes.set(wavFile(10).subarray(at, at + length));
+        return { size, seconds: 0, format: "WAV", track: 0, bytes };
+      },
+      undefined,
+      64,
+    );
+
   it("keeps 16 files open, each with one worker, and ends the worker used longest ago", async () => {
     const { sounds, seen } = soundsOf(many(17));
     for (const n of names(17)) await sounds.facts(n);
@@ -624,6 +638,24 @@ describe("limits", () => {
     const facts = await Promise.all(names(40).map((n) => sounds.facts(n)));
     expect(facts).toEqual(Array(40).fill({ rate: 8000, channels: 1 }));
     expect(seen.mostWorkers).toBeLessThanOrEqual(16);
+  });
+
+  it.each([
+    [1, 40],
+    [20, 35],
+    [100, 16],
+  ])("of 40 files of %i MB, one that may keep 64 open keeps %i", async (size, kept) => {
+    const { sounds, seen } = sized(() => size);
+    for (const n of names(40)) await sounds.facts(n);
+    expect(seen).toMatchObject({ workers: kept, mostWorkers: kept });
+  });
+
+  it("closes as many small files as large ones need, down to 16 open", async () => {
+    const { sounds, seen } = sized((name) => (Number(name.slice(1)) < 40 ? 1 : 100));
+    for (const n of names(40)) await sounds.facts(n);
+    expect(seen.workers).toBe(40);
+    for (const n of names(80).slice(40)) await sounds.facts(n);
+    expect(seen.workers).toBe(16);
   });
 
   it("a file that can't be opened leaves no worker, and takes nobody's place", async () => {

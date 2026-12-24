@@ -16,6 +16,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { asar, ENCODER, notices } from "./fake-app.js";
 
 const yaml = createRequire(import.meta.url)("js-yaml") as { load(text: string): unknown };
 const root = join(import.meta.dirname, "../..");
@@ -465,7 +466,13 @@ describe.runIf(process.platform === "darwin")("smoke-mac.sh", () => {
   ];
   /** A folder standing in for the 0.2.0 disk image: a tiny Kinetic.app of `version`, signed ad hoc. */
   const image = (
-    o: { version?: string; exportCode?: number; breakSeal?: boolean; without?: string } = {},
+    o: {
+      version?: string;
+      exportCode?: number;
+      breakSeal?: boolean;
+      without?: string;
+      encoder?: string;
+    } = {},
   ) => {
     const dir = tmp();
     const dmg = join(dir, "Kinetic-0.2.0-mac-arm64.dmg");
@@ -474,8 +481,11 @@ describe.runIf(process.platform === "darwin")("smoke-mac.sh", () => {
     mkdirSync(join(contents, "Resources/templates/example"), { recursive: true });
     mkdirSync(join(contents, "Resources/fonts"));
     for (const f of RESOURCES) {
-      if (f !== o.without) writeFileSync(join(contents, "Resources", f), "x");
+      const body = f === "THIRD_PARTY_NOTICES.md" ? notices : "x";
+      if (f !== o.without) writeFileSync(join(contents, "Resources", f), body);
     }
+    const packed = asar(["dist/main.cjs"], o.encoder ? { [ENCODER]: o.encoder } : {});
+    writeFileSync(join(contents, "Resources/app.asar"), packed);
     writeFileSync(
       join(contents, "Info.plist"),
       `<?xml version="1.0" encoding="UTF-8"?>
@@ -539,6 +549,12 @@ cp -R "$last/." "$2"
     expect(failed.status).toBe(1);
     expect(failed.stderr).toContain("export exited 70");
     expect(smoke(tmp()).status).toBe(1);
+  });
+
+  it("fails for a sound encoder whose source isn't in the release", () => {
+    const r = smoke(image({ encoder: "another" }));
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain(`${ENCODER} is not the one of`);
   });
 
   it.each(RESOURCES)("fails for an app without %s", (without) => {

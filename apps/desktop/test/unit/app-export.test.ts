@@ -16,7 +16,9 @@ import {
   readlinkSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -140,6 +142,7 @@ vi.mock("electron", () => {
 });
 
 import { type AppExportHost, registerAppExport, videoName } from "../../src/main/app-export.js";
+import { inTurn } from "../../src/main/disk-turns.js";
 import { PARTIAL_TAG } from "../../src/main/export-partial.js";
 import { createJobs } from "../../src/main/jobs.js";
 import { RenderHost } from "../../src/main/render-host.js";
@@ -152,6 +155,7 @@ import {
   SOUND_CHANNEL,
 } from "../../src/worker/protocol.js";
 import { wavFile } from "../helpers/sound-bytes.js";
+import { fakeTimeIo } from "./helpers/fake-time-io.js";
 
 const SESSION = 7;
 const FRAMES = 4;
@@ -290,8 +294,8 @@ afterEach(async () => {
 });
 
 describe("room for the video", () => {
-  const room = (total = 1800) =>
-    call("exports:room", SESSION, { width: 1080, height: 1920, fps: 30, total });
+  const room = (total = 1800, sound = false) =>
+    call("exports:room", SESSION, { width: 1080, height: 1920, fps: 30, total, sound });
   it("is said for the folder shown: enough, maybe short, or too little to start", async () => {
     expect(await room()).toBeNull(); // no folder shown yet
     await place();
@@ -303,6 +307,10 @@ describe("room for the video", () => {
     const short = (await room()) as { missing: number; refused: boolean };
     expect(short.refused).toBe(true);
     expect(short.missing).toBeGreaterThan(100e6);
+    const missing = async (sound: boolean) =>
+      ((await room(1800, sound)) as { missing: number }).missing;
+    // a minute at 192 kbit/s
+    expect((await missing(true)) - (await missing(false))).toBeCloseTo(1.44e6, -1);
     await expect(call("exports:room", SESSION, { width: 1080 })).rejects.toThrow("expects");
   });
 });
@@ -315,7 +323,16 @@ describe("a first export", () => {
       state: "done",
       name: "My Film.mp4",
       project: "My Film",
-      ...{ frames: FRAMES, fps: 30, width: 16, height: 16, warnings: [], failedClips: 0 },
+      ...{
+        frames: FRAMES,
+        fps: 30,
+        width: 16,
+        height: 16,
+        warnings: [],
+        notes: [],
+        failedClips: 0,
+        sound: null,
+      },
       bytes: video("My Film.mp4").length,
     });
     expect(end).not.toHaveProperty("asked");
@@ -325,6 +342,62 @@ describe("a first export", () => {
     ]);
     expect(await call("exports:state")).toEqual(end);
     expect(noted()).toEqual([]);
+  });
+
+  it("tells what is wrong with the sound apart from how the video was made", async () => {
+    await place();
+    const video = { fps: 30, first: 0, last: 3, frames: 4, seconds: 1, bytes: 9 };
+    const broken = [{ clipId: "a", asset: "x", frame: 2 }];
+    const unlike = [{ first: 1, last: 2 }];
+    const HEARD = { silent: false, wronglySilent: false };
+    const LOST = { silent: true, wronglySilent: true };
+    const cases = [
+      [{ software: true, space: { free: 6e8, estimate: 2e8 } }, [], [/Space/, /graphics/], null],
+      [
+        { sound: { clips: 1, cut: 7, broken: [], heard: null } },
+        ...[[], [/couldn't be read back/], { cut: 7, broken: 0, ...HEARD, unlike: null }],
+      ],
+      [
+        { soundUnchecked: true, sound: { clips: 1, cut: 0, broken: [], heard: null } },
+        ...[[], [/no clear answer/], { cut: 0, broken: 0, ...HEARD, unlike: null }],
+      ],
+      [
+        // as silent as the project: nothing is wrong with the video
+        {
+          sound: {
+            clips: 1,
+            cut: 0,
+            broken: [],
+            heard: { silent: true, wronglySilent: false, unlike: [] },
+          },
+        },
+        ...[
+          [],
+          [/Nothing can be heard/],
+          { cut: 0, broken: 0, silent: true, wronglySilent: false, unlike: 0 },
+        ],
+      ],
+      [
+        // the comparison missed it, but the mix can be heard
+        { sound: { clips: 1, cut: 0, broken: [], heard: { ...LOST, unlike: [] } } },
+        ...[[/Nothing can be heard/], [], { cut: 0, broken: 0, ...LOST, unlike: 0 }],
+      ],
+      [
+        { sound: { clips: 1, cut: 0, broken, heard: { ...LOST, unlike } } },
+        [/Nothing can be heard/, /isn't what was mixed/, /silent in the video from frame 2/],
+        ...[[], { cut: 0, broken: 1, ...LOST, unlike: 1 }],
+      ],
+    ] as const;
+    for (const [n, [found, warnings, notes, sound]] of cases.entries()) {
+      const answer = { problems: [], clipErrors: [], unlikeFrames: [], video, ...found };
+      const made = vi
+        .spyOn(RenderHost.prototype, "exportMp4")
+        .mockResolvedValueOnce(answer as never);
+      const end = await exported({ name: `v${n}` });
+      made.mockRestore();
+      const like = (all: readonly RegExp[]) => all.map((w) => expect.stringMatching(w));
+      expect(end).toMatchObject({ warnings: like(warnings), notes: like(notes), sound });
+    }
   });
 
   it("remembers the folder and name for that project, while the folder is there", async () => {
@@ -397,6 +470,11 @@ describe("what doesn't start", () => {
     expect(await start()).toMatchObject({
       problem: { code: "export.blocked", message: expect.stringContaining("#RRGGBB") },
     });
+    const gone = ["a", "b"].map((id) => ({ id, type: "audio", path: `${id}.wav` }));
+    save(dir, {}, { assets: gone });
+    expect(await start()).toMatchObject({
+      problem: { message: expect.stringMatching(/a\.wav.*; .*b\.wav/) },
+    });
   });
 
   it("one without room, or whose name a folder has", async () => {
@@ -412,8 +490,41 @@ describe("what doesn't start", () => {
     writeFileSync(out(), "asset");
     save(dir, {}, { assets: [{ id: "a", type: "audio", path: "teaser.mp4" }] });
     await place();
-    expect(await start({ replace: true })).toMatchObject({ problem: { code: "export.inUse" } });
+    const r = await start({ replace: true });
+    expect(r).toMatchObject({ problem: { code: "export.inUse" } });
     expect(video().toString()).toBe("asset");
+    // agents can read Output
+    expect(JSON.stringify(r)).toContain("teaser.mp4");
+    expect(JSON.stringify(r)).not.toContain("My Film");
+  });
+
+  it("one into Kinetic's own folder, or while the project can't be checked, for that reason", async () => {
+    // quoted in a sentence, this folder's name is spelled another way
+    const own = join(dir, ".kinetic", "Cafe\u0301  cut");
+    mkdirSync(own, { recursive: true });
+    await place();
+    showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [own] });
+    await call("exports:chooseFolder", SESSION);
+    const r = await start();
+    expect(r).toMatchObject({ problem: { code: "export.notHere" } });
+    expect(JSON.stringify(r)).toContain("teaser.mp4");
+    expect(JSON.stringify(r)).not.toMatch(/My Film|cut/);
+
+    await place();
+    showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [dir] });
+    await call("exports:chooseFolder", SESSION);
+    writeFileSync(out(), "old video");
+    let reads = 0;
+    let half = Number.POSITIVE_INFINITY;
+    disk.reading = async (path) => {
+      if (path.endsWith("project.json") && ++reads === half) writeFileSync(path, "{");
+    };
+    expect(await start()).toMatchObject({ exists: true });
+    // the last look at it is the check of its assets
+    [reads, half] = [0, reads];
+    const stopped = await start();
+    expect(stopped).toMatchObject({ problem: { code: "export.cannotCheck" } });
+    expect(JSON.stringify(stopped)).not.toContain(root);
   });
 
   it("one that isn't asked by the app's own page", async () => {
@@ -831,6 +942,57 @@ export default defineComponent({ name: "dot-${word}", props: {}, draw() {} });`;
     expect(pieces[1]).toMatchObject({ seconds: 200 / 8000 });
   });
 
+  it("doesn't wait for ever for a sound whose disk is dead: it goes on, and the sound is slow", async () => {
+    writeFileSync(join(dir, "a.wav"), wavFile(100));
+    save(dir, {}, { assets: [{ id: "a", type: "audio", path: "a.wav" }] });
+    await place();
+    let piece: unknown;
+    const run = host.run as (job: Extract<HostJob, { type: "export" }>) => void;
+    host.run = async (job: Extract<HostJob, { type: "export" }>) => {
+      piece = await host.sound(job.jobId, "a", 0, 10);
+      run(job);
+    };
+    const { promise, resolve: back } = Promise.withResolvers<void>();
+    void inTurn(String(statSync(dir, { bigint: true }).dev), true, () => promise);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      expect(await fakeTimeIo().run(start(), 60_000)).toMatchObject({ ok: true });
+    } finally {
+      vi.useRealTimers();
+      await vi.waitFor(() => expect(now()?.state).not.toBe("running"));
+      back();
+    }
+    expect(piece).toEqual({ reason: "slow" });
+  });
+
+  it("names every sound that stops it, within a limit", async () => {
+    await place();
+    const say = (n: number) => async (job: Extract<HostJob, { type: "export" }>) => {
+      const { jobId } = job;
+      host.says({ type: "loaded", jobId, components: {}, problems: [] });
+      const problems = Array.from({ length: n }, (_, i) => ({
+        severity: "error",
+        code: "unreadable-asset-file",
+        message: `Sound ${i} ${"is slow".repeat(10)}`,
+        path: [],
+      }));
+      host.says({ type: "fatal", jobId, message: "no", blocked: true, sounds: true, problems });
+    };
+    host.run = say(40);
+    const failed = async () => {
+      const end = await exported();
+      expect.assert(end.state === "failed");
+      expect(end.problem.code).toBe("export.badSounds");
+      return end.problem.message;
+    };
+    const all = await failed();
+    for (let i = 0; i < 40; i++) expect(all).toContain(`Sound ${i} `);
+    host.run = say(400);
+    const some = await failed();
+    expect(some.length).toBeLessThanOrEqual(8000);
+    expect(some).toMatch(/; and \d+ more$/);
+  });
+
   it("is one version of it, also when another program saves it while it is read", async () => {
     const photo = join(dir, "a.png");
     const assets = [{ id: "a", type: "image", path: "a.png" }];
@@ -919,14 +1081,28 @@ export default defineComponent({ name: "dot-${word}", props: {}, draw() {} });`;
     expect(files(videos)).toEqual(["teaser.mp4"]);
   });
 
-  it("takes the unfinished video along when its folder is moved: that export fails", async () => {
-    await place();
-    const moved = join(root, "Moved");
-    drawn = () => renameSync(dir, moved);
-    expect(await exported()).toMatchObject({ state: "failed" });
-    expect(files(moved).filter((f) => f.endsWith(".mp4"))).toEqual([]);
-    expect(existsSync(dir)).toBe(false);
-  });
+  // Windows refuses to move a folder that holds an open file, as the unfinished video is
+  it.skipIf(process.platform === "win32")(
+    "takes the unfinished video along when its folder is moved: that export fails",
+    async () => {
+      await place();
+      const moved = join(root, "Moved");
+      drawn = () => renameSync(dir, moved);
+      expect(await exported()).toMatchObject({ state: "failed" });
+      expect(files(moved).filter((f) => f.endsWith(".mp4"))).toEqual([]);
+      expect(existsSync(dir)).toBe(false);
+    },
+  );
+
+  it.runIf(process.platform === "win32")(
+    "can't be moved while the video is written into it, which is then saved",
+    async () => {
+      await place();
+      drawn = () => expect(() => renameSync(dir, join(root, "Moved"))).toThrow("EPERM");
+      expect(await exported()).toMatchObject({ state: "done" });
+      expect(files()).toEqual(["teaser.mp4"]);
+    },
+  );
 });
 
 describe("after a crash", () => {
@@ -1057,12 +1233,14 @@ describe("after a crash", () => {
   });
 
   it("keeps the note of an export whose drive went away while it ran", async () => {
+    // a junction: Windows takes one away under an open file, as it does a drive, but moves no folder
     const videos = join(root, "Videos");
-    mkdirSync(videos);
+    mkdirSync(join(root, "Drive"));
+    symlinkSync(join(root, "Drive"), videos, "junction");
     await place();
     showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [videos] });
     await call("exports:chooseFolder", SESSION, "Choose");
-    drawn = () => renameSync(videos, join(root, "Unplugged"));
+    drawn = () => unlinkSync(videos);
     expect(await exported()).toMatchObject({ state: "failed" });
     expect(noted()).toMatchObject([{ out: join(videos, "teaser.mp4"), pid: process.pid }]);
   });

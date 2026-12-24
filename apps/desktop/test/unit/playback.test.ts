@@ -68,6 +68,7 @@ const {
   startPlayback,
   retryPreview,
   canRetryPreview,
+  redrawPreview,
   sound,
 } = await import("../../src/ui/panels/preview/playback.js");
 
@@ -468,6 +469,89 @@ describe("preview playback engine", () => {
     expect(getPreviewGeometry()).toBeNull();
     await answer();
     expect(getPreviewGeometry()?.frame).toBe(0);
+  });
+
+  it("redraws the frame on screen when its canvas lost it, and keeps the grips meanwhile", async () => {
+    const shown = getPreviewGeometry();
+    redrawPreview();
+    expect(getPreviewGeometry()).toBe(shown);
+    expect(pending.map((p) => p.frame)).toEqual([0]);
+    await answer();
+    expect(transfer).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks again for a frame that was drawn, or failed, while the canvas was lost", async () => {
+    st().setFrame(3);
+    redrawPreview();
+    pending.shift()?.resolve();
+    await flush();
+    expect(transfer).not.toHaveBeenCalled();
+    expect(pending.map((p) => p.frame)).toEqual([3]);
+    await answer();
+    transfer.mockClear();
+    st().setFrame(4);
+    pending.shift()?.reject(new Error("no canvas"));
+    await flush();
+    expect(pending).toEqual([]);
+    redrawPreview();
+    expect(pending.map((p) => p.frame)).toEqual([4]);
+    await answer();
+    expect(transfer).toHaveBeenCalledTimes(1);
+    expect(getPreviewUi().error).toBeNull();
+  });
+
+  it("redraws a frame by itself once: it may be what ends the GPU process", async () => {
+    redrawPreview();
+    expect(pending.map((p) => p.frame)).toEqual([0]);
+    redrawPreview(); // lost again, before the answer
+    await answer();
+    expect(transfer).toHaveBeenCalledTimes(1);
+    redrawPreview(); // and after it
+    expect(pending).toEqual([]);
+
+    // a move draws as always, and so does the way back; each may be redrawn once more
+    for (const frame of [1, 0]) {
+      st().setFrame(frame);
+      expect(pending.map((p) => p.frame)).toEqual([frame]);
+      await answer();
+      redrawPreview();
+      expect(pending.map((p) => p.frame)).toEqual([frame]);
+      await answer();
+      redrawPreview();
+      expect(pending).toEqual([]);
+    }
+  });
+
+  it("redraws a frame by itself again after a move away and back", async () => {
+    redrawPreview();
+    await answer();
+    for (const frame of [1, 0]) {
+      st().setFrame(frame);
+      await answer();
+    }
+    redrawPreview();
+    expect(pending.map((p) => p.frame)).toEqual([0]);
+    await answer();
+  });
+
+  it("draws an edit of a frame it no longer redraws by itself", async () => {
+    redrawPreview();
+    await answer();
+    const load = st().project?.load;
+    if (!load) throw new Error("no project");
+    st().applyPayload({
+      dir: "/p",
+      name: "p",
+      load: { ...load },
+      problems: [],
+      changed: [],
+      reason: "reload",
+    });
+    expect(pending.map((p) => p.frame)).toEqual([0]);
+    await answer();
+    redrawPreview();
+    expect(pending.map((p) => p.frame)).toEqual([0]);
+    await answer();
   });
 
   it("leaves an unusable canvas empty and draws again on a working canvas", async () => {

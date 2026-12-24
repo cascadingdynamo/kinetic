@@ -1136,6 +1136,23 @@ describe("SearchField", () => {
   });
 });
 
+describe("TextField multiline", () => {
+  const html = (multiline: boolean, value: string, mixed = false) =>
+    renderToStaticMarkup(
+      h(TextField, { label: u("Text"), value, mixed, multiline, onChange: () => {} }),
+    );
+  it("holds every line in a text area, named and marked as a one-line field is", () => {
+    const area = html(true, "One\nTwo");
+    expect(area).toMatch(/<textarea [^>]*>One\nTwo<\/textarea>/);
+    const id = /<textarea [^>]*\bid="([^"]+)"/.exec(area)?.[1];
+    expect(area).toContain(`for="${id}"`);
+    expect(html(true, "", true)).toContain(`placeholder="${MIXED_MARK}"`);
+  });
+  it("is a one-line input without it", () => {
+    expect(html(false, "One")).not.toContain("<textarea");
+  });
+});
+
 describe("mixed values (several clips, different values: review C1, I2 A)", () => {
   it("a text field shows an empty box with the mixed mark, never one clip's text", () => {
     const html = renderToStaticMarkup(

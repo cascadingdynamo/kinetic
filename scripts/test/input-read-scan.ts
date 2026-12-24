@@ -25,7 +25,7 @@ import { type Statement, statements } from "./statement-scan.js";
 const RAW_INPUT = /\.\s*(?:input\s*\(|moveHeld\s*\(|release\s*\(|press\s*\(\s*\[)/;
 /** A read of the app: page code, pixels, what main reports, the clipboard, files. */
 const READ =
-  /\.\s*(?:ui|capture|clipboardText|title|errors|folders|zoom|nativeMenu)\s*\(|\b(?:readFileSync|existsSync|readdirSync|statSync)\s*\(/;
+  /\.\s*(?:ui|capture|clipboardText|clipboardPicture|title|errors|folders|zoom|nativeMenu)\s*\(|\b(?:readFileSync|existsSync|readdirSync|statSync)\s*\(/;
 /** A wait for an effect. */
 const WAIT =
   /\.\s*(?:settle|whenSettled|waitFor|waitUntil|expectChange|drag|poll)\s*\(|\btabInto\s*\(/;

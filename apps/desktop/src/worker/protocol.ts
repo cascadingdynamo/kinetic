@@ -7,6 +7,7 @@ import {
   type ClipError,
   type ClipSaid,
   type Sentence,
+  type SoundItem,
   say,
   type Transform,
 } from "@kinetic/engine";
@@ -43,7 +44,10 @@ export interface DrawCost {
 export interface LoadAsset {
   id: string;
   kind: AssetKind;
-  bytes: Uint8Array;
+  bytes: Uint8Array<ArrayBuffer>;
+  /** SHA-256 of `bytes` as hex, made by main: the same for the same bytes, whatever the file's name.
+      What is made from the bytes (a decoded picture) can be kept under it. */
+  contentHash: string;
 }
 
 export interface LoadPayload {
@@ -183,6 +187,21 @@ export interface VideoSpec {
   total: number;
 }
 
+/** What an export of the project sounds like: `length` samples of the mix from sample `start`, and
+    the clips heard in them. */
+export interface ExportSound {
+  items: SoundItem[];
+  start: number;
+  length: number;
+}
+
+/** An audio clip that is silent from the project's `frame` on: no more of its sound could be read. */
+export interface BrokenSound {
+  clipId: string;
+  asset: string;
+  frame: number;
+}
+
 /** The most cells in one labelled strip, counting both sides of a comparison. */
 export const MAX_CELLS = 16;
 
@@ -225,10 +244,12 @@ export const EXPORT_READS = { bytes: 256 * 1024 * 1024, reads: 8192 };
 export const decodesEvery = (total: number, size = 0) =>
   total <= EXPORT_READS.reads / 2 && size <= EXPORT_READS.bytes / 2;
 
-/** Each end of the sampling channel enforces the same per-job limits independently. */
-export function exportReadBudget(size: number) {
-  let bytesLeft = EXPORT_READS.bytes;
-  let readsLeft = EXPORT_READS.reads;
+/** Each end of the sampling channel enforces the same per-job limits independently. `seconds`: how
+    long the sound is that the job decodes. It lies in pieces of half a second all over the file, and
+    Mediabunny reads through a small gap between two of them: a long one may take more. */
+export function exportReadBudget(size: number, seconds = 0) {
+  let bytesLeft = Math.max(EXPORT_READS.bytes, seconds && 2 * size);
+  let readsLeft = Math.max(EXPORT_READS.reads, 4 * seconds);
   return (start: number, length: number) => {
     if (
       !Number.isSafeInteger(start) ||
@@ -291,6 +312,11 @@ export interface EncoderAnswer {
   software: boolean;
   /** Every encoder said no. Absent also when that stayed unclear. */
   failed?: true;
+  /** The same for the sound, when it was tried: it was encoded and decoded right, or it was not, or
+      that stays open (it took too long, or what was encoded couldn't be decoded). */
+  sound?: "works" | "failed" | "unclear";
+  /** The export must encode its sound with the encoder that comes with Kinetic. */
+  soundAddOn?: true;
   /** What went wrong in the tries, for the log. */
   errors: string[];
 }
@@ -304,13 +330,16 @@ export type HostJob =
       load: LoadPayload;
       first: number;
       video: VideoSpec;
+      /** Left out: nothing to hear, so the file gets no sound track. */
+      sound?: ExportSound;
       /** Encode without the graphics hardware (`EncoderAnswer`). */
       software?: true;
+      soundAddOn?: true;
       pairs?: ExportPairs;
     } & JobLimits)
   /** Encodes a few frames as an export of `video` would. No project code runs, nothing is
       written; answered with `encoder`. */
-  | { type: "try-encoder"; jobId: number; video: VideoSpec }
+  | { type: "try-encoder"; jobId: number; video: VideoSpec; sound?: ExportSound }
   /** Decodes frames of a checked export: every one for its prints (`every`), else those of
       `pairs`, which it draws when given. */
   | {
@@ -323,6 +352,9 @@ export type HostJob =
       drawn?: Uint8Array;
       size: number;
     }
+  /** Decodes the sound of a checked export, `samples` long, and compares it with the print of what
+      was mixed (shared/sound-prints.ts). Answered with `heard`. */
+  | { type: "listen"; jobId: number; size: number; samples: number; mixed: Uint8Array }
   /** Draw `first` to `last` for their clip errors only. From `until` on (as `Date.now()`) no new
       frame is started, but one is always drawn. Answered with a `checked` for each frame. */
   | ({
@@ -368,6 +400,9 @@ export type HostReply =
       bounds: ClipBoundsMap;
     }
   | ({ type: "encoder"; jobId: number } & EncoderAnswer)
+  /** `silent`: nothing in the file's sound is loud enough to be heard. `unlike`: the moments, 0.1 s
+      each, where it isn't what was mixed. */
+  | { type: "heard"; jobId: number; silent: boolean; unlike: number[] }
   /** `png` is null only for a compare job without pairs; `prints` only from a compare job. */
   | { type: "strip"; jobId: number; png: Uint8Array | null; prints?: Uint8Array }
   /** One frame of `pairs` at its own size: as drawn from an export job, as decoded from a compare
@@ -391,11 +426,24 @@ export type HostReply =
       jobId: number;
       frames: number;
       clipErrors: ClipError[];
+      /** What was mixed: `delay` samples of the encoder's own silence come first in the file.
+          `silent`: nothing in the mix is loud enough to be heard. */
+      sound?: { delay: number; cut: number; silent: boolean; broken: BrokenSound[] };
+      /** The print of what was mixed (shared/sound-prints.ts). */
+      mixed?: Uint8Array;
       drawn?: Uint8Array;
       prints?: Uint8Array;
     }
-  /** `problem`: what makes it unrenderable, when the worker didn't live to say so. */
-  | { type: "fatal"; jobId: number; message: string; blocked?: boolean; problem?: Problem };
+  /** `problems`: what makes it unrenderable, when the worker didn't say so. `sounds`: they are the
+      sounds that stop an export, and nothing else is wrong. */
+  | {
+      type: "fatal";
+      jobId: number;
+      message: string;
+      blocked?: boolean;
+      problems?: Problem[];
+      sounds?: boolean;
+    };
 
 /** IPC channels between main and the host page (the diagnostics channel lives in diagnostics/). */
 export const JOB_CHANNEL = "render-host:job";

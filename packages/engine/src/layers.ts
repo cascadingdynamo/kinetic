@@ -19,8 +19,8 @@ export interface PooledLayer extends Layer {
 export interface LayerPool {
   /**
    * A layer for this slot at least `width` × `height`: reused while it is big enough, remade
-   * (growing to the larger of each side, rounded up to a multiple of 64) when it is not. Draw only into the part you asked for,
-   * but clear all of it: an earlier, larger use may have left pixels beyond.
+   * (growing to the larger of each side, rounded up to a multiple of 64) when it is not or its
+   * context is lost. Draw only into the part you asked for, but clear all of it: an earlier, larger use may have left pixels beyond.
    */
   layer(slot: number, width: number, height: number): PooledLayer;
 }
@@ -35,7 +35,9 @@ export function createLayerPool(create: LayerFactory): LayerPool {
   return {
     layer(slot, width, height) {
       const s = slots[slot];
-      if (s && s.width >= width && s.height >= height) return s;
+      // lost with the GPU process: what is drawn on it is gone, and it may come back only later
+      const lost = s?.ctx.isContextLost();
+      if (s && !lost && s.width >= width && s.height >= height) return s;
       const w = up(Math.max(width, s?.width ?? 0));
       const h = up(Math.max(height, s?.height ?? 0));
       const made: PooledLayer = { ...create(w, h), width: w, height: h };

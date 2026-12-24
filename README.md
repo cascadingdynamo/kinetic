@@ -6,7 +6,7 @@
   </picture>
 </h1>
 
-Early development: not yet usable as an app. What is done and what comes next: [ROADMAP.md](ROADMAP.md).
+Early development: you can make a short video in the app and export it with its sound, but much is still missing. What is done and what comes next: [ROADMAP.md](ROADMAP.md).
 
 An open-source, programmable motion graphics editor built for humans and AI agents.
 
@@ -23,6 +23,7 @@ Download Kinetic for Windows, Linux or macOS (Apple silicon) from the [Releases 
 - `npm run package` builds the Windows installer, AppImage and `.deb` (`-- --linux` or `-- --win` for one; Windows needs `wine` on PATH and is skipped without it). Details: [Build the packages yourself](docs/guide/packaging.md#build-the-packages-yourself).
 
 ## Where things are
+- What Kinetic is for, who comes first and what must stay true: [PRODUCT.md](PRODUCT.md).
 - `packages/engine`: pure rendering logic. `packages/project`: project files, schema, edits. `apps/desktop`: the Electron app. Dependencies point down only.
 - How the app window works (panels, commands, dragging panels or moving them from the keyboard, the Preview's safe zones): [docs/guide/app-shell.md](docs/guide/app-shell.md).
 - Rules for contributors and AI sessions: [CLAUDE.md](CLAUDE.md).

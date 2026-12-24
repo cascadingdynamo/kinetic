@@ -33,6 +33,7 @@ import {
   named,
   projectLength,
   quoted,
+  SOUND_RATE,
   say,
 } from "@kinetic/engine";
 import { markMuted, type Problem, validateProject } from "@kinetic/project";
@@ -55,6 +56,7 @@ import type {
   DrawCost,
   DrawNotice,
   ExportPairs,
+  ExportSound,
   HostJob,
   HostReply,
   JobLimits,
@@ -75,10 +77,16 @@ import {
 import {
   checkSpace,
   ExportRefusedError,
+  framesAt,
+  type HeardSound,
   hasOddSize,
   type LowSpace,
+  type MixedInto,
   noEncoder,
+  noSoundEncoder,
   noSpace,
+  STALL_MS,
+  soundOf,
 } from "./export-checks.js";
 import {
   CannotWriteError,
@@ -99,6 +107,7 @@ import { newerProjectHeader } from "./project-upgrade.js";
 import { RenderRecovery, recoveryFile, verifiedDraw } from "./render-recovery.js";
 import { RENDER_HOST_ALLOWED, RENDER_HOST_SCHEME, requestScheme } from "./request-filter.js";
 import { registerSchemes } from "./schemes.js";
+import { unlessStopped } from "./unless-stopped.js";
 import { type ExportSounds, exportSounds } from "./waveform-files.js";
 
 declare const __APP_VERSION__: string | undefined;
@@ -111,7 +120,11 @@ const SPACE_EVERY = 64e6;
 /** How long an answer of the encoder serves the export it was asked for: as long as a question to
     the user waits. Later ones ask again. */
 const ENCODER_MS = 10 * 60_000;
-const encoderKey = ({ width, height, fps }: VideoSpec) => `${width} ${height} ${fps}`;
+/** Without the graphics hardware; the sound with the encoder that comes with Kinetic; whether the
+    sound's encoder gave no answer. */
+type Encoders = { software: boolean; soundAddOn?: true; soundUnchecked?: true };
+const encoderKey = ({ width, height, fps }: VideoSpec, sound?: ExportSound) =>
+  `${width} ${height} ${fps} ${sound ? "sound" : ""}`;
 const ORIGIN = `${RENDER_HOST_SCHEME}://host`;
 /** The only files the custom scheme serves (from the folder holding the bundles). */
 const SERVED: Record<string, string> = {
@@ -119,6 +132,7 @@ const SERVED: Record<string, string> = {
   "/host.js": "text/javascript; charset=utf-8",
   "/render-worker.js": "text/javascript; charset=utf-8",
   "/sound-worker.js": "text/javascript; charset=utf-8",
+  "/mediabunny-aac-encoder.worker.js": "text/javascript; charset=utf-8",
 };
 
 /** Must run before the app is ready. Importing this module does it automatically. */
@@ -145,7 +159,12 @@ export class NothingToExportError extends Error {
     marked with its reason (`markMuted` with the project's document), as every other answer's. */
 export class RenderBlockedError extends Error {
   readonly problems: Problem[];
-  constructor(problems: Problem[], doc: unknown) {
+  /** `sounds`: its errors are the sounds that stopped an export; the project itself can be drawn. */
+  constructor(
+    problems: Problem[],
+    doc: unknown,
+    readonly sounds = false,
+  ) {
     const first = problems.find((p) => p.severity === "error");
     super(`The project cannot be rendered: ${first?.message ?? "unknown problem"}`);
     this.name = "RenderBlockedError";
@@ -178,7 +197,7 @@ export interface JobOptions {
 
 type Result = Extract<
   HostReply,
-  { type: "frame" | "checked" | "done" | "inspected" | "strip" | "encoder" }
+  { type: "frame" | "checked" | "done" | "inspected" | "strip" | "heard" | "encoder" }
 >;
 
 interface ExportStream {
@@ -386,10 +405,10 @@ export class RenderHost {
   /** The bytes of pictures at full size that the running exports hold. */
   private readonly fullRoom = { bytes: 0 };
   private closed = false;
-  /** Whether to encode in software, so that one export request asks once: `exportMp4` takes the
+  /** Which encoders to use, so that one export request asks once: `exportMp4` takes the
       answer out. A new map for each page and GPU process: a try that they interrupt then notes its
       answer in a map nobody reads. */
-  private encoders = new Map<string, { software: boolean; until: number }>();
+  private encoders = new Map<string, { use: Encoders; until: number }>();
   private readonly onChildGone = (_e: unknown, { type }: { type: string }) => {
     if (type === "GPU") this.encoders = new Map();
   };
@@ -440,7 +459,10 @@ export class RenderHost {
         appVersion: typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "0.0.0-dev",
       });
     const host = new RenderHost(
-      { frameTimeoutMs: opts.frameTimeoutMs ?? 3000, stallTimeoutMs: opts.stallTimeoutMs ?? 30000 },
+      {
+        frameTimeoutMs: opts.frameTimeoutMs ?? 3000,
+        stallTimeoutMs: opts.stallTimeoutMs ?? STALL_MS,
+      },
       {
         timeoutMs: opts.heartbeatTimeoutMs ?? 5000,
         coldTimeoutMs: opts.coldHeartbeatTimeoutMs ?? 30000,
@@ -494,19 +516,20 @@ export class RenderHost {
       // chunks are only accepted on the positional write channel.
       if (
         msg.type === "done" &&
-        (msg.drawn instanceof Uint8Array || msg.prints instanceof Uint8Array)
+        [msg.drawn, msg.prints, msg.mixed].some((bytes) => bytes instanceof Uint8Array)
       ) {
         // Optional pixels may use the space left by the clip errors, never displace them.
-        const { drawn, prints, ...done } = msg;
+        const { drawn, prints, mixed, ...done } = msg;
         let used = jsonBytes(done, MAX_REPLY_BYTES);
         if (used > MAX_REPLY_BYTES) {
           this.tooLarge(done);
           return;
         }
-        const kept: { drawn?: Uint8Array; prints?: Uint8Array } = {};
+        const kept: { drawn?: Uint8Array; prints?: Uint8Array; mixed?: Uint8Array } = {};
         // the prints first: they are small, and check every frame
         for (const [key, bytes, what] of [
           ["prints", prints, "export frame check: no room for the prints"],
+          ["mixed", mixed, "export sound check: no room for the print of the mix"],
           ["drawn", drawn, "export comparison: no room for the drawn frames"],
         ] as const) {
           if (!(bytes instanceof Uint8Array)) continue;
@@ -552,7 +575,11 @@ export class RenderHost {
     wc.ipc.handle(
       SOUND_CHANNEL,
       async (_e, id: number, asset: unknown, position: unknown, length: unknown) =>
-        (current() && (await this.pending.get(id)?.sounds?.piece(asset, position, length))) || null,
+        (current() &&
+          (await this.pending
+            .get(id)
+            ?.sounds?.piece(asset, position, length, this.limits.stallTimeoutMs))) ||
+        null,
     );
     wc.ipc.on(DIAGNOSTICS_CHANNEL, (_e, msg: unknown) => {
       if (current()) this.relay.accept(msg, (id) => this.pending.has(id));
@@ -784,7 +811,11 @@ export class RenderHost {
       p.onFull?.(msg.frame, msg.png);
       return;
     }
-    if (p.reader && msg.type !== "fatal" && (msg.type !== "strip" || !p.reader.complete())) {
+    if (
+      p.reader &&
+      msg.type !== "fatal" &&
+      ((msg.type !== "strip" && msg.type !== "heard") || !p.reader.complete())
+    ) {
       this.stop(msg.jobId, new Error("Incomplete export comparison"));
       return;
     }
@@ -877,8 +908,9 @@ export class RenderHost {
         p.reject(
           msg.blocked
             ? new RenderBlockedError(
-                [...p.loadProblems, ...p.problems, ...(msg.problem ? [msg.problem] : [])],
+                [...p.loadProblems, ...p.problems, ...(msg.problems ?? [])],
                 p.doc,
+                msg.sounds,
               )
             : // without a place: it would be this line, whatever failed in the page (failed-calls.ts)
               Object.assign(new Error(msg.message), { stack: `Error: ${msg.message}` }),
@@ -910,6 +942,7 @@ export class RenderHost {
         return;
       case "inspected":
       case "strip":
+      case "heard":
       case "encoder":
         this.finish(msg.jobId);
         p.resolve(msg);
@@ -990,7 +1023,10 @@ export class RenderHost {
     };
     const request = job(jobId, limits);
     const recovery =
-      request.type === "strip" || request.type === "compare" || request.type === "try-encoder"
+      request.type === "strip" ||
+      request.type === "compare" ||
+      request.type === "listen" ||
+      request.type === "try-encoder"
         ? ""
         : (o.stream?.recovery ?? recoveryFile(project, load.componentCode));
     const { disabled, retries } = this.checkRecovery(recovery, p.json, !!o.stream);
@@ -1076,19 +1112,21 @@ export class RenderHost {
   }
 
   /** Stopped by `signal`, it rejects with an AbortError whose `stopped` names the clips that froze
-      until then: they stay disabled, so a next try gets past them. */
+      until then: they stay disabled, so a next try gets past them. `saved`: what to draw, read
+      from `p` before; left out, it is read now. */
   async renderFrame(
     p: LoadedProject,
     frame: number,
     signal?: AbortSignal,
     o?: JobOptions,
+    saved?: LoadPayload,
   ): Promise<{
     png: Uint8Array;
     problems: Problem[];
     clipErrors: ClipError[];
     bounds: ClipBoundsMap;
   }> {
-    const load = await this.payload(p);
+    const load = saved ?? (await this.payload(p));
     const { result, problems } = await this.run(
       p,
       load,
@@ -1244,6 +1282,56 @@ export class RenderHost {
     return { ...compared, ...(checked ?? { unlikeFrames: null }) };
   }
 
+  /** What the sound of the checked file is, against the print of the mix; null when that can't be
+      found out, which goes to the log. Like `compareExport`, the job gets no project code or paths. */
+  private async listenTo(
+    p: LoadedProject,
+    load: LoadPayload,
+    { handle, bytes: size, first, spec }: ExportStream,
+    { length: samples }: ExportSound,
+    mixSilent: boolean,
+    mixed: Uint8Array | undefined,
+    signal?: AbortSignal,
+  ): Promise<HeardSound | null> {
+    const seconds = samples / SOUND_RATE;
+    const reader = sampleReader(handle, size, seconds);
+    // shortcut: a fixed allowance, 20 times faster than it plays; measure slow computers before
+    // tightening it
+    const late = AbortSignal.timeout(this.limits.stallTimeoutMs + Math.ceil(50 * seconds));
+    const started = Date.now();
+    try {
+      if (!(mixed instanceof Uint8Array)) throw new Error("The print of the mix didn't arrive");
+      const { result } = await this.run(
+        p,
+        load,
+        (jobId) => ({ type: "listen", jobId, size, samples, mixed }),
+        signal ? AbortSignal.any([signal, late]) : late,
+        { reader },
+      );
+      const reply = await result;
+      if (reply.type !== "heard") throw new Error("render host sent an unexpected reply");
+      const { silent, unlike } = reply;
+      const wronglySilent = silent && !mixSilent;
+      this.diag.log("info", "export sound check", {
+        seconds: Math.round(seconds),
+        ms: Date.now() - started,
+        silent,
+        wronglySilent,
+        unlike: unlike.length,
+      });
+      return { silent, wronglySilent, unlike: framesAt(unlike, first, spec) };
+    } catch (error) {
+      // the video is there: only who cancels or closes stops it
+      if (signal?.aborted || this.closed) throw error;
+      this.diag.log("warn", "export sound check unavailable", {
+        error: late.aborted ? "It took too long" : String(error),
+      });
+      return null;
+    } finally {
+      await reader.drain();
+    }
+  }
+
   /** The video an export of `range` makes, or why the project has none. */
   private exportSpec(p: LoadedProject, range?: { first: number; last: number }) {
     // A newer file has only a version header. Its timeline length is unknown.
@@ -1267,69 +1355,88 @@ export class RenderHost {
     if (![first, last].every(Number.isSafeInteger) || first < 0 || first > last || last >= length)
       throw new Error("Invalid export range");
     const { width, height, fps } = valid.project.settings;
-    return { recovery, first, last, video: { width, height, fps, total: last - first + 1 } };
+    return {
+      recovery,
+      first,
+      last,
+      video: { width, height, fps, total: last - first + 1 },
+      sound: soundOf(valid.project, { first, last }),
+    };
   }
 
   /**
    * The checks before an export (#442), without making a file: throws what `exportMp4` would when
    * the export can't start (`ExportRefusedError` for want of room or of an encoder). For a question
    * put before the export; `exportMp4` checks again by itself. `out`: left out while its drive may
-   * not be looked at. The answer: whether to encode without the graphics hardware, and what is
-   * known when room may run short.
+   * not be looked at. The answer: which encoders to use, and what is known when room may run short.
    */
   async checkExport(
     p: LoadedProject,
     out: string | undefined,
     range?: { first: number; last: number },
     signal?: AbortSignal,
-  ): Promise<{ software: boolean; space?: LowSpace }> {
-    const { video } = this.exportSpec(p, range);
+  ): Promise<Encoders & { space?: LowSpace }> {
+    const { video, sound } = this.exportSpec(p, range);
     const to = out === undefined ? undefined : resolve(out);
     const asar = to === undefined ? null : await whyNotThrough(to, p.dir);
     if (asar) throw new CannotWriteError(asar);
-    return this.beforeStart(p, to, video, signal);
+    return this.beforeStart(p, to, video, sound, signal);
   }
 
   private async beforeStart(
     p: LoadedProject,
     out: string | undefined,
     video: VideoSpec,
+    sound: ExportSound | undefined,
     signal?: AbortSignal,
   ) {
-    const space = out === undefined ? undefined : await checkSpace(out, video);
-    const software = await this.needsSoftware(p, video, signal);
-    return { software, ...(space ? { space } : {}) };
+    const space = out === undefined ? undefined : await checkSpace(out, video, !!sound);
+    const use = await this.encodersFor(p, video, sound, signal);
+    return { ...use, ...(space ? { space } : {}) };
   }
 
   /** Has the page try the encoder. No answer is no refusal: the export then finds out. */
-  private async needsSoftware(p: LoadedProject, video: VideoSpec, signal?: AbortSignal) {
+  private async encodersFor(
+    p: LoadedProject,
+    video: VideoSpec,
+    sound: ExportSound | undefined,
+    signal?: AbortSignal,
+  ) {
     if (hasOddSize(video)) throw noEncoder(video);
     const started = Date.now();
     const { encoders } = this;
-    const known = encoders.get(encoderKey(video));
-    if (known && started < known.until) return known.software;
-    const keep = (software: boolean) => {
-      encoders.set(encoderKey(video), { software, until: Date.now() + ENCODER_MS });
-      return software;
+    const known = encoders.get(encoderKey(video, sound));
+    if (known && started < known.until) return known.use;
+    const keep = (use: Encoders) => {
+      encoders.set(encoderKey(video, sound), { use, until: Date.now() + ENCODER_MS });
+      return use;
     };
     let answer: Extract<Result, { type: "encoder" }>;
     try {
       // nothing of the project is loaded for it
       const load = { project: p.json, componentCode: "", assets: [] };
-      const job = (jobId: number): HostJob => ({ type: "try-encoder", jobId, video });
+      const job = (jobId: number): HostJob => ({
+        type: "try-encoder",
+        jobId,
+        video,
+        ...(sound ? { sound } : {}),
+      });
       const r = await (await this.run(p, load, job, signal)).result;
       if (r.type !== "encoder") throw new Error("render host sent an unexpected reply");
       answer = r;
     } catch (error) {
       if (signal?.aborted || this.closed) throw error;
       this.diag.log("warn", "export encoder check unavailable", { error: String(error) });
-      return keep(false);
+      return keep({ software: false, ...(sound ? { soundUnchecked: true } : {}) });
     }
     const { software, failed = false, errors } = answer;
-    const told = { ...video, software, failed, errors, ms: Date.now() - started };
+    const use = { software, ...(answer.soundAddOn ? { soundAddOn: true as const } : {}) };
+    const heard = answer.sound ? { sound: answer.sound } : {};
+    const told = { ...video, ...use, failed, ...heard, errors, ms: Date.now() - started };
     this.diag.log(errors.length ? "warn" : "info", "export encoder check", told);
     if (failed) throw noEncoder(video);
-    return keep(software);
+    if (answer.sound === "failed") throw noSoundEncoder();
+    return keep({ ...use, ...(answer.sound === "unclear" ? { soundUnchecked: true } : {}) });
   }
 
   /** Every frame number given and answered is the project's; the file itself starts at 0. */
@@ -1351,15 +1458,19 @@ export class RenderHost {
     {
       problems: Problem[];
       clipErrors: ClipError[];
-      /** What checkMp4 found the file to be: `bytes` long, with one video track and no sound. */
+      /** What checkMp4 found the file to be: `bytes` long, with one video track,
+          and a sound track when `sound` isn't null. */
       video?: VideoSpec & { bytes: number };
+      /** What was mixed into it; null: there was nothing to hear, so it has no sound track. */
+      sound?: MixedInto | null;
       /** Set when room could have run short, and when it was encoded without the graphics hardware
-          (`checkWarnings`). */
+          or its sound's encoder gave no answer (`checkWarnings`). */
       space?: LowSpace;
       software?: true;
+      soundUnchecked?: true;
     } & Partial<Comparison & FrameCheck>
   > {
-    const { recovery, first, last, video } = this.exportSpec(p, range);
+    const { recovery, first, last, video, sound } = this.exportSpec(p, range);
     const frames = compare === undefined ? undefined : exportFrames(compare, { first, last });
     const pairs = frames ? { ...layoutOf(2 * frames.length, video, 2), frames } : undefined;
     const full = frames && fullPairs(frames, video, this.fullRoom);
@@ -1384,8 +1495,14 @@ export class RenderHost {
       return "replace" as const;
     };
     await spareProject();
-    const { software, space } = await this.beforeStart(p, out, video, signal);
-    this.encoders.delete(encoderKey(video));
+    const { software, soundAddOn, soundUnchecked, space } = await this.beforeStart(
+      p,
+      out,
+      video,
+      sound,
+      signal,
+    );
+    this.encoders.delete(encoderKey(video, sound));
     // Removes the .partial a killed export left (only ours), or says why it can't start.
     let claimed: Awaited<ReturnType<typeof claimPartial>>;
     try {
@@ -1424,7 +1541,9 @@ export class RenderHost {
           load,
           first,
           video,
+          ...(sound ? { sound } : {}),
           ...(software ? { software } : {}),
+          ...(soundAddOn ? { soundAddOn } : {}),
           ...limits,
           ...(pairs ? { pairs } : {}),
         }),
@@ -1432,19 +1551,23 @@ export class RenderHost {
         {
           onProgress,
           stream,
-          sounds: saved?.sounds ?? (await exportSounds(p)),
+          // a disk that is gone can keep this for good
+          sounds:
+            saved?.sounds ??
+            (await unlessStopped(exportSounds(p, this.limits.stallTimeoutMs), signal)),
           onFull: full?.keep("drawn"),
         },
       );
       const r = await started.result;
       if (r.type !== "done") throw new Error("render host sent an unexpected reply");
       if (signal?.aborted) throw abortError();
+      if (!sound !== !r.sound) throw new Error("render host sent an unexpected reply");
       const verify = async (length: number) => {
         // Another process may have lost this component while we encoded the video.
         this.checkRecovery(recovery, p.json, true);
         if (length !== stream.bytes)
           throw new Error("The video changed during export. Nothing was saved.");
-        await checkMp4(claimed.handle, length, video, { signal });
+        await checkMp4(claimed.handle, length, video, { sound: r.sound, signal });
       };
       const decode = pairs !== undefined || r.prints !== undefined;
       let compared: Partial<Comparison> & FrameCheck = decode
@@ -1454,9 +1577,15 @@ export class RenderHost {
               ? "The prints of the drawn frames didn't arrive"
               : TOO_LARGE,
           );
+      let heard = null as HeardSound | null;
+      const listen = async () => {
+        if (sound && r.sound)
+          heard = await this.listenTo(p, load, stream, sound, r.sound.silent, r.mixed, signal);
+      };
       const sample = decode
         ? async (length: number) => {
             await verify(length);
+            await listen();
             const asked = {
               ...(pairs ? { pairs, ...(r.drawn ? { drawn: r.drawn } : {}) } : {}),
               ...(r.prints ? { prints: r.prints } : {}),
@@ -1470,12 +1599,22 @@ export class RenderHost {
               full?.keep("decoded"),
             );
           }
-        : undefined;
+        : sound &&
+          (async (length: number) => {
+            await verify(length);
+            await listen();
+          });
       const untouched = await claimed.finish(out, signal, verify, sample);
       if (!untouched) {
         const touched = "The video file was touched after its frames were read";
+        // faults that were found stay; only a clean result can't be trusted
+        if (heard && !heard.wronglySilent && heard.unlike.length === 0) {
+          this.diag.log("warn", "export sound check unavailable", { error: touched });
+          heard = null;
+        }
         if (compared.comparison) compared = { ...compared, ...this.noComparison(touched, true) };
-        if (compared.unlikeFrames) compared = { ...compared, ...this.noFrameCheck(touched) };
+        if (compared.unlikeFrames?.length === 0)
+          compared = { ...compared, ...this.noFrameCheck(touched) };
       }
       const kept = compared.comparison ? full?.all() : undefined;
       if (kept && "why" in kept)
@@ -1484,8 +1623,13 @@ export class RenderHost {
         problems: found(p, started.problems),
         clipErrors: r.clipErrors,
         video: { ...video, bytes: stream.bytes },
+        sound:
+          sound && r.sound
+            ? { clips: sound.items.length, cut: r.sound.cut, broken: r.sound.broken, heard }
+            : null,
         ...(space ? { space } : {}),
         ...(software ? { software } : {}),
+        ...(soundUnchecked ? { soundUnchecked } : {}),
         ...compared,
         ...(kept ? { full: kept } : {}),
       };

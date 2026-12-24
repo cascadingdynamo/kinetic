@@ -33,10 +33,7 @@
 .k-export-file {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
   font-weight: var(--k-weight-strong);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 /* the last row, at the popover's end whatever is above it, and always in sight */
 .k-export-actions {

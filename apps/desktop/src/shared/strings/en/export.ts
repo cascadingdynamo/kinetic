@@ -163,9 +163,19 @@ export const exporting = {
     note: "In the Export Video dialog's footer, why the export didn't start. The next sentence says what to do.",
   },
   "export.problem.unsaved.fix": {
-    text: "Try again in a moment.",
+    text: "Try again soon.",
     slot: "errorFix",
     note: 'Follows "The project isn\'t saved yet."',
+  },
+  "export.problem.code": {
+    text: "A code file isn't saved.",
+    slot: "errorWhat",
+    note: "In the Export Video dialog's footer, why the export didn't start: a save of typing in the Code Editor was refused (a read-only folder, or another program changed the file). The next sentence says what to do.",
+  },
+  "export.problem.code.fix": {
+    text: "Save or close it in the Code Editor.",
+    slot: "errorFix",
+    note: "Follows \"A code file isn't saved.\" Code Editor is the window's name: keep the two the same.",
   },
   "export.problem.folder": {
     text: "The folder isn't there.",
@@ -178,14 +188,14 @@ export const exporting = {
     note: 'Follows "The folder isn\'t there."',
   },
   "export.problem.write": {
-    text: "Kinetic can't write there.",
+    text: "Can't write to this folder.",
     slot: "errorWhat",
     note: "In the Export Video dialog's footer, why the export didn't start. The next sentence says what to do.",
   },
   "export.problem.write.fix": {
-    text: "Choose another folder.",
+    text: "Choose another.",
     slot: "errorFix",
-    note: 'Follows "Kinetic can\'t write there."',
+    note: 'Follows "Can\'t write to this folder."',
   },
   "export.problem.taken": {
     text: "A folder has this name.",
@@ -193,7 +203,7 @@ export const exporting = {
     note: "In the Export Video dialog's footer, why the export didn't start. The next sentence says what to do.",
   },
   "export.problem.taken.fix": {
-    text: "Choose another name.",
+    text: "Try another name.",
     slot: "errorFix",
     note: 'Follows "A folder has this name."',
   },
@@ -203,9 +213,29 @@ export const exporting = {
     note: "In the Export Video dialog's footer, why the export didn't start. The next sentence says what to do.",
   },
   "export.problem.inUse.fix": {
-    text: "Choose another name.",
+    text: "Try another name.",
     slot: "errorFix",
     note: 'Follows "The project uses this file."',
+  },
+  "export.problem.notHere": {
+    text: "Can't save here.",
+    slot: "errorWhat",
+    note: "In the Export Video dialog's footer, why the export didn't start: the folder is Kinetic's own, or a link in the project leads out of it. The next sentence says what to do.",
+  },
+  "export.problem.notHere.fix": {
+    text: "Try another name or folder.",
+    slot: "errorFix",
+    note: 'Follows "Can\'t save here."',
+  },
+  "export.problem.unchecked": {
+    text: "Couldn't check the files.",
+    slot: "errorWhat",
+    note: "In the Export Video dialog's footer, why the export didn't start: the project's files or the folder couldn't be read just then, as while project.json is being saved, so Kinetic can't tell whether the video would replace a file the project needs. The next sentence says what to do.",
+  },
+  "export.problem.unchecked.fix": {
+    text: "See why in Output.",
+    slot: "errorFix",
+    note: 'Follows "Couldn\'t check the files."',
   },
   "export.problem.empty": {
     text: "There are no clips.",
@@ -223,19 +253,19 @@ export const exporting = {
     note: "In the Export Video dialog's footer, why the export didn't start. The next sentence says what to do.",
   },
   "export.problem.blocked.fix": {
-    text: "Fix those in Live Checks.",
+    text: "See why in Output.",
     slot: "errorFix",
-    note: 'Follows "The project has errors."',
+    note: 'Follows "The project has errors." Not Live Checks: a slow drive, or another project open by now, leaves it without them.',
   },
   "export.problem.range": {
-    text: "The marks don't fit the video.",
+    text: "The marks don't fit.",
     slot: "errorWhat",
     note: "In the Export Video dialog's footer, why the export didn't start. The next sentence says what to do.",
   },
   "export.problem.range.fix": {
     text: "Mark the range again.",
     slot: "errorFix",
-    note: 'Follows "The marks don\'t fit the video."',
+    note: 'Follows "The marks don\'t fit."',
   },
   "export.problem.closed": {
     text: "The project was closed.",
@@ -263,7 +293,7 @@ export const exporting = {
     note: "In the Export Video dialog's footer, why the export can't start: the drive is too full. The next sentence says what to do.",
   },
   "export.problem.space.fix": {
-    text: "Free up space on that drive.",
+    text: "Free some space.",
     slot: "errorFix",
     note: 'Follows "Not enough space." when the missing amount isn\'t known.',
   },
@@ -281,6 +311,31 @@ export const exporting = {
     text: "The project has changes that aren't saved, so nothing was exported",
     slot: "console",
     note: "Why an export didn't start: changes on screen couldn't be saved yet, and the video is made from the saved project.",
+  },
+  "export.soundUnchecked": {
+    text: "The video's sound wasn't checked: a short test of the sound encoder gave no clear answer. Listen to the video before you use it",
+    slot: "console",
+    note: "Warning after an export that was saved, in Output, a terminal and an AI agent's answer. Before an export Kinetic encodes a moment of sound as a test; here that test took too long or couldn't be decoded, so nothing shows that the video's sound is right.",
+  },
+  "export.soundNotRead": {
+    text: "The video's sound wasn't checked: it couldn't be read back from the file. Listen to the video before you use it",
+    slot: "console",
+    note: "Warning after an export that was saved, in Output, a terminal and an AI agent's answer. Kinetic decodes the finished file's sound once to compare it with what it mixed; here that failed or took too long. The video may be fine.",
+  },
+  "export.soundSilent": {
+    text: "Nothing can be heard in the video, though it has a sound track. If that isn't meant, check the audio clips' files and volumes",
+    slot: "console",
+    note: "Warning after an export that was saved, in Output, a terminal and an AI agent's answer. Found by decoding the finished file: its sound is silent or far too quiet to hear.",
+  },
+  "export.soundUnlike": {
+    text: "The video's sound isn't what was mixed in {count, plural, one {# place} other {# places}}, first at frame {frame, number}. Listen there, and export again if it is wrong",
+    slot: "console",
+    note: "Warning after an export that was saved, in Output, a terminal and an AI agent's answer. Found by decoding the finished file: sound is missing, late, on the wrong side or at the wrong level. {count} is how many stretches of the video, {frame} the project's frame where the first one starts.",
+  },
+  "export.codeNotSaved": {
+    text: "A code file has changes that aren't saved, so no video or picture was made",
+    slot: "console",
+    note: "Why an export, or saving or copying a frame as a picture, didn't start: typing in the Code Editor couldn't be saved, and both are made from the saved files.",
   },
   "export.quit.title": {
     text: "Stop the export and quit?",

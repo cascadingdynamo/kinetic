@@ -8,7 +8,12 @@ import {
   checkSpace,
   checkWarnings,
   estimatedBytes,
+  framesAt,
+  type HeardSound,
   noEncoder,
+  soundFacts,
+  soundLine,
+  soundOf,
 } from "../../src/main/export-checks.js";
 import { PARTIAL_TAG } from "../../src/main/export-partial.js";
 import { freeBytes } from "../../src/main/free-space.js";
@@ -99,4 +104,119 @@ it("says that an odd size is the project's, not the computer's", () => {
   const both = noEncoder({ ...video, width: 1081, height: 1921 }).refusal;
   expect(both.fix).toBe("Make the project's width and height even numbers. Then export again.");
   expect(noEncoder(video).refusal.message).toContain("1080 × 1920 px at 30 fps");
+});
+
+it("counts the sound's own bytes: 1.4 MB a minute", () => {
+  expect(estimatedBytes(video, true) - estimatedBytes(video)).toBeCloseTo(1.44e6, -1);
+});
+
+const heard = (clips: object[], track: object = {}, durationFrames: number | "fit" = 30) =>
+  ({
+    settings: { fps: 30, durationFrames },
+    tracks: [{ kind: "audio", clips, ...track }],
+  }) as never;
+const clip = (extra: object = {}) => ({ id: "a", asset: "x", from: 0, duration: 5, ...extra });
+
+it("gives an export the clips heard in its frames, from the first frame's sample", () => {
+  const sounds = heard([clip(), clip({ id: "b", from: 9 })]);
+  const ids = (first: number, last: number) =>
+    soundOf(sounds, { first, last })?.items.map((i) => i.clipId);
+  expect(soundOf(sounds)).toMatchObject({ start: 0, length: 48_000, items: [{}, {}] });
+  expect(soundOf(sounds, { first: 4, last: 6 })).toMatchObject({ start: 6400, length: 4800 });
+  expect([ids(0, 8), ids(4, 4), ids(4, 9), ids(13, 29)]).toEqual([["a"], ["a"], ["a", "b"], ["b"]]);
+  expect([ids(5, 8), ids(14, 29)]).toEqual([undefined, undefined]);
+});
+
+it.each([
+  ["without clips", heard([])],
+  ["with its sound muted", heard([clip()], { muted: true })],
+  ["with its sound disabled", heard([clip({ enabled: false })])],
+  ["with its volume at 0", heard([clip({ volume: 0 })])],
+  ["with its sound after the end", heard([clip({ from: 30 })])],
+])("gives a project %s no sound track", (_, silent) => {
+  expect(soundOf(silent)).toBeUndefined();
+});
+
+const AS_MIXED: HeardSound = { silent: false, wronglySilent: false, unlike: [] };
+
+it("says what went into the sound, and names what broke", () => {
+  const broken = [{ clipId: "a", asset: "x", frame: 75 }];
+  const sound = { clips: 2, cut: 1, broken, heard: AS_MIXED };
+  expect(soundFacts(sound)).toEqual({ clips: 2, cut_samples: 1, silent: false, unlike_mix: [] });
+  expect(soundLine(soundFacts(sound))).toBe(
+    "It has the sound of 2 audio clips. 1 sample was too loud and cut off at full level. Read back from the file, nothing unlike the mix was found.",
+  );
+  expect(soundLine(soundFacts({ ...sound, clips: 1, cut: 0, heard: null }))).toBe(
+    "It has the sound of 1 audio clip.",
+  );
+  expect(soundFacts(null)).toBeNull();
+  expect(soundLine(null)).toContain("no sound track");
+  const [told, ...more] = checkWarnings({ sound });
+  expect(more).toEqual([]);
+  for (const word of ['"a"', '"x"', "frame 75"]) expect(told).toContain(word);
+});
+
+it("says what was read back of the sound, and that it wasn't", () => {
+  const told = (heard: HeardSound | null, more: object = {}) => {
+    const sound = { clips: 1, cut: 0, broken: [], heard };
+    return { ...soundFacts(sound), says: checkWarnings({ sound, ...more }) };
+  };
+  const wrong = {
+    ...AS_MIXED,
+    unlike: [
+      { first: 30, last: 59 },
+      { first: 90, last: 92 },
+    ],
+  };
+  expect(told(wrong)).toMatchObject({
+    silent: false,
+    unlike_mix: [
+      { from_frame: 30, to_frame: 59 },
+      { from_frame: 90, to_frame: 92 },
+    ],
+    says: [expect.stringMatching(/isn't what was mixed in 2 places, first at frame 30/)],
+  });
+  // agents and the command line hear of a silence in the same words, wrong or as in the project
+  for (const wronglySilent of [true, false])
+    expect(told({ silent: true, wronglySilent, unlike: [] })).toEqual({
+      ...{ clips: 1, cut_samples: 0, silent: true, unlike_mix: [] },
+      says: [expect.stringContaining("Nothing can be heard")],
+    });
+  expect(told(null)).toMatchObject({
+    silent: null,
+    unlike_mix: null,
+    says: [expect.stringContaining("couldn't be read back")],
+  });
+  // one warning, and none about the encoder's test once the file itself was heard
+  expect(told(null, { soundUnchecked: true }).says).toHaveLength(1);
+  expect(told(AS_MIXED, { soundUnchecked: true }).says).toEqual([]);
+});
+
+it.each([
+  [
+    30,
+    100,
+    40,
+    [0, 1, 5],
+    [
+      [40, 45],
+      [55, 57],
+    ],
+  ],
+  // a frame longer than a moment, one shorter, and a last moment that ends with the video
+  [1, 3, 0, [12, 13, 25], [[1, 2]]],
+  [
+    240,
+    100,
+    0,
+    [1, 4],
+    [
+      [24, 47],
+      [96, 99],
+    ],
+  ],
+  [7, 10, 5, [13], [[14, 14]]],
+])("gives moments as the project's frames at %i fps", (fps, total, first, moments, spans) => {
+  const found = framesAt(moments, first, { ...video, fps, total });
+  expect(found.map((s) => [s.first, s.last])).toEqual(spans);
 });

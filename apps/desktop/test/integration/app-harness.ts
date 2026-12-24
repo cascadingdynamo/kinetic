@@ -493,8 +493,10 @@ export interface AppHarness {
   restarts(): Promise<
     { step: "relaunch" | "exit"; plan?: unknown; code?: number; files?: Record<string, unknown> }[]
   >;
-  /** What is on the system clipboard as text. */
+  /** The clipboard's text: the system's, on a developer's Mac the test's (own-clipboard.ts). */
   clipboardText(): Promise<string>;
+  /** The clipboard's picture as PNG, null when it holds none. */
+  clipboardPicture(): Promise<Buffer | null>;
   /** Runs a text field's edit command in the window as the native Edit menu does (macOS:
       `editKey`). */
   editCommand(what: EditCommand): Promise<boolean>;
@@ -573,9 +575,14 @@ export interface AppHarness {
   /** The UI window's renderer process id, for a test that ends it from outside the app (as the
       out-of-memory killer does), unlike `crashRenderer`, which the driver knows about. */
   rendererPid(): Promise<number>;
+  /** This app's own GPU process id, or null while none runs (Chromium starts another when it ends). */
+  gpuPid(): Promise<number | null>;
   /** The off-screen frames painted so far and their bytes, and the main process's memory now and
       at its peak while they were (#260: dead frames must not pile up there). */
   frames(): Promise<FrameStats>;
+  /** Since the last call, in ms: how late main's event loop ran (99th percentile, with the 5 ms
+      between looks at it), and when each off-screen frame was painted. The first call only starts it. */
+  pace(): Promise<{ mainLag: number; painted: number[] }>;
   /** Sends the app a signal (SIGTERM as at logout) and waits for it to exit. */
   signal(sig: NodeJS.Signals): Promise<void>;
   /** Closes the window with no question open, as its close button does, and waits for the app
@@ -647,6 +654,8 @@ export async function launchApp(o: {
   /** What Choose… in the Export Video dialog gets from the folder dialog; "" cancels (test hooks
       only). */
   pickedExportFolder?: string;
+  /** The file Save Frame as Picture… gets from the save dialog; "" cancels (test hooks only). */
+  pickedFrameFile?: string;
   /** What every update check answers (a `CheckResult`) instead of asking GitHub (test hooks
       only). */
   updateCheck?: unknown;
@@ -697,6 +706,7 @@ export async function launchApp(o: {
       ...(o.pickedExportFolder !== undefined
         ? { KINETIC_TEST_EXPORT_FOLDER: o.pickedExportFolder }
         : {}),
+      ...(o.pickedFrameFile !== undefined ? { KINETIC_TEST_FRAME_FILE: o.pickedFrameFile } : {}),
       ...(o.settingsFile ? { KINETIC_TEST_SETTINGS_FILE: o.settingsFile } : {}),
       ...(o.updateCheck ? { KINETIC_TEST_UPDATE_CHECK: JSON.stringify(o.updateCheck) } : {}),
       ...(o.updateFile ? { KINETIC_TEST_UPDATE_FILE: o.updateFile } : {}),
@@ -814,6 +824,12 @@ export async function launchApp(o: {
     folders: () => order.readOther(() => driver.call<string[]>({ cmd: "folders" })),
     restarts: () => order.readOther(() => driver.call({ cmd: "restarts" })),
     clipboardText: () => order.readOther(() => driver.call<string>({ cmd: "clipboard" })),
+    clipboardPicture: async () => {
+      const png = await order.readOther(() =>
+        driver.call<string | null>({ cmd: "clipboardPicture" }),
+      );
+      return png === null ? null : Buffer.from(png, "base64");
+    },
     editCommand: (what) =>
       order.readOther(() => driver.call<boolean>({ cmd: "editCommand", what })),
     title: () => order.readOther(() => driver.call<string>({ cmd: "title" })),
@@ -911,9 +927,13 @@ export async function launchApp(o: {
     async rendererPid() {
       return await driver.call<number>({ cmd: "rendererPid" });
     },
+    async gpuPid() {
+      return await driver.call<number | null>({ cmd: "gpuPid" });
+    },
     async frames() {
       return await driver.call<FrameStats>({ cmd: "frames" });
     },
+    pace: () => driver.call({ cmd: "pace" }),
     async signal(sig) {
       await driver.signal(sig);
     },

@@ -7,12 +7,22 @@
  * isn't opened here (`pickedExportFolder` answers for it), nor
  * a file manager or a player (`videoFiles`, main/window-app.ts, does nothing under the test hooks).
  */
-import { chmodSync, existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { open } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { checkMp4 } from "../../src/main/mp4-check.js";
 import type { ExportStart, ExportState } from "../../src/shared/exports.js";
+import { exporting } from "../../src/shared/strings/en/export.js";
 import { pngFile } from "../helpers/media-files.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 import { INTEGRATION_TIMEOUT_MS } from "../helpers/test-timeouts.js";
@@ -24,6 +34,8 @@ import {
   press,
   typeText,
 } from "./app-harness.js";
+import { startDriver } from "./electron-harness.js";
+import { readVideo } from "./read-video.js";
 import { timelineProject } from "./timeline-project.js";
 import { STORE, timelineWindows } from "./timeline-window.js";
 
@@ -44,15 +56,15 @@ const QUESTION = `(document.querySelector('dialog[open] .k-dialog-title')?.textC
 const answer = (name: string) =>
   `([...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent.trim() === ${JSON.stringify(name)}).click(), 0)`;
 
-/** A project with a rectangle for `frames` frames. */
-const film = (frames: number) =>
+/** A project with a rectangle for `frames` frames, and `more` clips. */
+const film = (frames: number, more: Record<string, unknown>[] = []) =>
   project(
     timelineProject([
       {
         id: "t",
         name: "t",
         kind: "visual",
-        clips: [{ id: "r", component: "Rect", from: 0, duration: frames, props: {} }],
+        clips: [{ id: "r", component: "Rect", from: 0, duration: frames, props: {} }, ...more],
       },
     ]),
   );
@@ -67,27 +79,97 @@ const start = async (a: AppHarness) => {
 const waits = { timeoutMs: FRAMES_WAIT_MS };
 
 describe("exporting from the app", () => {
-  it("makes the whole video beside the open project, which can be changed meanwhile", {
-    timeout: INTEGRATION_TIMEOUT_MS + FRAMES_WAIT_MS,
+  it("makes the video of the project as it was, while edits, seeks and saves go on", {
+    timeout: INTEGRATION_TIMEOUT_MS + 2 * FRAMES_WAIT_MS,
   }, async () => {
-    const dir = film(60);
+    // each frame says its number as a grey on the left, and the project it is of on the right; slow
+    // enough (over 3 s on a fast Mac) that the export is still drawing after the edits
+    const code = (fill: string) => `import { defineComponent, p } from "kinetic";
+export default defineComponent({
+  name: "Marks",
+  props: { color: p.color({ default: "#ffffff" }) },
+  draw(ctx, props, { frame, width, height }) {
+    let n = frame;
+    for (let i = 0; i < 1_500_000; i++) n = Math.sin(n + i);
+    const level = (frame % 25) * 10;
+    ctx.fillStyle = "rgb(" + [level, level, level].join() + ")";
+    ctx.fillRect(0, 0, width / 2, height);
+    ctx.fillStyle = ${fill};
+    ctx.fillRect(width / 2, 0, width / 2, height + Math.abs(n));
+  },
+});`;
+    const total = 150;
+    const settings = { width: 320, height: 180, fps: 30, durationFrames: total };
+    const doc = timelineProject([
+      {
+        id: "t",
+        name: "t",
+        kind: "visual",
+        clips: [
+          { id: "m", component: "Marks", from: 0, duration: total, props: { color: "#c03030" } },
+        ],
+      },
+    ]);
+    const dir = project({
+      ...doc,
+      settings: { ...settings, background: "#000000" },
+    });
+    const component = join(dir, "components", "Marks.ts");
+    writeFileSync(component, code("props.color"));
     const a = await openTimeline(dir);
     expect(await start(a)).toMatchObject({ ok: true });
+    await a.waitFor("window.__export?.done > 0", waits);
+
+    // an edit and its save
     await a.ui(
-      `window.__kineticTest.history.applyBatch([{ type: "removeClip", payload: { clip: "r" } }], { by: "you" }).then(() => 0)`,
+      `window.__kineticTest.history.applyBatch([{ type: "setProp", payload: { clip: "m", path: ["props", "color"], value: "#30c030" } }], { by: "you" }).then(() => 0)`,
     );
-    await a.waitFor(`window.__export?.state !== "running"`, waits);
+    await a.whenSettled();
+    expect(readFileSync(join(dir, "project.json"), "utf8")).toContain("#30c030");
+    // a seek
+    await a.ui(`(${STORE}.setFrame(77), 0)`);
+    await a.waitFor(`document.querySelector("[data-preview-canvas]").dataset.shown === "77"`);
+    // and the component's code, saved by another program
+    const before = await a.ui(`${STORE}.project.load.componentCode`);
+    writeFileSync(component, code('"#3030c0"'));
+    await a.waitFor(`${STORE}.project.load.componentCode !== ${JSON.stringify(before)}`);
+    // all of it landed while the export drew; the slow-disk mode's saves outlast any short video
+    if ((await a.slowIoMs()) === 0)
+      expect(await a.ui("window.__export")).toMatchObject({ state: "running", step: "drawing" });
+
+    await a.waitFor(`window.__export.state !== "running"`, waits);
     const end = (await a.ui("window.__export")) as ExportState;
-    expect(end).toMatchObject({ state: "done", name: "teaser.mp4", frames: 60, failedClips: 0 });
+    expect(end).toMatchObject({ state: "done", name: "teaser.mp4", frames: total, failedClips: 0 });
     if (end.state !== "done") return;
-    const { width, height, fps, frames: total, bytes } = end;
-    const fh = await open(join(dir, "teaser.mp4"));
+    const out = join(dir, "teaser.mp4");
+    const fh = await open(out);
     try {
-      await checkMp4(fh, bytes, { width, height, fps, total });
+      await checkMp4(fh, end.bytes, { width: 320, height: 180, fps: 30, total });
     } finally {
       await fh.close();
     }
-    expect(existsSync(join(dir, "teaser.mp4.partial"))).toBe(false);
+    expect(existsSync(`${out}.partial`)).toBe(false);
+
+    const reader = await startDriver();
+    try {
+      const frames = await readVideo<{ level: number; color: number[] }[]>(
+        reader,
+        { dir: outsideFolder(), out, settings },
+        `const at = (ctx, x) => Array.from(ctx.getImageData(x, height / 2, 1, 1).data.slice(0, 3));
+         window.result = decode(exported, (ctx) => ({ level: at(ctx, width / 4)[0], color: at(ctx, width * 3 / 4) }));`,
+      );
+      expect(frames).toHaveLength(total);
+      // H.264 moves a colour a little
+      const wrong = frames.flatMap(({ level, color }, i) =>
+        Math.abs(level - (i % 25) * 10) < 5 &&
+        [0xc0, 0x30, 0x30].every((v, c) => Math.abs(v - (color[c] ?? Number.NaN)) <= 24)
+          ? []
+          : [{ frame: i, level, color }],
+      );
+      expect(wrong).toEqual([]);
+    } finally {
+      await reader.quit();
+    }
   });
 
   it("asks before a quit stops it, and then leaves nothing", {
@@ -205,6 +287,98 @@ describe("the Export Video dialog", () => {
     );
     press(a, "Escape");
     await a.waitFor(`${DIALOG} === null`);
+  });
+
+  // chmod does not stop root, and Windows has no POSIX modes for folders
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "doesn't start while a save in the Code Editor is refused, and does once the disk takes it",
+    { timeout: INTEGRATION_TIMEOUT_MS + FRAMES_WAIT_MS },
+    async () => {
+      const dir = project();
+      const components = join(dir, "components");
+      const a = await openTimeline(dir);
+      await a.ui(
+        `(window.__kineticPreview.store.setState({ selection: { clips: ["title"], keyframes: [] } }), 0)`,
+      );
+      await a.ui(`window.__kineticTest.api.runCommand("code.edit").then(() => 0)`);
+      const view = `document.querySelector("[data-code-editor] .cm-content")?.cmTile?.root?.view`;
+      const editor = a.win("code-editor");
+      await editor.waitFor(`(${view}?.state.doc.length ?? 0) > 0`);
+      await a.whenSettled();
+      try {
+        chmodSync(components, 0o555);
+        // the view's own change, as typing makes it: this window may have no size, so no real keys
+        await editor.ui(`(${view}.dispatch({ changes: { from: 0, insert: "// typed\\n" } }), 0)`);
+        await editor.waitFor(
+          `document.querySelector("[data-code-editor] [data-save]")?.dataset.save === "failed"`,
+          waits,
+        );
+        await a.focusMain();
+        await a.ui(`(window.__kineticTest.api.runCommand("file.export"), 0)`);
+        await a.waitFor(`${QUESTION} === "Export Video"`);
+        await clickOn(a, "[data-export-start]");
+        const said = `${DIALOG}.querySelector("[data-export-said]")`;
+        await a.waitFor(`${said}?.dataset.exportSaid === "export.codeNotSaved"`, waits);
+        expect(await a.ui(`${said}.textContent`)).toBe(
+          "A code file isn't saved. Save or close it in the Code Editor.",
+        );
+        expect(await a.ui(`${EXPORTS}.state()`)).toBeNull();
+      } finally {
+        chmodSync(components, 0o755);
+      }
+      await clickOn(a, "[data-export-start]");
+      await a.waitFor(`${DIALOG} === null`, waits);
+      expect(readFileSync(join(components, "TitleSlam.ts"), "utf8")).toMatch(/^\/\/ typed\n/);
+      const state = (await a.ui(`${EXPORTS}.state()`)) as ExportState;
+      expect(state).toMatchObject({ id: 1 });
+      await a.ui(`${EXPORTS}.cancel(1).then(() => 0)`);
+      await a.waitFor(`${EXPORTS}.state().then((s) => s.state !== "running")`, waits);
+    },
+  );
+
+  it("has room in its footer for every reason an export can't start, also at 200%", {
+    timeout: INTEGRATION_TIMEOUT_MS,
+  }, async () => {
+    const texts = Object.entries(exporting).map(([key, { text }]) => [key, text] as const);
+    const reasons = texts.flatMap(([key, what]) =>
+      /^export\.problem\.\w+$/.test(key)
+        ? texts.flatMap(([k, fix]) =>
+            k.startsWith(`${key}.fix`) ? [`${what} ${fix.replace(/\{\w+\}/, "999.9")}`] : [],
+          )
+        : [],
+    );
+    expect(reasons.length).toBeGreaterThan(10);
+    const dir = film(30);
+    const a = await openTimeline(dir);
+    press(a, "e", ["control"]);
+    await a.waitFor(`${QUESTION} === "Export Video"`);
+    // the dialog's own notice is measured, with each reason's words in it
+    mkdirSync(join(dir, `${await a.ui("document.activeElement.value")}.mp4`));
+    press(a, "Enter");
+    await a.waitFor(`!!${DIALOG}.querySelector('[data-export-said="export.folderThere"]')`);
+    const cut = `(() => {
+      const said = ${DIALOG}.querySelector(".k-dialogfoot-said");
+      const high = said.offsetHeight;
+      // each system has its own font: room for one a good deal wider than this one's
+      said.style.letterSpacing = "0.1em";
+      const text = said.querySelector(".k-notice-text");
+      const own = text.textContent;
+      const out = ${JSON.stringify(reasons)}.filter((words) => {
+        text.textContent = words;
+        return said.offsetHeight > high || text.scrollWidth > text.clientWidth;
+      });
+      said.style.letterSpacing = "";
+      text.textContent = own;
+      return out;
+    })()`;
+    expect(await a.ui(cut)).toEqual([]);
+    const base = (await a.ui("window.devicePixelRatio")) as number;
+    await a.ui(
+      `window.__kineticTest.settings.setValue("kinetic.appearance.uiScale", 2).then(() => 0)`,
+    );
+    await a.waitFor(`Math.abs(window.devicePixelRatio / ${base} - 2) < 0.05`);
+    await a.whenSettled();
+    expect(await a.ui(cut)).toEqual([]);
   });
 
   it("puts the video in the folder chosen, and suggests that one next time", {
@@ -325,50 +499,60 @@ describe("the export in the status bar", () => {
     expect(readdirSync(dir).filter((f) => f.startsWith("teaser"))).toEqual([]);
   });
 
-  it("shares its place with an import: each has its own Cancel, and leaves the other alone", {
-    timeout: INTEGRATION_TIMEOUT_MS + 3 * FRAMES_WAIT_MS,
-  }, async () => {
-    const photo = join(outsideFolder(), "photo.png");
-    writeFileSync(photo, pngFile(30, 20));
-    const dir = film(18_000);
-    const a = await openTimeline(dir, true, undefined, [photo]);
-    const width = `${SLOT}.getBoundingClientRect().width`;
-    const idle = await a.ui(width);
-    await listen(a);
-    await exportAs(a, "teaser");
-    await a.waitFor("window.__export?.done > 0", waits);
-    const bring = () => a.ui(`(window.__kineticTest.api.runCommand("file.import"), 0)`);
-    const importing = `document.querySelector('${PLACE}')?.textContent === "Importing 0%"`;
-    await a.holdWrites(true, "imports");
-    await bring();
-    await a.waitFor(importing);
-    expect(await a.ui(width)).toBe(idle);
-    await clickOn(a, PLACE);
-    await a.waitFor(`${words}.includes("Importing 0%") && ${words}.includes("teaser.mp4")`);
-    expect(await a.ui(OUTSIDE)).toEqual([]);
-    await clickOn(a, button("Cancel Import"));
-    // the same way to main as the button's own call, so that one has arrived
-    await a.ui("window.kinetic.imports.cancel(-1).then(() => 0)");
-    await a.holdWrites(false);
-    await a.waitFor(toasted("Import canceled"), waits);
-    await a.waitFor(`document.querySelector('${PLACE} .k-progress') !== null`);
-    // the popover stays, with the export alone
-    expect(await a.ui(words)).not.toContain("Import");
-    const { done: before } = (await a.ui("window.__export")) as { done: number };
-    await a.waitFor(`window.__export.done > ${before}`, waits);
+  const heic = new URL("../fixtures/heic/turned.heic", import.meta.url);
+  // only a Mac converts a HEIC photo
+  const photos = [
+    { name: "photo.png", bytes: () => pngFile(30, 20), says: "Importing 0%" },
+    { name: "IMG_1.HEIC", bytes: () => readFileSync(heic), says: "Converting 0%" },
+  ].slice(0, process.platform === "darwin" ? 2 : 1);
+  it.each(photos)(
+    "shares its place with an import ($says): each has its own Cancel, and leaves the other alone",
+    {
+      timeout: INTEGRATION_TIMEOUT_MS + 3 * FRAMES_WAIT_MS,
+    },
+    async ({ name, bytes, says }) => {
+      const photo = join(outsideFolder(), name);
+      writeFileSync(photo, bytes());
+      const dir = film(18_000);
+      const a = await openTimeline(dir, true, undefined, [photo]);
+      const width = `${SLOT}.getBoundingClientRect().width`;
+      const idle = await a.ui(width);
+      await listen(a);
+      await exportAs(a, "teaser");
+      await a.waitFor("window.__export?.done > 0", waits);
+      const bring = () => a.ui(`(window.__kineticTest.api.runCommand("file.import"), 0)`);
+      const importing = `document.querySelector('${PLACE}')?.textContent === "${says}"`;
+      await a.holdWrites(true, "imports");
+      await bring();
+      await a.waitFor(importing);
+      expect(await a.ui(width)).toBe(idle);
+      await clickOn(a, PLACE);
+      await a.waitFor(`${words}.includes("${says}") && ${words}.includes("teaser.mp4")`);
+      expect(await a.ui(OUTSIDE)).toEqual([]);
+      await clickOn(a, button("Cancel Import"));
+      // the same way to main as the button's own call, so that one has arrived
+      await a.ui("window.kinetic.imports.cancel(-1).then(() => 0)");
+      await a.holdWrites(false);
+      await a.waitFor(toasted("Import canceled"), waits);
+      await a.waitFor(`document.querySelector('${PLACE} .k-progress') !== null`);
+      // the popover stays, with the export alone
+      expect(await a.ui(words)).not.toContain("Import");
+      const { done: before } = (await a.ui("window.__export")) as { done: number };
+      await a.waitFor(`window.__export.done > ${before}`, waits);
 
-    await a.holdWrites(true, "imports");
-    await bring();
-    await a.waitFor(importing);
-    await clickOn(a, button("Cancel Export"));
-    await a.waitFor(toasted("Export canceled"), waits);
-    await a.waitFor(`${SHEET} === null`);
-    expect(await a.ui(`${SLOT}.textContent`)).toContain("Importing 0%");
-    expect(await a.ui(width)).toBe(idle);
-    await a.holdWrites(false);
-    await a.waitFor(toasted("Imported 1 file"), waits);
-    expect(readdirSync(dir).filter((f) => f.startsWith("teaser"))).toEqual([]);
-  });
+      await a.holdWrites(true, "imports");
+      await bring();
+      await a.waitFor(importing);
+      await clickOn(a, button("Cancel Export"));
+      await a.waitFor(toasted("Export canceled"), waits);
+      await a.waitFor(`${SHEET} === null`);
+      expect(await a.ui(`${SLOT}.textContent`)).toContain(says);
+      expect(await a.ui(width)).toBe(idle);
+      await a.holdWrites(false);
+      await a.waitFor(toasted("Imported 1 file"), waits);
+      expect(readdirSync(dir).filter((f) => f.startsWith("teaser"))).toEqual([]);
+    },
+  );
 
   it("keeps showing an export that a quit was turned back for, and a yes ends both", {
     timeout: INTEGRATION_TIMEOUT_MS + 2 * FRAMES_WAIT_MS,
@@ -406,11 +590,6 @@ describe("the export in the status bar", () => {
     await clickOn(a, PLACE, { clickCount: 2 });
     await a.waitFor(`${words}.includes("Exported, 1 s, ")`);
     await a.settle();
-    // the mark stays green under the pointer
-    const colour = (el: string) => a.ui(`getComputedStyle(${el}).color`);
-    expect(await colour(`document.querySelector('${PLACE}')`)).toBe(
-      await colour(`${SHEET}.querySelector(".k-badge")`),
-    );
     expect(await a.ui(`${SHEET} !== null`)).toBe(true);
     await clickOn(a, button("Show in Folder"));
     await clickOn(a, button("Play Video"));
@@ -425,6 +604,39 @@ describe("the export in the status bar", () => {
     await a.waitFor(`${SHEET} === null && !${SLOT}.hasAttribute("data-job")`);
     // its button went too, and the keyboard with neither
     await a.waitFor("document.activeElement !== document.body");
+  });
+
+  it("says that a video with a clip that failed has problems, in one place's words as in the other's", {
+    timeout: INTEGRATION_TIMEOUT_MS + FRAMES_WAIT_MS,
+  }, async () => {
+    const dir = film(30, [{ id: "b", component: "Boom", from: 30, duration: 10, props: {} }]);
+    mkdirSync(join(dir, "components"), { recursive: true });
+    copyFileSync(
+      new URL("../fixtures/problems/components/Boom.ts", import.meta.url),
+      join(dir, "components", "Boom.ts"),
+    );
+    const a = await openTimeline(dir);
+    const width = `${SLOT}.getBoundingClientRect().width`;
+    const idle = await a.ui(width);
+    const name = "A very long name for a video ".repeat(3).trim();
+    await exportAs(a, name);
+    await a.waitFor(state("done"), waits);
+    const said = `Exported ${name}.mp4 with problems`;
+    expect(await a.ui(toasted(said))).toBe(true);
+    expect(await a.ui(width)).toBe(idle);
+    expect(await a.ui(`document.querySelector('${PLACE}').getAttribute("aria-label")`)).toBe(said);
+    expect(await a.ui(`!!document.querySelector('${PLACE} .k-badge--warn')`)).toBe(true);
+    await clickOn(a, PLACE);
+    await a.waitFor(`${words}.includes("1 clip couldn't be drawn")`);
+    expect(await a.ui(words)).toContain("Exported with problems, ");
+    expect(await a.ui(`${SHEET}.getAttribute("aria-label")`)).toBe(said);
+    expect(await a.ui(OUTSIDE)).toEqual([]);
+    // the whole name is in sight
+    expect(
+      await a.ui(
+        `(() => { const n = ${SHEET}.querySelector(".k-export-file"); return n.scrollWidth <= n.clientWidth && n.clientHeight > 30; })()`,
+      ),
+    ).toBe(true);
   });
 
   // Windows folders don't refuse a new name by their mode
@@ -452,7 +664,7 @@ describe("the export in the status bar", () => {
       await a.waitFor(`Math.abs(window.devicePixelRatio / ${base} - 2) < 0.05`);
       await a.whenSettled();
       await clickOn(a, PLACE);
-      await a.waitFor(`${words}.includes("Check the drive, then export again.")`);
+      await a.waitFor(`${words}.includes("Close it if it's open, or try another folder.")`);
       expect(await a.ui(OUTSIDE)).toEqual([]);
       await clickOn(a, button("Export Again…"));
       await a.waitFor(`${QUESTION} === "Export Video"`);

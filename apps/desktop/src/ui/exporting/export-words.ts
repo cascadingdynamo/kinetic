@@ -1,6 +1,8 @@
 /** Exporting in words: why one didn't start or failed, by its code (main's own message can hold
     words meant for agents), how long a video is, and how large. */
+import { SOUND_RATE } from "@kinetic/engine";
 import { roomToFree } from "../../shared/disk-room.js";
+import type { ExportState } from "../../shared/exports.js";
 import { currentLocale, t, type UiText, userText } from "../../shared/strings/index.js";
 import type { NoticeError } from "../look/kit/Notice.js";
 
@@ -20,6 +22,8 @@ export function problemWords(code: string, missing?: number): NoticeError {
       return { what: t("export.problem.running"), fix: t("export.problem.running.fix") };
     case "export.notSaved":
       return { what: t("export.problem.unsaved"), fix: t("export.problem.unsaved.fix") };
+    case "export.codeNotSaved":
+      return { what: t("export.problem.code"), fix: t("export.problem.code.fix") };
     case "export.noPlace":
     case "export.noFolder":
       return { what: t("export.problem.folder"), fix: t("export.problem.folder.fix") };
@@ -29,6 +33,10 @@ export function problemWords(code: string, missing?: number): NoticeError {
       return { what: t("export.problem.taken"), fix: t("export.problem.taken.fix") };
     case "export.inUse":
       return { what: t("export.problem.inUse"), fix: t("export.problem.inUse.fix") };
+    case "export.notHere":
+      return { what: t("export.problem.notHere"), fix: t("export.problem.notHere.fix") };
+    case "export.cannotCheck":
+      return { what: t("export.problem.unchecked"), fix: t("export.problem.unchecked.fix") };
     case "export.nothing":
       return { what: t("export.problem.empty"), fix: t("export.problem.empty.fix") };
     case "export.blocked":
@@ -63,11 +71,70 @@ export function failureWords(code: string): NoticeError & { fix: UiText<"errorFi
       return { what: t("export.failed.taken"), fix: t("export.failed.taken.fix") };
     case "export.noEncoder":
       return { what: t("export.failed.encoder"), fix: t("export.failed.encoder.fix") };
+    case "export.noSoundEncoder":
+      return { what: t("export.failed.soundEncoder"), fix: t("export.failed.soundEncoder.fix") };
+    case "export.badSounds":
+      return { what: t("export.failed.sounds"), fix: t("export.failed.sounds.fix") };
     case "export.blocked":
       return { what: t("export.problem.blocked"), fix: t("export.problem.blocked.fix") };
     default:
       return { what: t("export.failed.other"), fix: t("export.failed.other.fix") };
   }
+}
+
+type Done = Extract<ExportState, { state: "done" }>;
+/** 0.1 s of both sides, 9,600 samples: if distortion cuts 1 in 10, that is a full second of it. */
+const MOST_CUT = 2 * SOUND_RATE * 0.1;
+/** Whether so much of the sound was cut off that it may be heard: over 1 in 1,000 samples, or over
+    `MOST_CUT` in a long video. Loud music has a few that nobody hears.
+    shortcut: neither limit was judged by ear, and where the samples are isn't known; needs how far
+    over each moment was, from the mix, once that isn't enough. */
+const tooLoud = ({ sound, frames, fps }: Done) =>
+  sound !== null && sound.cut > Math.min(MOST_CUT, ((2 * SOUND_RATE * frames) / fps) * 0.001);
+
+/** Why the finished video isn't all it should be, a line for each reason; none when it is. */
+export const problemLines = (s: Done): UiText<"notice">[] => [
+  ...(s.failedClips > 0 ? [t("export.done.clips", { count: s.failedClips })] : []),
+  ...(s.unlikeFrames ? [t("export.done.frames", { count: s.unlikeFrames })] : []),
+  ...(s.sound?.wronglySilent ? [t("export.done.silent")] : []),
+  ...(s.sound?.unlike ? [t("export.done.unlike", { count: s.sound.unlike })] : []),
+  ...(s.sound?.broken ? [t("export.done.broken", { count: s.sound.broken })] : []),
+  ...(tooLoud(s) ? [t("export.done.loud")] : []),
+];
+/** What is worth knowing of it and no problem. */
+export const factLines = (s: Done): UiText<"description">[] => [
+  ...(s.unlikeFrames === null ? [t("export.done.frames.unchecked")] : []),
+  ...(s.sound?.unlike === null ? [t("export.done.sound.unchecked")] : []),
+  // a sound that broke can be why the mix is silent: that isn't the project's
+  ...(s.sound?.silent && !s.sound.wronglySilent && !s.sound.broken
+    ? [t("export.done.silent.same")]
+    : []),
+  ...(s.sound?.cut && !tooLoud(s) ? [t("export.done.cut")] : []),
+];
+
+/** How a finished export is told, the same in the toast, the status bar and to a screen reader.
+    "warn": there is something to read about it. */
+export function doneWords(s: Done) {
+  const name = userText(s.name);
+  if (problemLines(s).length > 0)
+    return {
+      tone: "warn",
+      toast: t("export.done.flawed", { name }),
+      status: t("export.done.flawed.status", { name }),
+    } as const;
+  if (s.asked !== undefined) {
+    const names = { name, asked: userText(s.asked) };
+    return {
+      tone: "warn",
+      toast: t("export.done.beside", names),
+      status: t("export.done.beside.status", names),
+    } as const;
+  }
+  return {
+    tone: "ok",
+    toast: t("export.done", { name }),
+    status: t("export.done.status", { name }),
+  } as const;
 }
 
 /** "42%", as the language writes it. */

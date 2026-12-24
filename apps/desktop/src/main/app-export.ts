@@ -12,8 +12,8 @@ import { basename, dirname, join, sep } from "node:path";
 import {
   BUILTIN_COMPONENTS,
   BUILTIN_MODIFIERS,
-  exportWarnings,
   projectLength,
+  quoted,
   renamed,
   type Sentence,
   say,
@@ -31,21 +31,32 @@ import type {
 import { isDeviceName } from "../shared/file-name.js";
 import type { AppState } from "../shared/state-schema.js";
 import type { LoadPayload } from "../worker/protocol.js";
-import { checkSpace, checkWarnings, ExportRefusedError, estimatedBytes } from "./export-checks.js";
+import {
+  checkSpace,
+  ExportRefusedError,
+  estimatedBytes,
+  madeHow,
+  STALL_MS,
+  soundOf,
+  soundWrong,
+} from "./export-checks.js";
 import { CannotWriteError, exportNameFits, removeLeftover } from "./export-partial.js";
 import { freeBytes, RESERVE } from "./free-space.js";
 import type { createJobs } from "./jobs.js";
 import { buildLoadPayload } from "./load-payload.js";
+import { MAX_REFUSAL } from "./mcp/budgets.js";
 import {
   blocked,
+  errorsOf,
   exportRange,
   failureOf,
   NOTHING_TO_EXPORT,
   unchanged,
 } from "./mcp/export-file.js";
-import { isAbsent, whyNotWrite } from "./output-guard.js";
+import { isAbsent, outputRefusal, whyNotWrite } from "./output-guard.js";
 import { loadProjectFolder } from "./project-folder.js";
 import type { RenderHost } from "./render-host.js";
+import { unlessStopped } from "./unless-stopped.js";
 import { type ExportSounds, exportSounds } from "./waveform-files.js";
 
 /** The page hears of progress at most this often. */
@@ -55,7 +66,7 @@ const MOST_NAMES = 100;
 /** How often the project is read when its files change meanwhile. */
 const MOST_READS = 3;
 
-export type ExportRenderer = Pick<RenderHost, "exportMp4" | "close">;
+export type ExportRenderer = Pick<RenderHost, "exportMp4" | "renderFrame" | "close">;
 type Remembered = Pick<AppState, "exporting" | "exportPlaces">;
 /** A change of it, or what makes one from the state as it is once earlier changes are saved. */
 type Change = Remembered | ((now: Remembered) => Remembered);
@@ -86,60 +97,73 @@ export interface AppExportHost {
   testHooks?: boolean | undefined;
 }
 
-const problem = (code: string, message: string): ExportStart => ({
+type Refused = { ok: false; exists?: undefined; problem: ExportProblem };
+export const problem = (code: string, message: string): Refused => ({
   ok: false,
   problem: { code, message },
 });
 const RUNNING = problem("export.running", say`An export is running. Only one can run at a time.`);
-const CLOSED = problem("export.closed", say`The project was closed. Nothing was exported.`);
+export const CLOSED = problem("export.closed", say`The project was closed. Nothing was exported.`);
 const NO_PLACE = problem("export.noPlace", say`No folder was chosen for this export.`);
-const NOT_SAVED = problem(
+export const NOT_SAVED = problem(
   "export.notSaved",
-  say`The last changes to the project are still being saved, so the video would lack them. Nothing was exported.`,
+  say`The last changes to the project are still being saved, so the export would lack them. Nothing was exported.`,
 );
 const CHANGING = problem(
   "export.failed",
   say`The project's files kept changing while they were read. Nothing was exported.`,
 );
-const BAD_NAME = problem(
+export const BAD_NAME = problem(
   "export.badName",
-  say`The video can't have this name: it is empty, starts with a dot, or holds something that file names can't.`,
+  say`The file can't have this name: it is empty, starts with a dot, or holds something that file names can't.`,
 );
-const LONG_NAME = problem("export.nameTooLong", say`The video's name is too long.`);
-const NO_FOLDER = problem("export.noFolder", say`The folder for the video isn't there.`);
-const FOLDER_THERE = problem("export.folderThere", say`A folder has the video's name.`);
+export const LONG_NAME = problem("export.nameTooLong", say`The file's name is too long.`);
+const NO_FOLDER = problem("export.noFolder", say`The folder for the file isn't there.`);
+const FOLDER_THERE = problem("export.folderThere", say`A folder has the file's name.`);
 
-/** The file name for what the user typed, or null when no file can have it. */
-export function videoName(typed: string, platform = process.platform): string | null {
-  const stem = typed
-    .trim()
-    .replace(/\.mp4$/i, "")
-    .trimEnd();
+/** The file name with `ending` for what the user typed, or null when no file can have it. */
+export function outputName(
+  typed: string,
+  ending: ".mp4" | ".png",
+  platform = process.platform,
+): string | null {
+  const name = typed.trim();
+  const has = name.toLowerCase().endsWith(ending);
+  const stem = (has ? name.slice(0, -ending.length) : name).trimEnd();
   const odd = platform === "win32" && (/[<>:"|?*]/.test(stem) || isDeviceName(stem));
   // biome-ignore lint/suspicious/noControlCharactersInRegex: these are what a name can't hold
   if (stem === "" || odd || /^\.|[\\/\u0000-\u001f]/.test(stem)) return null;
-  return `${stem}.mp4`;
+  return `${stem}${ending}`;
 }
+export const videoName = (typed: string, platform = process.platform) =>
+  outputName(typed, ".mp4", platform);
 
 /** With what is wrong in the project, which a refusal gives apart. */
 const told = ({
   code,
   message,
   wrong = [],
-}: Refusal & { message: Sentence; wrong?: string[] }): ExportProblem => ({
-  code,
+}: Refusal & { message: Sentence; wrong?: string[] }): ExportProblem => {
   // the agents' word for it
-  message: [renamed(message, { out_file: "the video" }), ...wrong].join(" "),
-});
-/** `out`: the video's path, whose folder is never said, since agents can read Output. */
-const problemOf = (error: unknown, out?: string): ExportProblem => {
+  const said = renamed(message, { out_file: "the video" });
+  let [text, n] = [`${said} ${wrong[0] ?? ""}`.trimEnd(), 1];
+  // as long as an agent's refusal, with room for the count
+  while (n < wrong.length && text.length + (wrong[n]?.length ?? 0) < MAX_REFUSAL - 50)
+    text += `; ${wrong[n++]}`;
+  return { code, message: n < wrong.length ? `${text}; and ${wrong.length - n} more` : text };
+};
+/** `message` without the folder of the file `out`, since agents can read Output. */
+function withoutFolder(message: string, out: string): string {
+  const folder = dirname(out);
+  // as it is, and as a sentence quotes it
+  for (const at of [folder, quoted(folder).slice(1, -1)])
+    message = message.replaceAll(at.endsWith(sep) ? at : at + sep, "").replaceAll(at, basename(at));
+  return message;
+}
+/** `out`: the path of the file, which is `what`. */
+export const problemOf = (error: unknown, out?: string, what = "video"): ExportProblem => {
   if (error instanceof CannotWriteError) {
-    const folder = out === undefined ? "" : dirname(out);
-    const message = folder
-      ? error.message
-          .replaceAll(folder.endsWith(sep) ? folder : folder + sep, "")
-          .replaceAll(folder, basename(folder))
-      : error.message;
+    const message = out === undefined ? error.message : withoutFolder(error.message, out);
     return { code: error.taken ? "export.nameTaken" : "export.cannotWrite", message };
   }
   const known = failureOf(error);
@@ -147,7 +171,7 @@ const problemOf = (error: unknown, out?: string): ExportProblem => {
     const { code } = error as NodeJS.ErrnoException;
     return {
       code: known.code,
-      message: `The video couldn't be written${code ? ` (${code})` : ""}.`,
+      message: `The ${what} couldn't be written${code ? ` (${code})` : ""}.`,
     };
   }
   if (known) return told(known);
@@ -155,26 +179,26 @@ const problemOf = (error: unknown, out?: string): ExportProblem => {
 };
 
 /** What is at `path`, a link itself and not what it leads to; null when nothing is. */
-const at = (path: string) =>
+export const at = (path: string) =>
   lstat(path, { bigint: true }).catch((e: unknown) => {
     if (isAbsent(e)) return null;
     throw e;
   });
-/** Whether `b` is still the video `a`. Not by its changed time: a player notes on the file that it
-    was opened. */
-const sameVideo = (a: BigIntStats, b: BigIntStats) =>
+/** Whether `b` is still the exported file `a`. Not by its changed time: a player notes on the file
+    that it was opened. */
+export const sameVideo = (a: BigIntStats, b: BigIntStats) =>
   (["dev", "ino", "size", "mtimeNs", "birthtimeNs"] as const).every((k) => a[k] === b[k]);
 
 async function copyOf(project: Awaited<ReturnType<typeof loadProjectFolder>>) {
   const load = await buildLoadPayload(project);
-  const sounds = await exportSounds(project);
+  const sounds = await exportSounds(project, STALL_MS);
   return load && { load, sounds };
 }
 
 /** The project in `dir` with everything an export draws, or null while its files keep changing. All
     of it is one version: whatever another program saves during the read shows in a second look. */
 async function readProject(dir: string) {
-  const look = () => loadProjectFolder(dir, { trackAssets: true });
+  const look = () => loadProjectFolder(dir, { trackAssets: true, limit: STALL_MS });
   let project = await look();
   for (let n = 0; n < MOST_READS; n++) {
     // a file that is gone for a moment while it is saved fails this: judged after the second look
@@ -193,11 +217,67 @@ async function readProject(dir: string) {
   return null;
 }
 
+/** The project in `dir` as an export draws it, one version of it, or why it can't be drawn. */
+export async function readToDraw(dir: string) {
+  const read = await readProject(dir);
+  if (!read) return CHANGING;
+  const { project, saved } = read;
+  const { project: shape, problems } =
+    project.json === null
+      ? { project: null, problems: [] }
+      : validateProject(project.json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
+  const wrong = errorsOf([...project.problems, ...(shape ? [] : problems)]);
+  if (!saved || !shape || wrong.length > 0) {
+    const why = wrong.length > 0 ? wrong : [say`Its files have errors.`];
+    return { ok: false as const, problem: told(blocked(why)) };
+  }
+  const length = projectLength(shape);
+  if (length === 0) return problem(NOTHING_TO_EXPORT.code, NOTHING_TO_EXPORT.message);
+  return { ok: true as const, project, saved, shape, length };
+}
+
+/** What is at `out` now, or why no export may be written there. */
+export async function lookAtPlace(
+  out: string,
+  project: Awaited<ReturnType<typeof loadProjectFolder>>,
+) {
+  if (!(await isFolder(dirname(out)))) return NO_FOLDER;
+  const no = await outputRefusal(out, project);
+  if (no) {
+    const other = no.retry ? "export.cannotCheck" : "export.notHere";
+    return problem(no.used ? "export.inUse" : other, withoutFolder(no.why, out));
+  }
+  const there = await at(out);
+  return there?.isDirectory() ? FOLDER_THERE : { ok: true as const, there };
+}
+
 const isFolder = (path: string) =>
   stat(path).then(
     (s) => s.isDirectory(),
     () => false,
   );
+
+/** The name the project's last export had, else its own. */
+const nameFor = (dir: string, places: Remembered["exportPlaces"]) =>
+  places?.find((p) => p.project === dir)?.name ?? (basename(dir) || "video");
+
+/** Where the project's last export went, first its own folder, and the name it had. */
+export async function placeOf(state: AppExportHost["state"], dir: string): Promise<ExportPlace> {
+  const { exportPlaces } = state.get();
+  const before = exportPlaces?.find((p) => p.project === dir);
+  const folder = before && (await isFolder(before.folder)) ? before.folder : dir;
+  return { folder, name: nameFor(dir, exportPlaces) };
+}
+/** The change of the state that notes where `dir`'s last export went. Without a `name` the one it
+    has by then stays. */
+export const wentTo =
+  (dir: string, folder: string, name?: string): Change =>
+  ({ exportPlaces = [] }) => ({
+    exportPlaces: [
+      { project: dir, folder, name: name ?? nameFor(dir, exportPlaces) },
+      ...exportPlaces.filter((p) => p.project !== dir),
+    ],
+  });
 
 const rangeIn = (range: unknown): { first: number; last: number } | undefined => {
   if (range === undefined) return undefined;
@@ -206,19 +286,6 @@ const rangeIn = (range: unknown): { first: number; last: number } | undefined =>
   if (!frame(first) || !frame(last)) throw new Error("exports:start: range expects two frames");
   return { first, last };
 };
-
-/** `work`, or an AbortError as soon as `signal` stops it. */
-async function unlessStopped<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
-  const stopped = Promise.withResolvers<never>();
-  const stop = () => stopped.reject(signal.reason);
-  signal.throwIfAborted();
-  signal.addEventListener("abort", stop, { once: true });
-  try {
-    return await Promise.race([work, stopped.promise]);
-  } finally {
-    signal.removeEventListener("abort", stop);
-  }
-}
 
 /** Registers the handlers, and removes what an export left that a crash cut off. */
 export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } {
@@ -278,10 +345,9 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
     h.requireUi(e, "exports:place");
     const dir = h.folderOf(sessionId);
     if (dir === undefined) return null;
-    const before = h.state.get().exportPlaces?.find((p) => p.project === dir);
-    const folder = before && (await isFolder(before.folder)) ? before.folder : dir;
-    shown = { sessionId, folder };
-    return { folder, name: before?.name ?? (basename(dir) || "video") };
+    const place = await placeOf(h.state, dir);
+    shown = { sessionId, folder: place.folder };
+    return place;
   });
 
   h.handle("exports:chooseFolder", async (e, sessionId, title): Promise<string | null> => {
@@ -310,14 +376,14 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
   // only what the dialog warns of: the start checks for itself
   h.handle("exports:room", async (e, sessionId, video): Promise<ExportRoom | null> => {
     h.requireUi(e, "exports:room");
-    const { width, height, fps, total } = (video ?? {}) as Record<string, unknown>;
+    const { width, height, fps, total, sound } = (video ?? {}) as Record<string, unknown>;
     const size = (n: unknown): n is number => Number.isFinite(n) && (n as number) > 0;
     if (!size(width) || !size(height) || !size(fps) || !size(total))
       throw new Error("exports:room expects a video's size, rate and frames");
     const folder = folderFor(sessionId);
     const free = folder === undefined ? undefined : await freeBytes(folder);
     if (free === undefined) return null;
-    const missing = estimatedBytes({ width, height, fps, total }) + RESERVE - free;
+    const missing = estimatedBytes({ width, height, fps, total }, sound === true) + RESERVE - free;
     return missing > 0 ? { missing, refused: free < RESERVE } : null;
   });
 
@@ -374,31 +440,18 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
     if (h.folderOf(sessionId) !== dir) return CLOSED;
 
     // from here on the project can change: this copy is what is exported
-    const read = await readProject(dir);
-    if (!read) return CHANGING;
-    const { project, saved } = read;
-    const { project: shape, problems } =
-      project.json === null
-        ? { project: null, problems: [] }
-        : validateProject(project.json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
-    const wrong = [...project.problems, ...(shape ? [] : problems)].find(
-      (p) => p.severity === "error",
-    );
-    if (!saved || !shape || wrong)
-      return { ok: false, problem: told(blocked(wrong?.message ?? say`Its files have errors.`)) };
-    const length = projectLength(shape);
-    if (length === 0) return problem(NOTHING_TO_EXPORT.code, NOTHING_TO_EXPORT.message);
+    const read = await readToDraw(dir);
+    if (!read.ok) return read;
+    const { project, saved, shape, length } = read;
     const { first, last: end } = wanted ?? { first: 0, last: length - 1 };
     const refused = exportRange({ from_frame: first, to_frame: end }, project.json);
     if (isRefusal(refused)) return problem(refused.code, refused.message);
     const range = { first, last: end };
 
-    if (!(await isFolder(folder))) return NO_FOLDER;
     const out = join(folder, name);
-    const why = await whyNotWrite(out, project);
-    if (why) return problem("export.inUse", why);
-    const there = await at(out);
-    if (there?.isDirectory()) return FOLDER_THERE;
+    const look = await lookAtPlace(out, project);
+    if (!look.ok) return look;
+    const { there } = look;
     const yes = replace && asked?.file === out && there && unchanged(asked.there, there);
     if (there && !yes) {
       asked = { file: out, there };
@@ -406,14 +459,17 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
     }
     asked = undefined;
     const { width, height, fps } = shape.settings;
-    await checkSpace(out, { width, height, fps, total: range.last - range.first + 1 });
+    await checkSpace(
+      out,
+      { width, height, fps, total: range.last - range.first + 1 },
+      soundOf(shape, range) !== undefined,
+    );
 
-    const places = (h.state.get().exportPlaces ?? []).filter((p) => p.project !== dir);
     const id = ++last;
     const by = new AbortController();
     cancel = { id, by };
     void run({ id, by, project, saved, range, out, replacing: there, shape });
-    void remember({ exportPlaces: [{ project: dir, folder, name: name.slice(0, -4) }, ...places] });
+    void remember(wentTo(dir, folder, name.slice(0, -4)));
     return { ok: true, id };
   }
 
@@ -528,9 +584,19 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
         frames: total,
         ...{ fps, width, height },
         bytes: r.video?.bytes ?? 0,
-        warnings: [...exportWarnings(o.shape, range), ...checkWarnings(r)],
+        warnings: soundWrong(r),
+        notes: madeHow(r),
         failedClips: new Set(r.clipErrors.map((c) => c.clipId)).size,
         unlikeFrames: r.unlikeFrames?.length ?? null,
+        sound: r.sound
+          ? {
+              cut: r.sound.cut,
+              broken: r.sound.broken.length,
+              silent: r.sound.heard?.silent ?? false,
+              wronglySilent: r.sound.heard?.wronglySilent ?? false,
+              unlike: r.sound.heard?.unlike.length ?? null,
+            }
+          : null,
       };
     } catch (error) {
       if (stopped.aborted)

@@ -22,9 +22,17 @@ it("shows Export's word before the frame count, then its icon, then lists it in 
   expect(shown(715)).toMatchObject({ export: "word", detail: false, tools: true });
   expect(shown(625)).toMatchObject({ export: "icon", tools: true, ends: true });
   for (let room = 338; room < 626; room++)
-    if (room < 418 || room >= 450) expect(shown(room).export, `${room}`).toBe("icon");
+    if (room < 418 || room >= 514) expect(shown(room).export, `${room}`).toBe("icon");
   expect(shown(337)).toMatchObject({ export: "menu", time: true, steps: true });
   expect(shown(241)).toMatchObject({ export: "menu", time: false, steps: true });
+});
+
+it("lists Export in the menu before the step buttons", () => {
+  expect(shown(514)).toMatchObject({ export: "icon", steps: true, tools: true });
+  for (let room = 482; room < 514; room++)
+    expect(shown(room), `${room}`).toMatchObject({ export: "menu", steps: true, tools: true });
+  // and leaves it there when they go too: no icon that comes and goes
+  expect(shown(481)).toMatchObject({ export: "menu", steps: false, tools: true });
 });
 
 it("keeps the four tools in the row as long as it did without Export (#378)", () => {
@@ -44,9 +52,9 @@ it("gives Mute room nobody else needs, else a place in More", () => {
     const { mute: _, ...rest } = shown(room);
     expect(rest, `${room}`).toEqual(without(room));
   }
-  for (const room of [482, 546, 578, 716]) expect(shown(room).mute, `${room}`).toBe(true);
-  // the least window's Preview, about as wide as the four tools need
-  for (const room of [420, 460, 481, 530]) expect(shown(room).mute, `${room}`).toBe(false);
+  for (let room = 546; room < 800; room++) expect(shown(room).mute, `${room}`).toBe(true);
+  // from there until the four tools go it stays in More, as Export does: it doesn't come and go
+  for (let room = 418; room < 546; room++) expect(shown(room).mute, `${room}`).toBe(false);
   for (let room = 418; room < 800; room++) expect(shown(room).tools, `${room}`).toBe(true);
   for (let room = 546; room < 578; room++)
     expect(shown(room), `${room}`).toMatchObject({ mute: true, ends: false, export: "icon" });

@@ -153,7 +153,7 @@ function ClipSection() {
       {only && (
         <TextRow
           name={t("inspector.clip.name")}
-          value={typeof only.clip.name === "string" ? only.clip.name : ""}
+          values={[typeof only.clip.name === "string" ? only.clip.name : ""]}
           findings={fieldFindings(ctx.problems, ids, ["name"])}
           edits={{ ids, path: ["name"] }}
           callsFor={(name): OperationCall[] => [

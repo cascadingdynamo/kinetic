@@ -31,14 +31,14 @@ const TOKENS = join(UI_DIR, "look", "tokens.css");
 /** Every `*_MS` constant in src/ui is a timer: what it waits for. None of them is motion. */
 const TIMERS: Record<string, string> = {
   SHOW_JOB_AFTER_MS: "how long an import runs before the status bar shows it",
-  MEASURE_MS: "how long an export draws before its time left is told",
-  READ_MS: "how long an export's result shows before closing its popover means it was read",
   HOLD_MS: "how long Play waits for its sounds before the picture goes on",
   LOST_MS: "how long the heard time stands still before the sound output counts as lost",
   PUMP_MS: "how often the sound player looks whether the output needs more",
   REOPEN_MS: "how long a new sound output may be silent before it is opened again",
   REST_MS: "how long after the last sound the output is given back",
   SLOW_MS: "how long a sound file may not answer before Live Checks says so",
+  MEASURE_MS: "how long an export draws before its time left is told",
+  READ_MS: "how long an export's result shows before closing its popover means it was read",
   GATHER_MS: "how long changes to the menus gather before the Mac's menu bar is told",
   APPLIES_TO_BUDGET_MS:
     "how long one Inspector section's appliesTo may run before it counts as slow (three in a row turn it off)",

@@ -40,6 +40,8 @@ export function ExportButton({ shows }: { shows: "word" | "icon" | "menu" }) {
             variant="ghost"
             icon={<ExportIcon />}
             aria-disabled={reason !== undefined || undefined}
+            // the icon's twin: the focus follows from one to the other (focus-modality.ts)
+            data-command={c.id}
             // a press takes no focus, as the other controls here: Space still plays
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => reason === undefined && void runCommand(c.id)}

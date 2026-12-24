@@ -10,7 +10,7 @@ import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path
 import { named, quoted, type Sentence, say, shortened } from "@kinetic/engine";
 import { isRefusal, type Problem, type Refusal } from "@kinetic/project";
 import { isDeviceName } from "../../shared/file-name.js";
-import { ExportRefusedError } from "../export-checks.js";
+import { ExportRefusedError, SOUNDS_STOPPED } from "../export-checks.js";
 import { dropSecondName } from "../export-partial.js";
 import { CHECK_OUTPUT_FOLDERS, isAbsent, outputProblem } from "../output-guard.js";
 import { refuseAsarFile } from "../way-out.js";
@@ -230,13 +230,24 @@ export const NOTHING_TO_EXPORT: Refused = {
   message: say`There is nothing to export: the project is 0 frames long, so add a clip first.`,
   fix: say`Add a clip, or set a length, with edit. Then export again.`,
 };
+export const errorsOf = (problems: readonly Problem[]): Sentence[] =>
+  problems.filter((p) => p.severity === "error").map((p) => p.message);
 /** For a project that can't be drawn at all, because of `why`: the project's words, so given as
     data under the sentence. */
-export const blocked = (why: Sentence): Refused & { wrong: Sentence[] } => ({
+export const blocked = (why: readonly Sentence[]): Refused & { wrong: Sentence[] } => ({
   code: "export.blocked",
   message: say`The project cannot be rendered. Fix what is wrong first.`,
-  wrong: [shortened(why, 300)],
+  wrong: why.map((one) => shortened(one, 300)),
   fix: say`Call check: it says what is wrong. Correct that, or tell the user. Then export again.`,
+});
+
+/** For sounds that stop an export: each says what helps, and what is slow or changed is nothing that
+    check could find. */
+const soundsBlocked = (why: readonly Sentence[]): Refused & { wrong: Sentence[] } => ({
+  ...blocked(why),
+  code: "export.badSounds",
+  message: SOUNDS_STOPPED,
+  fix: say`Do what is said of each sound, then export again. For a file that is gone or can't be read, call check too: it says what is wrong with the project. If that doesn't help, tell the user.`,
 });
 
 /** Why an export that threw `error` made no video, when that is nothing wrong in Kinetic. */
@@ -246,14 +257,17 @@ export function failureOf(error: unknown): (Refused & { wrong?: Sentence[] }) | 
   const { name, message } = error;
   if (name === "NothingToExportError") return NOTHING_TO_EXPORT;
   if (name === "RenderBlockedError") {
-    const { problems } = error as Error & { problems?: readonly Problem[] };
-    return blocked(
-      problems?.find((p) => p.severity === "error")?.message ?? say`${quoted(message)}`,
-    );
+    const { problems = [], sounds } = error as Error & {
+      problems?: readonly Problem[];
+      sounds?: boolean;
+    };
+    const wrong = errorsOf(problems);
+    if (sounds) return soundsBlocked(wrong);
+    return blocked(wrong.length > 0 ? wrong : [say`${quoted(message)}`]);
   }
   // a picture or font that can't be read (buildLoadPayload)
   const { asset } = error as Error & { asset?: Problem };
-  if (asset) return blocked(asset.message);
+  if (asset) return blocked([asset.message]);
   if (message.startsWith("cannot write") || "syscall" in error) {
     // not the message itself: it is for a person at a command line, with paths and what to delete
     const why = (error as NodeJS.ErrnoException).code ?? /\((E[A-Z]+)\)$/.exec(message)?.[1];

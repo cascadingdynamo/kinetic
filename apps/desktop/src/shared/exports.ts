@@ -61,12 +61,30 @@ export type ExportState = { id: number; name: string; project: string } & (
       width: number;
       height: number;
       bytes: number;
-      /** English, for Output. */
+      /** What is wrong with the video's sound: English, for Output. The numbers below say
+          it to the user (`problemLines`). */
       warnings: string[];
-      /** Clips left out because their code failed, and frames of the file unlike the drawn ones
-          (null: not checked). */
+      /** How it was made, such as without the graphics hardware, and that its sound wasn't
+          checked: also for Output. Nothing known is wrong with the video. */
+      notes: string[];
+      /** Clips with a red box in their place, at least in some frames: their code failed, or an
+          image or font isn't set or can't be used. */
       failedClips: number;
+      /** Frames of the file unlike the drawn ones; null: not compared. */
       unlikeFrames: number | null;
+      /** Its sound track; null: none, as nothing is heard in the frames exported. */
+      sound: {
+        /** Samples, of both sides, that were too loud and cut off at full level. */
+        cut: number;
+        /** Audio clips that are silent from some frame on, as their file couldn't be read there. */
+        broken: number;
+        /** Nothing in it can be heard. */
+        silent: boolean;
+        /** And something in the project's own sound can. */
+        wronglySilent: boolean;
+        /** Places where the file's sound isn't what was mixed; null: not compared. */
+        unlike: number | null;
+      } | null;
     }
   | { state: "failed"; problem: ExportProblem }
   /** By the user, or because the app was ending: when it runs on after all, it says so. */

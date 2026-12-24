@@ -47,6 +47,8 @@
     "check": "npm run check:fast && npm run test:integration",
     "prepare": "node scripts/install-hooks.mjs",
     "kit:snapshots": "node scripts/kit-snapshots.mjs",
+    "measure:export-smooth": "node scripts/export-smooth.mjs",
+    "measure:import-memory": "node scripts/import-memory.mjs",
     "test:versioning": "bash scripts/test-versioning.sh",
     "version:next": "bash scripts/next-version.sh",
     "changelog": "git-cliff --config cliff.toml",

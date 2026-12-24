@@ -1,8 +1,9 @@
 /**
  * The status bar's export (design 2026-12-21, "While it runs"): a bar and percent while it runs,
- * a check mark when it is done, the error mark when it failed, all in one place of one width, and
- * the popover it opens: Cancel Export; Show in Folder and Play Video; or why it failed and Export
- * Again…. While files are imported too, the place shows them and the popover has both.
+ * then the export icon with a mark: a check when it is done, a warning when the video has problems
+ * or another name, an error when it failed. All in one place of one width, and the popover it
+ * opens: Cancel Export; Show in Folder and Play Video; or why it failed and Export Again…. While
+ * files are imported too, the place shows them and the popover has both.
  */
 import { type MouseEvent, type ReactNode, useState, useSyncExternalStore } from "react";
 import type { ExportOpened, ExportState } from "../../shared/exports.js";
@@ -16,7 +17,7 @@ import {
   openExport,
   subscribeExport,
 } from "../export-job.js";
-import { cancelImports, importPercent } from "../import-files.js";
+import { cancelImports, importWords } from "../import-files.js";
 import { AlertIcon, CheckIcon, ErrorIcon, ExportIcon } from "../look/icons.js";
 import { Badge } from "../look/kit/Badge.js";
 import { Button } from "../look/kit/Button.js";
@@ -25,21 +26,31 @@ import { Popover } from "../look/kit/Popover.js";
 import { ProgressBar } from "../look/kit/ProgressBar.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
 import { Tooltip } from "../look/kit/Tooltip.js";
-import { failureWords, percentText, videoBytes, videoTime } from "./export-words.js";
+import {
+  doneWords,
+  factLines,
+  failureWords,
+  percentText,
+  problemLines,
+  videoBytes,
+  videoTime,
+} from "./export-words.js";
 import "./export.css";
 
 type Of<S extends ExportState["state"]> = Extract<ExportState, { state: S }>;
 export type ShownRun = Exclude<ExportState, { state: "cancelled" }>;
 
-const DONE = <CheckIcon />;
-const FAILED = <ErrorIcon />;
+const MARKS = { ok: <CheckIcon />, warn: <AlertIcon />, bad: <ErrorIcon /> };
+/** How an export ended, as a mark; the words are its button's or its popover's. */
+const EndMark = ({ run }: { run: Of<"done" | "failed"> }) => {
+  const tone = run.state === "done" ? doneWords(run).tone : "bad";
+  return <Badge name="export" tone={tone} icon={MARKS[tone]} />;
+};
 
 function titleOf(run: ShownRun): UiText<"status"> {
+  if (run.state === "done") return doneWords(run).status;
   const name = userText(run.name);
-  if (run.state === "running") return t("export.now", { name });
-  return run.state === "done"
-    ? t("export.done.status", { name })
-    : t("export.failed.status", { name });
+  return run.state === "running" ? t("export.now", { name }) : t("export.failed.status", { name });
 }
 
 export function ExportStatus({ run, jobs }: { run: ShownRun; jobs: readonly ShownJob[] }) {
@@ -54,7 +65,7 @@ export function ExportStatus({ run, jobs }: { run: ShownRun; jobs: readonly Show
     >
       {jobs.length > 0 && (
         <Line
-          name={t("import.percent", { percent: importPercent(jobs) })}
+          name={importWords(jobs).how}
           end={
             <Button size="row" onClick={() => cancelImports(jobs)}>
               {t("import.stop")}
@@ -90,21 +101,20 @@ function Place({
     if (e.detail < 2) openExport(!open);
   };
   const same = { fill: true, expanded: open, onClick };
-  if (jobs.length > 0)
+  if (jobs.length > 0) {
+    const { what, how } = importWords(jobs);
     return (
-      <StatusItem {...same} tooltip={t("import.progress")}>
-        {t("import.percent", { percent: importPercent(jobs) })}
+      <StatusItem {...same} tooltip={what}>
+        {how}
       </StatusItem>
     );
+  }
   if (run.state !== "running")
     return (
-      <StatusItem
-        {...same}
-        tone={run.state === "done" ? "ok" : "bad"}
-        icon={run.state === "done" ? DONE : FAILED}
-        tooltip={title}
-        label={title}
-      />
+      // the export's icon first: the mark alone would read as Live Checks'
+      <StatusItem {...same} icon={<ExportIcon />} tooltip={title} label={title}>
+        <EndMark run={run} />
+      </StatusItem>
     );
   const percent = percentOf(run);
   return (
@@ -123,7 +133,7 @@ function Place({
 const percentOf = (run: Of<"running">) =>
   run.total > 0 ? Math.floor((run.done / run.total) * 100) : 0;
 
-/** A row of the popover: what it is about, cut when it is long (its name is the popover's own). */
+/** A row of the popover: what it is about, whole however long it is. */
 function Line({ icon, name, end }: { icon?: ReactNode; name: string; end?: ReactNode }) {
   return (
     <div className="k-export-line">
@@ -178,22 +188,24 @@ function Done({ run }: { run: Of<"done"> }) {
     const answer = await window.kinetic.exports[how](run.id).catch(() => "gone" as const);
     setProblem(answer === "ok" ? null : OPENED[answer]());
   };
-  const unlike = run.unlikeFrames ?? 0;
+  const facts = { time: videoTime(run.frames, run.fps), size: videoBytes(run.bytes) };
+  const problems = problemLines(run);
   const notes = [
     run.asked !== undefined && t("export.done.taken", { asked: userText(run.asked) }),
-    run.failedClips > 0 && t("export.done.clips", { count: run.failedClips }),
-    unlike > 0 && t("export.done.frames", { count: unlike }),
+    ...problems,
     run.warnings.length > 0 && t("export.done.more"),
   ].filter((n) => n !== false);
   return (
     <>
-      <Line icon={<Badge name="export" tone="ok" icon={DONE} />} name={run.name} />
+      <Line icon={<EndMark run={run} />} name={run.name} />
       <div className="k-export-facts">
-        {t("export.done.facts", {
-          time: videoTime(run.frames, run.fps),
-          size: videoBytes(run.bytes),
-        })}
+        {problems.length > 0 ? t("export.done.facts.flawed", facts) : t("export.done.facts", facts)}
       </div>
+      {factLines(run).map((fact) => (
+        <div key={fact} className="k-export-facts">
+          {fact}
+        </div>
+      ))}
       {notes.map((n) => (
         <Notice key={n} tone="warn" icon={<AlertIcon />} text={n} live={false} as="div" />
       ))}
@@ -231,7 +243,7 @@ function Failed({ run }: { run: Of<"failed"> }) {
   );
   return (
     <>
-      <Line icon={<Badge name="export" tone="bad" icon={FAILED} />} name={titleOf(run)} />
+      <Line icon={<EndMark run={run} />} name={titleOf(run)} />
       <div className="k-export-facts">{t("app.error.toast", { what, fix })}</div>
       <div className="k-export-actions">
         {reason === undefined ? button : <Tooltip title={reason}>{button}</Tooltip>}

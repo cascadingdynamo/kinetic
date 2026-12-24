@@ -2,8 +2,14 @@
  * Sound in the Preview, in the real window with the browser's own decoders and output: what goes
  * to the output is compared, sample for sample, with the engine's mix of the same project read by a
  * reader of its own. A break in the sound counts as a fault unless the player noted that the page or
- * the output had stood still for longer than what it had been given (`held`). Test apps open the output without a device, so nothing is heard. By hand,
- * KINETIC_SOUND_MINUTES=10 plays the first test for that long, in a loop.
+ * the output had stood still for longer than what it had been given (`held`). Test apps open the
+ * output without a device, so nothing is heard. By hand, KINETIC_SOUND_MINUTES=10 plays the first
+ * test for that long, in a loop.
+ *
+ * Chromium drives an output without a device by a timer, and drops each buffer whose turn it missed
+ * (`FakeAudioWorker`), so on a starved machine the output itself runs slower than real time. The
+ * clock is therefore held against the output's own time, and against the computer's when the output
+ * kept pace with it.
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -50,6 +56,7 @@ import { mixSound, resolveSound, soundNeeds } from "@kinetic/engine";
 import { SoundFiles } from "../../src/shared/sound-reader.js";
 import { soloView } from "../../src/shared/solo.js";
 import { partsAt } from "../../src/ui/preview/sound/played.js";
+import { LOST_MS } from "../../src/ui/preview/sound/play-clock.js";
 import { blocksTo } from "../../src/ui/preview/sound/output.js";
 const { store, sound } = window.__kineticPreview;
 const project = () => store.getState().project;
@@ -61,7 +68,9 @@ sound.watch = (b) => {
 };
 let times = [];
 const look = () => {
-  times.push([performance.now(), sound.elapsed()]);
+  // the output's own time, without the clock's reading of it
+  const { output } = sound;
+  times.push([performance.now(), sound.elapsed(), output, (output?.time() ?? 0) / 48]);
   requestAnimationFrame(look);
 };
 requestAnimationFrame(look);
@@ -87,7 +96,26 @@ window.heard = {
     for (let i = 1; i < times.length; i++) if (times[i][1] < times[i - 1][1]) back++;
     const moving = times.filter(([, t]) => t > 0);
     const [first, last] = [moving[0], moving.at(-1)];
-    return { back, drift: last[1] - first[1] - (last[0] - first[0]) };
+    // \`given\`: how far the output came, a new one counted on from the last. While it stands still
+    // for LOST_MS or more the computer's clock leads: \`alone\` is that time, never too short
+    let [given, alone, since, outputs, behind, ahead] = [0, 0, first[0], 1, 0, 0];
+    for (let i = 1; i < moving.length; i++) {
+      const [before, row] = [moving[i - 1], moving[i]];
+      let still = row[0] - since;
+      if (still < LOST_MS) still = 0;
+      if (row[2] !== before[2]) outputs++;
+      else if (row[3] !== before[3]) {
+        given += row[3] - before[3];
+        alone += still;
+        still = 0;
+        since = before[0];
+      }
+      const played = row[1] - first[1];
+      behind = Math.max(behind, given - played);
+      ahead = Math.max(ahead, played - given - alone - still);
+    }
+    const wall = last[0] - first[0];
+    return { back, drift: last[1] - first[1] - wall, output: given - wall, outputs, behind, ahead };
   },
   compare: async (played, solo = []) => {
     const run = runs.at(-1);
@@ -231,12 +259,16 @@ describe("sound in the Preview", () => {
       if (MINUTES) await a.ui(`${STORE}.setLoop(true)`);
       // what is measured begins with Play
       await a.ui(`window.heard.forget(), ${STORE}.play(), 0`);
-      await blocks(a, PLAY_MS / 100, PLAY_MS + 60_000);
-      const times = (await a.ui("window.heard.times()")) as { back: number; drift: number };
+      // a hang bound: an output at a fifth of its speed needs 100 s for these 20
+      await blocks(a, PLAY_MS / 100, PLAY_MS + 160_000);
+      const times = (await a.ui("window.heard.times()")) as Record<
+        "back" | "drift" | "output" | "outputs" | "behind" | "ahead",
+        number
+      >;
       await a.ui(`${STORE}.pause()`);
       const r = await compare(a, { frame: 0, lo: 0, hi: 719, loop: MINUTES > 0 });
       console.info(
-        `${r.blocks} blocks, late: ${r.late}, held up: ${r.held}, drift against the computer's clock: ${times.drift} ms`,
+        `${r.blocks} blocks, late: ${r.late}, held up: ${r.held}, drift against the computer's clock: ${times.drift} ms, the output's own: ${times.output} ms (${times.outputs} opened); against the output, at most ${times.behind} ms behind and ${times.ahead} ms ahead`,
       );
       expect(r).toMatchObject(EXACT);
       expect(r.loud).toBeGreaterThan(48_000);
@@ -244,9 +276,16 @@ describe("sound in the Preview", () => {
       expect(r.late).toBeLessThan(10);
       expect(times.back).toBe(0);
       // the computer's clock leads until a slow start has its sound, so the two may differ a little
-      expect(Math.abs(times.drift)).toBeLessThan(150 + MINUTES * 60);
+      const near = 150 + MINUTES * 60;
+      // whatever the output's speed, the clock goes with it: between two buffers it goes on by
+      // itself for LOST_MS (250) at most, and never faster than the computer's
+      expect(times.behind).toBeLessThan(near);
+      expect(times.ahead).toBeLessThan(250 + near);
+      expect(times.drift).toBeLessThan(near);
+      // an output that kept pace leaves the clock no excuse
+      if (Math.abs(times.output) < near) expect(times.drift).toBeGreaterThan(-near);
     },
-    120_000 + PLAY_MS * 2,
+    240_000 + PLAY_MS * 2,
   );
 
   it("a seek starts at the exact sample, into the middle of an MP3 and an M4A too", async () => {

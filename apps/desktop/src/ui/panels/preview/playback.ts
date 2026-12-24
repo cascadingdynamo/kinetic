@@ -125,6 +125,9 @@ export function usePreviewGeometry(): PreviewGeometry | null {
  * any other frame is (one bad frame never stops playback).
  */
 let failedFrame: number | null = null;
+/** The frame that was last redrawn by itself (`redrawPreview`), until another one or a changed
+    project is drawn. */
+let redrawn: number | null = null;
 /** The frame that waits for a file on its way (`lacksAwaited`): the last picture stays meanwhile. */
 let waiting: { view: LoadPayload; frame: number } | null = null;
 let raf = 0;
@@ -171,6 +174,19 @@ export function attachCanvas(c: HTMLCanvasElement): () => void {
   };
 }
 
+/** Draws the current frame again: the canvas lost it (gpu-back.ts). The grips stay meanwhile.
+    Only once for a frame, however late the next loss comes: its own drawing may be what ends the
+    GPU process, and would again. */
+export function redrawPreview(): void {
+  const { frame } = store().playback;
+  if (frame === redrawn) return;
+  redrawn = frame;
+  if (inFlight) inFlight = "before-retry"; // it may have been drawn before the loss
+  failedFrame = null;
+  shownView = undefined;
+  pump();
+}
+
 /** Starts the engine (once); returns a function that stops it and stops the worker. */
 export function startPlayback(): () => void {
   if (running) return () => {};
@@ -203,6 +219,7 @@ export function startPlayback(): () => void {
     setShown(null);
     clockFrame = null;
     failedFrame = null;
+    redrawn = null;
     waiting = null;
     if (ui.full) void setPreviewFull(false);
     setUi({ error: null, retrying: null });
@@ -256,6 +273,7 @@ function sync(s: StoreState, prev: StoreState): void {
     loaded = load;
     drawn = view;
     failedFrame = null;
+    redrawn = null;
     if (opened || previousSolo !== soloCache?.solo || !samePicture(prev.project, s.project))
       setShown(null);
     if (opened || !load || load.readOnly || paused) {
@@ -491,6 +509,7 @@ function pump(): void {
   if ((want === shown?.frame && shownView === drawn) || want === failedFrame) return;
   if (waiting?.view === drawn && waiting.frame === want && awaitedAssets().length > 0) return;
   waiting = null;
+  if (want !== redrawn) redrawn = null;
   inFlight = gestureInProgress() ? "gesture" : "frame";
   const asked = { view: drawn, gen: anchor.gen, raw: clockRaw(), awaited: awaitedAssets() };
   w.frame(want).then(

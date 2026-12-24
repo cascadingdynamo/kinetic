@@ -16,7 +16,7 @@ it("says a missing amount of space in the unit that fits, and one that isn't kno
   const fix = (missing?: number) => problemWords("export.noSpace", missing).fix;
   expect(fix(320e6)).toBe("Free up 320 MB.");
   expect(fix(1.24e9)).toBe("Free up 1.3 GB.");
-  expect(fix()).toBe("Free up space on that drive.");
+  expect(fix()).toBe("Free some space.");
 });
 
 it("has words for a code it doesn't know, which point at Output", () => {
@@ -24,6 +24,22 @@ it("has words for a code it doesn't know, which point at Output", () => {
     what: "The export didn't start.",
     fix: "See why in Output.",
   });
+});
+
+it("says of each reason what is true, and what helps", () => {
+  const said = (code: string) => {
+    const { what, fix } = problemWords(`export.${code}`);
+    return `${what} ${fix}`;
+  };
+  expect(["codeNotSaved", "inUse", "notHere", "cannotCheck"].map(said)).toEqual([
+    "A code file isn't saved. Save or close it in the Code Editor.",
+    "The project uses this file. Try another name.",
+    "Can't save here. Try another name or folder.",
+    "Couldn't check the files. See why in Output.",
+  ]);
+  expect(failureWords("export.cannotWrite").fix).toBe(
+    "Close it if it's open, or try another folder.",
+  );
 });
 
 it("says how long frames last, without rounding to 60 seconds", () => {
@@ -48,13 +64,26 @@ it("says a file's size in the unit that fits, never as nothing", () => {
 });
 
 it("has its own words for an export that had started, and points at Output for the rest", () => {
-  const all = ["noSpace", "cannotWrite", "nameTaken", "noEncoder", "blocked", "new"];
-  expect(all.map((c) => failureWords(`export.${c}`).what)).toEqual([
-    "The drive is full.",
-    "Kinetic couldn't write to the folder.",
-    "Another file is in the way.",
-    "This computer can't make a video of this size.",
-    "The project has errors.",
-    "The export stopped.",
+  const said = (code: string) => {
+    const { what, fix } = failureWords(`export.${code}`);
+    return `${what} ${fix}`;
+  };
+  const all = ["noSpace", "cannotWrite", "nameTaken", "noEncoder", "noSoundEncoder"];
+  expect([...all, "badSounds", "blocked", "new"].map(said)).toEqual([
+    "The drive has too little space. Free up space, then export again.",
+    "Kinetic couldn't save the video. Close it if it's open, or try another folder.",
+    "Another file is in the way. Try another name.",
+    "The video can't be made at this size. Try a smaller size in even numbers.",
+    "This computer can't make the video's sound. Try again, or mute every audio track to export without sound.",
+    "The export can't use all of the project's sounds. See why in Output.",
+    "The project has errors. See why in Output.",
+    "The export stopped. See why in Output.",
   ]);
+});
+
+it("sends nobody to Live Checks, which can lack what a fresh read of the project found", () => {
+  expect(problemWords("export.blocked")).toEqual({
+    what: "The project has errors.",
+    fix: "See why in Output.",
+  });
 });

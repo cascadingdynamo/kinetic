@@ -1,4 +1,4 @@
-import { joined, NO_SOUND_YET, quoted, say } from "@kinetic/engine";
+import { joined, quoted, say } from "@kinetic/engine";
 import { z } from "zod";
 import { clipResultProblem, findClip, idField, isObj, noClip } from "./clips.js";
 import { applyMembers, type MemberChange, restoreMembersCall } from "./members.js";
@@ -38,7 +38,7 @@ export const setAudioClip: Operation<SetAudioClipPayload> = {
       "To make an audio clip louder or quieter, or to play another sound in its place. To move or trim it use moveClip or trimClip.",
     verify: {
       kind: "read",
-      why: `Sound isn't in the frames: read the clip back. ${NO_SOUND_YET}.`,
+      why: "Sound isn't in the frames: read the clip back. An exported video has it.",
     },
     fields: {
       clip: "The id of an audio clip.",

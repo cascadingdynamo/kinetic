@@ -228,6 +228,19 @@ describe("built-in modifiers", () => {
     expect([b.width, b.height]).toEqual([192, 128]);
   });
 
+  it("the pool remakes a layer whose drawing was lost with the GPU process, at its size", () => {
+    const { pool, made } = fakeLayers();
+    const a = pool.layer(0, 100, 100);
+    a.ctx.isContextLost = () => true;
+    const b = pool.layer(0, 80, 90);
+    expect(b).not.toBe(a);
+    expect(pool.layer(0, 100, 100)).toBe(b);
+    expect(made.map((l) => l.size)).toEqual([
+      [128, 128],
+      [128, 128],
+    ]);
+  });
+
   it("the stack's margin is capped at one frame: a huge Shadow offset renders, layers stay bounded", () => {
     const cap = Math.max(W, H);
     const shadow = { color: "#000000", blur: 10, x: 100000, y: 0, opacity: 1 };

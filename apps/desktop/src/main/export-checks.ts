@@ -4,11 +4,16 @@
  */
 import { lstat } from "node:fs/promises";
 import { dirname } from "node:path";
-import { named, type Sentence, say } from "@kinetic/engine";
+import { named, projectLength, quoted, resolveSound, type Sentence, say } from "@kinetic/engine";
 import type { Refusal } from "@kinetic/project";
-import type { VideoSpec } from "../worker/protocol.js";
+import { SOUND_BITRATE, soundIn } from "../shared/export-sound.js";
+import { heardWarnings, soundNotRead, soundUnchecked } from "../shared/sound-words.js";
+import type { BrokenSound, ExportSound, VideoSpec } from "../worker/protocol.js";
 import { partialState } from "./export-partial.js";
 import { freeBytes, RESERVE } from "./free-space.js";
+
+/** Milliseconds that a phase of an export, or a disk it reads from, may give nothing. */
+export const STALL_MS = 30_000;
 
 type Refused = Refusal & { fix: Sentence };
 
@@ -22,10 +27,81 @@ export class ExportRefusedError extends Error {
 
 /** How many bytes the video may take, from its frames alone: the bitrate Mediabunny gives H.264 at
     `QUALITY_HIGH` where it can't aim at a quality (a test compares them). A simple video takes far
-    less. Sound (#435) adds its own bitrate here. */
-export function estimatedBytes({ width, height, fps, total }: VideoSpec): number {
+    less. */
+export function estimatedBytes({ width, height, fps, total }: VideoSpec, sound = false): number {
   const bitrate = 3e6 * ((width * height) / (1920 * 1080)) ** 0.95 * 0.3 * Math.exp(2.5538 * 0.75);
-  return Math.ceil((bitrate / 8) * (total / fps));
+  return Math.ceil(((bitrate + (sound ? SOUND_BITRATE : 0)) / 8) * (total / fps));
+}
+
+/** `soundIn` of a project. Solo is the Preview's alone, so it doesn't count here. */
+export function soundOf(
+  project: Parameters<typeof resolveSound>[0],
+  range = { first: 0, last: projectLength(project) - 1 },
+): ExportSound | undefined {
+  return soundIn(resolveSound(project), project.settings.fps, range);
+}
+
+/** What the lines that name the sounds (`exportSoundProblems`) stand under. */
+export const SOUNDS_STOPPED = say`The export can't use all of the project's sounds, so there is no video.`;
+
+/** What went into a video's sound track. */
+export interface MixedInto {
+  /** Audio clips. */
+  clips: number;
+  /** Samples that were too loud and cut off at full level. */
+  cut: number;
+  broken: BrokenSound[];
+  /** What the saved file's own sound is; null: it couldn't be read back. */
+  heard: HeardSound | null;
+}
+
+/** `silent`: nothing in it can be heard. `wronglySilent`: and something in the mix can. `unlike`:
+    the project's frames, first and last, where it isn't what was mixed. */
+export interface HeardSound {
+  silent: boolean;
+  wronglySilent: boolean;
+  unlike: { first: number; last: number }[];
+}
+
+/** The project's frames that `moments` (0.1 s each, in order) of a video from frame `first` on touch,
+    joined where they meet. */
+export function framesAt(moments: readonly number[], first: number, video: VideoSpec) {
+  const { fps, total } = video;
+  const spans: HeardSound["unlike"] = [];
+  for (const moment of moments) {
+    const from = first + Math.min(Math.floor((moment * fps) / 10), total - 1);
+    const to = first + Math.min(Math.ceil(((moment + 1) * fps) / 10), total) - 1;
+    const before = spans.at(-1);
+    if (before && from <= before.last + 1) before.last = Math.max(before.last, to);
+    else spans.push({ first: from, last: to });
+  }
+  return spans;
+}
+
+/** What the command line and agents hear of it, and the one line that says the same. */
+export const soundFacts = (sound: MixedInto | null | undefined) =>
+  sound
+    ? {
+        clips: sound.clips,
+        cut_samples: sound.cut,
+        silent: sound.heard?.silent ?? null,
+        unlike_mix:
+          sound.heard?.unlike.map(({ first, last }) => ({ from_frame: first, to_frame: last })) ??
+          null,
+      }
+    : null;
+export function soundLine(sound: ReturnType<typeof soundFacts>): Sentence {
+  if (!sound) return say`It has no sound track: nothing is heard in what was exported.`;
+  const { clips, cut_samples: cut, silent, unlike_mix: unlike } = sound;
+  const loud = cut
+    ? say` ${cut} sample${cut === 1 ? " was" : "s were"} too loud and cut off at full level.`
+    : "";
+  // what is wrong is a warning (`checkWarnings`)
+  const right =
+    unlike?.length === 0 && !silent
+      ? say` Read back from the file, nothing unlike the mix was found.`
+      : "";
+  return say`It has the sound of ${clips} audio clip${clips === 1 ? "" : "s"}.${loud}${right}`;
 }
 
 /** Room that may not do: what was free, and what the video may take beside the reserve. */
@@ -58,10 +134,14 @@ export function noSpace(left: number | string, when: "before" | "writing"): Expo
 /** Refuses an export to `out` that has no room, and says when room may run short. The file already
     at `out` stays until the swap, so its size is no room; a leftover of a killed export is, as the
     export removes it first. */
-export async function checkSpace(out: string, video: VideoSpec): Promise<LowSpace | undefined> {
+export async function checkSpace(
+  out: string,
+  video: VideoSpec,
+  sound = false,
+): Promise<LowSpace | undefined> {
   const now = await freeBytes(dirname(out));
   if (now === undefined) return undefined;
-  const estimate = estimatedBytes(video);
+  const estimate = estimatedBytes(video, sound);
   if (now >= estimate + RESERVE) return undefined;
   const free = now + (await leftoverBytes(`${out}.partial`).catch(() => 0));
   if (free < RESERVE) throw noSpace(free, "before");
@@ -71,8 +151,21 @@ export async function checkSpace(out: string, video: VideoSpec): Promise<LowSpac
 const leftoverBytes = async (partial: string) =>
   (await partialState(partial)) === "stale" ? (await lstat(partial)).blocks * 512 : 0;
 
-/** What the checks add to the `warnings` of an export that was saved. */
-export const checkWarnings = (r: { space?: LowSpace; software?: true }): Sentence[] => [
+type Checked = {
+  space?: LowSpace;
+  software?: true;
+  soundUnchecked?: true;
+  sound?: MixedInto | null;
+};
+/** The `warnings` of an export that was saved: what the checks and its sound add. */
+export const checkWarnings = (r: Checked): Sentence[] => [...madeHow(r), ...soundWrong(r)];
+
+/** How it was made, that its sound wasn't checked, or that it is silent as its mix is: no known fault of
+    the file. A sound that broke, which can be why, is told by `soundWrong`. */
+export const madeHow = (r: Checked): Sentence[] => [
+  ...(r.sound?.heard?.silent && !r.sound.heard.wronglySilent
+    ? heardWarnings({ silent: true, unlike: [] })
+    : []),
   ...(r.space
     ? [
         say`Space was short: the drive had ${mb(r.space.free)} free when the export started. A video like this can take about ${mb(r.space.estimate)}, and ${LEAVES}.`,
@@ -83,6 +176,25 @@ export const checkWarnings = (r: { space?: LowSpace; software?: true }): Sentenc
         say`The graphics hardware didn't pass a short encoding test in time, so the video was encoded without it, which is slower.`,
       ]
     : []),
+  // what was read back says more than the encoder's test did
+  ...(r.sound?.heard
+    ? []
+    : r.soundUnchecked
+      ? [soundUnchecked()]
+      : r.sound
+        ? [soundNotRead()]
+        : []),
+];
+
+/** Where the video's sound isn't the project's. */
+export const soundWrong = (r: Checked): Sentence[] => [
+  ...(r.sound?.heard
+    ? heardWarnings({ silent: r.sound.heard.wronglySilent, unlike: r.sound.heard.unlike })
+    : []),
+  ...(r.sound?.broken ?? []).map(
+    ({ clipId, asset, frame }) =>
+      say`Audio clip ${quoted(clipId)} is silent in the video from frame ${frame} on: no more of its sound could be read (asset ${quoted(asset)}).`,
+  ),
 ];
 
 /** H.264 takes no odd size, on any machine. */
@@ -102,3 +214,12 @@ export function noEncoder(video: VideoSpec): ExportRefusedError {
       : say`Export once more. If it fails again, tell the user: a graphics driver update, a restart or a smaller project size can help.`,
   });
 }
+
+/** Neither the computer's own encoder nor Kinetic's made AAC. A code of its own, as
+    another video size doesn't help. */
+export const noSoundEncoder = () =>
+  new ExportRefusedError({
+    code: "export.noSoundEncoder",
+    message: say`This computer can't encode the project's sound as AAC: a short test must work first, and it failed, also with the encoder that comes with Kinetic. Nothing was written.`,
+    fix: say`Export once more. If it fails again, tell the user. With every audio track muted, the video can be made without sound.`,
+  });

@@ -7,14 +7,14 @@
 import type { ExportAsk, ExportStart, ExportState } from "../shared/exports.js";
 import { t, userText } from "../shared/strings/index.js";
 import { commandStatesChanged } from "./commands/registry.js";
-import { failureWords } from "./exporting/export-words.js";
-import { changesAnsweredInTime, unsavedCount } from "./history.js";
+import { doneWords, failureWords } from "./exporting/export-words.js";
 import { notifyAll } from "./listeners.js";
 import { confirm } from "./look/kit/confirm.js";
 import { keepFocusAcross } from "./look/kit/focus-modality.js";
 import { mainWindow } from "./look/kit/host-window.js";
 import { appendOutput } from "./output/log.js";
 import { useStore } from "./store.js";
+import { unsavedForVideo } from "./unsaved-sources.js";
 
 let current: ExportState | null = null;
 /** The ended export whose result was read: the status bar shows it no more. */
@@ -105,7 +105,8 @@ function logEnd(state: ExportState): void {
   if (state.state === "failed")
     appendOutput({ level: "error", source: "Export", text: state.problem.message });
   else if (state.state === "done")
-    for (const text of state.warnings) appendOutput({ level: "warn", source: "Export", text });
+    for (const text of [...state.warnings, ...state.notes])
+      appendOutput({ level: "warn", source: "Export", text });
 }
 
 /** Says once how an export ended: a toast, or the open popover's own words. */
@@ -121,18 +122,11 @@ function sayEnd(state: ExportState): void {
     if (open) said = words;
     else toast(words, "bad");
   } else if (state.state === "done") {
-    const { asked } = state;
-    const words =
-      asked === undefined
-        ? t("export.done", { name })
-        : t("export.done.beside", { name, asked: userText(asked) });
+    const { tone, toast: words } = doneWords(state);
     if (open) said = words;
-    else toast(words, asked !== undefined || flaws(state) ? "warn" : "ok");
+    else toast(words, tone);
   }
 }
-/** Whether the finished video isn't all it should be. */
-const flaws = (s: Extract<ExportState, { state: "done" }>) =>
-  s.failedClips > 0 || (s.unlikeFrames ?? 0) > 0 || s.warnings.length > 0;
 
 /** Connects the page to main's export, also one that a page before this one started. */
 export function connectExports(): () => void {
@@ -181,18 +175,30 @@ export function connectExports(): () => void {
   };
 }
 
-/** Asks for an export, once the changes on screen are saved: the video is made from the file. */
-export async function startExport(ask: ExportAsk): Promise<ExportStart> {
-  if (!(await changesAnsweredInTime()) || unsavedCount() > 0)
-    return {
-      ok: false,
-      problem: {
-        code: "export.notSaved",
-        message: t("export.notSaved"),
-      },
-    };
-  return window.kinetic.exports.start(ask);
+/** What `ask` answers once all that main draws from is saved: it reads the files, not the screen. */
+export async function onceSaved<T>(ask: () => Promise<T>) {
+  const unsaved = await unsavedForVideo();
+  if (!unsaved) return ask();
+  const problem =
+    unsaved === "code"
+      ? { code: "export.codeNotSaved", message: t("export.codeNotSaved") }
+      : { code: "export.notSaved", message: t("export.notSaved") };
+  return { ok: false as const, exists: undefined, problem };
 }
+
+/** Asks for an export. */
+export const startExport = (ask: ExportAsk): Promise<ExportStart> =>
+  onceSaved(() => window.kinetic.exports.start(ask));
+
+/** Whether the file `name` that is there may be replaced. */
+export const confirmReplace = (name: string): Promise<boolean> =>
+  confirm({
+    title: t("export.replace.title", { name }),
+    body: t("export.replace.body"),
+    action: t("export.replace.action"),
+    cancel: t("export.cancel"),
+    variant: "danger",
+  });
 
 /** True when the app may quit: no export runs, or the user lets it be stopped. */
 export async function confirmStopExport(): Promise<boolean> {

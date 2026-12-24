@@ -890,6 +890,10 @@ textarea {
   min-width: 0;
   min-height: var(--k-control-h);
 }
+/* DialogFoot `lines={2}` */
+.k-dialogfoot-said--lines {
+  min-height: calc(2 * var(--k-text-sm) * var(--k-leading));
+}
 .k-dialogfoot-actions {
   display: flex;
   flex: none;
@@ -1174,6 +1178,20 @@ textarea {
 .k-input:disabled {
   color: var(--k-faint);
   background: var(--k-panel);
+}
+/* A text of several lines (TextField `multiline`): one line is as tall as any field and its words
+   sit where a one-line field's do; it grows with the lines to four, then scrolls inside. The
+   scrollbar's room is always held and takes the place of the end padding. */
+.k-input--lines {
+  field-sizing: content;
+  height: auto;
+  min-height: var(--k-control-h);
+  max-height: calc(var(--k-control-h) + 3lh);
+  padding-block: calc((var(--k-control-h) - 1lh) / 2 - var(--k-line-w));
+  padding-right: 0;
+  resize: none;
+  overflow: hidden auto;
+  scrollbar-gutter: stable;
 }
 /* A field with a prefix (TextField `prefix`, the palette's ask stage): the box draws the field's
    frame, the same border, fill and focus ring as `.k-input`, and the prefix, the text and the end
@@ -2840,6 +2858,9 @@ button.k-status-item:hover {
 button.k-status-item:active {
   background: var(--k-press);
 }
+.k-status-item--fill {
+  color: var(--k-text);
+}
 /* a state's colour stays while it is pointed at: it is what the item says */
 .k-status-item--ok,
 button.k-status-item--ok:hover {
@@ -2858,15 +2879,6 @@ button.k-status-item--bad:hover {
 .k-tip-anchor:has(> .k-status-item--fill),
 .k-status-item--fill {
   width: 100%;
-}
-.k-status-item--fill {
-  color: var(--k-text);
-}
-.k-status-item--fill.k-status-item--ok {
-  color: var(--k-ok);
-}
-.k-status-item--fill.k-status-item--bad {
-  color: var(--k-bad);
 }
 .k-status-item:focus-visible {
   outline: var(--k-focus);

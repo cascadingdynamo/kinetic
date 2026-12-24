@@ -73,6 +73,8 @@ export function soundsOf(
   files: Record<string, Buffer>,
   instead?: AskSound,
   start: () => SoundWorker = soundWorker,
+  places?: number,
+  seconds?: number,
 ) {
   const seen = {
     asks: [] as [string, number, number][],
@@ -94,16 +96,21 @@ export function soundsOf(
       now--;
     }
   };
-  const sounds = new SoundFiles(ask, () => {
-    const worker = start();
-    const { terminate } = worker;
-    seen.mostWorkers = Math.max(seen.mostWorkers, ++seen.workers);
-    seen.started++;
-    worker.terminate = () => {
-      seen.workers--;
-      terminate();
-    };
-    return worker;
-  });
+  const sounds = new SoundFiles(
+    ask,
+    () => {
+      const worker = start();
+      const { terminate } = worker;
+      seen.mostWorkers = Math.max(seen.mostWorkers, ++seen.workers);
+      seen.started++;
+      worker.terminate = () => {
+        seen.workers--;
+        terminate();
+      };
+      return worker;
+    },
+    places,
+    seconds,
+  );
   return { sounds, seen };
 }

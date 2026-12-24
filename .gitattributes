@@ -12,6 +12,7 @@ packages/project/test/fixtures/v1-migrated/** -text
 *.jpeg binary
 *.gif binary
 *.webp binary
+*.heic binary
 *.ico binary
 *.icns binary
 *.ttf binary

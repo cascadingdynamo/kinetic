@@ -345,7 +345,7 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     keywords: ["unmute", "audio", "volume"],
     applies: "live",
     agent: "blocked",
-    since: "0.67.0",
+    since: "0.72.0",
   }),
   defineSetting({
     id: SNAPSHOTS_KEPT_ID,

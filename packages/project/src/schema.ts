@@ -68,9 +68,15 @@ const modifierSchema = z.looseObject({
 });
 
 // Content time (format v3, ADR 0014): what split and trim keep so code animation stays put.
-const contentOffset = { offset: frameInt().optional() };
+const contentOffset = {
+  offset: framed(z.number().int().min(0), { kind: "skip", start: "from" }).optional(),
+};
 const contentIdentity = {
-  contentLength: framed(z.number().int().min(1), { kind: "length" }).optional(),
+  contentLength: framed(z.number().int().min(1), {
+    kind: "content",
+    start: "from",
+    skip: "offset",
+  }).optional(),
   seed: z.string().min(1).optional(),
 };
 

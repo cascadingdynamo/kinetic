@@ -5,6 +5,8 @@
  */
 import { mixSound, resolveSound, type SoundReader, sampleAtFrame } from "@kinetic/engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ExportMix } from "../../src/host/export-mix.js";
+import { soundOf } from "../../src/main/export-checks.js";
 import { PREVIEW_MUTED_ID } from "../../src/shared/settings/core.js";
 import { SoundError } from "../../src/shared/sound-reader.js";
 import { type SoundFailure, soundProblems } from "../../src/shared/sound-words.js";
@@ -12,7 +14,7 @@ import { blocksTo, type SoundOutput } from "../../src/ui/preview/sound/output.js
 import { HeardTime, PlayClock } from "../../src/ui/preview/sound/play-clock.js";
 import { type Played, partsAt, playedLength } from "../../src/ui/preview/sound/played.js";
 import { type Sent, SoundPlayer } from "../../src/ui/preview/sound/player.js";
-import { createPreviewSound } from "../../src/ui/preview/sound/preview-sound.js";
+import { createPreviewSound, hasSound } from "../../src/ui/preview/sound/preview-sound.js";
 import { loadSettings } from "../../src/ui/settings/registry.js";
 import type { StoreState } from "../../src/ui/store.js";
 import { FakeWebAudio } from "../helpers/fake-web-audio.js";
@@ -162,6 +164,26 @@ const waves = new Map(
   ]),
 );
 
+/** The first sample of `side` that is neither `one`'s nor `other`'s, or -1. A plain loop: a test
+    compares millions, and a callback for each took a third of its time. */
+const firstOff = (side: Float32Array, one: Float32Array, other = one) => {
+  for (let i = 0; i < side.length; i++) if (side[i] !== one[i] && side[i] !== other[i]) return i;
+  return -1;
+};
+
+/** All that waits for a promise goes on, as far as it comes without a timer. */
+const settled = () => new Promise<void>((go) => process.nextTick(go));
+/**
+ * The timers go on by `ms`. Not `advanceTimersByTimeAsync`: that waits for the event loop several
+ * times, thousands of times a test, and a busy computer makes each wait long. As this never lets
+ * the event loop turn, a test that takes too long also ends before the next one starts.
+ */
+const passTime = async (ms: number) => {
+  await settled();
+  vi.advanceTimersByTime(ms);
+  await settled();
+};
+
 type Clip = { asset: string; from: number; duration: number; volume?: number };
 type Track = { muted?: boolean; clips: Clip[] };
 const soundingOf = (tracks: Track[], fps = 30, length = 300) => ({
@@ -190,6 +212,8 @@ describe("the player", () => {
   let now = 0;
   interface Out {
     moves: boolean;
+    /** Its time against the computer's: under 1 it renders too slowly. */
+    speed: number;
     /** The clock's time that its sample 0 belongs to. */
     began: number;
     resting: boolean;
@@ -224,6 +248,7 @@ describe("the player", () => {
     const blocks = blocksTo(context as unknown as BaseAudioContext);
     const o: Out = {
       moves: true,
+      speed: 1,
       began: now,
       resting: true,
       muted: [],
@@ -236,7 +261,7 @@ describe("the player", () => {
     mostOpen = Math.max(mostOpen, unclosed.size);
     let [last, played] = [now, 0];
     const time = () => {
-      if (o.moves && !o.resting) played += now - last;
+      if (o.moves && !o.resting) played += (now - last) * o.speed;
       o.began = now - played;
       last = now;
       context.advance(Math.ceil(played * 48));
@@ -283,7 +308,7 @@ describe("the player", () => {
     const seen: number[] = [];
     for (let t = 0; t < ms; t += every) {
       now += every;
-      await vi.advanceTimersByTimeAsync(every);
+      await passTime(every);
       seen.push(player.elapsed());
     }
     return seen;
@@ -304,8 +329,7 @@ describe("the player", () => {
   const expectAsMeant = () => {
     for (const o of outputs) {
       const line = o.line();
-      for (const c of [0, 1] as const)
-        expect(line[c].findIndex((x, i) => x !== o.meant[c][i])).toBe(-1);
+      for (const c of [0, 1] as const) expect(firstOff(line[c], o.meant[c])).toBe(-1);
     }
   };
   /** The blocks follow each other without a gap or a step. */
@@ -462,6 +486,43 @@ describe("the player", () => {
     }
   });
 
+  it.each([
+    [0, 119],
+    [47, 111],
+  ])("an export sounds like the Preview, frames %i to %i", async (first, last) => {
+    const { items, sources } = soundingOf(TWO);
+    player.setSound({ items, sources }, null);
+    player.anchor(from(first, { hi: last }));
+    await run(5000);
+    expectSeamless(sent);
+    const project = {
+      settings: { fps: 30, durationFrames: 300 },
+      tracks: TWO.map((t) => ({
+        kind: "audio",
+        clips: t.clips.map((c, i) => ({ id: `c${i}`, ...c })),
+      })),
+    };
+    const sound = soundOf(project, { first, last });
+    expect.assert(sound);
+    const name = (asset: string) => sources[asset as "a" | "b"];
+    const mix = new ExportMix(sound, {
+      facts: (asset) => FILES.facts(name(asset)),
+      samples: (asset, a, b) => FILES.samples(name(asset), a, b),
+      close: () => {},
+    });
+    await mix.open();
+    const encoded: number[][] = [[], []];
+    for (let b = await mix.next(sound.length); b; b = await mix.next(sound.length)) {
+      encoded[0]?.push(...b.left);
+      encoded[1]?.push(...b.right);
+    }
+    const played = (["left", "right"] as const).map((side) =>
+      sent.flatMap((b) => [...b.mix[side]]),
+    );
+    expect(played[0]).toHaveLength(sound.length);
+    for (const c of [0, 1]) expect(played[c]?.findIndex((x, i) => x !== encoded[c]?.[i])).toBe(-1);
+  });
+
   it("a jump starts at its frame's sample, and nothing old is heard after it", async () => {
     const sounding = soundingOf(ONE);
     player.setSound(sounding, null);
@@ -575,6 +636,21 @@ describe("the player", () => {
     expect(((last?.pos ?? 0) + position) / 48).toBeCloseTo(player.elapsed(), 0);
   });
 
+  it("an output at half its speed: the picture goes with it, and no sample is lost", async () => {
+    const { items, sources } = soundingOf(TWO);
+    player.setSound({ items, sources }, null);
+    player.anchor(from(0));
+    const start = (await run(1000)).at(-1) ?? 0;
+    const [output] = outputs;
+    if (output) output.speed = 0.5;
+    const seen = await run(4000);
+    expect((seen.at(-1) ?? 0) - start).toBeCloseTo(2000, 0);
+    expect(outputs).toHaveLength(1);
+    const first = sent[0]?.at ?? 0;
+    const heard = output?.line()[0].slice(first, first + 2 * RATE);
+    expect(heard).toEqual(mixOf(items, 0, 2 * RATE).left);
+  });
+
   it("no output at all, or none that opens: the picture plays", async () => {
     const none = new SoundPlayer(
       () => {
@@ -592,7 +668,7 @@ describe("the player", () => {
     none.anchor(from(0));
     for (let t = 0; t < 5000; t += 5) {
       now += 5;
-      await vi.advanceTimersByTimeAsync(5);
+      await passTime(5);
       none.elapsed();
     }
     expect(none.elapsed()).toBe(4750);
@@ -802,12 +878,19 @@ describe("the player", () => {
       player.watch = (b) => {
         given.push({ b, edition: edits.length - 1, output: outputs.at(-1) });
         const parts = partsAt(played, b.pos, b.mix.left.length);
-        const mixes = [sounding.items, sounding.items.filter((i) => i.asset === "a")].map((items) =>
-          parts.flatMap((p) => [...mixOf(items, p.start, p.length).left]),
-        );
+        const mixed = (items: typeof sounding.items) => {
+          const left = new Float32Array(b.mix.left.length).fill(Number.NaN);
+          let done = 0;
+          for (const p of parts) {
+            left.set(mixOf(items, p.start, p.length).left, done);
+            done += p.length;
+          }
+          return left;
+        };
+        const all = mixed(sounding.items);
         // where a loop begins anew, the sound may have answered for one of the two places only
-        const [all = [], alone = []] = mixes;
-        const at = b.mix.left.findIndex((x, i) => x !== all[i] && !(b.late && x === alone[i]));
+        const alone = b.late ? mixed(sounding.items.filter((i) => i.asset === "a")) : all;
+        const at = firstOff(b.mix.left, all, alone);
         if (at >= 0) wrong.push(b.pos + at);
       };
       player.setSound(sounding, null);
@@ -817,7 +900,7 @@ describe("the player", () => {
       for (let t = 0; t < 4000; t += 5) {
         now += 5;
         if (late > 0) late -= 5;
-        await vi.advanceTimersByTimeAsync(late > 0 ? 0 : 5);
+        await passTime(late > 0 ? 0 : 5);
         if (late <= 0 && ++ticks % 5 === 0 && random(3) === 0) late = 5 + random(13) * 5;
         if (t === 2500 && round % 3 === 1) come();
         const elapsed = player.elapsed();
@@ -1089,6 +1172,22 @@ describe("the player", () => {
     ).toBe(true);
     expect(outputs[0]?.resting).toBe(true);
   });
+});
+
+it("tells whether an export of some frames has sound, also of a project with a broken track", () => {
+  const clips = [{ id: "a", asset: "x", from: 0, duration: 5 }];
+  const track = { id: "t", kind: "audio", name: "Sound", clips };
+  const heard = (tracks: unknown[], first: number, last: number) =>
+    hasSound({ settings: { fps: 30, durationFrames: 30 }, tracks }, 30, { first, last });
+  expect([heard([track], 0, 29), heard([track], 4, 9), heard([track], 5, 29)]).toEqual([
+    true,
+    true,
+    false,
+  ]);
+  expect(heard([{ ...track, muted: true }], 0, 29)).toBe(false);
+  expect(heard([null, { kind: "audio", clips: 3 }], 0, 29)).toBe(false);
+  expect(heard([null, track], 0, 29)).toBe(true);
+  expect(hasSound(undefined, 30, { first: 0, last: 29 })).toBe(false);
 });
 
 describe("sounds in Live Checks", () => {

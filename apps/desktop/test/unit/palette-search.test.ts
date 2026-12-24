@@ -38,6 +38,16 @@ it("finds Mute Preview Sound by what someone who can't hear it looks for", () =>
   for (const q of ["unmute", "audio", "volume"]) expect(find(q), q).toContain("Mute Preview Sound");
 });
 
+it("finds Copy Frame by the words people use for it", () => {
+  for (const q of ["copy frame", "copy picture", "copy", "clipboard", "screenshot"])
+    expect(find(q).slice(0, 3), q).toContain("Copy Frame as Picture");
+});
+
+it("finds Save Frame by the words people use for it", () => {
+  for (const q of ["save frame", "export frame", "screenshot", "still", "png"])
+    expect(find(q).slice(0, 3), q).toContain("Save Frame as Picture…");
+});
+
 describe("the palette's search", () => {
   it.each<[kind: string, query: string, first: string]>([
     ["an exact word", "split", "Split Clips at Playhead"],

@@ -1,6 +1,6 @@
 # 0020: One sound mix, in the engine
 
-Status: accepted (2026-12-21). Issues #434 and #435. The Preview plays it; the export calls it in a later pull request.
+Status: accepted (2026-12-21). Issues #434 and #435. The Preview plays it and the export encodes it.
 
 ## Context
 Playing a project and exporting it must sound the same: the same clips, on the same sample, at the same level. We compared three ways:

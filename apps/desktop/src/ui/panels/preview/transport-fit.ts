@@ -26,8 +26,8 @@ const wide: TransportFit = {
 const lean: TransportFit = { ...wide, detail: false };
 const noWord: TransportFit = { ...lean, export: "icon" };
 const noEnds: TransportFit = { ...noWord, ends: false };
-const playOnly: TransportFit = { ...noEnds, steps: false };
-const toolsOnly: TransportFit = { ...playOnly, export: "menu" };
+const noExport: TransportFit = { ...noEnds, export: "menu" };
+const toolsOnly: TransportFit = { ...noExport, steps: false };
 const folded: TransportFit = { ...wide, tools: false, export: "icon" };
 const compact: TransportFit = { ...folded, detail: false, readout: false };
 const short: TransportFit = { ...compact, ends: false, export: "menu" };
@@ -51,9 +51,9 @@ export interface TransportNeeds {
 }
 
 /** Whole groups only. Keep the time and steps longer than the jumps to either end, and Export in
-    the row for as long as the time beside it fits: a newcomer looks for it here. Only where the
-    four tools (#378) fit without it and not with it does it give way to them. Mute takes the room
-    that is left: nothing gives way to it where More is there to hold it. */
+    the row for as long as the time beside it fits: a newcomer looks for it here. Only from where the
+    step buttons no longer fit beside it until the four tools (#378) go does it give way. Mute takes
+    the room that is left: nothing gives way to it where More is there to hold it. */
 export function fitTransport(room: number, n: TransportNeeds): TransportFit {
   const controls = n.play + 2 * n.pair;
   if (room >= controls + n.readout + n.tools + n.word + n.mute) return wide;
@@ -64,7 +64,7 @@ export function fitTransport(room: number, n: TransportNeeds): TransportFit {
   const side = n.frame + n.tools + n.icon + n.more;
   const folds: [need: number, fit: TransportFit][] = [
     [n.play + n.pair + side, noEnds],
-    [n.play + side, playOnly],
+    [n.play + n.pair + side - n.icon, noExport],
     [n.play + side - n.icon, toolsOnly],
     [controls + n.readout + n.icon + n.more, folded],
     [controls + n.time + n.icon + n.more, compact],
@@ -73,7 +73,8 @@ export function fitTransport(room: number, n: TransportNeeds): TransportFit {
     [n.play + n.more, tiny],
   ];
   const [need, fit] = folds.find(([least]) => room >= least) ?? [n.play + n.more, tiny];
-  return { ...fit, mute: room >= need + n.mute };
+  // the steps' room holds Mute but not the steps: left empty, so Mute doesn't come and go there
+  return { ...fit, mute: fit !== toolsOnly && room >= need + n.mute };
 }
 
 const same = (a: TransportFit, b: TransportFit) =>
@@ -140,9 +141,16 @@ export function useTransportFit() {
       current.checkVisibility({ visibilityProperty: true })
     )
       return;
-    el.querySelector<HTMLElement>(
-      fit.tools && fit.ends ? "[data-transport=toggle]" : ".k-transport-more button",
-    )?.focus();
+    // Export goes on to its other form, where that is in the row
+    const twin =
+      current?.closest("[data-export]") &&
+      el.querySelector<HTMLElement>("[data-export]:not([data-out]) button");
+    const next =
+      twin ||
+      el.querySelector<HTMLElement>(
+        fit.tools && fit.ends ? "[data-transport=toggle]" : ".k-transport-more button",
+      );
+    next?.focus();
   }, [fit]);
   return { row, fit };
 }

@@ -113,7 +113,7 @@ export const box = (type: string, ...parts: Buffer[]) => {
 export const ftyp = (...brands: string[]) =>
   box("ftyp", Buffer.from(brands[0] ?? ""), u32(0), Buffer.from(brands.slice(1).join("")));
 
-/** Item 1 is a small preview, item 2 the picture; the last property marks a transparency item. */
+/** Item 1 is a small preview, item 2 the picture, item 3 its transparency. */
 export function avifFile(
   w: number,
   h: number,
@@ -126,6 +126,7 @@ export function avifFile(
       "meta",
       u32(0),
       box("pitm", u32(0), u16(2)),
+      ...(o.alpha ? [box("iref", u32(0), box("auxl", u16(3), u16(1), u16(2)))] : []),
       box(
         "iprp",
         box(
@@ -135,7 +136,13 @@ export function avifFile(
           box("irot", Buffer.from([o.turned ? 1 : 0])),
           ...(o.alpha ? [box("auxC", u32(0), Buffer.from(alpha))] : []),
         ),
-        box("ipma", u32(0), u32(2), u16(1), Buffer.from([1, 1]), u16(2), Buffer.from([2, 0x82, 3])),
+        box(
+          "ipma",
+          u32(0),
+          u32(o.alpha ? 3 : 2),
+          ...[u16(1), Buffer.from([1, 1]), u16(2), Buffer.from([2, 0x82, 3])],
+          ...(o.alpha ? [u16(3), Buffer.from([1, 4])] : []),
+        ),
       ),
     ),
     box("mdat", Buffer.alloc(16)),

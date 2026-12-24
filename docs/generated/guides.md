@@ -192,13 +192,13 @@ A file is one weight and style: for a regular and a bold text, add two files. Fo
 
 # guide:limits
 
-What Kinetic can't do yet (sound, transitions, masks, parents) and what to do instead, WebGL (experimental), seamless loops, and what a draft and Undo leave out.
+What Kinetic can't do yet (sound fades, transitions, masks, parents) and what to do instead, WebGL (experimental), seamless loops, and what a draft and Undo leave out.
 
 ## Sound
 
 - An audio clip has one `volume` for all of its length (`setAudioClip`). It can't have keys, so there are no fades: use a sound file that has the fade in it.
 - Kinetic's tools give no waveform and no beats, and a component gets nothing of the sound. To time something to music, ask the user for the moments, or find them with tools of your own, and put keys or clips at those frames.
-- The Preview plays sound, but an exported video has none. Tell the user so when they ask for sound.
+- Only the user hears the Preview. An exported video has the same sound, and `export` says in `sound` what went into it.
 
 ## Between clips
 

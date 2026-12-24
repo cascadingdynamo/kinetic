@@ -1,6 +1,6 @@
 # M4: export from the app
 
-**Status:** approved (owner, 2026-12-21), see [Decisions](#decisions-owner-2026-12-21). Tasks 2, 3 and 4 are built. Covers #440, #441, #442, #65, #308 and #47. #64 waits for a signed Mac app.
+**Status:** approved (owner, 2026-12-21), see [Decisions](#decisions-owner-2026-12-21). Tasks 2 to 7 are built. Covers #440, #441, #442, #65, #308 and #47. #64 waits for a signed Mac app.
 
 ## In short
 
@@ -211,12 +211,38 @@ The status bar place, its popup, toasts and Output lines, and a progress bar in 
 The harness's measurements in the real editor while playing and dragging. Depends on 5 and 6.
 **Risk:** Medium. If it misses, exports must yield to the editor, which changes the render loop.
 
+**Result (2026-12-23, measured on a3ff890e): within the limits, on one Mac.** `npm run measure:export-smooth`, six rounds with and without an export, 1080 × 1920, Apple M5 Pro with 15 cores. The light project has moving shapes; the heavy one adds a slow component and three 24 MP pictures; both have sound, which goes to an output without a device. Each number is the median of the rounds, with the highest round in brackets.
+
+| Measure (ms) | Light, without | Light, with | Heavy, without | Heavy, with |
+|---|---|---|---|---|
+| Frame p95, playing | 19.1 (19.5) | 19.0 (19.6) | 18.5 (18.8) | 18.8 (19.0) |
+| Frame p95, dragging a clip | 18.5 (24.2) | 21.0 (24.3) | 19.7 (21.5) | 19.2 (21.2) |
+| Input p95, dragging a clip | 25.8 (35.0) | 29.7 (37.2) | 21.7 (22.5) | 22.7 (23.2) |
+| Input p95, typing | 21.7 (31.6) | 23.1 (25.0) | 18.0 (19.2) | 17.3 (18.3) |
+| Preview picture p95, playing | 34.0 (34.2) | 33.9 (34.1) | 51.8 (66.7) | 52.5 (66.7) |
+| Main process lag p99, scrubbing | 7.7 (11.7) | 9.1 (9.9) | 6.8 (7.0) | 6.7 (8.6) |
+| Frames over 100 ms, all editing | 0 in 2.2 min | 0 in 2.3 min | 0 in 2.3 min | 0 in 2.4 min |
+| Load, median (range) | 14.0 (4.8 to 18.2) | 14.6 (4.6 to 24.6) | 4.7 (2.9 to 8.1) | 4.2 (2.9 to 8.0) |
+
+- **This design's three limits hold.** Slow frames and main process lag (at most 13.7 ms beside an export) hold in every round of every kind of editing. The only median over 20 ms is dragging in the light project (21.0), which passes only by the "1.5 times": three of six rounds were over 20 ms beside an export, one without. "One frame over 100 ms a minute" is checked over all editing together: a kind of editing lasts about half a minute in all, too short for a rate. No such frame came, in any kind.
+- **The export kept drawing meanwhile,** in every stretch: 229 to 246 frames a second in the light project, 18 to 20 in the heavy one.
+- **Sound:** no block came late or after a gap, with or without an export.
+- **Limits chosen for this measurement,** as the design names none: input p95 50 ms and Preview picture p95 66.7 ms, or 1.5 times. They hold in every round; a few heavy ones, with and without an export, are just over 66.7 ms (up to 66.9) and pass by the "1.5 times". The frame limit was also put on the frames really painted, only for playing, as nothing is painted without a change: one light round is over (37.6 ms, limit 32.8).
+- **"Input" is the time to the end of the page's next frame,** not until the change is visible. How soon a typed value or a dragged clip shows in the Preview isn't measured.
+- **Not free:** dragging answered later beside an export in all six rounds, by 3.4 ms in the light project and 0.8 ms in the heavy one (medians of the differences).
+- **Longest wait for a new Preview picture** while playing or scrubbing: 219 ms with an export and 218 ms without, both while the heavy project played. Two waits of about half a second in every scrub are left out here, as the test made them: the ruler shows a quarter more than the project, the test scrubbed past the project's end, and the playhead rested on the last frame. All 48 of them took 451 to 519 ms, with and without an export; no other wait while scrubbing was over 68 ms. Without them, the picture p95 while scrubbing the heavy project is 51.2 ms without and 51.8 ms with an export. The first measurement (2026-12-22, before the Preview had sound) had one wait of 1.1 s, in a light scrubbing round beside an export. About half a second of it was such a rest; the remainder is unexplained, and it didn't come again.
+- **Changed since:** the test now scrubs inside the project only, and in one round run to try it no scrubbing wait was over 36 ms. The numbers here are from before that change.
+- **How much was measured:** about 2.3 minutes of editing beside exports in each project, on one fast Mac. Every drag ended with Escape, so dropping a clip and saving it beside an export wasn't exercised.
+- **Other load:** the light project ran on a busy Mac (see the table), which can hide a small cost and raises the "1.5 times" limits. The window was off-screen at 60 Hz.
+
+**Not tried by a person yet:** what is left to try is marked #441 in [the list for M4](2026-12-16-m4-scope.md#what-needs-a-person).
+
 ### Task 8, later: progress on the Dock and taskbar, and a notice (#64)
 Not in M4: it waits until there is a signed Mac app (decision 3). Electron shows it on macOS and Windows, not on Linux. Depends on 4.
 **Risk:** Low. Display only.
 
 ### Task 9: save a frame (#47)
-Reuses the frame rendering the CLI has. Depends on nothing.
+Reuses the frame rendering the CLI has. Depends on nothing. **Built** as Save Frame as Picture… and Copy Frame as Picture ([how they work](../../guide/app-shell.md#saving-or-copying-a-frame)).
 **Risk:** Low. One small file through the existing output guard.
 
 ## Decisions (owner, 2026-12-21)

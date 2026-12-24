@@ -12,7 +12,6 @@ import {
   BUILTIN_COMPONENTS,
   BUILTIN_MODIFIERS,
   dotted,
-  exportWarnings,
   projectLength,
   quoted,
   type Sentence,
@@ -46,7 +45,7 @@ import {
 import { SETTING_NOT_IN_DRAFT, type WorkMode, workModeOf } from "../agent-work-mode.js";
 import { type ApplyResult, applyCalls, type Planned, readCalls } from "../cli-apply.js";
 import { readDraftView, readViewOf } from "../draft-view.js";
-import { checkWarnings } from "../export-checks.js";
+import { checkWarnings, STALL_MS, soundFacts } from "../export-checks.js";
 import type { RefusedFile } from "../import-files.js";
 import { type LoadedProject, loadProjectFolder } from "../project-folder.js";
 import type { ChangeDocs } from "../project-write.js";
@@ -60,6 +59,7 @@ import {
   badName,
   blocked,
   dropOwnSecondName,
+  errorsOf,
   exportFile,
   exportRange,
   failureOf,
@@ -276,7 +276,7 @@ function noneCameIn(refused: readonly RefusedFile[]) {
     message: say`None of the ${refused.length} \`files\` could be imported: the list says what to change.`,
     field: "files",
     fix: say`Nothing was added. Correct what the list says of each file, then call again.`,
-    wrong: refused.map(whyNot),
+    reasons: refused.map(whyNot),
   };
 }
 const whyNot = ({ file, refusal }: RefusedFile) =>
@@ -568,7 +568,7 @@ export function powersOf(
         return { files, refused, saved, ...(draft ? { draft } : {}) };
       }
       if (!r.whole) return noneCameIn(refused);
-      return { ...r.refusal, ...(refused.length > 0 ? { wrong: refused.map(whyNot) } : {}) };
+      return { ...r.refusal, ...(refused.length > 0 ? { reasons: refused.map(whyNot) } : {}) };
     },
     async exporting(dir, outFile, { overwrite = false, onProgress, compareFrames, range }) {
       type Target = { loaded: LoadedProject; file: string; as: "new" | "replace" };
@@ -579,10 +579,8 @@ export function powersOf(
         // it would only fail after the answer; the render window draws nothing without these either
         const valid = validateProject(json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
         if (code === null || valid.project === null) {
-          const why = [...(valid.project ? [] : valid.problems), ...problems].find(
-            (p) => p.severity === "error",
-          );
-          return blocked(why?.message ?? say`It has errors.`);
+          const why = errorsOf([...(valid.project ? [] : valid.problems), ...problems]);
+          return blocked(why.length > 0 ? why : [say`It has errors.`]);
         }
         return projectLength(valid.project) || NOTHING_TO_EXPORT;
       };
@@ -646,7 +644,7 @@ export function powersOf(
       const look = async (): Promise<(Refusal & { fix?: Sentence }) | Target> => {
         const project = await resolveProject(projects, dir);
         if (typeof project !== "string") return project;
-        const loaded = await loadProjectFolder(project);
+        const loaded = await loadProjectFolder(project, { limit: STALL_MS });
         const outside = categories.includes("outsideFiles");
         const { json } = loaded;
         // which files the project uses can't be told
@@ -763,10 +761,8 @@ export function powersOf(
         return {
           seconds: (part ? part.last - part.first + 1 : projectLength(json)) / fps,
           ...(part ? { range: part } : {}),
-          warnings: [
-            ...exportWarnings(json as Parameters<typeof exportWarnings>[0], part),
-            ...checkWarnings(r),
-          ],
+          warnings: checkWarnings(r),
+          sound: soundFacts(r.sound),
           problems: r.problems,
           clipErrors: r.clipErrors,
           ...(r.video ? { video: r.video } : {}),
