@@ -37,7 +37,7 @@ const repo = resolve(fileURLToPath(import.meta.url), "../../..");
 
 /** A new version of the add-on needs every value here anew; the unit test fails until they fit. */
 export const AAC_ENCODER = {
-  version: "1.66.5",
+  version: "1.66.8",
   /** In app.asar, and its SHA-256. */
   file: "dist/mediabunny-aac-encoder.worker.js",
   sha256: "d4e60010ff12b0ebc1c06e6866b1183542b36498396e6a1a1f94d992b5c0d968",
@@ -57,13 +57,13 @@ export const AAC_ENCODER = {
     {
       folder: "mediabunny",
       url: "https://github.com/Vanilagy/mediabunny.git",
-      commit: "52ca0157194bad6ae3f2a4238cf7cffaa7b8449a",
-      tree: "74cfacd8e6f1940f52b99ce9b85176df8ebd371f",
+      commit: "4a470008c6ec73c0ae614d7446e84374f78770ac",
+      tree: "e2e2c1c5d85560496e62011aa83b3fa703520643",
       without: {
-        dev: "c33aa5357c6818d661b490020922fc82a63ce628",
+        dev: "673df3501d92e222177855e159b781dc2409ee15",
         "docs/assets": "92b48934f5e6e3e83852b3b5e404d792742a06de",
         "docs/public": "c61fb7bc8f4db931861cd05236c37a3e1a7d3b8c",
-        test: "4df60ed624943a5dacfb85c04a9628710f7006f5",
+        test: "e37dc56135e54f5c853530500a6e728cb70db5d2",
       },
     },
   ],

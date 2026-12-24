@@ -5,7 +5,7 @@
  * reloaded later gets them again with the last payload. The project session is faked; the
  * handlers and the prefs file are real.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -59,6 +59,7 @@ const { SettingsService, SettingsStores } = await import("../../src/main/setting
 let home: string;
 let project: string;
 let dispose: () => void;
+let finishSnapshots: () => Promise<void>;
 let sent: { channel: string; data: unknown }[];
 const mainFrame = {};
 const wc = {
@@ -75,22 +76,30 @@ const call = (channel: string, ...args: unknown[]) => {
 const payloads = () =>
   sent.filter((s) => s.channel === "project:payload").map((s) => s.data as Record<string, unknown>);
 const LAST_SET = "kinetic.preview.safeZones.lastSet";
+const RANGE = "kinetic.preview.playRange";
+const NOT_SAVED = "A project-local setting wasn't saved";
+/** What went to the diagnostics log. */
+let logged: unknown[][];
 
 beforeEach(async () => {
   handlers.clear();
   listeners.clear();
   sent = [];
+  logged = [];
   home = mkdtempSync(join(tmpdir(), "kinetic-open-local-"));
   project = mkdtempSync(join(tmpdir(), "kinetic-open-local-project-"));
   const service = new SettingsService(await SettingsStores.load(home, {}));
   const h = registerBridgeHandlers({
     settings: service,
     settingsNotices: [],
+    diagnostics: { log: (...args: unknown[]) => logged.push(args) } as never,
     getWindow: () => ({ isDestroyed: () => false, webContents: wc }) as never,
   });
   dispose = () => h.dispose();
+  finishSnapshots = h.finishSnapshots;
 });
 afterEach(async () => {
+  await finishSnapshots(); // the opening copy may still be at work in the folder
   dispose();
   await whenBackupsWritten();
   rmSync(home, { recursive: true, force: true });
@@ -132,5 +141,34 @@ describe("the open payload carries the project-local prefs", () => {
       reason: "open",
       localPrefs: { [LAST_SET]: "reels" },
     });
+  });
+
+  it("a write that names the value it replaces leaves any other alone, and says what is there", async () => {
+    const file = join(project, ".kinetic", "prefs.json");
+    const outside = (values: Record<string, unknown>) =>
+      writeFileSync(file, JSON.stringify({ version: 2, values }));
+    const stored = () => JSON.parse(readFileSync(file, "utf8")).values;
+    mkdirSync(join(project, ".kinetic"));
+    outside({ [RANGE]: { in: 32, out: 76, fps: 30 } });
+    await call("project:open", project);
+    const next = { in: 26, out: 61, fps: 24 };
+    const from = { fps: 30, in: 32, out: 76 };
+
+    const agents = { [RANGE]: { in: 100, out: 199 }, [LAST_SET]: "reels" };
+    outside(agents);
+    expect(await call("project:setLocalPref", RANGE, next, from)).toEqual(agents);
+    expect(stored()).toEqual(agents);
+    // taken out counts as changed too
+    outside({ [LAST_SET]: "reels" });
+    expect(await call("project:setLocalPref", RANGE, next, from)).toEqual({ [LAST_SET]: "reels" });
+    expect(stored()).toEqual({ [LAST_SET]: "reels" });
+    expect(logged).not.toContainEqual(expect.arrayContaining([NOT_SAVED]));
+
+    outside({ [RANGE]: { in: 32, out: 76, fps: 30 } });
+    expect(await call("project:setLocalPref", RANGE, next, from)).toEqual({ [RANGE]: next });
+    expect(stored()).toEqual({ [RANGE]: next });
+    // checked as the value is
+    await expect(call("project:setLocalPref", RANGE, from, { in: 9, out: 1 })).rejects.toThrow();
+    expect(stored()).toEqual({ [RANGE]: next });
   });
 });

@@ -268,7 +268,7 @@ describe("the repo's unit tests", () => {
   it("no unmarked wall-clock budget", () => {
     expect(Object.keys(files).length).toBeGreaterThan(100);
     expect(checkTimingBudgets(files)).toEqual([]);
-  });
+  }, 20_000);
 
   it("mutation: the old drag-budget check planted back in layout-seams fails, naming the line", () => {
     const file = "apps/desktop/test/unit/layout-seams.test.ts";

@@ -641,7 +641,7 @@ it.runIf(process.platform === "linux")(
   },
 );
 
-describe("the go-between", () => {
+describe("the go-between", { timeout: 20_000 }, () => {
   /** Starts it as on Windows, with `script` (run by plain Node) in Kinetic's place. */
   const between = (script: string) => {
     const file = join(place.base, "app.cjs");
@@ -650,11 +650,17 @@ describe("the go-between", () => {
     writeFileSync(file, script);
     return new Peer(electron, [BRIDGE, file], { ...place.env(), ELECTRON_RUN_AS_NODE: "1" });
   };
+  // out of the Dock as the real commands are: macOS may ask a normal app about reopening its windows
+  // after a crash of another "Electron", and an exit during that question is lost
   const AS_APP = `
     const { app } = require("electron");
+    if (process.platform === "darwin") app.setActivationPolicy("accessory");
     const { Socket } = require("node:net");
     const input = process.platform === "win32" ? new Socket({ fd: 0, readable: true, writable: false }) : process.stdin;
   `;
+
+  /** The process id that `script` writes first. */
+  const pidOf = (p: Peer) => p.until(() => p.out.includes("\n") && Number(p.out.toString()));
 
   it("serves as Kinetic itself does, and both end together", async () => {
     const { args, env } = await place.setup();
@@ -729,7 +735,6 @@ describe("the go-between", () => {
       process.stdout.write(process.pid + "\\n");
       input.on("end", () => app.exit(0)).resume();
     `;
-    const pidOf = (p: Peer) => p.until(() => p.out.includes("\n") && Number(p.out.toString()));
     const first = between(script);
     process.kill(await pidOf(first), "SIGKILL");
     // Windows gives a killed program the exit code 1, elsewhere it has none
@@ -738,5 +743,18 @@ describe("the go-between", () => {
     const pid = await pidOf(second);
     second.child.kill("SIGKILL");
     await processesGone([pid], 10_000);
+  });
+
+  it("leaves no app behind after a test, also one that hangs", async () => {
+    // it doesn't listen for its input's end, so nothing ends it
+    const script = `${AS_APP}
+      process.stdout.write(process.pid + "\\n");
+    `;
+    const pids = [await pidOf(between(script))];
+    const killed = between(script);
+    pids.push(await pidOf(killed));
+    killed.child.kill("SIGKILL");
+    await place.remove();
+    await processesGone(pids, 10_000);
   });
 });

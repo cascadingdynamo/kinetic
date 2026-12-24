@@ -174,6 +174,15 @@ describe("guardVerdict", () => {
   it("still warns, not fails, at exactly 90%", () => {
     expect(guardVerdict(1620, MIN).level).toBe("warn");
   });
+  it("counts at most a minute of setup, so a slow package install alone only warns", () => {
+    // 200 s of setup and 1500 s of tests: 1700 s of the job, 1560 s counted
+    const v = guardVerdict(1700, MIN, 200);
+    expect(v.level).toBe("warn");
+    expect(v.message).toMatch(/1700 s, 94%.*200 s of setup/);
+    // tests that are too long fail whatever the setup took; a normal setup counts in full
+    expect(guardVerdict(1761, MIN, 200).level).toBe("fail");
+    expect(guardVerdict(1621, MIN, 60).level).toBe("fail");
+  });
 });
 
 describe("stale integration timings (#313)", () => {
@@ -192,12 +201,19 @@ describe("stale integration timings (#313)", () => {
   it("checks both reports independently of the job timeout, even when one is absent", () => {
     const cwd = mkdtempSync(join(tmpdir(), "kinetic-timing-"));
     const script = join(dirname(shards.DURATIONS_FILE), "test-shards.mjs");
-    const run = (elapsed = 0) =>
-      spawnSync(
+    const run = (elapsed = 0, setup?: number) => {
+      const started = Date.now() / 1000 - elapsed;
+      // CI passes an empty value when the job failed before its tests
+      const tests = setup === undefined ? "" : String(started + setup);
+      return spawnSync(
         process.execPath,
-        [script, "guard", "--started", String(Date.now() / 1000 - elapsed), "--timeout-min", "30"],
+        [
+          ...[script, "guard", "--started", String(started), "--timeout-min", "30"],
+          ...["--tests-started", tests],
+        ],
         { cwd, encoding: "utf8", timeout: 60_000 },
       );
+    };
     const durations = shards.readDurations();
     const report = (path: string, file: string, factor: number) => {
       const name = `${shards.INTEGRATION_DIR}/${file}`;
@@ -209,6 +225,10 @@ describe("stale integration timings (#313)", () => {
     };
     try {
       expect(run(1621).status).toBe(1);
+      expect(run(1700, 200)).toMatchObject({
+        status: 0,
+        stdout: expect.stringContaining("::warning::"),
+      });
       report("integration-timing.json", "app-settings-window.test.ts", 3);
       expect(run()).toMatchObject({ status: 0, stdout: expect.stringContaining("::warning::") });
       writeFileSync(join(cwd, "integration-timing.json"), "{");
@@ -246,6 +266,12 @@ describe("the CI wiring and the checked-in list", () => {
     const job = /^ {4}timeout-minutes: (.+matrix\.timeout.+)$/m.exec(ci)?.[1];
     expect(job).toBeDefined();
     expect(/TIMEOUT_MIN: (\$\{\{.+?\}\})/.exec(ci)?.[1]).toBe(job);
+  });
+
+  it("the guard gets the time the tests started, noted as the test step begins", () => {
+    const step = ci.slice(ci.indexOf("- name: Integration tests"));
+    expect(step).toMatch(/run: \|\n +echo "TESTS_STARTED=\$\(date \+%s\)" >> "\$GITHUB_ENV"\n/);
+    expect(ci).toContain('--tests-started "$TESTS_STARTED"');
   });
 
   it("the matrix has as many shards as the runner is told to split into", () => {
@@ -347,11 +373,11 @@ describe("DurationSequencer.sort", () => {
   it("orders integration files heaviest first by the list", async () => {
     const out = await sequencer.sort([
       spec(`${I}/cli.test.ts`),
-      spec(`${I}/app-layout-small.test.ts`),
+      spec(`${I}/app-inspector.test.ts`),
       spec(`${I}/app-look.test.ts`),
     ]);
     expect(out.map((f) => basename(f.moduleId))).toEqual([
-      "app-layout-small.test.ts",
+      "app-inspector.test.ts",
       "app-look.test.ts",
       "cli.test.ts",
     ]);

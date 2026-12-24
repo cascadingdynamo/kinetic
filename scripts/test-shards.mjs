@@ -6,7 +6,7 @@
 // runs). A file missing from it counts as the average of the listed ones.
 //
 //   node scripts/test-integration.mjs --balanced-shard=2/4     run shard 2 of 4
-//   node scripts/test-shards.mjs guard --started <epoch s> --timeout-min 30
+//   node scripts/test-shards.mjs guard --started <epoch s> --timeout-min 30 [--tests-started <epoch s>]
 //                                                              CI: warn above 75%, fail above 90%
 //   node scripts/test-shards.mjs refresh <vitest json>... | --run <CI run id>
 //                                                              rewrite the list from measured runs
@@ -42,6 +42,8 @@ export function integrationFiles(pass) {
   };
 }
 export const FAIL_AT = 0.9;
+/** Seconds of setup that count towards FAIL_AT: a normal setup takes 20 to 45. */
+export const SETUP_COUNTED = 60;
 
 /** Seconds the list gives `file`; a file not in it counts as the average of those that are. */
 export function fileSeconds(file, durations) {
@@ -128,12 +130,18 @@ export function readDurations(file = DURATIONS_FILE) {
   return JSON.parse(readFileSync(file, "utf8")).files;
 }
 
-/** What the CI guard says about a shard that took `seconds` of a `timeoutMin`-minute job. */
-export function guardVerdict(seconds, timeoutMin) {
+/**
+ * What the CI guard says about a shard that took `seconds` of a `timeoutMin`-minute job,
+ * `setupSeconds` of them before its tests. A slow package install says nothing about the shards,
+ * so setup past SETUP_COUNTED can warn but not fail.
+ */
+export function guardVerdict(seconds, timeoutMin, setupSeconds = 0) {
   const limit = timeoutMin * 60;
   const pct = Math.round((seconds / limit) * 100);
-  const text = `this job took ${Math.round(seconds)} s, ${pct}% of the ${timeoutMin}-minute job timeout`;
-  if (seconds > limit * FAIL_AT) {
+  const slowSetup = Math.max(0, setupSeconds - SETUP_COUNTED);
+  const setup = slowSetup ? `, with ${Math.round(setupSeconds)} s of setup before its tests` : "";
+  const text = `this job took ${Math.round(seconds)} s, ${pct}% of the ${timeoutMin}-minute job timeout${setup}`;
+  if (seconds - slowSetup > limit * FAIL_AT) {
     return {
       level: "fail",
       message: `::error::${text} (limit ${FAIL_AT * 100}%). Rebalance the shards (npm run test:integration:durations, see docs/guide/app-shell.md) or add a shard.`,
@@ -209,11 +217,15 @@ function main(argv) {
     const get = (k) => rest[rest.indexOf(k) + 1];
     const started = Number(get("--started"));
     const timeoutMin = Number(get("--timeout-min"));
+    // empty when the job failed before its tests: then every second counts
+    const testsStarted = Number(get("--tests-started")) || started;
     if (!started || !timeoutMin) {
-      console.error("usage: test-shards.mjs guard --started <epoch seconds> --timeout-min <n>");
+      console.error(
+        "usage: test-shards.mjs guard --started <epoch seconds> --timeout-min <n> [--tests-started <epoch seconds>]",
+      );
       return 2;
     }
-    const notes = [guardVerdict(Date.now() / 1000 - started, timeoutMin)];
+    const notes = [guardVerdict(Date.now() / 1000 - started, timeoutMin, testsStarted - started)];
     const durations = readDurations();
     for (const path of ["integration-timing.json", "integration-timing.alone.json"]) {
       let measured;

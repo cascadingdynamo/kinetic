@@ -29,6 +29,8 @@ export interface SoundLength {
   /** For an M4A: its edit list says where in the track the sound starts. Then Apple's note of the
       lead-in doesn't count. */
   edited?: true;
+  /** For an M4A: the lead-in by Apple's note that `seconds` is without, in seconds. */
+  noted?: number;
 }
 /** "codec": coded in a way Kinetic can't play; "limits": outside `SOUND_LIMITS`; "changes": its rate
     or channels change partway; "video": it has a picture track; null: not this kind of file. */
@@ -721,8 +723,13 @@ async function m4a(h: Header): Promise<Length> {
   if (!track?.playable) throw new Damaged();
   if (track.playable !== "yes") return track.playable;
   const { scale, shift, edited } = track;
-  const seconds = end / scale + shift - (edited ? 0 : notes.leadIn / scale);
-  return { seconds, track: tracks.indexOf(track), ...(edited ? { edited } : {}) };
+  const noted = edited ? 0 : notes.leadIn / scale;
+  return {
+    seconds: end / scale + shift - noted,
+    track: tracks.indexOf(track),
+    ...(edited ? { edited } : {}),
+    ...(noted ? { noted } : {}),
+  };
 }
 
 const READERS: Record<ReadableSound, (h: Header) => Promise<Length>> = {

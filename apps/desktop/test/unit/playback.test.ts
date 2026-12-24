@@ -883,13 +883,13 @@ describe("the project's sound", () => {
     expect(wrong()).toEqual([]);
   });
 
-  it("starts anew where it is when the frame rate changes while it plays", async () => {
+  it("starts anew at the same time when the frame rate changes while it plays", async () => {
     const { anchor } = await withSound(audio("a"));
     st().play();
     await step(1000);
     anchor.mockClear();
     st().showDocument({ settings: { fps: 60, durationFrames: 450 }, tracks: [audio("a")] });
-    expect(anchor).toHaveBeenLastCalledWith({ frame: 30, lo: 0, hi: 449, loop: false, fps: 60 });
+    expect(anchor).toHaveBeenLastCalledWith({ frame: 60, lo: 0, hi: 449, loop: false, fps: 60 });
   });
 
   it("no output is told in Live Checks, as long as there is something to hear", async () => {

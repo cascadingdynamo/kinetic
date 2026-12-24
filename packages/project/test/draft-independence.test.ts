@@ -1080,6 +1080,7 @@ describe("each kind that holds a change back does so by itself", () => {
   });
 });
 
+// more than the 125,000 or so a call takes: about 1 s on a fast Mac, 6 s on CI's
 it("a list or keys longer than a call's arguments", () => {
   const long = Array.from({ length: 200_000 }, (_, i) => i % 7);
   const ctx = {
@@ -1096,7 +1097,7 @@ it("a list or keys longer than a call's arguments", () => {
       "skipped",
       "selected",
     ]);
-});
+}, 30_000);
 
 it("random drafts, with any changes left out and any edits of the creator's: nothing is lost", () => {
   const seeds = 600 * Number(env.KINETIC_FUZZ_SEEDS ?? 1);
@@ -1161,7 +1162,7 @@ it("random drafts, with any changes left out and any edits of the creator's: not
     }
   }
   expect(clean).toBeGreaterThan(seeds / 4);
-});
+}, 20_000);
 
 describe("a member an upgrade moved aside", () => {
   // biome-ignore lint/suspicious/noExplicitAny: a document changed by hand

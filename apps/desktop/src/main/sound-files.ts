@@ -162,6 +162,7 @@ export async function readSoundPiece(
             format: sound.format,
             track: sound.track ?? 0,
             ...(sound.edited ? { edited: true } : {}),
+            ...(sound.noted ? { noted: sound.noted } : {}),
             bytes,
           };
     } finally {

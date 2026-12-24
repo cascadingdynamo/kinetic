@@ -10,7 +10,7 @@ import type { Text } from "../../look/kit/text.js";
 import { soloTracks } from "../../solo.js";
 import { canPlay, setPlayRangeSource, useStore } from "../../store.js";
 import { requestValue } from "../../values/index.js";
-import { activeRange, playRangeCommands } from "../play-range.js";
+import { activeRange, followFrameRate, playRangeCommands } from "../play-range.js";
 import { defineFrameValues, PLAYHEAD } from "./frame-kind.js";
 import { handleCalls, previewTarget, resolveTarget } from "./handle-edit.js";
 import {
@@ -318,7 +318,9 @@ export function registerPlaybackCommands(): () => void {
   const offSafeZones = registerSafeZoneCommands();
   // playback starts inside the play range (Play, the shuttle keys, Loop: `playStartFrame`)
   const offRange = setPlayRangeSource(activeRange);
+  const offRate = followFrameRate();
   return () => {
+    offRate();
     offRange();
     offSafeZones();
     for (const off of offs) off();

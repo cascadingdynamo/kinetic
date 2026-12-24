@@ -21,6 +21,8 @@ function timed(o: {
   round?: (n: number) => number;
   gaps?: Gap[];
   edits?: Buffer;
+  /** Samples of lead-in, in Apple's note. */
+  leadIn?: number;
 }): Buffer {
   const { rate, scale, packets, round = Math.round, gaps = [] } = o;
   const time = (i: number) =>
@@ -28,7 +30,11 @@ function timed(o: {
       ((i * N + gaps.reduce((sum, g) => sum + (i > g.after ? g.samples : 0), 0)) * scale) / rate,
     );
   const lasts = Array.from({ length: packets }, (_, i) => time(i + 1) - time(i));
-  return m4aBoxes({ timed: { rate, scale, lasts }, ...(o.edits ? { edits: o.edits } : {}) });
+  return m4aBoxes({
+    timed: { rate, scale, lasts },
+    ...(o.edits ? { edits: o.edits } : {}),
+    ...(o.leadIn ? { leadIn: o.leadIn, apple: true } : {}),
+  });
 }
 /** With what main says of the file. */
 const read = async (file: Buffer, from: number, to: number) => {
@@ -152,6 +158,29 @@ describe("a real gap stays", () => {
     expect(await read(file, end, end + 10)).toHaveLength(0);
   });
 
+  it.each([rate, 600])(
+    "in a file that was cut off later, it isn't the cut (1/%i s)",
+    async (scale) => {
+      const file = timed({ rate, scale, packets: 500, gaps: [{ after: 99, samples: rate * 3 }] });
+      // only the first 300 packets, of 4 bytes each, lie in the file
+      file.writeUInt32BE(file.length - 300 * 4, file.indexOf("stco") + 12);
+      const cut = 300 * N + rate * 3;
+      const before = Math.floor(cut / rate) * rate;
+      expect(jumps(await read(file, 0, before)).map(([, value]) => value)).toEqual([
+        1,
+        0,
+        100 * N + 1,
+      ]);
+      const e = await read(file, 0, rate * 60).catch((e) => e);
+      expect(e).toMatchObject({ problem: "broken" });
+      expect(Math.abs(e.at - cut)).toBeLessThanOrEqual(rate / scale);
+      // and no sound is made up for what lies after it
+      await expect(read(file, cut + rate, cut + rate + 10)).rejects.toMatchObject({
+        problem: "broken",
+      });
+    },
+  );
+
   it("sound that comes before the last packet has ended is put over its end", async () => {
     const gaps = [{ after: 200, samples: -400 }];
     for (const scale of [1000, rate]) {
@@ -162,6 +191,85 @@ describe("a real gap stays", () => {
       expect(second?.[1]).toBe(201 * N + 1);
       expect(Math.abs((second?.[0] ?? 0) - (201 * N - 400))).toBeLessThanOrEqual(rate / scale);
       await expectSameFromAnywhere(file, rate, whole);
+    }
+  });
+});
+
+describe("a file that lost only its last packets", () => {
+  const rate = 48_000;
+  /** `packets` packets of 4 bytes, the last `lost` of them past the end of the file. */
+  const plain =
+    (packets: number, scale: number, leadIn = 0, change = (file: Buffer) => file) =>
+    (lost: number) => {
+      const file = change(timed({ rate, scale, packets, leadIn }));
+      file.writeUInt32BE(file.length - (packets - lost) * 4, file.indexOf("stco") + 12);
+      return { file, samples: packets * N - leadIn };
+    };
+  const apples = " 00000000 00000840 00000000 0000000000000000";
+  /** Writes `text` over Apple's note of 2112 samples. */
+  const saying = (text: string) => (file: Buffer) => {
+    file.write(text.padEnd(apples.length), file.indexOf(apples), "latin1");
+    return file;
+  };
+  /** Apple's note, but listed under `keys`. */
+  const underKeys = (file: Buffer) => {
+    const keys = box("keys", u32(0), u32(1), u32(16), Buffer.from("mdtaiTunSMPB"));
+    const data = box("data", u32(1), u32(0), Buffer.from(apples));
+    const items = [box("hdlr", Buffer.alloc(25)), keys, box("ilst", box("\0\0\0\x01", data))];
+    return putInto(file, ["moov"], box("udta", box("meta", u32(0), ...items)));
+  };
+  /** Two fragments. Their packets are single bytes, counted from the start of their `moof`. */
+  const fragmented = (lost: number) => {
+    const [first, head] = [50, Buffer.concat([u32(0x020008), u32(1), u32(N)])];
+    const make = (count: number) =>
+      m4aBoxes({
+        fragments: [
+          { count: first, head, time: Buffer.concat([u32(0), u32(0)]) },
+          { count, head, time: Buffer.concat([u32(0), u32(first * N)]) },
+        ],
+      });
+    const empty = make(0);
+    const count = empty.length - empty.lastIndexOf("moof") + 4 + lost;
+    return { file: make(count), samples: (first + count) * N };
+  };
+  it.each<[what: string, make: (lost: number) => { file: Buffer; samples: number }]>([
+    ["500 packets", plain(500, rate)],
+    ["500 packets in steps of 1/600 s", plain(500, 600)],
+    ["3 packets", plain(3, rate)],
+    // main and Mediabunny count the note in different units: 20 ms apart here, almost a packet
+    ["Apple's note of a lead-in, in steps of 1/90000 s", plain(500, 90_000, 2112)],
+    // Mediabunny reads these notes and main doesn't
+    ["a note without its first space", plain(500, rate, 2112, saying(apples.trim()))],
+    [
+      "a note in small letters",
+      (lost) => {
+        const { file, samples } = plain(500, rate, 2112, saying(" 00000000 00000a40 0"))(lost);
+        return { file, samples: samples + 2112 - 0xa40 };
+      },
+    ],
+    [
+      "a note under `keys`",
+      (lost) => {
+        const { file, samples } = plain(500, rate, 0, underKeys)(lost);
+        return { file, samples: samples - 2112 };
+      },
+    ],
+    // and neither of them counts this one
+    [
+      "a note of less than nothing",
+      (lost) => {
+        const { file, samples } = plain(500, 90_000, 2112, saying(" 00000000 -0000840 0"))(lost);
+        return { file, samples: samples + 2112 };
+      },
+    ],
+    ["in fragments", fragmented],
+  ])("%s: it is broken from there, and whole it isn't", async (_, make) => {
+    const whole = make(0);
+    expect(await read(whole.file, 0, rate * 60)).toHaveLength(whole.samples);
+    for (const lost of [1, 2]) {
+      const { file, samples } = make(lost);
+      const e = await read(file, 0, rate * 60).catch((e) => e);
+      expect(e, `${lost}`).toMatchObject({ problem: "broken", at: samples - lost * N });
     }
   });
 });

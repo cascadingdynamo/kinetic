@@ -3,7 +3,7 @@
  * only the variables an MCP client passes on and those the block sets, spoken to in JSON lines. Its
  * tools are Kinetic's and the tests' own (mcp-driver.ts).
  */
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -214,6 +214,10 @@ export class Place {
 
   /** Ends every process the test started, then removes its folders. */
   async remove(): Promise<void> {
+    // a go-between's app is found by this test's folder in its command, also once the go-between is
+    // gone; first, as one that hangs holds its output open. Windows ends it with its go-between.
+    // The name's end, "'q' " and six random characters: without a UTF-8 locale the ü may not match.
+    if (process.platform !== "win32") spawnSync("pkill", ["-KILL", "-f", this.base.slice(-10)]);
     for (const { child, closed } of peers.splice(0)) {
       child.kill("SIGKILL");
       await closed;

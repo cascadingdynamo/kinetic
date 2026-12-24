@@ -72,6 +72,7 @@ describe("main", () => {
   let home: string;
   let project: string;
   let dispose: () => void;
+  let finishSnapshots: () => Promise<void>;
 
   beforeEach(async () => {
     handlers.clear();
@@ -79,12 +80,13 @@ describe("main", () => {
     home = realTempDir("kinetic-setup-home-");
     project = realTempDir("kinetic-setup-");
     writeFileSync(join(project, "project.json"), "{}");
-    dispose = registerBridgeHandlers({
+    ({ dispose, finishSnapshots } = registerBridgeHandlers({
       settings: new SettingsService(await SettingsStores.load(home, {})),
       getWindow: () => ({ isDestroyed: () => false, webContents: wc }) as never,
-    }).dispose;
+    }));
   });
-  afterEach(() => {
+  afterEach(async () => {
+    await finishSnapshots(); // the opening copy may still be at work in the folder
     dispose();
     rmSync(home, { recursive: true, force: true });
     rmSync(project, { recursive: true, force: true });
@@ -104,6 +106,7 @@ describe("main", () => {
     await expect(call({ sender: wc, senderFrame: {} }, "project:copyAiSetup")).rejects.toThrow(
       /Kinetic window/,
     );
+    await finishSnapshots();
     rmSync(project, { recursive: true });
     await expect(call(ui, "project:copyAiSetup")).rejects.toThrow(/no folder/);
     expect(writeText).not.toHaveBeenCalled();

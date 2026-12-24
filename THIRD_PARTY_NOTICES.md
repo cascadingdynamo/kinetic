@@ -26,7 +26,7 @@ This list covers the desktop app's production dependencies in `package-lock.json
 | @lezer/javascript | 1.5.7 | MIT | https://code.haverbeke.berlin/lezer/javascript | yes |
 | @lezer/lr | 1.4.13 | MIT | https://code.haverbeke.berlin/lezer/lr | yes |
 | @marijn/find-cluster-break | 1.0.4 | MIT | https://code.haverbeke.berlin/marijn/find-cluster-break | yes |
-| @mediabunny/aac-encoder | 1.66.5 | MPL-2.0 | https://github.com/Vanilagy/mediabunny | yes (contains FFmpeg's AAC encoder, LGPL-2.1-or-later) |
+| @mediabunny/aac-encoder | 1.66.8 | MPL-2.0 | https://github.com/Vanilagy/mediabunny | yes (contains FFmpeg's AAC encoder, LGPL-2.1-or-later) |
 | @modelcontextprotocol/core | 2.5.0 | Apache-2.0 | https://github.com/modelcontextprotocol/typescript-sdk | yes |
 | @modelcontextprotocol/server | 2.5.0 | Apache-2.0 | https://github.com/modelcontextprotocol/typescript-sdk | yes |
 | @opentelemetry/api | 1.9.1 | Apache-2.0 | https://github.com/open-telemetry/opentelemetry-js | yes |
@@ -52,7 +52,7 @@ This list covers the desktop app's production dependencies in `package-lock.json
 | fast-uri | 3.1.9 | BSD-3-Clause | https://github.com/fastify/fast-uri | yes |
 | graceful-fs | 4.2.12 | BlueOak-1.0.0 | https://github.com/isaacs/node-graceful-fs | no (installed with the `electron` npm package; build time only) |
 | json-schema-traverse | 1.0.0 | MIT | https://github.com/epoberezkin/json-schema-traverse | yes |
-| mediabunny | 1.66.5 | MPL-2.0 | https://github.com/Vanilagy/mediabunny | yes |
+| mediabunny | 1.66.8 | MPL-2.0 | https://github.com/Vanilagy/mediabunny | yes |
 | ms | 2.1.3 | MIT | https://github.com/vercel/ms | no (installed with the `electron` npm package; build time only) |
 | progress | 2.0.3 | MIT | https://github.com/visionmedia/node-progress | no (installed with the `electron` npm package; build time only) |
 | react | 19.3.1 | MIT | https://github.com/react/react | yes |
@@ -582,7 +582,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ````
 
-### @mediabunny/aac-encoder 1.66.5
+### @mediabunny/aac-encoder 1.66.8
 
 - License: MPL-2.0
 - Source: https://github.com/Vanilagy/mediabunny
@@ -2966,7 +2966,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-### mediabunny 1.66.5
+### mediabunny 1.66.8
 
 - License: MPL-2.0
 - Source: https://github.com/Vanilagy/mediabunny
