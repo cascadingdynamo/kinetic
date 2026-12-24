@@ -82,7 +82,7 @@ describe("landing where the pointer asked", () => {
     landing(
       model(tracks),
       { kind: "visual", from: 0, length: 60, focused: "top" },
-      { track, frame },
+      { track, frame, fps: 30 },
     );
 
   it("takes the lane under the pointer, whatever has the focus", () => {

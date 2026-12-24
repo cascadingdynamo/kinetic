@@ -325,10 +325,26 @@ describe("Add a component", () => {
   it("names a project component's entry by it, with a new font and track too", async () => {
     show(doc({ assets: [], tracks: [] }));
     setPageComponents(TABLE);
-    await addComponent("BarChart", { track: null, frame: 5 });
+    await addComponent("BarChart", { track: null, frame: 5, fps: 30 });
     expect(batches).toMatchObject([{ labelText: "Add BarChart" }]);
     expect(batches[0]?.calls).toHaveLength(3);
   });
+
+  it.each([
+    ["the playhead", undefined, 24],
+    ["the pointer", { track: "main", frame: 50, fps: 30 }, 100],
+  ])(
+    "keeps the time of %s when the frame rate changes while the font is copied",
+    async (_, place, from) => {
+      show(doc({ assets: [] }));
+      copyStarterFont.mockImplementation(async () => {
+        useStore.setState((s) => ({ project: { ...s.project, fps: 60 } as never }));
+        return { path: "assets/fonts/Inter-Bold.ttf" };
+      });
+      await addComponent("Text", place);
+      expect(lastClip()).toMatchObject({ from });
+    },
+  );
 
   it("copies no font for what shows no words", async () => {
     show(doc({ assets: [] }));
@@ -454,14 +470,14 @@ describe("the Add menu", () => {
         tracks: [doc().tracks[0], { id: "up", name: "Up", kind: "visual", clips: [] }] as never,
       }),
     );
-    const place = { track: "main", frame: 77 };
+    const place = { track: "main", frame: 77, fps: 30 };
     const [, , rect] = addMenuItems(place, laneOf("main"));
     if (rect && "onSelect" in rect) rect.onSelect();
     expect(batches).toMatchObject([{ label: "command.clip.addRect" }]);
     // said by the name the menu gave it
     await vi.waitFor(() => expect(clipAdded().text).toBe("Added Rectangle to Main"));
     expect(shown().tracks[0]?.clips).toMatchObject([{ component: "Rect", from: 77 }]);
-    await addComponent("Rect", { track: null, frame: 5 });
+    await addComponent("Rect", { track: null, frame: 5, fps: 30 });
     expect(shown().tracks[2]?.clips).toMatchObject([{ from: 5 }]);
   });
 
@@ -470,7 +486,7 @@ describe("the Add menu", () => {
     [{ kind: "audio" }, "“Main” holds only sound"],
   ])("greys the clips and says why on a lane that can't take them: %j", (extra, why) => {
     show(doc({ tracks: [{ ...doc().tracks[0], ...extra } as never] }));
-    const items = addMenuItems({ track: "main", frame: 0 }, laneOf("main"));
+    const items = addMenuItems({ track: "main", frame: 0, fps: 30 }, laneOf("main"));
     // a sound may still go to an audio lane
     const imports = "locked" in extra ? ["separator", "-Import Files…"] : IMPORT;
     expect(labels(items)).toEqual([...OWN.map((x) => `-${x}`), ...imports, ...TRACKS]);

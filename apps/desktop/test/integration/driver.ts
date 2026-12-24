@@ -13,7 +13,7 @@ import { RenderHost } from "../../src/main/render-host.js";
 import { startApp } from "../../src/main/start.js";
 import type { DrawCost, HostReply } from "../../src/worker/protocol.js";
 import { REPLY_CHANNEL } from "../../src/worker/protocol.js";
-import { appPids, reportDriverStart } from "../helpers/driver-start.js";
+import { appPids, endWithTestRun, reportDriverStart } from "../helpers/driver-start.js";
 
 type Cmd =
   | { id: number; cmd: "test-video"; page: string }
@@ -75,6 +75,7 @@ async function memoryInUse(): Promise<number> {
 }
 
 const send = (m: unknown) => process.send?.(m);
+endWithTestRun();
 reportDriverStart(send);
 
 function errInfo(e: unknown) {

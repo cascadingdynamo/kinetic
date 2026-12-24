@@ -18,3 +18,12 @@ export function reportDriverStart(send: (message: unknown) => void): void {
     window.webContents.once("did-finish-load", () => report("page loaded"));
   });
 }
+
+/**
+ * Ends the app at once when its test run is gone (killed, crashed or timed out): nobody would end
+ * it any more. The harness never closes the connection itself. The hard way, as its own `kill()`:
+ * a quit could wait for an answer.
+ */
+export function endWithTestRun(): void {
+  process.once("disconnect", () => process.kill(process.pid, "SIGKILL"));
+}

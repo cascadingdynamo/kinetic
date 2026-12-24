@@ -59,7 +59,11 @@ export async function placeAsset(
   endGestureFirst();
   const asked = useStore.getState();
   const began = whereabouts();
-  const at = place ?? { frame: asked.playback.frame, focused: began.selection.track };
+  const at = place ?? {
+    frame: asked.playback.frame,
+    fps: asked.project?.fps ?? 30,
+    focused: began.selection.track,
+  };
   const facts = await factsOf(asset);
   await whenQuiet();
   // the document as it is now: it may have changed, or closed, during the read

@@ -5,7 +5,7 @@
  * new track. So text never lands under a picture by surprise, and nothing already there moves, is
  * trimmed or is replaced.
  */
-import { nearestFreeStart } from "@kinetic/project";
+import { nearestFreeStart, rescaleFrame } from "@kinetic/project";
 import type { TimelineModel, TrackBox } from "./model.js";
 
 export interface NewClip {
@@ -34,7 +34,16 @@ export function landingTrack(m: TimelineModel, clip: NewClip): string | null {
 export interface PointerPlace {
   track: string | null;
   frame: number;
+  /** The frame rate `frame` counts at: the project's may change before the clip is there. */
+  fps: number;
 }
+
+/** The place at the same time, in frames of `fps`. */
+export const placeAt = <P extends { frame: number; fps: number }>(place: P, fps: number): P => ({
+  ...place,
+  frame: rescaleFrame(place.frame, place.fps, fps),
+  fps,
+});
 
 /** Why a lane the pointer is on can't take a clip of this kind, a new one or a dragged one;
     undefined when it can. A hidden one can. */

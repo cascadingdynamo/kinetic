@@ -4,10 +4,13 @@
  * fail loudly instead of passing on a state that was already there; `whenSettled()` returns only
  * once what the app was writing is written.
  */
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import { PROCESSES_GONE_MS } from "../helpers/hang-guards.js";
 import { INTEGRATION_HOOK_TIMEOUT_MS } from "../helpers/test-timeouts.js";
 import {
   type AppHarness,
@@ -23,7 +26,16 @@ import {
   typeText,
 } from "./app-harness.js";
 import { verifyEditingSize } from "./editing-sizes.js";
-import { gpuHoldMs } from "./electron-harness.js";
+import {
+  buildOnce,
+  envWith,
+  gpuHoldMs,
+  processesGone,
+  removeTestDir,
+  tearDown,
+} from "./electron-harness.js";
+import { electron } from "./mcp-peer.js";
+import { ownDisplay } from "./own-display.js";
 
 let app: AppHarness | undefined;
 afterEach(async () => {
@@ -41,6 +53,60 @@ it("children launched outside the harness inherit a temporary profile and diagno
   expect(dirname(profile)).toBe(tmpdir());
   expect(process.env.KINETIC_DIAGNOSTICS_DIR).toBe(join(profile, "diagnostics"));
 });
+
+it.each(["test-driver.cjs", "test-app-driver.cjs"])(
+  "an app whose test run was killed ends by itself (%s)",
+  async (script) => {
+    buildOnce();
+    const root = mkdtempSync(join(tmpdir(), "kinetic-killed-run-"));
+    // the test run: starts the app as the harness does and says which processes it has
+    const code = `
+      const [electron, script] = process.argv.slice(1);
+      const app = require("node:child_process").spawn(electron, [script], {
+        stdio: ["ignore", "ignore", "ignore", "ipc"],
+      });
+      app.on("message", (m) => m.ready && console.log(JSON.stringify([...new Set([app.pid, ...m.pids])])));
+      app.on("exit", (code) => process.exit(code ?? 1));`;
+    const runChild = spawn(
+      process.execPath,
+      ["-e", code, electron, join(import.meta.dirname, "..", "..", "dist", script)],
+      {
+        stdio: ["ignore", "pipe", "inherit"],
+        env: envWith(process.env, {
+          ...(await ownDisplay()),
+          KINETIC_USER_DATA: join(root, "profile"),
+          KINETIC_DIAGNOSTICS_DIR: join(root, "diagnostics"),
+        }),
+      },
+    );
+    // also when the app never says ready
+    onTestFinished(() => void runChild.kill("SIGKILL"));
+    const closed = once(runChild, "close");
+    const endedFirst = closed.then(([code]) => {
+      throw new Error(`the app ended before it was ready (exit code ${code})`);
+    });
+    const [said] = await Promise.race([once(runChild.stdout, "data"), endedFirst]);
+    const pids: number[] = JSON.parse(String(said));
+    const notes = await tearDown({
+      stop: async () => {
+        runChild.kill("SIGKILL");
+        await closed;
+        return undefined;
+      },
+      pids: () => pids,
+      gone: (left) => processesGone(left, PROCESSES_GONE_MS),
+      remove: removeTestDir,
+      dirs: [root],
+    });
+    // one that is still there must not stay behind
+    try {
+      if (notes.length > 0 && pids[0]) process.kill(pids[0], "SIGKILL");
+    } catch {
+      // it ended meanwhile: the notes say what went wrong
+    }
+    expect(notes).toEqual([]);
+  },
+);
 
 it("an emulated editor viewport accepts pointer input beyond the host window", async () => {
   app = await launchApp({ size: [1024, 768] });

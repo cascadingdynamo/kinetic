@@ -19,6 +19,7 @@ import {
   tabInto,
 } from "./app-harness.js";
 import { dismissCompact } from "./compact-suggestion.js";
+import { verifyEditingSize } from "./editing-sizes.js";
 import { removeTestDir } from "./electron-harness.js";
 import { clearShot } from "./timeline-window.js";
 
@@ -80,6 +81,9 @@ const MARKED = { chevron: true, clear: true, inside: true, size: 12, on: true };
 
 it("is pressed by pointer and keyboard, moves nothing and is kept over a restart", async () => {
   let a = await open([1440, 900]);
+  // a smaller screen (Windows CI) shrinks the window, and Mute is then in More
+  await verifyEditingSize(a, [1440, 900]);
+  await a.whenSettled();
   await pressed(a, false);
   const before = await shown(a);
   expect(Object.keys(before)).toContain("Mute Preview Sound");

@@ -27,7 +27,7 @@ const side = (key: string, length: number) => ({ key, length, fps: 30, ready: tr
 const both: PicturesState = {
   current: side("c", 100),
   draft: side("d", 150),
-  lengths: { current: 100, draft: 150 },
+  timings: { current: { fps: 30, length: 100 }, draft: { fps: 30, length: 150 } },
   shown: { key: "d", version: "draft", frame: 40, width: 1920, height: 1080, errors: [] },
   arrived: { version: "draft", nth: 1 },
 };
@@ -118,11 +118,11 @@ it("says which clip couldn't be drawn, and why, over the picture and to a screen
 
 it("shows the ruler once the draft's length is known, so that its playhead never moves by itself", () => {
   const waits = 'data-state="waits"';
-  expect(render({ lengths: {} }).html).toContain(waits);
+  expect(render({ timings: {} }).html).toContain(waits);
   expect(render(both).html).not.toContain(waits);
   const undrawn = { code: "drafts.undrawable", detail: "" };
-  expect(render({ lengths: {} }, { version: "current", undrawn }).html).not.toContain(waits);
-  expect(render({ lengths: {} }, { version: "current", failed: "x" }).html).not.toContain(waits);
+  expect(render({ timings: {} }, { version: "current", undrawn }).html).not.toContain(waits);
+  expect(render({ timings: {} }, { version: "current", failed: "x" }).html).not.toContain(waits);
 });
 
 it("turns Draft off with the reason when it can't be drawn", () => {

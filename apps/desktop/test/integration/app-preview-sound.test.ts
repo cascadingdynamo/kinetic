@@ -232,7 +232,8 @@ describe("sound in the Preview", () => {
       writeFileSync(join(dir, ".kinetic", "prefs.json"), JSON.stringify({ version: 2, values }));
     }
     if (o.slow) writeFileSync(join(dir, "components", "Slow.tsx"), SLOW);
-    const a = await openTimeline(dir);
+    // the size given, so that a smaller screen (Windows CI) does not put Mute in More
+    const a = await openTimeline(dir, true, [1280, 800]);
     const built = await build({
       bundle: true,
       write: false,
