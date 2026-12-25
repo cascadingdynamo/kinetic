@@ -52,8 +52,9 @@ module.exports = {
       to: "templates/example",
       filter: ["**/*", "!.kinetic/**", "!project.json.backup*"],
     },
-    // the starter font and its licence, for Add Text (apps/desktop/src/main/starter-font.ts)
-    { from: "examples/hello-short/assets/fonts", to: "fonts" },
+    // the starter fonts and their licences (apps/desktop/src/shared/starter-fonts.ts); Inter
+    // Bold is the Example's
+    { from: "apps/desktop/assets/fonts", to: "fonts" },
   ],
   // The static AppImage runtime: no libfuse2 needed on the user's machine.
   toolsets: { appimage: "1.0.3" },

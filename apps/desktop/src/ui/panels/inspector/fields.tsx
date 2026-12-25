@@ -56,7 +56,9 @@ import { Tooltip } from "../../look/kit/Tooltip.js";
 import type { Text } from "../../look/kit/text.js";
 import { useIsCut } from "../../look/kit/use-is-cut.js";
 import { Announce, VisuallyHidden } from "../../look/kit/VisuallyHidden.js";
+import { chooseStarterFont, useStarterFonts } from "../../starter-fonts.js";
 import { useStore } from "../../store.js";
+import { FontPic } from "../assets/AssetPic.js";
 import { commitCalls, type GestureEdit, gestureEdit, type NumberEdit } from "./inspector-edit.js";
 import {
   colorMixed,
@@ -71,6 +73,7 @@ import {
   mergeKey,
   NUMBER_CHARS,
   nextShown,
+  selectedClips,
   shared,
   shownDecimals,
   shownUnit,
@@ -521,9 +524,13 @@ export function TextRow({
   );
 }
 
+/** Before a starter font's name in the font list's values, to tell it from an asset's id. */
+const STARTER = "starter:";
+
 /** An asset value's list, by file name; two with the same one are told apart by their paths, in
     the accessible names and the chosen one's tooltip. An id the list doesn't hold is still shown,
-    as it is. */
+    as it is. With `onStarter` it is a font list: each font in its own letters, and after the
+    project's own the starter fonts it doesn't have yet, by the bytes of their files. */
 function AssetSelect({
   name,
   labelledBy,
@@ -532,6 +539,7 @@ function AssetSelect({
   disabled,
   assets,
   onChange,
+  onStarter,
 }: {
   name: Text<"label">;
   labelledBy: string;
@@ -540,14 +548,30 @@ function AssetSelect({
   disabled?: boolean;
   assets: readonly RowAsset[];
   onChange: (value: string) => void;
+  onStarter?: (font: string) => void;
 }) {
+  const fonts = onStarter !== undefined;
+  const loaded = useStore((s) => (fonts ? s.project?.load.assets : undefined));
+  const starters = useStarterFonts(fonts);
+  const fileOf = (id: string) => loaded?.find((f) => f.id === id && f.kind === "font");
   const options: SelectOption<string>[] = assets.map((a) => ({
     value: a.id,
     label: userText(a.name),
     ...(a.path === undefined ? {} : { fullName: userText(a.path) }),
+    ...(fonts ? { picture: <FontPic asset={fileOf(a.id)} /> } : {}),
   }));
   const chosen = options.find((o) => o.value === value);
   if (!mixed && value !== "" && !chosen) options.unshift({ value, label: userText(value) });
+  const has = new Set(assets.map((a) => fileOf(a.id)?.contentHash));
+  const offered = starters.filter((f) => !has.has(f.contentHash));
+  offered.forEach((f, i) => {
+    options.push({
+      value: `${STARTER}${f.id}`,
+      label: userText(f.id),
+      picture: <FontPic asset={f} />,
+      separated: i === 0 && options.length > 0,
+    });
+  });
   const full = mixed ? undefined : chosen?.fullName;
   return (
     <Tooltip
@@ -559,11 +583,17 @@ function AssetSelect({
       <Select
         label={name}
         labelledBy={labelledBy}
-        value={value}
+        // an unset one is no choice: without this the first option would look chosen
+        value={value === "" ? undefined : value}
         mixed={mixed}
         disabled={disabled === true}
         options={options}
-        onChange={onChange}
+        pictures={fonts}
+        onChange={(v) => {
+          const starter = offered.find((f) => v === `${STARTER}${f.id}`);
+          if (starter) onStarter?.(starter.id);
+          else onChange(v);
+        }}
       />
     </Tooltip>
   );
@@ -659,6 +689,7 @@ function control(
   values: readonly unknown[],
   disabled: boolean,
   set: (v: unknown) => void,
+  setStarterFont: (font: string) => void,
   colorEdit: ColorEdit,
   ctx: RowContext,
   watch: DraftWatch,
@@ -699,6 +730,7 @@ function control(
           disabled={disabled}
           assets={ctx.assets.filter((a) => def.assetKind === undefined || a.type === def.assetKind)}
           onChange={set}
+          {...(def.assetKind === "font" ? { onStarter: setStarterFont } : {})}
         />
       );
     case "color": {
@@ -760,21 +792,22 @@ export function ValueRows({
     return v === undefined ? def.default : v;
   });
   /** Each clip's own new value (in the clips' order), written into its whole value: a static
-      value set, an animated one keyed at the playhead (`editValue`, one rule for every editor). */
-  const callsEach = (each: readonly unknown[]): OperationCall[] => {
-    const frame = ctx.playhead();
-    return ctx.clips.flatMap((c, i) =>
-      editValue({
-        clip: c.clip,
+      value set, an animated one keyed at the playhead (`editValue`, one rule for every editor).
+      `clips`: as they are by now, when the edit waited for something. */
+  const callsEach = (
+    each: readonly unknown[],
+    clips = ctx.clips,
+    frame = ctx.playhead(),
+  ): OperationCall[] =>
+    clips.flatMap(({ clip }, i) => {
+      const own = () => valueAtFrame(at(clip, indexPath(clip, prop)), ctx.frame, kind).value;
+      return editValue({
+        clip,
         path: prop,
-        value:
-          member.length === 0
-            ? each[i]
-            : withMember(read[i]?.value ?? def.default, member, each[i]),
+        value: member.length === 0 ? each[i] : withMember(own() ?? def.default, member, each[i]),
         frame,
-      }),
-    );
-  };
+      });
+    });
   const calls = (v: unknown): OperationCall[] => callsEach(ctx.clips.map(() => v));
   const kindOf = controlOf(def);
   const merge = mergeKey(ids, [...prop, ...member]);
@@ -880,7 +913,29 @@ export function ValueRows({
     );
 
   const set = (v: unknown) => commitCalls(calls(v));
-  const body = control(def, name, nameId, values, locked, set, colorEdit, ctx, colorWatch);
+  const setStarterFont = (font: string) => {
+    const frame = ctx.playhead();
+    void chooseStarterFont(font, (asset) => {
+      const clips = selectedClips(useStore.getState().project?.load.project, ids);
+      return callsEach(
+        clips.map(() => asset),
+        clips,
+        frame,
+      );
+    });
+  };
+  const body = control(
+    def,
+    name,
+    nameId,
+    values,
+    locked,
+    set,
+    setStarterFont,
+    colorEdit,
+    ctx,
+    colorWatch,
+  );
   // a colour field has its own name column
   return kindOf === "color" ? (
     // biome-ignore lint/a11y/noStaticElementInteractions: hears its own controls' focus (focusin), adds no interaction

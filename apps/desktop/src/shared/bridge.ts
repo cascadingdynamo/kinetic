@@ -15,7 +15,7 @@ import type {
 } from "@kinetic/project";
 import type { CrashReport, CrashSummary } from "../diagnostics/index.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
-import type { DiagMessage, DrawNotice, LoadPayload } from "../worker/protocol.js";
+import type { DiagMessage, DrawNotice, LoadAsset, LoadPayload } from "../worker/protocol.js";
 import type { CodeAnswer, CodeChange, CodeFile } from "./code-files.js";
 import type {
   ExportAsk,
@@ -58,7 +58,7 @@ export interface ProjectWriteExact {
     you, an agent by its name, another program, or an extension by its owner id. */
 export type ProjectChangeBy = "you" | "outside" | `agent:${string}` | `extension:${string}`;
 
-/** The starter font's path in the project (`project.copyStarterFont`), or why it isn't there:
+/** A starter font's path in the project (`project.copyStarterFont`), or why it isn't there:
     `notFolder` for a link or a file where assets/fonts should be, `closed` for a project closed
     meanwhile. `code` is the system's, for the log. */
 export type StarterFontAnswer =
@@ -664,9 +664,12 @@ export interface KineticBridge {
      * of this open project (#205). Docs: docs/guide/settings.md.
      */
     applyBatch(calls: OperationCall[], meta: ProjectBatchMeta): Promise<ProjectBatchAnswer>;
-    /** Copies the starter font and its licence into the project open as `sessionId`, never over a
-        file. It is no asset yet: `addAsset` makes it one, and Undo leaves the file. */
-    copyStarterFont(sessionId: number): Promise<StarterFontAnswer>;
+    /** The fonts that come with Kinetic, each `id` its name, in the order to offer them. */
+    starterFonts(): Promise<LoadAsset[]>;
+    /** Copies the starter font named `font` (none: the one Add Text brings) and its licence into the
+        project open as `sessionId`, never over a file. It is no asset yet: `addAsset` makes it one,
+        and Undo leaves the file. */
+    copyStarterFont(sessionId: number, font?: string): Promise<StarterFontAnswer>;
     /**
      * Tells main the props the components of the project at `dir` declare, as the Preview's worker
      * loaded them. Only a complete build can authorize prop edits. A partial build still identifies files.

@@ -140,7 +140,7 @@ The licence also asks for the source it was built from, so every release has `Ki
 GitHub has few Macs: a job can wait an hour and then be dropped. So the Mac app has a workflow of its own (`.github/workflows/release-mac.yml`, **Release Mac app**), and the release neither waits for it nor fails with it.
 
 1. **Build** (`scripts/package/build-mac.sh`), on an Apple silicon Mac: it checks out the release's tag and builds the disk image with exactly that version.
-2. **Smoke test** (`scripts/package/smoke-mac.sh`), on the same Mac: it copies the app out of the disk image, checks its version, signature, licence files, Example template and starter font, starts it, opens Settings, renders a project and uses the MCP server, as on Linux.
+2. **Smoke test** (`scripts/package/smoke-mac.sh`), on the same Mac: it copies the app out of the disk image, checks its version, signature, licence files, Example template and starter fonts (each with its licence), starts it, opens Settings, renders a project and uses the MCP server, as on Linux.
 3. **Upload** rechecks the tagged commit and the smoke-tested bytes on Linux. `scripts/package/upload-mac.sh` adds a missing DMG. The workflow checks GitHub's copy before attesting the Mac manifest. It never overwrites a published file.
 4. **Report** opens an issue if the build, upload or attestation fails. It links the run, names the tag and is assigned to the repo's owner. A failed rerun opens one too, even if an earlier Mac file is still there. If the release couldn't even start this workflow, its own run shows a warning.
 

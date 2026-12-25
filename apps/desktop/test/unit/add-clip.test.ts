@@ -156,7 +156,7 @@ describe("Add Text", () => {
   it("brings the font and a track in the same batch when the project has neither", async () => {
     show(doc({ assets: [], tracks: [] }));
     await add();
-    expect(copyStarterFont).toHaveBeenCalledWith(1);
+    expect(copyStarterFont).toHaveBeenCalledWith(1, undefined);
     expect(batches).toHaveLength(1);
     expect(batches[0]?.calls.map((c) => c.type)).toEqual(["addAsset", "addTrack", "addClip"]);
     const now = shown();

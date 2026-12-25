@@ -29,6 +29,7 @@ import { listSnapshots, ProjectSnapshots, snapshotName } from "../../src/main/sn
 import { FLUSH_WAIT_MS } from "../../src/main/store-flush.js";
 import { CreatesInFlight } from "../../src/main/templates/creates-in-flight.js";
 import type { ProjectPayload, SnapshotPreview } from "../../src/shared/bridge.js";
+import { STARTER_FONTS } from "../../src/shared/starter-fonts.js";
 import { copyExample } from "../helpers/example.js";
 import { fakeWatch } from "./helpers/fake-watch.js";
 
@@ -866,6 +867,23 @@ describe("project:copyStarterFont and the open project", () => {
       path: "assets/fonts/Inter-Bold.ttf",
     });
     expect(copied()).toBe(true);
+  });
+
+  it("copies the starter font it names, and none by a name, path or file it doesn't know", async () => {
+    const owner = await open();
+    for (const other of ["Nope", "../Anton", "anton/Anton-Regular.ttf", 1, null])
+      await expect((async () => call("project:copyStarterFont", owner, other))()).rejects.toThrow(
+        "no such starter font",
+      );
+    expect(copied()).toBe(false);
+    expect(await call("project:copyStarterFont", owner, "Anton")).toEqual({
+      path: "assets/fonts/Anton-Regular.ttf",
+    });
+  });
+
+  it("gives the page the starter fonts to offer", async () => {
+    const fonts = (await call("project:starterFonts")) as { id: string }[];
+    expect(fonts.map((f) => f.id)).toEqual(STARTER_FONTS.map((f) => f.name));
   });
 
   it("copies nothing for an earlier open of the same folder", async () => {
