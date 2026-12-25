@@ -1221,11 +1221,12 @@ describe("the component table the Preview publishes to main (spec §4.1)", () =>
   });
 
   it("shares good source files but disables prop edits on a partial build", async () => {
+    const page = await import("../../src/ui/page-components.js");
+    page.setPageComponents(null); // a project just opened: no table before this one either
     const problem = { severity: "error", code: "component-build", message: "x", path: [] };
     loadAnswer = () => Promise.resolve({ problems: [problem], components: box });
     await reload();
     expect(published.at(-1)).toEqual(["/p", box, false]);
-    const page = await import("../../src/ui/page-components.js");
     expect(page.pageComponents()).toBeNull();
     expect(page.pageComponentFiles()?.get("Box")).toBe("components/B.ts");
   });
