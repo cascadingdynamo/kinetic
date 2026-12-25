@@ -10,7 +10,15 @@ import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { BASELINE, compare, definitionOf, RESULTS, type Saved, savedRounds } from "./baseline.js";
+import {
+  BASELINE,
+  compare,
+  definitionOf,
+  MAX_TASK_USD,
+  RESULTS,
+  type Saved,
+  savedRounds,
+} from "./baseline.js";
 import { type EvalTask, evalTaskNames, loadEvalTask, REPO, type ToolCall } from "./load-task.js";
 import { costOf, type Init, readTranscript, scoreOf, type Transcript } from "./score.js";
 
@@ -20,8 +28,6 @@ const EFFORT = "medium";
     prices and the size of the tools' texts, never measured. */
 const GUESS_USD = 0.35;
 const STAND_IN_USD = 0.01;
-/** What one task may cost, in US dollars: one that goes astray doesn't spend the whole limit. */
-export const MAX_TASK_USD = 1;
 /** In milliseconds: a run is ended when it hasn't said within `start` what it has, and after `run`
     at the latest. Asked to end, the app gets `end` to say what it cost. */
 const WAITS = { start: 90_000, run: 20 * 60_000, end: 5_000 };
@@ -66,11 +72,14 @@ export function optionsOf(argv: string[]) {
 
 const round = (usd: number) => Math.round(usd * 10_000) / 10_000;
 
-/** What one task costs on average in the saved results of this model and effort. */
-function measuredUsd(): number | undefined {
-  const costs = savedRounds()
+/** What a task costs on average in the results of this model and effort: its own runs that ended
+    well, else all runs of all tasks. */
+export function expectedUsd(rounds: readonly Saved[], name: string): number | undefined {
+  const scores = rounds
     .filter((s) => s.model === MODEL && s.effort === EFFORT)
-    .flatMap((s) => s.scores.flatMap((score) => score.cost_usd ?? []));
+    .flatMap((s) => s.scores);
+  const own = scores.filter((s) => s.task === name && s.ended === "success");
+  const costs = (own.length > 0 ? own : scores).flatMap((s) => s.cost_usd ?? []);
   return costs.length === 0 ? undefined : costs.reduce((a, b) => a + b) / costs.length;
 }
 
@@ -95,8 +104,8 @@ export interface RunOptions {
   names: readonly string[];
   /** In US dollars, for all of them together. */
   limit: number;
-  /** What one is expected to cost: none starts with less than this left. */
-  each: number;
+  /** What a task is expected to cost: it doesn't start with less than this left. */
+  each(name: string): number;
   about: Pick<Saved, "kinetic" | "effort" | "app">;
   /** What the round is held against at its end. With it, a task that fails is run twice more. */
   baseline?: readonly Saved[];
@@ -122,17 +131,20 @@ export async function runEvals(options: RunOptions) {
   const file = join(results, `${at.slice(0, 19).replaceAll(":", "-")}.json`);
   const save = () => writeFileSync(file, `${JSON.stringify(saved, null, 2)}\n`);
   const queue = [...names];
+  const skipped = new Set<string>();
   for (const name of queue) {
     const left = round(limit - saved.cost_usd);
-    if (left < each) {
-      saved.stopped = `$${left} of the limit is left, and a task costs about $${round(each)}`;
-      break;
+    const expected = each(name);
+    if (left < expected) {
+      skipped.add(`${name} costs about $${round(expected)}, and $${left} was left of the limit`);
+      continue;
     }
+    const budget = Math.min(left, MAX_TASK_USD);
     const task = await loadEvalTask(name);
     const definition = definitionOf(name, task);
     let ran: Run;
     try {
-      ran = await run(name, task, Math.min(left, MAX_TASK_USD));
+      ran = await run(name, task, budget);
     } catch (e) {
       const why = impersonal(e instanceof Error ? e.message : String(e));
       saved.stopped = `${name} broke off, and what it cost isn't known: ${why}`;
@@ -159,7 +171,12 @@ export async function runEvals(options: RunOptions) {
     saved.model ??= transcript.init?.model;
     if (baseline && !score.passed && !saved.scores.some((s) => s.task === name && !s.passed))
       queue.push(name, name);
-    saved.scores.push({ ...score, definition, ...(told ? { faults: told } : {}) });
+    saved.scores.push({
+      ...score,
+      definition,
+      budget_usd: budget,
+      ...(told ? { faults: told } : {}),
+    });
     saved.cost_usd = round(saved.cost_usd + (score.cost_usd ?? 0));
     const { input, output, cache_read, cache_write } = score.tokens;
     const sum = saved.tokens ?? { input: 0, output: 0, cache_read: 0, cache_write: 0 };
@@ -179,12 +196,16 @@ export async function runEvals(options: RunOptions) {
     }
     save();
   }
+  if (skipped.size > 0)
+    saved.stopped = [...(saved.stopped ? [saved.stopped] : []), ...skipped].join("; ");
   save();
   if (saved.stopped) say(`Stopped: ${saved.stopped}.`);
   say(`$${saved.cost_usd} in all. Saved in ${file}`);
   const verdict = baseline && saved.scores.length > 0 ? compare(saved, baseline) : undefined;
   for (const line of verdict?.lines ?? []) say(line);
-  return { ...saved, regressed: verdict?.regressed === true };
+  // what isn't settled is no pass
+  const bad = saved.stopped || verdict?.regressed || verdict?.unsettled;
+  return { ...saved, exitCode: bad ? 1 : 0 };
 }
 
 /** Built-in tools Claude Code keeps when it is told to have none. */
@@ -394,13 +415,18 @@ export const whyNotHere = (app: App, platform = process.platform): string | unde
 /** What the options come to: the app, the limit, and what a task is expected to cost. */
 export function planOf(argv: string[]) {
   const { limit, dry, names } = optionsOf(argv);
-  const measured = dry ? undefined : measuredUsd();
+  const rounds = dry ? [] : savedRounds();
+  const measured = (name: string) => expectedUsd(rounds, name);
   return {
     names,
     app: dry ? STAND_IN : CLAUDE,
     limit: limit ?? (dry ? 1 : undefined),
-    each: dry ? STAND_IN_USD : (measured ?? GUESS_USD),
-    basis: dry ? "made up by the stand-in" : measured ? "as in the saved results" : "a guess",
+    each: (name: string) => measured(name) ?? (dry ? STAND_IN_USD : GUESS_USD),
+    basis: dry
+      ? "made up by the stand-in"
+      : names.some(measured)
+        ? "as in the saved results"
+        : "a guess",
     /** Whether the results are kept with the repository. */
     saved: !dry,
   };
@@ -408,8 +434,9 @@ export function planOf(argv: string[]) {
 
 async function main() {
   const { names, app, limit, each, basis, saved } = planOf(process.argv.slice(2));
+  const all = names.reduce((sum, name) => sum + each(name), 0);
   console.log(
-    `${names.length} tasks, about $${round(each * names.length)} in all: $${round(each)} each, ${basis}. None gets more than $${MAX_TASK_USD}.`,
+    `${names.length} tasks, about $${round(all)} in all, ${basis}. None gets more than $${MAX_TASK_USD}.`,
   );
   if (limit === undefined) {
     console.error(`Nothing was started: give a limit.\n${USAGE}`);
@@ -429,7 +456,7 @@ async function main() {
     "--version",
   ]).toString();
   const base = realpathSync(mkdtempSync(join(tmpdir(), "kinetic-")));
-  const { stopped, regressed } = await runEvals({
+  const { exitCode } = await runEvals({
     names,
     limit,
     each,
@@ -447,7 +474,7 @@ async function main() {
     run: (name, task, budget) => runTask(app, base, name, task, budget),
   });
   console.log(`What each run wrote and left is in ${base}. It can name you: don't share it.`);
-  if (stopped || regressed) process.exitCode = 1;
+  process.exitCode = exitCode;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href)
