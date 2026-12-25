@@ -206,7 +206,7 @@ The older runs are of the test's build, which has React's development code. Ther
 
 #### In the build that ships (measured on c073fcaf)
 
-`npm run measure:export-long` now measures the build that `npm run package` makes, and its output says so, except that the main process runs the test's own program (the last point below). The limits, the lengths and the editing are the same, on the same Mac. Each column is one run, and none was left out. "Earlier" is the one extra run of [the section below](#with-less-work-at-each-edit-measured-on-36af2844), made in the same kind of build on 36af2844, before the starter fonts and a few other changes to the app.
+`npm run measure:export-long` now measures the build that `npm run package` makes, and its output says so, except that the main process runs the test's own program (see the point on the main process below). The limits, the lengths and the editing are the same, on the same Mac. Each column is one run, and none was left out. "Earlier" is the one extra run of [the section below](#with-less-work-at-each-edit-measured-on-36af2844), made in the same kind of build on 36af2844, before the starter fonts and a few other changes to the app.
 
 | Measure | Limit | 10 min | 30 min | 30 min | 30 min | 30 min, earlier |
 |---|---|---|---|---|---|---|
