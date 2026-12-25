@@ -394,20 +394,7 @@ function TimelineBody() {
   // the last drawn lanes, for a reveal a frame after the change
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
-  const nowRef = useRef({ model, view, width: 0 });
-  nowRef.current = { model, view, width: vp.size.w };
-  const { panBy } = vp;
-  /** Pans until frame `from` is in the middle, unless enough of what goes up to frame `to` shows
-      already: all of it, or as much as an edge to take hold of. */
-  const panTo = useCallback(
-    (from: number, to: number) => {
-      const { view, width } = nowRef.current; // no width: a hidden tab
-      const [x, end] = [frameX(view, from), frameX(view, to)];
-      const seen = Math.min(end, width) - Math.max(x, 0);
-      if (width > 0 && seen < Math.min(EDGE_PX, end - x)) panBy(width / 2 - x, 0);
-    },
-    [panBy],
-  );
+  const { showX } = vp;
   const focusClip = useCallback((id: string) => {
     // the clip's button: its box can't take the focus
     const el = body.current?.querySelector<HTMLElement>(`[data-clip="${CSS.escape(id)}"] button`);
@@ -428,14 +415,15 @@ function TimelineBody() {
           if (lane.y < scroller.scrollTop) scroller.scrollTop = lane.y;
           else if (below > scroller.scrollTop) scroller.scrollTop = below;
         }
-        const box = clip === undefined ? undefined : nowRef.current.model.clips.get(clip);
-        if (box) panTo(box.from, box.end);
+        const box = clip === undefined ? undefined : modelRef.current.clips.get(clip);
+        // an edge to take hold of is enough of a long clip
+        if (box) showX(box.from, box.end, EDGE_PX);
         const done = lane && (clip === undefined || (focus ? focusClip(clip) : box));
         if (!done && --tries > 0) hostWindow(scroller).requestAnimationFrame(step);
       };
       hostWindow(body.current).requestAnimationFrame(step);
     },
-    [focusClip, panTo],
+    [focusClip, showX],
   );
   /** Files dragged over the lanes from outside: where they would go. */
   const [drag, setDrag] = useState<{ place: PointerPlace; what: Dragged } | null>(null);
@@ -537,7 +525,7 @@ function TimelineBody() {
           (c) => groupOf(model, c),
         ),
       );
-      panTo(mark.frame, mark.frame);
+      showX(mark.frame, mark.frame, EDGE_PX);
       announce(keyAnnouncement(valueNameAt(valuesOf(box.source), path), mark.frame));
     } else return;
     event.preventDefault();

@@ -1031,8 +1031,12 @@ describe("Select Asset's Clips", () => {
   }, async () => {
     const a = await open(FILES, [picture("a", "photo", 0), picture("c", "broken", 250)]);
     const run = (id: string) => a.ui(`window.__kineticTest.api.runCommand('${id}').then(() => 0)`);
-    for (let i = 0; i < 6; i++) await run("timeline.zoomIn");
-    await a.settle();
+    const zoomIn = async () => {
+      await run("timeline.zoomFit");
+      for (let i = 0; i < 6; i++) await run("timeline.zoomIn");
+      await a.settle();
+    };
+    await zoomIn();
     /** Where in the lanes the clip starts and ends, as drawn, its width, and whether any shows. */
     const at = async (id: string) =>
       (await a.ui(`(() => { const c = document.querySelector('${TL} [data-clip="${id}"]')?.getBoundingClientRect();
@@ -1059,7 +1063,7 @@ describe("Select Asset's Clips", () => {
     const first = await select("photo", "a");
     expect(first.seen).toBe(true);
     // the same zoom
-    expect(first.w).toBeCloseTo(later.w, 0);
+    expect(first.w, JSON.stringify({ first, later })).toBeCloseTo(later.w, 0);
     // a sliver at the edge is not in view
     await a.ui(`(() => { const el = document.querySelector('${TL} .k-tl-lanes');
       const r = el.getBoundingClientRect();
@@ -1069,6 +1073,15 @@ describe("Select Asset's Clips", () => {
     await a.settle();
     expect((await at("a")).right).toBeCloseTo(2, 0);
     expect((await select("photo", "a")).x).toBeGreaterThanOrEqual(0);
+    // asked for twice in one frame, so before the lanes are drawn again: it goes there once
+    await zoomIn();
+    await a.ui(`(${button("broken")}.focus(), 0)`);
+    await a.ui(`Promise.all([1, 2].map(() =>
+      window.__kineticTest.api.runCommand('assets.selectClips'))).then(() => 0)`);
+    await a.waitFor(`document.activeElement?.closest("[data-clip]")?.dataset.clip === "c"`);
+    await a.settle();
+    expect((await at("c")).x).toBeCloseTo(later.x, 0);
+    await select("photo", "a");
 
     // words get the keyboard in the Inspector, and their clip shows all the same
     await a.ui(`(${STORE}.setFrame(290), 0)`);
