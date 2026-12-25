@@ -10,12 +10,14 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import { failOnGpuExits } from "../helpers/gpu-exit.js";
 import { PROCESSES_GONE_MS } from "../helpers/hang-guards.js";
 import { INTEGRATION_HOOK_TIMEOUT_MS } from "../helpers/test-timeouts.js";
 import {
   type AppHarness,
   clickOn,
   EXAMPLE_PROJECT,
+  endGpu,
   FIRST_FRAME_WAIT_MS,
   FRAMES_WAIT_MS,
   INPUT_WAIT_MS,
@@ -62,7 +64,7 @@ it.each(["test-driver.cjs", "test-app-driver.cjs"])(
     // the test run: starts the app as the harness does and says which processes it has
     const code = `
       const [electron, script] = process.argv.slice(1);
-      const app = require("node:child_process").spawn(electron, [script], {
+      const app = require("node:child_process").spawn(electron, [script, "--mute-audio"], {
         stdio: ["ignore", "ignore", "ignore", "ipc"],
       });
       app.on("message", (m) => m.ready && console.log(JSON.stringify([...new Set([app.pid, ...m.pids])])));
@@ -580,6 +582,44 @@ describe("app harness", () => {
       // and the page it returned answers and draws: settle fails by name if it does not (#121:
       // not timed; settle's own bounds decide, as everywhere else)
       await app.settle();
+    },
+  );
+
+  it("an exit of the GPU process that the test didn't cause fails it, by name", async () => {
+    const a = await start();
+    await endGpu(a);
+    expect(failOnGpuExits).not.toThrow();
+    await endGpu(a, "outside");
+    expect(failOnGpuExits).toThrow(/not by this test:\n.*killed, code \d+/);
+  });
+
+  // Chromium ends an app at the third exit of its GPU process, unless told not to.
+  it.skipIf(process.platform !== "linux")(
+    "Linux only: an app outlives four exits of its GPU process and draws",
+    async () => {
+      const a = await start();
+      for (let i = 0; i < 4; i++) await endGpu(a);
+      const { painted } = await a.frames();
+      await a.ui("(document.body.style.opacity = '0.5', 0)");
+      await vi.waitFor(async () => expect((await a.frames()).painted).toBeGreaterThan(painted), {
+        timeout: INPUT_WAIT_MS,
+      });
+      await a.settle();
+    },
+  );
+
+  // SIGTRAP is how that fault ends it; the rule needs its exit code and the window's own event
+  it.skipIf(process.platform !== "linux")(
+    "Linux only: Electron's own crash after a change of size prints its line and fails nothing",
+    async () => {
+      const a = await start();
+      // not into the log: the lines there are counted
+      const write = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+      onTestFinished(() => write.mockRestore());
+      await a.resize(1000, 700);
+      await endGpu(a, "outside", "SIGTRAP");
+      expect(failOnGpuExits).not.toThrow();
+      expect(write).toHaveBeenCalledWith(expect.stringMatching(/^gpu exit: .*code 133/));
     },
   );
 

@@ -2,9 +2,7 @@
  * Opening a project in the real window: start screen, recent and relaunch, dropping a folder, and
  * a second launch. Set KINETIC_LOOK_SHOTS=<folder> to save screenshots.
  */
-import { spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +15,7 @@ import {
   launchApp,
   press,
 } from "./app-harness.js";
-import { removeTestDir } from "./electron-harness.js";
+import { launchSecond, removeTestDir } from "./electron-harness.js";
 import { chooseMenuItem } from "./menu-bar.js";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -422,15 +420,7 @@ describe("second launch", () => {
   it("second launch with a folder focuses the first window and opens that folder", async () => {
     app = await launchApp({ size: [1280, 800] });
     await until(app, START);
-    const electron = createRequire(import.meta.url)("electron") as unknown as string;
-    const code = await new Promise<number | null>((resolve) => {
-      const c = spawn(electron, [join(desktopDir, "dist", "main.cjs"), example], {
-        stdio: "ignore",
-        env: { ...process.env, KINETIC_USER_DATA: app?.userDataDir ?? "" },
-      });
-      c.on("exit", resolve);
-    });
-    expect(code).toBe(0);
+    expect(await launchSecond({ userDataDir: app.userDataDir, folder: example })).toBe(0);
     await until(app, `!${START}`);
     await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short – Kinetic"), {
       timeout: INPUT_WAIT_MS,
