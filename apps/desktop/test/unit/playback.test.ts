@@ -26,7 +26,17 @@ const published: unknown[][] = [];
 const skips: Set<string>[] = [];
 /** What the workers were told, but for frames. */
 const asked: ("load" | "forget")[] = [];
+/** A new GPU process has replaced one that ended, as the app's own canvas hears it. */
+let gpuBack: () => void = () => {};
 
+vi.mock("../../src/ui/panels/preview/gpu-back.js", () => ({
+  onGpuBack: (_doc: Document, back: () => void) => {
+    gpuBack = back;
+    return () => {
+      gpuBack = () => {};
+    };
+  },
+}));
 vi.mock("../../src/ui/preview/worker-client.js", () => ({
   isSuperseded: (e: Error) => e.name === "SupersededError",
   PreviewWorker: class {
@@ -74,7 +84,6 @@ const {
   startPlayback,
   retryPreview,
   canRetryPreview,
-  redrawPreview,
   sound,
 } = await import("../../src/ui/panels/preview/playback.js");
 
@@ -479,7 +488,7 @@ describe("preview playback engine", () => {
 
   it("redraws the frame on screen when its canvas lost it, and keeps the grips meanwhile", async () => {
     const shown = getPreviewGeometry();
-    redrawPreview();
+    gpuBack();
     expect(getPreviewGeometry()).toBe(shown);
     expect(pending.map((p) => p.frame)).toEqual([0]);
     await answer();
@@ -488,7 +497,7 @@ describe("preview playback engine", () => {
 
   it("asks again for a frame that was drawn, or failed, while the canvas was lost", async () => {
     st().setFrame(3);
-    redrawPreview();
+    gpuBack();
     pending.shift()?.resolve();
     await flush();
     expect(transfer).not.toHaveBeenCalled();
@@ -499,7 +508,7 @@ describe("preview playback engine", () => {
     pending.shift()?.reject(new Error("no canvas"));
     await flush();
     expect(pending).toEqual([]);
-    redrawPreview();
+    gpuBack();
     expect(pending.map((p) => p.frame)).toEqual([4]);
     await answer();
     expect(transfer).toHaveBeenCalledTimes(1);
@@ -507,12 +516,12 @@ describe("preview playback engine", () => {
   });
 
   it("redraws a frame by itself once: it may be what ends the GPU process", async () => {
-    redrawPreview();
+    gpuBack();
     expect(pending.map((p) => p.frame)).toEqual([0]);
-    redrawPreview(); // lost again, before the answer
+    gpuBack(); // lost again, before the answer
     await answer();
     expect(transfer).toHaveBeenCalledTimes(1);
-    redrawPreview(); // and after it
+    gpuBack(); // and after it
     expect(pending).toEqual([]);
 
     // a move draws as always, and so does the way back; each may be redrawn once more
@@ -520,53 +529,64 @@ describe("preview playback engine", () => {
       st().setFrame(frame);
       expect(pending.map((p) => p.frame)).toEqual([frame]);
       await answer();
-      redrawPreview();
+      gpuBack();
       expect(pending.map((p) => p.frame)).toEqual([frame]);
       await answer();
-      redrawPreview();
+      gpuBack();
       expect(pending).toEqual([]);
     }
   });
 
   it("loads everything again after a loss: a component's own canvases are lost as well", async () => {
     asked.length = 0;
-    redrawPreview();
+    gpuBack();
     expect(asked).toEqual(["forget", "load"]);
     await answer();
-    // not drawn by itself again, so the next edit has to bring everything
-    redrawPreview();
-    expect(asked).toEqual(["forget", "load", "forget"]);
+    // not drawn by itself again: the next picture, of another frame, has to bring everything
+    gpuBack();
+    expect(pending).toEqual([]);
+    st().setFrame(1);
+    expect(asked).toEqual(["forget", "load", "forget", "load"]);
+    expect(pending.map((p) => p.frame)).toEqual([1]);
+    await answer();
   });
 
-  it("has the load after a time without a canvas bring everything: no loss was heard then", async () => {
+  it("loads everything after a loss without a canvas too, and nothing for a new canvas alone", async () => {
     const canvas = () =>
       ({
         dataset: {},
         getContext: () => ({ transferFromImageBitmap() {} }),
       }) as unknown as HTMLCanvasElement;
     asked.length = 0;
+    attachCanvas(canvas())();
     const detach = attachCanvas(canvas());
-    expect(asked).toEqual([]);
-    detach();
-    attachCanvas(canvas());
-    expect(asked).toEqual(["forget"]);
     await answer();
+    expect(asked).toEqual([]);
+
+    detach();
+    gpuBack();
+    expect(asked).toEqual(["forget", "load"]);
+    expect(pending).toEqual([]);
+    attachCanvas(canvas());
+    expect(pending.map((p) => p.frame)).toEqual([0]);
+    await answer();
+    expect(asked).toEqual(["forget", "load"]);
   });
 
   it("redraws a frame by itself again after a move away and back", async () => {
-    redrawPreview();
+    gpuBack();
     await answer();
     for (const frame of [1, 0]) {
       st().setFrame(frame);
       await answer();
     }
-    redrawPreview();
+    gpuBack();
     expect(pending.map((p) => p.frame)).toEqual([0]);
     await answer();
   });
 
   it("draws an edit of a frame it no longer redraws by itself", async () => {
-    redrawPreview();
+    gpuBack();
     await answer();
     const load = st().project?.load;
     if (!load) throw new Error("no project");
@@ -580,7 +600,7 @@ describe("preview playback engine", () => {
     });
     expect(pending.map((p) => p.frame)).toEqual([0]);
     await answer();
-    redrawPreview();
+    gpuBack();
     expect(pending.map((p) => p.frame)).toEqual([0]);
     await answer();
   });

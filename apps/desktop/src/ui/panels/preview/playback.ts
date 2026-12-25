@@ -34,6 +34,7 @@ import {
 import { layout } from "../../layout/index.js";
 import { notifyAll } from "../../listeners.js";
 import { keepFocusAcross } from "../../look/kit/focus-modality.js";
+import { mainDocument } from "../../look/kit/host-window.js";
 import { setPageComponents } from "../../page-components.js";
 import type { Played } from "../../preview/sound/played.js";
 import { createPreviewSound } from "../../preview/sound/preview-sound.js";
@@ -43,6 +44,7 @@ import { soloTracks } from "../../solo.js";
 import { playStartFrame, type StoreState, useStore } from "../../store.js";
 import { activeRange, type PlayRange } from "../play-range.js";
 import { isDropping, nextFrame, playedFrames, rawFrame } from "./clock.js";
+import { onGpuBack } from "./gpu-back.js";
 import { samePicture } from "./same-picture.js";
 
 /** How long "Dropping frames" stays up after the last late frame, so it doesn't flicker. */
@@ -87,8 +89,6 @@ let retryAll: number | undefined;
 /** What the worker should draw for `loaded`: the same, or its solo view (`drawnOf`). */
 let drawn: LoadPayload | undefined;
 let canvas: { element: HTMLCanvasElement; ctx: ImageBitmapRenderingContext } | undefined;
-/** The canvas was taken back: until the next one, no loss is heard (gpu-back.ts). */
-let unheard = false;
 /** A gesture frame may still show intermediate pixels until this same gesture ends. */
 let inFlight: "gesture" | "frame" | "before-retry" | null = null;
 let loadPending = false;
@@ -167,28 +167,25 @@ function drawnOf(load: LoadPayload): LoadPayload {
 export function attachCanvas(c: HTMLCanvasElement): () => void {
   const ctx = c.getContext("bitmaprenderer");
   canvas = ctx ? { element: c, ctx } : undefined;
-  if (unheard) worker?.forget();
-  unheard = false;
   setShown(null);
   pump();
   return () => {
     if (canvas?.element !== c) return;
     canvas = undefined;
-    unheard = true;
     setShown(null);
   };
 }
 
 /** Loads everything and draws the current frame again: the canvas lost it, and components their own
-    canvases (gpu-back.ts). The grips stay meanwhile.
+    canvases (gpu-back.ts). The grips stay meanwhile. With the Preview closed it only loads.
     Only once for a frame, however late the next loss comes: its own drawing may be what ends the
     GPU process, and would again. */
-export function redrawPreview(): void {
+function redrawPreview(): void {
   worker?.forget();
+  loadPending = true; // before the guard: the next picture, whatever asks for it, needs the load
   const { frame } = store().playback;
   if (frame === redrawn) return;
   redrawn = frame;
-  loadPending = true;
   if (inFlight) inFlight = "before-retry"; // it may have been drawn before the loss
   failedFrame = null;
   shownView = undefined;
@@ -200,6 +197,8 @@ export function startPlayback(): () => void {
   if (running) return () => {};
   running = true;
   const off = useStore.subscribe(sync);
+  // for the app's life: a loss counts with the Preview closed too, a new canvas is none
+  const offGpu = onGpuBack(mainDocument(), redrawPreview);
   const offGesture = subscribeGesture(() => {
     if (inFlight === "gesture") inFlight = "frame";
   });
@@ -210,6 +209,7 @@ export function startPlayback(): () => void {
   sync(store(), { ...store(), project: null, playback: { ...store().playback, playing: false } });
   return () => {
     off();
+    offGpu();
     offSettings();
     offGesture();
     offHistory();

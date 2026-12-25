@@ -194,6 +194,17 @@ const png = (width: number, height = 8) => {
 const openPicture = (picture: Buffer, above: Record<string, unknown>[] = []) =>
   openCounting({ id: "pic", type: "image", path: "assets/pic.png" }, picture, COUNTS, above);
 
+/** The picture as a clip above Counts, whose error placeholder fills the frame. */
+const photo = (modifiers: Record<string, unknown>[] = []) => ({
+  id: "photo",
+  name: "Photo",
+  kind: "visual",
+  clips: [
+    { id: "p", component: "Image", from: 0, duration: 600, props: { asset: "pic" }, modifiers },
+  ],
+});
+const PHOTO_SEEN = `${previewPixel(540, 960)}.join() === "0,255,0,255"`;
+
 async function openCounting(
   asset: { id: string; type: string; path: string },
   bytes: Buffer,
@@ -358,20 +369,8 @@ describe("what the Preview's worker keeps over edits", () => {
       timeout: INTEGRATION_TIMEOUT_MS + slowWritesMs(1, slow),
     },
     async (_name, modifiers) => {
-      // above Counts, whose error placeholder fills the frame
-      const photo = {
-        id: "p",
-        component: "Image",
-        from: 0,
-        duration: 600,
-        props: { asset: "pic" },
-        modifiers,
-      };
-      const { a } = await openPicture(png(400, 400), [
-        { id: "photo", name: "Photo", kind: "visual", clips: [photo] },
-      ]);
-      const seen = `${previewPixel(540, 960)}.join() === "0,255,0,255"`;
-      await a.waitFor(seen, { timeoutMs: OPEN_WAIT_MS, label: "the picture at first" });
+      const { a } = await openPicture(png(400, 400), [photo(modifiers)]);
+      await a.waitFor(PHOTO_SEEN, { timeoutMs: OPEN_WAIT_MS, label: "the picture at first" });
       await a.whenSettled();
       const loads = (await a.ui(told("load"))) as number;
       const draws = (await a.ui(told("drawn"))) as number;
@@ -383,12 +382,12 @@ describe("what the Preview's worker keeps over edits", () => {
       await a.waitFor(`${told("drawn")} > ${draws}`, {
         label: "the frame drawn again, with nothing asked for",
       });
-      await a.waitFor(seen, { label: "the picture back on screen" });
+      await a.waitFor(PHOTO_SEEN, { label: "the picture back on screen" });
 
       await a.ui(`${STORE}.setFrame(1)`);
       await a.whenSettled();
       expect(await a.ui(`${previewCanvas}.dataset.shown`)).toBe("1");
-      expect(await a.ui(seen), "the picture in a new frame, before any edit").toBe(true);
+      expect(await a.ui(PHOTO_SEEN), "the picture in a new frame, before any edit").toBe(true);
       expect([await a.ui(told("load")), await a.ui(told("webgl"))]).toEqual([loads + 1, webgl]);
 
       const again = (await a.ui(told("drawn"))) as number;
@@ -396,7 +395,71 @@ describe("what the Preview's worker keeps over edits", () => {
       expect(await a.ui(told("drawn"))).toBeGreaterThan(again);
       expect([await a.ui(told("load")), await a.ui(told("webgl"))]).toEqual([loads + 1, webgl]);
       expect(await a.ui(told("decoded"))).toBe(1);
-      await a.waitFor(seen, { label: "the picture after an edit" });
+      await a.waitFor(PHOTO_SEEN, { label: "the picture after an edit" });
     },
   );
+
+  it("a change of layout loads nothing again, though the Preview gets a new canvas", {
+    timeout: INTEGRATION_TIMEOUT_MS + slowWritesMs(3, slow),
+  }, async () => {
+    const { a } = await openPicture(png(64));
+    await a.waitFor(`${told("load")} === 1`, { timeoutMs: OPEN_WAIT_MS });
+    await a.whenSettled();
+    const loads: unknown[] = [];
+    for (const id of ["layout.preset.Compact", "layout.toggleFocus", "layout.toggleFocus"]) {
+      await a.ui(`(window.__canvas = ${previewCanvas}, 0)`);
+      await a.ui(`window.__kineticTest.api.runCommand("${id}").then(() => 0)`);
+      await a.waitFor(
+        `${previewCanvas}?.dataset.shown === "0" && ${previewCanvas} !== window.__canvas`,
+        { label: `the frame on a new canvas after ${id}` },
+      );
+      await edit(a, 1, loads.length * 10); // what was forgotten comes with the next load
+      loads.push(await a.ui(told("load")));
+    }
+    expect(loads).toEqual([1, 1, 1]);
+  });
+
+  it("a GPU process lost while the Preview is closed, and again on the same frame: the next picture is right before any edit", {
+    timeout: INTEGRATION_TIMEOUT_MS + slowWritesMs(1, slow),
+  }, async () => {
+    const { a } = await openPicture(png(400, 400), [photo()]);
+    await a.waitFor(PHOTO_SEEN, { timeoutMs: OPEN_WAIT_MS, label: "the picture at first" });
+    await a.whenSettled();
+    const now = async () => ({
+      seen: await a.ui(PHOTO_SEEN),
+      load: await a.ui(told("load")),
+      webgl: await a.ui(told("webgl")),
+    });
+    const first = await now();
+    expect(first).toMatchObject({ seen: true, load: 1 });
+    /** Ends the GPU process and waits until a canvas like the app's own (gpu-back.ts) heard of the
+        next one, and for what the app asked its worker for then. */
+    const loseGpu = async () => {
+      await a.ui(`(() => {
+        const c = (window.__hears = document.createElement("canvas"));
+        c.getContext("2d").fillRect(0, 0, 1, 1);
+        c.addEventListener("contextrestored", () => { window.__hears = null; });
+      })(), 0`);
+      await endGpu(a);
+      await a.waitFor("window.__hears === null", { label: "the page heard of the loss" });
+      await a.whenSettled();
+    };
+
+    await a.ui('(window.__kineticLayout.closePanel("preview"), 0)');
+    await a.waitFor(`!${previewCanvas}`, { label: "the Preview closed" });
+    await loseGpu();
+    await a.ui('(window.__kineticLayout.showPanel("preview"), 0)');
+    await a.waitFor(`${previewCanvas}?.dataset.shown === "0"`, { label: "the Preview open again" });
+    await a.whenSettled();
+    expect(await now()).toEqual({ ...first, load: 2 });
+
+    // the frame was drawn by itself once since the last edit, so it isn't again
+    const drawn = await a.ui(told("drawn"));
+    await loseGpu();
+    expect(await a.ui(told("drawn"))).toBe(drawn);
+    await a.ui(`${STORE}.setFrame(1)`);
+    await a.waitFor(`${previewCanvas}.dataset.shown === "1"`, { label: "another frame" });
+    await a.whenSettled();
+    expect(await now()).toEqual({ ...first, load: 3 });
+  });
 });
