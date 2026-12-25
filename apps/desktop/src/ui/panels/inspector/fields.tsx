@@ -56,7 +56,7 @@ import { Tooltip } from "../../look/kit/Tooltip.js";
 import type { Text } from "../../look/kit/text.js";
 import { useIsCut } from "../../look/kit/use-is-cut.js";
 import { Announce, VisuallyHidden } from "../../look/kit/VisuallyHidden.js";
-import { chooseStarterFont, useStarterFonts } from "../../starter-fonts.js";
+import { chooseStarterFont, useStarterFonts, valueChosen } from "../../starter-fonts.js";
 import { useStore } from "../../store.js";
 import { FontPic } from "../assets/AssetPic.js";
 import { commitCalls, type GestureEdit, gestureEdit, type NumberEdit } from "./inspector-edit.js";
@@ -911,12 +911,14 @@ export function ValueRows({
       />
     );
 
-  const set = (v: unknown) => commitCalls(calls(v));
+  const set = (v: unknown) => {
+    valueChosen(ids, edits.path);
+    commitCalls(calls(v));
+  };
   const setStarterFont = (font: string) => {
     const frame = ctx.playhead();
     void chooseStarterFont(font, {
-      ids,
-      path: [...prop, ...member],
+      ...edits,
       valueOf: ({ clip }) =>
         at(valueAtFrame(at(clip, indexPath(clip, prop)), frame, kind).value, member),
       callsFor: (asset, clips) =>

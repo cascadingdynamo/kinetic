@@ -107,6 +107,37 @@ const give = (...ids: string[]): Parameters<typeof fonts.chooseStarterFont>[1] =
   callsFor: (asset, clips) => clips.map(({ clip }) => setFont(clip.id, asset)),
 });
 
+/** The kit's Select, for a test that chooses in it: what its last list drawn calls. */
+let choose = (_: string) => {};
+function SelectStandIn(p: { onChange: typeof choose }) {
+  choose = p.onChange;
+  return null;
+}
+/** The Inspector's row of a font, or another `assetKind`, for `clips`. */
+function row(
+  { ValueRows }: typeof import("../../src/ui/panels/inspector/fields.js"),
+  prop: string,
+  clips: { id: string; props: object }[],
+  assetKind = "font",
+) {
+  const words = { title: "Source" };
+  const def = { kind: "asset", assetKind, animatable: false, default: "", words };
+  const ctx: RowContext = {
+    clips: clips.map((clip) => ({ clip, visual: true })),
+    frame: 0,
+    length: 300,
+    problems: [],
+    assets: [
+      { id: "p", type: "image", name: "photo.png" },
+      { id: "f", type: "font", name: "Own.ttf" },
+    ],
+    playhead: () => 0,
+    focus: () => {},
+    lit: () => false,
+  };
+  return h(ValueRows, { def: def as unknown as ApiPropDef, prop: ["props", prop], ctx });
+}
+
 describe("choosing a starter font", () => {
   it("adds the asset and sets it on every clip in one change, named as any choice of a font", async () => {
     await fonts.chooseStarterFont("Anton", give("a", "b"));
@@ -163,12 +194,70 @@ describe("choosing a starter font", () => {
       );
     });
 
+    /** The project's own two fonts. */
+    const addOwn = () =>
+      history.applyBatch(
+        ["Own", "Other"].map((id) => ({
+          type: "addAsset",
+          payload: { asset: { id, type: "font", path: `assets/fonts/${id}.ttf` } },
+        })),
+        { by: "you" },
+      );
+
+    describe("made in the Inspector's font list", () => {
+      /** Chooses a font of the project for every clip of `ids`, in the row's own list. */
+      async function pick(font: string, ...ids: string[]) {
+        vi.doMock("../../src/ui/look/kit/Select.js", () => ({ Select: SelectStandIn }));
+        const fields = await import("../../src/ui/panels/inspector/fields.js");
+        const clips = disk().tracks[0]?.clips.filter((c) => ids.includes(c.id)) ?? [];
+        renderToStaticMarkup(row(fields, "font", clips));
+        choose(font);
+      }
+      afterEach(() => {
+        vi.doUnmock("../../src/ui/look/kit/Select.js");
+      });
+
+      it("for clips of which one has that font already", async () => {
+        await addOwn();
+        await history.applyBatch([setFont("a", "Own"), setFont("b", "Other")], { by: "you" });
+        const slow = fonts.chooseStarterFont("Anton", give("a", "b"));
+        await pick("Own", "a", "b");
+        arrives("Anton");
+        await slow;
+        await history.changesAnswered();
+        expect(fontFiles()).toEqual(["Own.ttf", "Own.ttf"]);
+      });
+
+      it("behind an Undo that is still being written", async () => {
+        await addOwn();
+        const text = { clip: "b", path: ["props", "text"], value: "New" };
+        await history.applyBatch([{ type: "setProp", payload: text }], { by: "you" });
+        const slow = fonts.chooseStarterFont("Anton", give("a"));
+        let written = () => {};
+        const held = new Promise<void>((resolve) => {
+          written = resolve;
+        });
+        vi.mocked(window.kinetic.project.applyBatch).mockImplementationOnce((async (
+          ...args: Parameters<typeof main>
+        ) => {
+          await held;
+          return main(...args);
+        }) as never);
+        const undone = history.undo();
+        await pick("Own", "a");
+        arrives("Anton");
+        // the font is there before main has answered the Undo
+        await new Promise((resolve) => setTimeout(resolve));
+        written();
+        await Promise.all([slow, undone]);
+        await history.changesAnswered();
+        expect(fontFiles()).toEqual(["Own.ttf", undefined]);
+        expect(disk().tracks[0]?.clips[1]?.props.text).toBe("Hi");
+      });
+    });
+
     it("of a font the project has, also when that one is taken back again", async () => {
-      const add = ["Own", "Other"].map((id) => ({
-        type: "addAsset",
-        payload: { asset: { id, type: "font", path: `assets/fonts/${id}.ttf` } },
-      }));
-      await history.applyBatch(add, { by: "you" });
+      await addOwn();
       const slow = fonts.chooseStarterFont("Anton", give("a", "b"));
       // not waited for: on a slow disk the font can be there before this change is written
       const later = history.applyBatch([setFont("a", "Own")], { by: "you" });
@@ -249,25 +338,10 @@ it("offers the starter fonts in a font's list alone, also once the page has read
   } as unknown as HTMLDivElement);
   await act(async () => root.render(h(FontList)));
 
-  const { ValueRows } = await import("../../src/ui/panels/inspector/fields.js");
+  const fields = await import("../../src/ui/panels/inspector/fields.js");
   const list = (assetKind: "font" | "image") => {
-    const words = { title: "Source" };
-    const def = { kind: "asset", assetKind, animatable: false, default: "", words };
-    const ctx: RowContext = {
-      clips: [{ clip: { id: "a", props: {} }, visual: true }],
-      frame: 0,
-      length: 300,
-      problems: [],
-      assets: [
-        { id: "p", type: "image", name: "photo.png" },
-        { id: "f", type: "font", name: "Own.ttf" },
-      ],
-      playhead: () => 0,
-      focus: () => {},
-      lit: () => false,
-    };
-    const row = h(ValueRows, { def: def as unknown as ApiPropDef, prop: ["props", "src"], ctx });
-    return [...renderToStaticMarkup(row).matchAll(/<option value="([^"]+)"/g)].map((m) => m[1]);
+    const html = renderToStaticMarkup(row(fields, "src", [{ id: "a", props: {} }], assetKind));
+    return [...html.matchAll(/<option value="([^"]+)"/g)].map((m) => m[1]);
   };
   expect(list("font")).toEqual(["f", "starter:Anton"]);
   expect(list("image")).toEqual(["p"]);

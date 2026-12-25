@@ -96,17 +96,25 @@ interface FontFor {
 
 /** The values each choice whose font is still being copied is to set. */
 const waiting = new Set<Set<string>>();
+const keyOf = (id: string, path: readonly string[]) => JSON.stringify([id, path]);
+
+/** The value at `path` of the clips `ids` was just chosen: a font still being copied for it gives
+    way. Told at the choice: the document doesn't change when a clip has that value already, and
+    shows it late behind an Undo that is still being written. */
+export function valueChosen(ids: readonly string[], path: readonly string[]): void {
+  for (const earlier of waiting) for (const id of ids) earlier.delete(keyOf(id, path));
+}
 
 /** Brings the starter font `font` into the project and sets it for the clips of `to` whose value is
     still what it was: a copy can take long, and a later choice or change wins. The History names
     the change by its calls, as for a font the project has. */
 export async function chooseStarterFont(font: string, to: FontFor): Promise<void> {
-  const keyOf = (id: string) => JSON.stringify([id, to.path]);
   const clipsNow = () => selectedClips(useStore.getState().project?.load.project, to.ids);
-  const valuesNow = () => new Map(clipsNow().map((c) => [keyOf(c.clip.id), to.valueOf(c)]));
+  const valuesNow = () =>
+    new Map(clipsNow().map((c) => [keyOf(c.clip.id, to.path), to.valueOf(c)]));
   const before = valuesNow();
   const mine = new Set(before.keys());
-  for (const earlier of waiting) for (const key of mine) earlier.delete(key);
+  valueChosen(to.ids, to.path);
   waiting.add(mine);
   const stop = useStore.subscribe((now, was) => {
     if (now.project === was.project) return;
@@ -119,7 +127,7 @@ export async function chooseStarterFont(font: string, to: FontFor): Promise<void
   });
   if (path === undefined) return;
   const { id, calls } = fontAsset(useStore.getState().project?.load.project, path);
-  const clips = clipsNow().filter((c) => mine.has(keyOf(c.clip.id)));
+  const clips = clipsNow().filter((c) => mine.has(keyOf(c.clip.id, to.path)));
   const values = to.callsFor(id, clips);
   if (values.length === 0) return; // what it was for is gone, or has another font by now
   const labelText = entryName({ by: "you", calls: values }, historyNames());
