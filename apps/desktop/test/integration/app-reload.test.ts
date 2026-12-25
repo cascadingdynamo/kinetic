@@ -12,6 +12,7 @@ import { INTEGRATION_TIMEOUT_MS, slowWritesMs } from "../helpers/test-timeouts.j
 import {
   type AppHarness,
   EXAMPLE_PROJECT,
+  endGpu,
   INPUT_WAIT_MS,
   launchApp,
   OPEN_WAIT_MS,
@@ -282,17 +283,7 @@ describe("pictures over edits", () => {
       const loads = (await a.ui(told("load"))) as number;
       const draws = (await a.ui(told("drawn"))) as number;
 
-      const pid = await a.gpuPid();
-      if (!pid) throw new Error("the app has no GPU process");
-      process.kill(pid, "SIGKILL");
-      await vi.waitFor(
-        async () => {
-          const now = await a.gpuPid();
-          expect(now).not.toBeNull();
-          expect(now).not.toBe(pid);
-        },
-        { timeout: OPEN_WAIT_MS },
-      );
+      await endGpu(a);
       // the canvas can still hold the old picture here, so the new draw is counted: its answer
       // replaces the picture before the count is told
       await a.waitFor(`${told("drawn")} > ${draws}`, {
