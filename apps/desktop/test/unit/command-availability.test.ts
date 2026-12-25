@@ -168,6 +168,7 @@ const TABLE: Readonly<Record<string, Row>> = {
   "assets.unusedOnly": { project: "needs", panel: "assets" },
   "assets.play": { project: "needs", panel: "assets" },
   "assets.selectClips": { project: "needs", panel: "assets" },
+  "assets.replace": { project: "needs", panel: "assets" },
   "preview.nudgeLeft": { project: "needs", panel: "preview" },
   "preview.nudgeRight": { project: "needs", panel: "preview" },
   "preview.nudgeUp": { project: "needs", panel: "preview" },

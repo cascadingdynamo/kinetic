@@ -34,6 +34,12 @@ vi.mock("../../src/ui/history.js", async (original) => ({
   ...(await original<object>()),
   applyOp,
 }));
+const [findFile, replaceFile] = vi.hoisted(() => [vi.fn(async () => true), vi.fn(async () => {})]);
+vi.mock("../../src/ui/import-files.js", async (original) => ({
+  ...(await original<object>()),
+  findFile,
+  replaceFile,
+}));
 
 import { IconButton } from "../../src/ui/look/kit/IconButton.js";
 import { RowButton } from "../../src/ui/look/kit/RowButton.js";
@@ -54,6 +60,8 @@ const picture = (id: string): AssetRow => ({
 beforeEach(() => {
   placeAsset.mockClear();
   applyOp.mockClear();
+  findFile.mockClear();
+  replaceFile.mockClear();
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -102,6 +110,7 @@ describe("a row", () => {
     const small = of(IconButton).filter((p) => p["size"] === "row");
     const removes = small.filter((p) => p["label"] === "Remove Asset");
     const plays = small.filter((p) => p["label"] === "Play Sound");
+    const finds = small.filter((p) => String(p["label"]).startsWith("Find"));
     const items = of("li");
     for (const each of [buttons, items]) expect(each).toHaveLength(ids.length);
     const call = (p: Props | undefined, name: string, e: object) =>
@@ -122,6 +131,8 @@ describe("a row", () => {
       remove: (i: number, detail: number) => click(removes[i], detail),
       play: (i: number, detail: number) => click(plays[i], detail),
       plays: plays.length,
+      find: (i: number, detail: number) => click(finds[i], detail),
+      finds: finds.map((p) => p["label"]),
       /** A key heard by the row, whatever in it has the focus. */
       key: (
         i: number,
@@ -247,6 +258,32 @@ describe("a row", () => {
     useStore.getState().playAsset(null);
   });
 
+  it("asks by R for another file, and for its own while that is missing, which has a button too", () => {
+    const [folder, name] = ["assets/images/b.png", "b.png"];
+    const lost: AssetRow = { ...picture("b"), name, fullName: folder, uses: 2, file: "missing" };
+    const cut: AssetRow = { ...picture("c"), kind: "audio", file: "unreadable" };
+    const r = rows("a", lost, cut, { ...picture("d"), file: "arriving" });
+    expect(r.finds).toEqual([`Find “${folder}”…`]);
+    r.enter(1);
+    r.find(0, 1);
+    r.find(0, 2);
+    const file = { asset: "b", type: "image", name: folder };
+    expect(findFile.mock.calls).toEqual([[file]]);
+    expect(r.key(1, "Enter", false, ".k-assets-find")).toBe(true);
+    expect(r.key(1, "r")).toBe(true);
+    expect(r.key(1, "r", true)).toBe(true);
+    expect(findFile.mock.calls).toEqual([[file], [file], [file]]);
+    expect(replaceFile).not.toHaveBeenCalled();
+    // one that was just added has no file to replace yet
+    for (const i of [0, 2, 3]) expect(r.key(i, "r")).toBe(true);
+    expect(replaceFile.mock.calls).toEqual([
+      [{ asset: "a", type: "image", name: "a.png" }],
+      [{ asset: "c", type: "audio", name: "c.png" }],
+    ]);
+    expect(findFile).toHaveBeenCalledTimes(3);
+    expect(placeAsset).not.toHaveBeenCalled();
+  });
+
   it("has Enter on its Remove Asset press that, and nothing else", () => {
     const r = rows("a");
     expect(r.key(0, "Enter", false, ".k-assets-remove")).toBe(true);
@@ -280,9 +317,11 @@ describe("a row", () => {
     try {
       r.press(0, pressed);
       move();
-      for (const key of ["Delete", "Backspace", "Enter", "p"]) expect(r.key(0, key)).toBe(true);
+      for (const key of ["Delete", "Backspace", "Enter", "p", "r"])
+        expect(r.key(0, key)).toBe(true);
       expect(applyOp).not.toHaveBeenCalled();
       expect(placeAsset).not.toHaveBeenCalled();
+      expect(replaceFile).not.toHaveBeenCalled();
       expect(useStore.getState().playingAsset).toBeNull();
       expect(r.key(0, "ContextMenu")).toBe(true);
       menu();

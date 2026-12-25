@@ -98,9 +98,11 @@
 .k-assets-row[data-dragged] .k-assets-name {
   color: var(--k-dim);
 }
-/* Play or Stop, over the waveform in the picture's place, on the same ground; seen as Remove Asset
-   is, and as long as the sound plays. Beside the button a press is the row's, as for a drag. */
-.k-assets-play {
+/* Play or Stop over the waveform, or Find File… over a missing file's badge: in the picture's place,
+   on the same ground; seen as Remove Asset is, and Stop as long as the sound plays. Beside the button
+   a press is the row's, as for a drag. */
+.k-assets-play,
+.k-assets-find {
   position: absolute;
   top: calc((var(--k-asset-row-h) - var(--k-asset-pic-h)) / 2);
   left: var(--k-space-2);
@@ -113,7 +115,7 @@
   opacity: 0;
   pointer-events: none;
 }
-.k-assets-playbtn {
+.k-assets-picbtn {
   display: flex;
   pointer-events: auto;
 }
@@ -127,13 +129,14 @@
   opacity: 0;
 }
 .k-assets-play[data-playing],
-.k-assets-row:hover :is(.k-assets-play, .k-assets-remove),
-.k-assets-row:focus-within :is(.k-assets-play, .k-assets-remove) {
+.k-assets-row:hover :is(.k-assets-play, .k-assets-find, .k-assets-remove),
+.k-assets-row:focus-within :is(.k-assets-play, .k-assets-find, .k-assets-remove) {
   opacity: 1;
 }
 /* a touch screen has no pointing */
 @media (hover: none) {
   .k-assets-play,
+  .k-assets-find,
   .k-assets-remove {
     opacity: 1;
   }

@@ -21,7 +21,7 @@ export const checksView = {
   "checks.row.find": {
     text: "Find “{file}”…",
     slot: "menu",
-    note: "Icon button (a magnifying glass) at the end of a Live Checks row about a missing file: asks for the file in the system's file dialog. Its tooltip and accessible name. {file}: the missing file's name, such as logo.png.",
+    note: "Icon button (a magnifying glass) at the end of a Live Checks row about a missing file, and over that file's badge in the Assets panel: asks for the file in the system's file dialog. Its tooltip and accessible name. {file}: the missing file's name, such as logo.png.",
   },
   "checks.filter.button": {
     text: "Filter Checks",

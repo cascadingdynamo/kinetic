@@ -107,6 +107,9 @@ export const whyNotPlayable = (
   r: Pick<AssetRow, "kind" | "file">,
 ): UiText<"description"> | undefined =>
   r.kind === "audio" ? whyNoFile(r) : t("command.assets.play.notSound");
+/** Why its file can't be replaced; undefined when it can. A missing one is found (Find File…). */
+export const whyNotReplaceable = (r: Pick<AssetRow, "file">): UiText<"description"> | undefined =>
+  r.file === "unreadable" ? undefined : whyNoFile(r);
 export const placeable = (r: AssetRow): boolean => whyNotPlaceable(r) === undefined;
 
 const plainLabel = (r: AssetRow): UiText<"aria"> => {

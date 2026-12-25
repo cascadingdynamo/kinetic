@@ -15,12 +15,12 @@ export const importing = {
   "command.file.find": {
     text: "Find File…",
     slot: "menu",
-    note: "Command, in the command palette only while a file of the project is missing, and the History row: asks for the missing file in the system's file dialog. Other missing files that moved along with it are found too.",
+    note: "Command, in the command palette only while a file of the project is missing, the History row, and an item of the right-click menu of a missing file in the Assets panel: asks for the missing file in the system's file dialog. Other missing files that moved along with it are found too.",
   },
   "command.file.find.does": {
     text: "Asks for the missing file “{file}” in the file picker",
     slot: "description",
-    note: "The line under the command palette's list: what Enter does on Find File…. {file}: the name of the project's first missing file, such as logo.png.",
+    note: "The line under the command palette's list: what Enter does on Find File…. {file}: the missing file chosen in the Assets panel, or else the project's first one, such as logo.png.",
   },
   "import.choose": {
     text: "Import Files",
@@ -31,6 +31,11 @@ export const importing = {
     text: "Find “{file}”",
     slot: "title",
     note: "Title of the system's file dialog that Find File… opens (on a Mac, the line at its top). {file}: the missing file's name, such as logo.png.",
+  },
+  "import.replace.title": {
+    text: "Replace “{file}”",
+    slot: "title",
+    note: "Title of the system's file dialog that Replace File… opens (on a Mac, the line at its top). {file}: the name of the asset's file now, such as logo.png.",
   },
   "import.drop.title": {
     text: "Import {count, plural, one {File} other {# Files}}",
@@ -107,6 +112,11 @@ export const importing = {
     slot: "toast",
     note: "Toast after Find File…. {count}: how many missing files are back, the one the user picked and those Kinetic found where they moved along with it.",
   },
+  "import.replaced": {
+    text: "“{file}” replaced",
+    slot: "toast",
+    note: "Toast after Replace File…: the asset has another file, and so has every clip that uses it. {file}: the name of the file it had, shortened when long.",
+  },
   "import.canceled": {
     text: "Import canceled",
     slot: "toast",
@@ -130,22 +140,22 @@ export const importing = {
   "import.find.failed": {
     text: "Couldn't use {file}.",
     slot: "errorWhat",
-    note: "Error toast, first sentence: the file picked for a missing one (Find File…) can't take its place. {file}: the picked file's name, shortened when long. The next sentence says why or what to do.",
+    note: "Error toast, first sentence: the file picked for a missing one (Find File…), or instead of one (Replace File…), can't take its place. {file}: the picked file's name, shortened when long. The next sentence says why or what to do.",
   },
   "import.otherKind.image": {
     text: "Choose a picture.",
     slot: "errorFix",
-    note: "Follows “Couldn't use song.wav.”: the missing file is a picture.",
+    note: "Follows “Couldn't use song.wav.”: the file to find or replace is a picture.",
   },
   "import.otherKind.audio": {
     text: "Choose a sound.",
     slot: "errorFix",
-    note: "Follows “Couldn't use logo.png.”: the missing file is a sound.",
+    note: "Follows “Couldn't use logo.png.”: the file to find or replace is a sound.",
   },
   "import.otherKind.font": {
     text: "Choose a font.",
     slot: "errorFix",
-    note: "Follows “Couldn't use logo.png.”: the missing file is a font.",
+    note: "Follows “Couldn't use logo.png.”: the file to find or replace is a font.",
   },
   "import.mixed.fix": {
     text: "Output has the reason for each.",

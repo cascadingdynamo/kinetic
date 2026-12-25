@@ -47,10 +47,13 @@ import {
   findFile,
   findFileCommand,
   importFiles,
+  replaceFile,
   SHOW_JOB_AFTER_MS,
   shownJobs,
 } from "../../src/ui/import-files.js";
 import { listOutput } from "../../src/ui/output/log.js";
+import { setChosenAsset } from "../../src/ui/panels/assets/chosen.js";
+import { setOnScreenQuery } from "../../src/ui/panels/on-screen.js";
 import { clipAdded } from "../../src/ui/panels/timeline/clip-added.js";
 import { duringSwitch } from "../../src/ui/project.js";
 import { useStore } from "../../src/ui/store.js";
@@ -546,6 +549,57 @@ describe("Find File…", () => {
     expect(command.when?.()).toBe(false);
     await command.run();
     expect(choose).toHaveBeenCalledTimes(1);
+  });
+
+  it("the palette's command asks for the one chosen in the Assets panel, while that is on screen", () => {
+    const command = findFileCommand();
+    const asks = (file: string) =>
+      expect(command.does).toBe(`Asks for the missing file “${file}” in the file picker`);
+    const row = { id: "song", uses: 0, kind: "audio", fullName: "song.wav" } as const;
+    setChosenAsset({ ...row, file: "missing" });
+    const off = setOnScreenQuery(() => true);
+    asks("song.wav");
+    readAgain("logo");
+    asks("logo.png");
+    readAgain("logo", "song");
+    off();
+    asks("logo.png");
+    setChosenAsset(null);
+  });
+});
+
+describe("Replace File…", () => {
+  const file = { asset: "logo", type: "image", name: "logo.png" };
+  beforeEach(() => {
+    show({ ...doc, assets: [{ id: "logo", type: "image", path: "images/logo.png" }] });
+    choose.mockResolvedValue(1);
+  });
+
+  it("asks for this asset's file alone, and says which was replaced, as one entry", async () => {
+    imports([picture(0, { asset: "logo", name: "brand.png" })], [], gives);
+    await replaceFile(file);
+    expect(choose.mock.calls).toEqual([["Replace “logo.png”", { asset: "logo", missing: false }]]);
+    expect(batches.map((b) => [b.label, b.calls.map((c) => c.type)])).toEqual([
+      ["command.assets.replace", ["setAssetPath"]],
+    ]);
+    expect(toasts()).toEqual(["“logo.png” replaced"]);
+  });
+
+  it("with the same file, or a canceled dialog, changes nothing and says nothing", async () => {
+    imports([]);
+    await replaceFile(file);
+    choose.mockResolvedValue(0);
+    await replaceFile(file);
+    expect(window.kinetic.imports.run).toHaveBeenCalledTimes(1);
+    expect(batches).toEqual([]);
+    expect(toasts()).toEqual([]);
+  });
+
+  it("names a file of another kind and says what to choose", async () => {
+    const refused = { name: "song.wav", code: "import.otherKind", message: "English." };
+    refuses({ problem: refused, refused: [refused] });
+    await replaceFile(file);
+    expect(toasts()).toEqual(["Couldn't use song.wav. Choose a picture."]);
   });
 });
 

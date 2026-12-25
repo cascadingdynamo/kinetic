@@ -1,13 +1,14 @@
-/** Select Asset's Clips and Play/Stop Sound (panels/assets/commands.ts): what they do, and when they
+/** Select Asset's Clips, Play/Stop Sound and Replace File… (panels/assets/commands.ts): what they do, and when they
     can't run. */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getCommands,
   matchShortcut,
   runCommand,
   unavailableReason,
 } from "../../src/ui/commands/registry.js";
-import { registerAssetsCommands, setChosenAsset } from "../../src/ui/panels/assets/commands.js";
+import { setChosenAsset } from "../../src/ui/panels/assets/chosen.js";
+import { registerAssetsCommands } from "../../src/ui/panels/assets/commands.js";
 import { setOnScreenQuery } from "../../src/ui/panels/on-screen.js";
 import { useStore } from "../../src/ui/store.js";
 
@@ -44,7 +45,8 @@ afterEach(() => {
   for (const off of offs) off();
   useStore.setState({ project: null });
 });
-const picture = (uses: number) => ({ id: "a", uses, kind: "image", file: "ok" }) as const;
+const picture = (uses: number) =>
+  ({ id: "a", uses, kind: "image", file: "ok", fullName: "a.png" }) as const;
 const reason = (id = "assets.selectClips") => {
   const c = getCommands().find((x) => x.id === id);
   return c && unavailableReason(c);
@@ -83,7 +85,7 @@ describe("Select Asset's Clips", () => {
 });
 
 describe("Play/Stop Sound", () => {
-  const sound = { id: "s", uses: 0, kind: "audio", file: "ok" } as const;
+  const sound = { id: "s", uses: 0, kind: "audio", file: "ok", fullName: "s.wav" } as const;
   it("plays the chosen sound, another in its place, and stops it", async () => {
     for (const [id, playing] of [
       ["s", "s"],
@@ -108,5 +110,35 @@ describe("Play/Stop Sound", () => {
     expect(why()).toBe("Its file is missing");
     setChosenAsset({ ...sound, file: "unreadable" });
     expect(why()).toBe("Its file can't be read");
+  });
+});
+
+describe("Replace File…", () => {
+  it("says why it can't: no asset chosen, a file that is missing, or one just added", () => {
+    const why = () => reason("assets.replace");
+    expect(why()).toBe("No asset chosen in the Assets panel");
+    setChosenAsset(picture(1));
+    expect(why()).toBeUndefined();
+    // what helps then is another file
+    setChosenAsset({ ...picture(1), file: "unreadable" });
+    expect(why()).toBeUndefined();
+    setChosenAsset({ ...picture(1), file: "missing" });
+    expect(why()).toBe("Its file is missing");
+    setChosenAsset({ ...picture(1), file: "arriving" });
+    expect(why()).toBe("Its file is being read");
+  });
+
+  it("asks for a file for the chosen asset, by the name its row has", async () => {
+    const choose = vi.fn(async () => 0);
+    vi.stubGlobal("window", { kinetic: { imports: { choose } } });
+    useStore.setState((s) => ({ project: { ...s.project, sessionId: 1 } as never }));
+    setChosenAsset({ ...picture(1), fullName: "intro/a.png" });
+    await runCommand("assets.replace");
+    await vi.waitFor(() =>
+      expect(choose.mock.calls).toEqual([
+        ["Replace “intro/a.png”", { asset: "a", missing: false }],
+      ]),
+    );
+    vi.unstubAllGlobals();
   });
 });
