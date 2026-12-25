@@ -3,7 +3,9 @@
  * fonts the project has, each a row of one height with its picture (`AssetPic`), or a badge there
  * when its file is missing or unreadable, its name, and at the end the number of clips using it, or Remove
  * Asset while none does. Enter, a double-click or a drag puts one on the Timeline (`placeAsset`).
- * A row's menu (right-click, Shift+F10 or the Menu key) does what Enter, Shift+Enter and Delete do.
+ * A row's menu (right-click, Shift+F10 or the Menu key) does what Enter, P, Shift+Enter and Delete do.
+ * A sound plays by itself from the button over its waveform, one at a time and only while its row is
+ * in the list and the panel on screen (`playingAsset` in the store).
  * The bar's Sort and Filter menu orders the list and can show only what no clip uses.
  *
  * The list is one tab stop (arrows, Home and End move in it), and only the rows in view are drawn.
@@ -39,7 +41,14 @@ import { eventToShortcut, formatShortcut } from "../../commands/keys.js";
 import { commandName, getCommands, runCommand } from "../../commands/registry.js";
 import { applyOp, awaitedAssets } from "../../history.js";
 import { chooseAndImport } from "../../import-files.js";
-import { CloseIcon, FilterIcon, PlusIcon, SelectClipIcon } from "../../look/icons.js";
+import {
+  CloseIcon,
+  FilterIcon,
+  PlayIcon,
+  PlusIcon,
+  SelectClipIcon,
+  StopIcon,
+} from "../../look/icons.js";
 import { Badge, BadgeSlot } from "../../look/kit/Badge.js";
 import { Button } from "../../look/kit/Button.js";
 import { EmptyState } from "../../look/kit/EmptyState.js";
@@ -55,6 +64,7 @@ import { Announce, VisuallyHidden } from "../../look/kit/VisuallyHidden.js";
 import { pageComponents, subscribePageComponents } from "../../page-components.js";
 import { useSetting } from "../../settings/use-setting.js";
 import { allProblems, useStore } from "../../store.js";
+import { isOnScreen, subscribeOnScreen } from "../on-screen.js";
 import type { Dragged } from "../timeline/model/import-clips.js";
 import type { PointerPlace } from "../timeline/model/landing.js";
 import { placeAsset } from "../timeline/place-asset.js";
@@ -70,8 +80,16 @@ import {
   rowsInView,
   sorted,
   whyNotPlaceable,
+  whyNotPlayable,
 } from "./assets-view.js";
-import { SELECT_CLIPS_KEY, selectClipsOf, setChosenAsset, setUnusedOnly } from "./commands.js";
+import {
+  PLAY_KEY,
+  SELECT_CLIPS_KEY,
+  selectClipsOf,
+  setChosenAsset,
+  setUnusedOnly,
+  togglePlaying,
+} from "./commands.js";
 
 /** Rows drawn above and below those in view. */
 const SPARE = 4;
@@ -88,8 +106,9 @@ function remove(row: AssetRow): void {
   useStore.getState().toast(t("app.error.toast", { what, fix }), "bad");
 }
 
-function menuItems(row: AssetRow): MenuEntry[] {
+function menuItems(row: AssetRow, playing: boolean): MenuEntry[] {
   const why = whyNotPlaceable(row);
+  const silent = whyNotPlayable(row);
   return [
     {
       label: t("assets.place"),
@@ -97,6 +116,16 @@ function menuItems(row: AssetRow): MenuEntry[] {
       ...(why ? { disabled: true, hint: why } : {}),
       onSelect: () => place(row),
     },
+    ...(row.kind === "audio"
+      ? [
+          {
+            label: playing ? t("assets.stop") : t("assets.play"),
+            shortcut: formatShortcut(PLAY_KEY),
+            ...(silent ? { disabled: true, hint: silent } : {}),
+            onSelect: () => togglePlaying(row),
+          },
+        ]
+      : []),
     {
       label: t("command.assets.selectClips"),
       shortcut: formatShortcut(SELECT_CLIPS_KEY),
@@ -303,14 +332,15 @@ export function AssetList({
   }, [sort, focused]);
 
   // The keyboard moves to the tab stop's row after a key moved it, and when the row it was on goes
-  // (Remove Asset, an Undo). One that is only hidden (Unused Only, as it got a clip) leaves it to
+  // (Remove Asset, an Undo) or a button in it does. One that is only hidden (Unused Only, as it got a clip) leaves it to
   // the box around the list: on another row, a second Enter would add an asset nobody chose.
   const moved = useRef(false);
   useLayoutEffect(() => {
     if (!list.current?.isConnected) return;
     const el = focused.current;
     const gone = el !== null && !el.isConnected;
-    if (gone && all.some((r) => r.key === current?.key)) {
+    const has = (list: readonly AssetRow[]) => list.some((r) => r.key === current?.key);
+    if (gone && has(all) && !has(rows)) {
       setActive(false);
       return;
     }
@@ -325,6 +355,7 @@ export function AssetList({
   });
 
   const { drag, dragging, start } = useRowDrag();
+  const playing = useStore((s) => s.playingAsset);
   // a row's menu, which goes with the row
   const [menu, setMenu] = useState<{ key: string; at: { x: number; y: number } } | null>(null);
   const menuRow = menu && rows.find((r) => r.key === menu.key);
@@ -388,7 +419,9 @@ export function AssetList({
               // a dragged row is the pointer's: these do nothing, here or in the app; Esc ends the drag
               if (
                 dragging.current &&
-                (forMenu || ["Enter", "Delete", "Backspace"].includes(e.key))
+                (forMenu ||
+                  ["Enter", "Delete", "Backspace"].includes(e.key) ||
+                  eventToShortcut(e.nativeEvent) === PLAY_KEY)
               ) {
                 e.preventDefault();
                 return;
@@ -408,13 +441,20 @@ export function AssetList({
                 if (!e.repeat) selectClipsOf(row.id);
                 return;
               }
+              if (eventToShortcut(e.nativeEvent) === PLAY_KEY) {
+                e.preventDefault();
+                if (!e.repeat) togglePlaying(row);
+                return;
+              }
               if (e.shiftKey) return;
               if (e.key === "Enter") {
                 // here, not by the button's click: after a mouse click the app's own Enter would
                 // come first
                 e.preventDefault();
                 if (e.repeat) return;
-                if ((e.target as Element).closest(".k-assets-remove")) remove(row);
+                const on = e.target as Element;
+                if (on.closest(".k-assets-remove")) remove(row);
+                else if (on.closest(".k-assets-play")) togglePlaying(row);
                 else if (placeable(row)) place(row);
                 return;
               }
@@ -433,14 +473,14 @@ export function AssetList({
             }}
           >
             <Tooltip
-              title={assetLabel(row)}
+              title={assetLabel(row, row.id === playing)}
               placement="side"
               describe={false}
               disabled={drag !== null}
             >
               <RowButton
                 className="k-assets-cells"
-                label={assetLabel(row)}
+                label={assetLabel(row, row.id === playing)}
                 describedBy={hintId}
                 tabIndex={i === stop ? 0 : -1}
                 disabled={!placeable(row)}
@@ -462,6 +502,30 @@ export function AssetList({
                 <RowBody row={row} seen={view.on && i >= view.from && i < view.to} />
               </RowButton>
             </Tooltip>
+            {whyNotPlayable(row) === undefined && (
+              // over the waveform; out of the tree (P does the same from the row)
+              <span
+                className="k-assets-play"
+                data-playing={row.id === playing ? "" : undefined}
+                aria-hidden="true"
+              >
+                <span className="k-assets-playbtn">
+                  <IconButton
+                    size="row"
+                    icon={row.id === playing ? <StopIcon /> : <PlayIcon />}
+                    label={row.id === playing ? t("assets.stop") : t("assets.play")}
+                    shortcut={formatShortcut(PLAY_KEY)}
+                    on={row.id === playing}
+                    tabIndex={-1}
+                    onClick={(e) => {
+                      clicked.current = null;
+                      // a double-click plays: its second one would stop it
+                      if (e.detail <= 1 && !entered.missed(e, row.key)) togglePlaying(row);
+                    }}
+                  />
+                </span>
+              </span>
+            )}
             {row.uses === 0 && (
               // over the count's place; out of the tree (Delete does the same from the row)
               <span className="k-assets-remove" aria-hidden="true">
@@ -486,7 +550,7 @@ export function AssetList({
         <Menu
           at={menu.at}
           label={assetLabel(menuRow)}
-          items={menuItems(menuRow)}
+          items={menuItems(menuRow, menuRow.id === playing)}
           onClose={closeMenu}
         />
       )}
@@ -563,6 +627,27 @@ function said(count: number, searching: boolean, unusedOnly: boolean): string {
   return count ? t("assets.unused.found", { count }) : t("assets.unused.none");
 }
 
+/** Stops the sound that plays once nobody sees its row's Stop: the row left the list `rows` or can't
+    be played any more, or the panel went off screen. */
+function useSoundStops(rows: readonly AssetRow[]): void {
+  const playing = useStore((s) => s.playingAsset);
+  const lost =
+    playing !== null && !rows.some((r) => r.id === playing && whyNotPlayable(r) === undefined);
+  useLayoutEffect(() => {
+    if (lost) useStore.getState().playAsset(null);
+  }, [lost]);
+  useEffect(() => {
+    const stop = () => useStore.getState().playAsset(null);
+    const off = subscribeOnScreen(() => {
+      if (!isOnScreen("assets")) stop();
+    });
+    return () => {
+      off();
+      stop();
+    };
+  }, []);
+}
+
 /** A project's assets; made afresh for each project opened, so a search doesn't outlive it. */
 function Assets() {
   const project = useStore((s) => s.project);
@@ -586,6 +671,7 @@ function Assets() {
   const [query, setQuery] = useState("");
   const found = matching(ordered, query);
   const shown = unusedOnly ? found.filter((r) => r.uses === 0) : found;
+  useSoundStops(shown);
   // what the import started here added: a search that hides any of it goes, then the list scrolls
   // to the first (Unused Only hides none of it: no clip uses a new asset yet)
   const [added, setAdded] = useState<string[]>([]);

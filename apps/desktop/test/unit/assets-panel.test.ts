@@ -27,6 +27,8 @@ vi.mock("../../src/ui/panels/timeline/place-asset.js", async (original) => ({
   ...(await original<object>()),
   placeAsset,
 }));
+// it can't be rendered to a string
+vi.mock("../../src/ui/panels/timeline/waveform/use-wave.js", () => ({ useSpareWave() {} }));
 const applyOp = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("../../src/ui/history.js", async (original) => ({
   ...(await original<object>()),
@@ -97,7 +99,9 @@ describe("a row", () => {
     renderToStaticMarkup(createElement(AssetList, { rows: ids, focused: { current: null } }));
     const of = (type: unknown) => drawn.filter((x) => x.type === type).map((x) => x.props);
     const buttons = of(RowButton);
-    const removes = of(IconButton).filter((p) => p["size"] === "row");
+    const small = of(IconButton).filter((p) => p["size"] === "row");
+    const removes = small.filter((p) => p["label"] === "Remove Asset");
+    const plays = small.filter((p) => p["label"] === "Play Sound");
     const items = of("li");
     for (const each of [buttons, items]) expect(each).toHaveLength(ids.length);
     const call = (p: Props | undefined, name: string, e: object) =>
@@ -116,9 +120,17 @@ describe("a row", () => {
       enter: (i: number) => call(items[i], "onPointerEnter", {}),
       click: (i: number, detail: number, x?: number) => click(buttons[i], detail, x),
       remove: (i: number, detail: number) => click(removes[i], detail),
+      play: (i: number, detail: number) => click(plays[i], detail),
+      plays: plays.length,
       /** A key heard by the row, whatever in it has the focus. */
-      key: (i: number, key: string, repeat = false, onRemove = false, shiftKey = false) => {
-        const target = { closest: () => (onRemove ? {} : null) };
+      key: (
+        i: number,
+        key: string,
+        repeat = false,
+        on: string | false = false,
+        shiftKey = false,
+      ) => {
+        const target = { closest: (s: string) => (s === on ? {} : null) };
         const e = { key, repeat, shiftKey, target, preventDefault: vi.fn() };
         call(items[i], "onKeyDown", { ...e, nativeEvent: e });
         return e.preventDefault.mock.calls.length > 0;
@@ -214,10 +226,31 @@ describe("a row", () => {
     }
   });
 
+  it("of a sound plays and stops by its button and P, once a press; no other row has either", () => {
+    const sound = (id: string): AssetRow => ({ ...picture(id), kind: "audio" });
+    const r = rows(sound("a"), "b", { ...sound("c"), file: "unreadable" });
+    const playing = () => useStore.getState().playingAsset;
+    expect(r.plays).toBe(1);
+    r.enter(0);
+    r.play(0, 1);
+    r.play(0, 2);
+    expect(playing()).toBe("a");
+    expect(r.key(0, "p", true)).toBe(true);
+    expect(playing()).toBe("a");
+    expect(r.key(0, "p")).toBe(true);
+    expect(playing()).toBeNull();
+    expect(r.key(0, "Enter", false, ".k-assets-play")).toBe(true);
+    expect(playing()).toBe("a");
+    for (const other of [1, 2]) expect(r.key(other, "p")).toBe(true);
+    expect(playing()).toBe("a");
+    expect(placeAsset).not.toHaveBeenCalled();
+    useStore.getState().playAsset(null);
+  });
+
   it("has Enter on its Remove Asset press that, and nothing else", () => {
     const r = rows("a");
-    expect(r.key(0, "Enter", false, true)).toBe(true);
-    expect(r.key(0, "Enter", true, true)).toBe(true);
+    expect(r.key(0, "Enter", false, ".k-assets-remove")).toBe(true);
+    expect(r.key(0, "Enter", true, ".k-assets-remove")).toBe(true);
     expect(applyOp).toHaveBeenCalledTimes(1);
     expect(placeAsset).not.toHaveBeenCalled();
   });
@@ -230,7 +263,7 @@ describe("a row", () => {
 
   it("being dragged leaves its keys and its menu without effect, also before it is drawn anew", () => {
     // rendered once, so these are the handlers from before the drag, as for a key right after a move
-    const r = rows("a");
+    const r = rows({ ...picture("a"), kind: "audio" });
     const { off, pressed, move, esc } = page();
     // a menu asks where the pointer is
     const opened = vi.fn(() => 0);
@@ -247,9 +280,10 @@ describe("a row", () => {
     try {
       r.press(0, pressed);
       move();
-      for (const key of ["Delete", "Backspace", "Enter"]) expect(r.key(0, key)).toBe(true);
+      for (const key of ["Delete", "Backspace", "Enter", "p"]) expect(r.key(0, key)).toBe(true);
       expect(applyOp).not.toHaveBeenCalled();
       expect(placeAsset).not.toHaveBeenCalled();
+      expect(useStore.getState().playingAsset).toBeNull();
       expect(r.key(0, "ContextMenu")).toBe(true);
       menu();
       expect(opened).not.toHaveBeenCalled();

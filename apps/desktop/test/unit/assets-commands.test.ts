@@ -1,4 +1,5 @@
-/** Select Asset's Clips (panels/assets/commands.ts): which clips it takes, and when it can't run. */
+/** Select Asset's Clips and Play/Stop Sound (panels/assets/commands.ts): what they do, and when they
+    can't run. */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   getCommands,
@@ -43,20 +44,21 @@ afterEach(() => {
   for (const off of offs) off();
   useStore.setState({ project: null });
 });
-const reason = () => {
-  const c = getCommands().find((x) => x.id === "assets.selectClips");
+const picture = (uses: number) => ({ id: "a", uses, kind: "image", file: "ok" }) as const;
+const reason = (id = "assets.selectClips") => {
+  const c = getCommands().find((x) => x.id === id);
   return c && unavailableReason(c);
 };
 
 describe("Select Asset's Clips", () => {
   it("takes those of locked and hidden tracks too, as a click on the Timeline does", async () => {
-    setChosenAsset({ id: "a", uses: 3 });
+    setChosenAsset(picture(3));
     await runCommand("assets.selectClips");
     expect(useStore.getState().selection.clips).toEqual(["one", "two", "three"]);
   });
 
   it("has its key in the list only: on the panel's buttons it is the button's", () => {
-    setChosenAsset({ id: "a", uses: 3 });
+    setChosenAsset(picture(3));
     const pressed = (inList: boolean) =>
       matchShortcut({
         key: "Enter",
@@ -73,9 +75,38 @@ describe("Select Asset's Clips", () => {
 
   it("says why it can't: no asset chosen, or no clip uses it", () => {
     expect(reason()).toBe("No asset chosen in the Assets panel");
-    setChosenAsset({ id: "a", uses: 0 });
+    setChosenAsset(picture(0));
     expect(reason()).toBe("No clip uses this asset");
-    setChosenAsset({ id: "a", uses: 3 });
+    setChosenAsset(picture(3));
     expect(reason()).toBeUndefined();
+  });
+});
+
+describe("Play/Stop Sound", () => {
+  const sound = { id: "s", uses: 0, kind: "audio", file: "ok" } as const;
+  it("plays the chosen sound, another in its place, and stops it", async () => {
+    for (const [id, playing] of [
+      ["s", "s"],
+      ["z", "z"],
+      ["z", null],
+    ] as const) {
+      setChosenAsset({ ...sound, id });
+      await runCommand("assets.play");
+      expect(useStore.getState().playingAsset).toBe(playing);
+    }
+  });
+
+  it("says why it can't: no sound, or no file to play", () => {
+    const why = () => reason("assets.play");
+    expect(why()).toBe("No asset chosen in the Assets panel");
+    setChosenAsset(picture(0));
+    expect(why()).toBe("Only sounds can be played");
+    setChosenAsset(sound);
+    expect(why()).toBeUndefined();
+    // the same row, whose file went
+    setChosenAsset({ ...sound, file: "missing" });
+    expect(why()).toBe("Its file is missing");
+    setChosenAsset({ ...sound, file: "unreadable" });
+    expect(why()).toBe("Its file can't be read");
   });
 });

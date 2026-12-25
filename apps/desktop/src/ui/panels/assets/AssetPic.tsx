@@ -16,8 +16,8 @@ import { wantThumb } from "./thumbnails.js";
 const COLUMNS = 22;
 
 function SoundPic({ id, seen }: { id: string; seen: boolean }) {
-  // no wish while the Preview plays: reading a long sound would hold it up
-  const playing = useStore((s) => s.playback.playing);
+  // no wish while the Preview or a sound plays: reading a long one would hold it up
+  const playing = useStore((s) => s.playback.playing || s.playingAsset !== null);
   const wave = useSpareWave(id, seen && !playing);
   const heights = useMemo(
     () =>

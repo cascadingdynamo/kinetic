@@ -165,6 +165,7 @@ const TABLE: Readonly<Record<string, Row>> = {
   "assets.sortKind": { project: "needs", panel: "assets" },
   "assets.sortNewest": { project: "needs", panel: "assets" },
   "assets.unusedOnly": { project: "needs", panel: "assets" },
+  "assets.play": { project: "needs", panel: "assets" },
   "assets.selectClips": { project: "needs", panel: "assets" },
   "preview.nudgeLeft": { project: "needs", panel: "preview" },
   "preview.nudgeRight": { project: "needs", panel: "preview" },

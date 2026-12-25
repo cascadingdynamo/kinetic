@@ -3,7 +3,7 @@
  * rows and their states, an asset put on the Timeline by the keyboard, a double-click and a drag,
  * a lane that refuses it, a row's menu, badges over an edit, Remove Asset and what a second click or
  * Delete does there, the empty panel, a list of a thousand, its order and Unused Only, an asset's
- * clips selected from its row, the rows' pictures: what is drawn for each kind, and how much is decoded for them, and a placed picture
+ * clips selected from its row, a sound played there (its samples: app-preview-sound.test.ts), the rows' pictures: what is drawn for each kind, and how much is decoded for them, and a placed picture
  * exchanged for one of another shape (#438).
  */
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -26,6 +26,8 @@ import { timelineProject } from "./timeline-project.js";
 import { STORE, TL, timelineWindows } from "./timeline-window.js";
 
 const slow = Number(process.env.KINETIC_SLOW_IO || 0);
+/** An existing folder to save assets-play-<off|on>.png to. */
+const SHOTS = process.env.KINETIC_SHOTS_DIR;
 /** For a test that makes `writes` project writes. */
 const room = (writes: number) => INTEGRATION_TIMEOUT_MS + slowWritesMs(writes, slow);
 const wait = { timeoutMs: INPUT_WAIT_MS + slowWritesMs(1, slow) };
@@ -353,8 +355,7 @@ describe("the Assets panel", () => {
     await a.waitFor(`${FOCUSED} === "voice"`);
     press(a, "F10", ["shift"]);
     await a.waitFor(MENU_OPEN);
-    press(a, "Down");
-    press(a, "Down");
+    for (let i = 0; i < 3; i++) press(a, "Down");
     await a.waitFor(`document.activeElement === ${item("Remove Asset")}`);
     press(a, "Enter");
     await a.waitFor(`!${row("voice")}`, wait);
@@ -1165,6 +1166,187 @@ const countDecodes = (a: AppHarness) =>
     window.createImageBitmap = (...o) => { window.__decodes++; return make(...o); };
     return 0; })()`);
 const shown = (id: string) => `${row(id)}?.querySelector("canvas:not([hidden])")`;
+
+describe("a sound played in the panel", () => {
+  const PLAYS = `${STORE}.playingAsset`;
+  const playOf = (id: string) => `${row(id)}.querySelector(".k-assets-play button")`;
+  const LONG = { id: "long", type: "audio", path: "assets/audio/long.wav" };
+  const name = (a: AppHarness, id: string) => a.ui(`${button(id)}.getAttribute("aria-label")`);
+  const run = (a: AppHarness, id: string) =>
+    a.ui(`window.__kineticTest.api.runCommand("${id}").then(() => 0)`);
+
+  it("by its button, P and its menu, one at a time, and moves nothing", {
+    timeout: room(1),
+  }, async () => {
+    const a = await open(
+      [...FILES.slice(0, 2), LONG],
+      [{ id: "s", asset: "voice", from: 0, duration: 30 }],
+      { "audio/long.wav": wavFile(60) },
+    );
+    const { dir } = (await a.ui(`({ dir: ${STORE}.project.dir })`)) as { dir: string };
+    const file = () => readFileSync(join(dir, "project.json"), "utf8");
+    const history = "window.__kineticTest.history.entries().length";
+    await a.whenSettled();
+    const before = { file: file(), history: await a.ui(history) };
+    const places = `[...document.querySelectorAll('${PANEL} :is([data-asset-pic], .k-assets-name, [data-badge-slot])')]
+      .map((x) => { const r = x.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].join(); })`;
+    const still = await a.ui(places);
+    // unseen until its row is pointed at, and none for a picture
+    expect(
+      await a.ui(`[...document.querySelectorAll('${PANEL} .k-assets-play')]
+      .map((x) => [x.closest("[data-asset]").dataset.asset, getComputedStyle(x).opacity].join())`),
+    ).toEqual(["voice,0", "long,0"]);
+    await a.ui(
+      `(window.blocks = [], window.__kineticPreview.sound.watch = (b) => window.blocks.push(b.pos), 0)`,
+    );
+
+    await a.ui(`${STORE}.play()`);
+    await clickOn(a, { js: playOf("long") });
+    await a.waitFor(`${PLAYS} === "long"`);
+    expect(await a.ui(`${STORE}.playback.playing`)).toBe(false);
+    await a.waitFor("window.blocks.lastIndexOf(0) >= 0 && window.blocks.length > 3");
+    await a.settle();
+    expect(await name(a, "long")).toBe("long.wav, Sound, Not Used, Playing");
+    expect(await a.ui(`${playOf("long")}.getAttribute("aria-label")`)).toBe("Stop Sound");
+    expect(await a.ui(places)).toEqual(still);
+
+    // after the mouse click, and with the pointer elsewhere it still shows
+    press(a, "P");
+    await a.waitFor(`${PLAYS} === null`);
+    expect(await name(a, "long")).toBe("long.wav, Sound, Not Used");
+    press(a, "P");
+    await a.waitFor(`${PLAYS} === "long"`);
+    await a.ui(`(document.querySelector('${PANEL} input').focus(), 0)`);
+    await clickOn(a, { js: `document.querySelector('${PANEL} input')` });
+    await a.settle();
+    expect(await a.ui(`getComputedStyle(${playOf("long")}.parentElement).opacity`)).toBe("1");
+
+    // the other one takes its place, and ends by itself after its second: noted as it happens, as a
+    // busy computer may look only after that
+    await a.ui(`(window.played = [], window.__kineticPreview.store.subscribe(
+      (s, was) => s.playingAsset !== was.playingAsset && window.played.push(s.playingAsset)), 0)`);
+    await clickOn(a, { js: button("voice") });
+    press(a, "P");
+    await a.waitFor("window.played.length === 2", { label: "its end", timeoutMs: 30_000 });
+    expect(await a.ui("window.played")).toEqual(["voice", null]);
+    expect(await name(a, "voice")).toBe("voice.wav, Sound, Used by 1 Clip");
+
+    // by keyboard alone: once a press, though the key is a command's too
+    await a.ui(`(${button("photo")}.focus(), 0)`);
+    press(a, "End");
+    await a.waitFor(`${FOCUSED} === "long"`);
+    press(a, "P");
+    await a.waitFor(`${PLAYS} === "long"`);
+    press(a, "F10", ["shift"]);
+    const item = `[...document.querySelectorAll('[role="menu"] [role="menuitem"]')].find((x) => x.textContent.startsWith("Stop Sound"))`;
+    await a.waitFor(`!!${item}`);
+    await clickOn(a, { js: item });
+    await a.waitFor(`${PLAYS} === null`);
+    await run(a, "assets.play");
+    await a.waitFor(`${PLAYS} === "long"`);
+
+    // the Preview takes over
+    await run(a, "playback.toggle");
+    await a.waitFor(`${STORE}.playback.playing && ${PLAYS} === null`);
+    await run(a, "playback.toggle");
+    await a.whenSettled();
+    expect({ file: file(), history: await a.ui(history) }).toEqual(before);
+    expect(await a.ui(`${CLIPS}.length`)).toBe(1);
+    expect(await a.errors()).toEqual([]);
+  });
+
+  it("stops when its row leaves the list, or the panel the screen, or the project closes", {
+    timeout: room(3),
+  }, async () => {
+    const a = await open([...FILES.slice(0, 2), LONG], [], { "audio/long.wav": wavFile(60) });
+    const play = async () => {
+      await a.ui(`${STORE}.playAsset("long")`);
+      await a.settle();
+      expect(await a.ui(PLAYS)).toBe("long");
+    };
+    await play();
+    await a.ui(`(document.querySelector('${PANEL} input').focus(), 0)`);
+    typeText(a, "photo");
+    await a.waitFor(`${PLAYS} === null`, { label: "a search hid it" });
+    press(a, "Escape");
+    await a.waitFor(`!!${row("long")}`);
+
+    await play();
+    await run(a, "window.show.checks");
+    await a.waitFor(`${PLAYS} === null`, { label: "another tab in front" });
+    await run(a, "window.show.assets");
+
+    await play();
+    await a.ui(`(${button("long")}.focus(), 0)`);
+    press(a, "Delete");
+    await a.waitFor(`!${row("long")}`, wait);
+    expect(await a.ui(PLAYS)).toBeNull();
+    await a.ui(`${STORE}.playAsset("voice")`);
+    await a.whenSettled();
+    await run(a, "file.close");
+    await a.waitFor(`${STORE}.project === null`);
+    expect(await a.ui(PLAYS)).toBeNull();
+    expect(await a.errors()).toEqual([]);
+  });
+
+  it("shows over the waveform, whose place still starts a drag", { timeout: room(1) }, async () => {
+    const a = await open([...FILES.slice(0, 2), LONG], [], { "audio/long.wav": wavFile(60) });
+    const pic = `${row("long")}.querySelector("[data-asset-pic]")`;
+    const [x, y] = await centre(a, pic);
+    const at = (dx: number) =>
+      a.ui(`!!document.elementFromPoint(${x + dx}, ${y}).closest(".k-assets-play")`);
+    expect([await at(-18), await at(0), await at(18)]).toEqual([false, true, false]);
+    const boxes = (await a.ui(`(() => { const r = ${pic}.getBoundingClientRect();
+      const b = ${playOf("long")}.getBoundingClientRect();
+      return [b.width, b.height, b.x + b.width / 2 - r.x - r.width / 2, b.y + b.height / 2 - r.y - r.height / 2]; })()`)) as number[];
+    expect(boxes).toEqual([24, 24, 0, 0]);
+    if (!SHOTS) return;
+    await a.whenSettled();
+    writeFileSync(join(SHOTS, "assets-play-off.png"), await a.capture());
+    await clickOn(a, { js: playOf("long") });
+    await a.settle();
+    writeFileSync(join(SHOTS, "assets-play-on.png"), await a.capture());
+  });
+
+  it("that can't be read gets the badge in its row, no toast, and the keyboard stays there; one that breaks off gets a toast", {
+    timeout: room(0),
+  }, async () => {
+    const whole = wavFile(3);
+    const a = await open(
+      [
+        ...FILES.slice(0, 2),
+        { id: "bad", type: "audio", path: "assets/audio/bad.wav" },
+        { id: "cut", type: "audio", path: "assets/audio/cut.wav" },
+      ],
+      [],
+      {
+        "audio/bad.wav": Buffer.from("this is no sound".repeat(500)),
+        "audio/cut.wav": whole.subarray(0, whole.length / 3),
+      },
+    );
+    // on no clip, nobody has tried it yet
+    await clickOn(a, { js: playOf("bad") });
+    await a.waitFor(`!!${row("bad")}.querySelector('[data-badge="asset-unreadable"]')`, {
+      timeoutMs: OPEN_WAIT_MS,
+      label: "it was tried",
+    });
+    await a.waitFor(`${PLAYS} === null`);
+    expect(await name(a, "bad")).toBe("bad.wav, Sound, Not Used, File Unreadable");
+    expect(await a.ui(`${playOf("bad")}`)).toBeNull();
+    expect(await a.ui(`${STORE}.toasts.length`)).toBe(0);
+    await a.waitFor(`document.activeElement === ${button("bad")}`);
+
+    // the button under the pointer has just gone: a click on another row within that frame is ignored
+    await a.settle();
+    await clickOn(a, { js: playOf("cut") });
+    await a.waitFor(`${STORE}.toasts.length > 0`, { label: "its break", timeoutMs: 30_000 });
+    expect(await a.ui(`${STORE}.toasts.map((x) => x.text)`)).toEqual([
+      "Couldn't play cut.wav to the end. Replace it with a copy that plays in full.",
+    ]);
+    expect(await a.ui(PLAYS)).toBeNull();
+    expect(await name(a, "cut")).toBe("cut.wav, Sound, Not Used");
+  });
+});
 
 describe("the rows' pictures", () => {
   it("shows a JPEG, a PNG, a turned photo upright, a sound and a font; a broken file its icon", {

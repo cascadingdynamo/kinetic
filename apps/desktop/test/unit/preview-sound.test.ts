@@ -16,7 +16,7 @@ import { type Played, partsAt, playedLength } from "../../src/ui/preview/sound/p
 import { type Sent, SoundPlayer } from "../../src/ui/preview/sound/player.js";
 import { createPreviewSound, hasSound } from "../../src/ui/preview/sound/preview-sound.js";
 import { loadSettings } from "../../src/ui/settings/registry.js";
-import type { StoreState } from "../../src/ui/store.js";
+import { type StoreState, useStore } from "../../src/ui/store.js";
 import { FakeWebAudio } from "../helpers/fake-web-audio.js";
 
 /** Called for each mix, so a test can let it take time. */
@@ -219,6 +219,8 @@ describe("the player", () => {
     resting: boolean;
     /** Each `mute` it was asked for, and the blocks it had then. */
     muted: [on: boolean, blocks: number][];
+    /** The sample being heard at each of them. */
+    mutedAt: number[];
     /** The first sample that isn't rendered yet. */
     time: () => number;
     /** What a loudspeaker plays of it in all, if nothing more happens. */
@@ -252,6 +254,7 @@ describe("the player", () => {
       began: now,
       resting: true,
       muted: [],
+      mutedAt: [],
       time: () => Math.ceil(time() * 48),
       line: () => context.line(),
       meant: [new Float32Array(LENGTH), new Float32Array(LENGTH)],
@@ -287,6 +290,7 @@ describe("the player", () => {
       mute: (on, at) => {
         expect(at).toBe(Math.ceil(time() * 48));
         o.muted.push([on, sent.length]);
+        o.mutedAt.push((time() - LATENCY) * 48);
       },
       rest: () => {
         time();
@@ -461,7 +465,7 @@ describe("the player", () => {
       await loadSettings();
       const preview = createPreviewSound();
       const show = (project: unknown, doc: unknown) =>
-        preview.sync({ opens: 1, project } as StoreState, doc, null);
+        preview.sync({ opens: 1, project, playingAsset: null } as StoreState, doc, null);
       show(null, undefined);
       const project = { load: {}, fps: 30, length: 300, waveSources: { a: "file-a" } };
       show(project, {});
@@ -484,6 +488,271 @@ describe("the player", () => {
       vi.restoreAllMocks();
       vi.unstubAllGlobals();
     }
+  });
+
+  describe("an asset's own sound", () => {
+    const kept = { user: {}, machine: {} as Record<string, unknown> };
+    const SECONDS = 1.5;
+    /** Its samples as the file's facts have them. */
+    const own = {
+      clipId: "b",
+      asset: "b",
+      start: 0,
+      end: RATE * SECONDS,
+      contentStart: 0,
+      volume: 1,
+    };
+    const doc = {
+      settings: { fps: 30, durationFrames: 300 },
+      assets: ["a", "b"].map((id) => ({ id, path: `${id}.wav`, type: "audio" })),
+      tracks: [
+        {
+          id: "t",
+          name: "t",
+          kind: "audio",
+          clips: [{ id: "c", asset: "a", from: 0, duration: 300, volume: 1 }],
+        },
+      ],
+    };
+    const project = (more: object = {}, load: object = {}) =>
+      ({
+        load: { project: doc, ...load },
+        fps: 30,
+        length: 300,
+        sessionId: 1,
+        waveSources: { a: "file-a", b: "file-b" },
+        ...more,
+      }) as never;
+    let off = () => {};
+    /** What main answers when it is asked for the file's length. */
+    let piece: () => unknown = () => undefined;
+    /** The store's project with its sound, muted or not, as the Preview's engine keeps it. */
+    const start = async (muted = false, load: object = {}) => {
+      kept.machine = muted ? { [PREVIEW_MUTED_ID]: true } : {};
+      const settings = { all: async () => structuredClone(kept), onChanged: () => () => {} };
+      piece = () => ({ seconds: SECONDS });
+      const soundPiece = async () => piece();
+      vi.stubGlobal("window", {
+        kinetic: {
+          app: {},
+          project: { soundPiece },
+          settings,
+          window: { setZoom: async () => {} },
+        },
+      });
+      vi.spyOn(performance, "now").mockImplementation(() => now);
+      computer.open = open;
+      await loadSettings();
+      const preview = createPreviewSound();
+      off = useStore.subscribe((s) => preview.sync(s, s.project?.load.project, null));
+      useStore.setState((s) => ({ opens: s.opens + 1, project: project({}, { project: {} }) }));
+      player = preview.player;
+      player.watch = (b) => sent.push(b);
+      player.setFiles(FILES);
+      useStore.setState({ project: project({}, load) });
+    };
+    const st = () => useStore.getState();
+    afterEach(async () => {
+      off();
+      st().closeProject();
+      useStore.setState({ toasts: [] });
+      kept.machine = {};
+      await loadSettings();
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+    /** Play in the Preview: what goes out is the project's, from its first sample. */
+    const expectProject = async () => {
+      sent = [];
+      st().play();
+      player.anchor(from(0));
+      await run(1200);
+      expect(sent[0]?.pos).toBe(0);
+      const { items } = soundingOf(ONE);
+      for (const b of sent) expect(b.mix).toEqual(mixOf(items, b.pos, b.mix.left.length));
+    };
+    const problems = () => st().soundProblems.map((p) => [p.asset, p.code]);
+    const samplesOf = (blocks: Sent[]) => blocks.reduce((n, b) => n + b.mix.left.length, 0);
+
+    it("is heard while the Preview is muted, whole, once, with nothing of the project", async () => {
+      await start(true);
+      player.anchor(from(0));
+      await run(500);
+      const before = sent.length;
+      expect(before).toBeGreaterThan(0);
+      st().playAsset("b");
+      const [out] = outputs;
+      const opened = out?.time() ?? 0;
+      expect(out?.muted).toEqual([
+        [true, 0],
+        [false, before],
+      ]);
+      // what was given of the project ends before the output is heard again
+      expect(out?.meant[0].subarray(opened).every((x) => x === 0)).toBe(true);
+      await run(700);
+      // an edit meanwhile changes nothing of it
+      st().showDocument({ ...doc, tracks: [] });
+      st().showDocument(doc);
+      expect(st().playingAsset).toBe("b");
+      await run(1500);
+      const played = sent.slice(before);
+      expectSeamless(played);
+      for (const b of played) expect(b.mix).toEqual(mixOf([own], b.pos, b.mix.left.length));
+      expect(samplesOf(played)).toBe(own.end);
+      expect(st().playingAsset).toBeNull();
+      // muted again once its last sample was heard
+      const end = (played[0]?.at ?? 0) + own.end;
+      expect(out?.muted.slice(2)).toEqual([[true, sent.length]]);
+      const back = out?.mutedAt[2] ?? 0;
+      expect(back).toBeGreaterThanOrEqual(end);
+      expect(back).toBeLessThan(end + RATE / 10);
+      await run(500);
+      expect(sent).toHaveLength(before + played.length);
+      // then the project plays as before, muted
+      player.anchor(from(0));
+      await run(300);
+      const items = soundingOf(ONE).items;
+      expect(sent.at(-1)?.mix).toEqual(mixOf(items, sent.at(-1)?.pos ?? 0, 4800));
+      expect(out?.muted).toHaveLength(3);
+    });
+
+    it("begins at its first sample however long its file takes, and the next one takes its place", async () => {
+      await start();
+      ask = (name) => (name === "file-b" ? new Promise((go) => setTimeout(go, 900)) : undefined);
+      st().playAsset("b");
+      await run(1000);
+      expect(sent).toEqual([]);
+      expect(st().playingAsset).toBe("b");
+      await run(2000);
+      expect(sent[0]).toMatchObject({ pos: 0, late: false });
+      expect(sent.some((b) => b.late)).toBe(false);
+      const until = sent.length;
+      st().playAsset("a");
+      await run(500);
+      const [first] = sent.slice(until);
+      expect(first?.pos).toBe(0);
+      expect(first?.mix).toEqual(mixOf([{ ...own, asset: "a" }], 0, 4800));
+      st().playAsset(null);
+      const stopped = sent.length;
+      await run(500);
+      expect(sent).toHaveLength(stopped);
+    });
+
+    it("gives the Preview its sound back: played twice, still loading, or with no file to play", async () => {
+      await start();
+      for (const _ of [1, 2]) {
+        st().playAsset("b");
+        await run(300);
+        expect(sent.at(-1)?.mix).toEqual(mixOf([own], sent.at(-1)?.pos ?? 0, 4800));
+        st().playAsset(null);
+        await run(100);
+      }
+      await expectProject();
+      // its file answers only after Play in the Preview
+      ask = (name) => (name === "file-b" ? new Promise((go) => setTimeout(go, 400)) : undefined);
+      useStore.setState({ project: project({ waveSources: { a: "file-a", b: "file-b" } }) });
+      player.setFiles(FILES);
+      st().playAsset("b");
+      await run(100);
+      await expectProject();
+      ask = () => undefined;
+      st().playAsset("b");
+      await run(600);
+      st().playAsset("just added");
+      expect(st().playingAsset).toBeNull();
+      await expectProject();
+    });
+
+    it("that main refuses though it was read before is told as unreadable", async () => {
+      await start();
+      st().playAsset("b");
+      await run(300);
+      st().playAsset(null);
+      expect(problems()).toEqual([]);
+      piece = () => ({ reason: "read" });
+      st().playAsset("b");
+      await run(50);
+      expect(st().playingAsset).toBeNull();
+      expect(problems()).toEqual([["b", "unreadable-asset-file"]]);
+      expect(st().toasts).toEqual([]);
+    });
+
+    it("without an output is told so after its end too, in a project without sound", async () => {
+      device = false;
+      await start(false, { project: { ...doc, tracks: [] } });
+      st().playAsset("b");
+      await run(200);
+      expect(problems()).toEqual([[undefined, "no-sound-output"]]);
+      st().playAsset(null);
+      expect(problems()).toEqual([[undefined, "no-sound-output"]]);
+    });
+
+    it("that can't be read stops at once and is told, on no clip too; one that breaks ends there", async () => {
+      await start();
+      ask = (name) => Promise.reject(new SoundError("unreadable", name));
+      st().playAsset("b");
+      await run(200);
+      expect(st().playingAsset).toBeNull();
+      expect(
+        st()
+          .soundProblems.filter((p) => p.asset === "b")
+          .map((p) => p.code),
+      ).toEqual(["unreadable-asset-file"]);
+      expect(st().toasts).toEqual([]);
+      // the file is another one: nothing is wrong with it yet
+      ask = () => undefined;
+      useStore.setState({ project: project({ waveSources: { a: "file-a", b: "file-b2" } }) });
+      expect(st().soundProblems.filter((p) => p.asset === "b")).toEqual([]);
+      player.setFiles({
+        ...FILES,
+        samples: async (name: string, a: number, b: number) => {
+          if (b > RATE / 2) throw new SoundError("broken", name, RATE / 2);
+          return FILES.samples("file-b", a, b);
+        },
+      });
+      st().playAsset("b");
+      await run(400);
+      expect(st().playingAsset).toBe("b");
+      expect(st().toasts).toEqual([]);
+      await run(500);
+      expect(st().playingAsset).toBeNull();
+      // its row has no badge for that, and looks as after a sound that ended
+      expect(st().toasts.map((x) => x.text)).toEqual([
+        "Couldn't play b.wav to the end. Replace it with a copy that plays in full.",
+      ]);
+      // one that goes meanwhile gets the badge, and no second notice
+      useStore.setState({ toasts: [] });
+      let gone = false;
+      // too long to be read whole before that
+      piece = () => ({ seconds: 4 });
+      player.setFiles({
+        ...FILES,
+        samples: async (name: string, a: number, b: number) => {
+          if (gone) throw new SoundError("missing", name);
+          return FILES.samples("file-b", a, b);
+        },
+      });
+      st().playAsset("b");
+      await run(300);
+      expect(st().playingAsset).toBe("b");
+      gone = true;
+      await run(400);
+      expect(st().playingAsset).toBeNull();
+      expect(problems()).toEqual([["b", "missing-asset-file"]]);
+      expect(st().toasts).toEqual([]);
+    });
+
+    it("ends when its file changes or goes, and plays in a newer Kinetic's project too", async () => {
+      await start(false, { readOnly: "newer-version" });
+      st().playAsset("b");
+      await run(300);
+      expect(sent.length).toBeGreaterThan(0);
+      useStore.setState({ project: project({ waveSources: { a: "file-a", b: "file-b2" } }) });
+      expect(st().playingAsset).toBeNull();
+      useStore.setState({ project: project({ waveSources: { a: "file-a" } }) });
+      st().playAsset("b");
+      expect(st().playingAsset).toBeNull();
+    });
   });
 
   it.each([

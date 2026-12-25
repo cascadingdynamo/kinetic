@@ -44,9 +44,11 @@ export class PlayClock {
   private leads: "nobody" | "computer" | "sound" = "computer";
   /** Where the clock that leads stood at time 0; while nobody leads, when the waiting began. */
   private zero = 0;
+  private hold = HOLD_MS;
 
-  /** A new anchor. `wait`: time stands still until the sound leads, for at most `HOLD_MS`. */
-  start(now: number, wait: boolean): void {
+  /** A new anchor. `wait`: time stands still until the sound leads, for at most `hold`. */
+  start(now: number, wait: boolean, hold = HOLD_MS): void {
+    this.hold = hold;
     this.reached = 0;
     this.zero = now;
     this.leads = wait ? "nobody" : "computer";
@@ -74,7 +76,7 @@ export class PlayClock {
   }
 
   read(now: number, heard: number | null): number {
-    if (this.leads === "nobody" && now - this.zero >= HOLD_MS) this.followComputer(now);
+    if (this.leads === "nobody" && now - this.zero >= this.hold) this.followComputer(now);
     if (this.leads === "sound" && heard === null) this.followComputer(now);
     if (this.leads === "computer") this.reached = Math.max(this.reached, now - this.zero);
     if (this.leads === "sound" && heard !== null)
