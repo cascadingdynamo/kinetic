@@ -73,7 +73,6 @@ import {
   mergeKey,
   NUMBER_CHARS,
   nextShown,
-  selectedClips,
   shared,
   shownDecimals,
   shownUnit,
@@ -915,13 +914,17 @@ export function ValueRows({
   const set = (v: unknown) => commitCalls(calls(v));
   const setStarterFont = (font: string) => {
     const frame = ctx.playhead();
-    void chooseStarterFont(font, (asset) => {
-      const clips = selectedClips(useStore.getState().project?.load.project, ids);
-      return callsEach(
-        clips.map(() => asset),
-        clips,
-        frame,
-      );
+    void chooseStarterFont(font, {
+      ids,
+      path: [...prop, ...member],
+      valueOf: ({ clip }) =>
+        at(valueAtFrame(at(clip, indexPath(clip, prop)), frame, kind).value, member),
+      callsFor: (asset, clips) =>
+        callsEach(
+          clips.map(() => asset),
+          clips,
+          frame,
+        ),
     });
   };
   const body = control(

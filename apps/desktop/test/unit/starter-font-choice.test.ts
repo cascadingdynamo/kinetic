@@ -95,13 +95,17 @@ afterEach(() => vi.unstubAllGlobals());
 
 const disk = () => JSON.parse(file) as typeof DOC;
 const fontsOf = () => disk().tracks[0]?.clips.map((c) => c.props.font);
-const give =
-  (...clips: string[]) =>
-  (asset: string): OperationCall[] =>
-    clips.map((clip) => ({
-      type: "setProp",
-      payload: { clip, path: ["props", "font"], value: asset },
-    }));
+const setFont = (clip: string, value: string): OperationCall => ({
+  type: "setProp",
+  payload: { clip, path: ["props", "font"], value },
+});
+/** The font of the clips `ids`, as the Inspector's field gives it. */
+const give = (...ids: string[]): Parameters<typeof fonts.chooseStarterFont>[1] => ({
+  ids,
+  path: ["props", "font"],
+  valueOf: ({ clip }) => (clip.props as { font?: unknown }).font,
+  callsFor: (asset, clips) => clips.map(({ clip }) => setFont(clip.id, asset)),
+});
 
 describe("choosing a starter font", () => {
   it("adds the asset and sets it on every clip in one change, named as any choice of a font", async () => {
@@ -130,7 +134,7 @@ describe("choosing a starter font", () => {
   });
 
   it("adds nothing when what it was for is gone, or another project is open by then", async () => {
-    await fonts.chooseStarterFont("Anton", () => []);
+    await fonts.chooseStarterFont("Anton", give("gone"));
     copy.mockImplementation(async () => {
       open(2);
       return { path: "assets/fonts/Anton-Regular.ttf" };
@@ -138,6 +142,77 @@ describe("choosing a starter font", () => {
     await fonts.chooseStarterFont("Anton", give("a"));
     expect(disk()).toEqual(DOC);
     expect(store.useStore.getState().toasts).toEqual([]);
+  });
+
+  describe("whose copy takes long gives way to a later choice", () => {
+    /** Main's answers, held until the test gives them. */
+    let answer: Record<string, (r: StarterFontAnswer) => void>;
+    const arrives = (font: string) => answer[font]?.({ path: `assets/fonts/${font}.ttf` });
+    const fontFiles = () =>
+      fontsOf()?.map(
+        (id) =>
+          disk()
+            .assets.find((x) => x.id === id)
+            ?.path.split("/")
+            .pop() ?? id,
+      );
+    beforeEach(() => {
+      answer = {};
+      copy.mockImplementation(
+        (_session: number, font = "") => new Promise((resolve) => (answer[font] = resolve)),
+      );
+    });
+
+    it("of a font the project has, also when that one is taken back again", async () => {
+      const add = ["Own", "Other"].map((id) => ({
+        type: "addAsset",
+        payload: { asset: { id, type: "font", path: `assets/fonts/${id}.ttf` } },
+      }));
+      await history.applyBatch(add, { by: "you" });
+      const slow = fonts.chooseStarterFont("Anton", give("a", "b"));
+      // not waited for: on a slow disk the font can be there before this change is written
+      const later = history.applyBatch([setFont("a", "Own")], { by: "you" });
+      arrives("Anton");
+      await Promise.all([slow, later]);
+      // the clip nobody chose another font for still gets it
+      expect(fontFiles()).toEqual(["Own.ttf", "Anton.ttf"]);
+
+      const again = fonts.chooseStarterFont("Pacifico", give("a"));
+      await history.applyBatch([setFont("a", "Other")], { by: "you" });
+      await history.undo();
+      arrives("Pacifico");
+      await again;
+      expect(fontFiles()).toEqual(["Own.ttf", "Anton.ttf"]);
+    });
+
+    it.each([
+      ["first", ["Anton", "Pacifico"]],
+      ["last", ["Pacifico", "Anton"]],
+    ])("of another starter font, when its own copy ends %s", async (_, order) => {
+      const both = ["Anton", "Pacifico"].map((f) => fonts.chooseStarterFont(f, give("a")));
+      for (const font of order) {
+        arrives(font);
+        await both[["Anton", "Pacifico"].indexOf(font)];
+      }
+      expect(fontFiles()).toEqual(["Pacifico.ttf", undefined]);
+      expect(disk().assets).toHaveLength(1);
+    });
+
+    it("but not to one for another value", async () => {
+      const other = { ...give("a"), path: ["props", "titleFont"] };
+      const both = [
+        fonts.chooseStarterFont("Anton", give("a")),
+        fonts.chooseStarterFont("Pacifico", { ...other, callsFor: () => [] }),
+      ];
+      await history.applyBatch(
+        [{ type: "setProp", payload: { clip: "a", path: ["props", "text"], value: "New" } }],
+        { by: "you" },
+      );
+      arrives("Pacifico");
+      arrives("Anton");
+      await Promise.all(both);
+      expect(fontFiles()).toEqual(["Anton.ttf", undefined]);
+    });
   });
 
   it.each([

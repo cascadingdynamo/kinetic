@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 import type { StarterFontAnswer } from "../shared/bridge.js";
 import { t } from "../shared/strings/index.js";
 import type { LoadAsset } from "../worker/protocol.js";
+import { type SelectedClip, selectedClips } from "./editing/selected-clips.js";
 import { applyBatch, historyNames } from "./history.js";
 import { entryName } from "./history-names.js";
 import { useStore } from "./store.js";
@@ -84,18 +85,43 @@ export function fontAsset(doc: unknown, path: string): { id: string; calls: Oper
   return { id, calls: [{ type: "addAsset", payload: { asset: { id, type: "font", path } } }] };
 }
 
-/** Brings the starter font `font` into the project and makes the calls `callsFor` gives for its
-    asset, asked once it is there. The History names the change by those calls, as for a font the
-    project has. */
-export async function chooseStarterFont(
-  font: string,
-  callsFor: (asset: string) => OperationCall[],
-): Promise<void> {
-  const path = await copyStarterFont(font);
+/** What a font is chosen for: the value at `path` of the clips `ids`. `valueOf` reads it, `callsFor`
+    sets it to a font asset. */
+interface FontFor {
+  ids: readonly string[];
+  path: readonly string[];
+  valueOf(clip: SelectedClip): unknown;
+  callsFor(asset: string, clips: readonly SelectedClip[]): OperationCall[];
+}
+
+/** The values each choice whose font is still being copied is to set. */
+const waiting = new Set<Set<string>>();
+
+/** Brings the starter font `font` into the project and sets it for the clips of `to` whose value is
+    still what it was: a copy can take long, and a later choice or change wins. The History names
+    the change by its calls, as for a font the project has. */
+export async function chooseStarterFont(font: string, to: FontFor): Promise<void> {
+  const keyOf = (id: string) => JSON.stringify([id, to.path]);
+  const clipsNow = () => selectedClips(useStore.getState().project?.load.project, to.ids);
+  const valuesNow = () => new Map(clipsNow().map((c) => [keyOf(c.clip.id), to.valueOf(c)]));
+  const before = valuesNow();
+  const mine = new Set(before.keys());
+  for (const earlier of waiting) for (const key of mine) earlier.delete(key);
+  waiting.add(mine);
+  const stop = useStore.subscribe((now, was) => {
+    if (now.project === was.project) return;
+    const values = valuesNow();
+    for (const key of mine) if (values.get(key) !== before.get(key)) mine.delete(key);
+  });
+  const path = await copyStarterFont(font).finally(() => {
+    stop();
+    waiting.delete(mine);
+  });
   if (path === undefined) return;
   const { id, calls } = fontAsset(useStore.getState().project?.load.project, path);
-  const values = callsFor(id);
-  if (values.length === 0) return; // what it was for is gone
+  const clips = clipsNow().filter((c) => mine.has(keyOf(c.clip.id)));
+  const values = to.callsFor(id, clips);
+  if (values.length === 0) return; // what it was for is gone, or has another font by now
   const labelText = entryName({ by: "you", calls: values }, historyNames());
   await applyBatch([...calls, ...values], { by: "you", labelText });
 }
