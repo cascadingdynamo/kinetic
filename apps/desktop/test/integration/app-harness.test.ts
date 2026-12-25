@@ -377,6 +377,15 @@ describe("app harness", () => {
     );
   });
 
+  it("a script that throws fails with the page's own words and the script's start", async () => {
+    const a = await start();
+    const js = `document.querySelector("#nothing-here").offsetTop /* ${"x".repeat(300)} */`;
+    const e = (await a.ui(js).catch((x: unknown) => x)) as Error;
+    expect(e.message).toMatch(/Cannot read properties of null \(reading 'offsetTop'\)/);
+    expect(e.message).toContain("nothing-here");
+    expect(e.message).not.toContain("x".repeat(200));
+  });
+
   it("reload makes a new page, and settle works on it (its marker count starts again)", async () => {
     const a = await start();
     await a.settle();

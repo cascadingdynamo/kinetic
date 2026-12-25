@@ -972,7 +972,12 @@ export function refusalOf(
 }
 
 /** A refusal as text (stderr): the call and where, why, what would be accepted, nothing written. */
-export function formatRefusal(r: ApplyRefusal, total: number): Sentence {
+export function formatRefusal(
+  r: ApplyRefusal,
+  total: number,
+  /** Its message says itself what was written. */
+  saysAll = false,
+): Sentence {
   const n = r.index === null ? null : say`Change ${r.index + 1} of ${total}`;
   const call = n === null ? "" : r.type === null ? n : say`${n} (${named(r.type)})`;
   const where = call === "" ? "" : say`${call}${r.at.includes(".") ? say` at ${r.at}` : ""}: `;
@@ -983,7 +988,7 @@ export function formatRefusal(r: ApplyRefusal, total: number): Sentence {
   if (isObject(r.accepted) || (Array.isArray(r.accepted) && r.accepted.some(isObject)))
     lines.push(say`Accepted, for example: ${quotedJson(r.accepted)}`);
   if (r.fix) lines.push(oneLine(r.fix));
-  lines.push(say`Nothing was written.`);
+  if (!saysAll) lines.push(say`Nothing was written.`);
   return joined(lines, "\n");
 }
 

@@ -174,7 +174,11 @@ export const problemOf = (error: unknown, out?: string, what = "video"): ExportP
       message: `The ${what} couldn't be written${code ? ` (${code})` : ""}.`,
     };
   }
-  if (known) return told(known);
+  if (known)
+    return {
+      ...told(known),
+      ...(error instanceof ExportRefusedError ? { code: error.inApp } : {}),
+    };
   return { code: "export.failed", message: error instanceof Error ? error.message : String(error) };
 };
 
