@@ -1,6 +1,6 @@
 /**
- * The project operations (spec §4.1): addAsset, removeAsset, updateSettings, muteCheck,
- * unmuteCheck and the internal replaceDocument, each through the operation kit; then the rules
+ * The project operations (spec §4.1): addAsset, removeAsset, setAssetPath, updateSettings,
+ * muteCheck, unmuteCheck and the internal replaceDocument, each through the operation kit; then the rules
  * every operation shares: a locked track refuses every change to its clips with the lock as the
  * reason, and only public operations are offered to agents and extensions.
  */
@@ -21,10 +21,12 @@ import {
   removeAsset,
   replaceDocument,
   restoreAsset,
+  setAssetPath,
   unmuteCheck,
   updateSettings,
   validateProject,
 } from "../src/index.js";
+import { sameDocument } from "../src/operations/self-check.js";
 import { clip, editingDoc as doc, minimal, registry } from "./fixtures.js";
 import { describeOperation, testContext } from "./operation-kit.js";
 
@@ -64,6 +66,19 @@ it.each(["touched", "document"] as const)(
     expect(applyOperation(moved.doc, fit, ctx)).toMatchObject(refused);
   },
 );
+
+/** Every path the rule for a new asset path refuses, and what it says. */
+const BAD_PATHS = [
+  ["a POSIX absolute path", "/home/me/logo.png", /relative to the project folder/],
+  ["a Windows drive path", "C:/logo.png", /relative to the project folder/],
+  ["a lower-case drive with a backslash", "c:\\logo.png", /relative to the project folder/],
+  ["a UNC path", "\\\\server\\share\\logo.png", /relative to the project folder/],
+  ["a '..' segment", "../logo.png", /can't go up a folder/],
+  ["a '..' segment inside", "art/../../logo.png", /can't go up a folder/],
+  ["a backslash between folders", "art\\logo.png", /"\/" between folders/],
+  ["an empty segment", "art//logo.png", /empty part/],
+  ["a trailing slash", "art/", /empty part/],
+] as const;
 
 describeOperation(addAsset, {
   applies: [
@@ -105,19 +120,7 @@ describeOperation(addAsset, {
       payload: { asset: { type: "image", path: "x.png" }, index: 4 },
       problem: /index 4/,
     },
-    ...(
-      [
-        ["a POSIX absolute path", "/home/me/logo.png", /relative to the project folder/],
-        ["a Windows drive path", "C:/logo.png", /relative to the project folder/],
-        ["a lower-case drive with a backslash", "c:\\logo.png", /relative to the project folder/],
-        ["a UNC path", "\\\\server\\share\\logo.png", /relative to the project folder/],
-        ["a '..' segment", "../logo.png", /can't go up a folder/],
-        ["a '..' segment inside", "art/../../logo.png", /can't go up a folder/],
-        ["a backslash between folders", "art\\logo.png", /"\/" between folders/],
-        ["an empty segment", "art//logo.png", /empty part/],
-        ["a trailing slash", "art/", /empty part/],
-      ] as const
-    ).map(([name, path, problem]) => ({
+    ...BAD_PATHS.map(([name, path, problem]) => ({
       name: `an asset path that is ${name}`,
       doc,
       payload: { asset: { type: "image", path } },
@@ -339,6 +342,169 @@ describeOperation(removeAsset, {
     },
     { name: "an unknown asset", doc, payload: { asset: "zz" }, problem: /asset "zz"/ },
   ],
+});
+
+/** `doc()` with the image "pic" changed by hand. */
+const withPic = (pic: Obj) => (): ProjectDoc => {
+  const d = doc();
+  (d.assets as Obj[])[1] = pic;
+  return d;
+};
+/** `doc()` with a second asset called "pic". */
+const twoPics = (): ProjectDoc => {
+  const d = doc();
+  (d.assets as Obj[]).push({ id: "pic", type: "audio", path: "p.wav" });
+  return d;
+};
+
+describeOperation(setAssetPath, {
+  applies: [
+    {
+      name: "another file for an image a clip uses: only the asset changes",
+      doc,
+      payload: { asset: "pic", path: "art/p 2.png" },
+      check: (after, before) => {
+        expect(after.assets).toEqual([
+          { id: "snd", type: "audio", path: "a.wav" },
+          { id: "pic", type: "image", path: "art/p 2.png" },
+          { id: "font", type: "font", path: "f.ttf" },
+        ]);
+        expect(after).toEqual({ ...before, assets: after.assets });
+      },
+    },
+    {
+      name: "an asset no clip uses",
+      doc,
+      payload: { asset: "font", path: "fonts/g.ttf" },
+      check: (after) => expect((after.assets as Obj[])[2]?.path).toBe("fonts/g.ttf"),
+    },
+    {
+      name: "the file another asset has: two assets may share one, as addAsset lets them",
+      doc: () => {
+        const d = doc();
+        (d.assets as Obj[]).push({ id: "pic2", type: "image", path: "q.png" });
+        return d;
+      },
+      payload: { asset: "pic2", path: "p.png" },
+      check: (after) =>
+        expect((after.assets as Obj[]).map((a) => a.path)).toEqual([
+          "a.wav",
+          "p.png",
+          "f.ttf",
+          "p.png",
+        ]),
+    },
+    {
+      name: "an asset with members Kinetic doesn't know: they stay, each at its place",
+      doc: withPic({ note: "mine", id: "pic", path: "p.png", type: "image", size: { w: 1 } }),
+      payload: { asset: "pic", path: "q.png" },
+      check: (after) =>
+        expect(JSON.stringify((after.assets as Obj[])[1])).toBe(
+          '{"note":"mine","id":"pic","path":"q.png","type":"image","size":{"w":1}}',
+        ),
+    },
+    {
+      name: "a hand-written absolute path (#206: undo writes it back)",
+      doc: withPic({ id: "pic", type: "image", path: "C:\\art\\p.png" }),
+      payload: { asset: "pic", path: "art/p.png" },
+    },
+  ],
+  refuses: [
+    {
+      name: "an unknown asset",
+      doc,
+      payload: { asset: "pik", path: "p.png" },
+      problem: /^There is no asset "pik"\. Assets: "snd", "pic", "font"\.$/,
+    },
+    {
+      name: "an id two assets have (#259): it can't say which one is meant",
+      doc: twoPics,
+      payload: { asset: "pic", path: "q.png" },
+      problem: /^2 assets have the id "pic"\. Give each its own id in project\.json first\.$/,
+    },
+    { name: "no path", doc, payload: { asset: "pic" }, problem: /path/ },
+    { name: "an empty path", doc, payload: { asset: "pic", path: "" }, problem: /empty/ },
+    ...BAD_PATHS.map(([name, path, problem]) => ({
+      name: `a path that is ${name}`,
+      doc,
+      payload: { asset: "pic", path },
+      problem,
+    })),
+  ],
+});
+
+describe("setAssetPath", () => {
+  const run = (d: ProjectDoc, payload: unknown) =>
+    applyBatch(d, [{ type: "setAssetPath", payload }], testContext());
+
+  it("names the nearest ids when there are many assets", () => {
+    const d = doc();
+    d.assets = Array.from({ length: 30 }, (_, i) => ({
+      id: `shot-${i}`,
+      type: "image",
+      path: `${i}.png`,
+    }));
+    const r = run(d, { asset: "shot-17x", path: "q.png" });
+    if (!("refusal" in r)) throw new Error("not refused");
+    expect(r.refusal).toMatchObject({ code: "asset.notFound", field: "asset" });
+    expect(r.refusal.accepted).toHaveLength(8);
+    expect(r.refusal.accepted).toContain("shot-17");
+  });
+
+  it("a path the rule refuses names the member that holds it, as addAsset does", () => {
+    const refusal = (type: string, payload: unknown) => {
+      const r = applyOperation(doc(), { type, payload }, testContext());
+      return "refusal" in r ? r.refusal : undefined;
+    };
+    const path = "../q.png";
+    expect(refusal("setAssetPath", { asset: "pic", path })).toMatchObject({
+      code: "asset.badPath",
+      field: "path",
+    });
+    expect(refusal("addAsset", { asset: { type: "image", path } })).toMatchObject({
+      code: "asset.badPath",
+      field: "asset.path",
+    });
+  });
+
+  it("takes the path it already has, also one the rule refuses, and leaves nothing to undo", () => {
+    for (const path of ["p.png", "/home/me/p.png"]) {
+      const d = withPic({ id: "pic", type: "image", path })();
+      const r = run(d, { asset: "pic", path });
+      if ("problem" in r) throw new Error(r.problem);
+      expect(sameDocument(r.doc, d), path).toBe(true);
+      expect(r.inverse, path).toEqual([]);
+    }
+  });
+
+  it("is undone by restoreMembers, which puts back only a path, never an asset's id or type", () => {
+    const r = run(doc(), { asset: "pic", path: "q.png" });
+    if ("problem" in r) throw new Error(r.problem);
+    const undo = (name: string, value: unknown) => ({
+      type: "restoreMembers",
+      payload: { restore: [{ target: { asset: "pic" }, members: [{ name, value, index: 2 }] }] },
+    });
+    expect(r.inverse).toEqual([undo("path", "p.png")]);
+    for (const name of ["id", "type", "note"])
+      expect(applyOperation(r.doc, undo(name, "font"), testContext())).toMatchObject({
+        problem: `"${name}" can't be restored on an asset`,
+      });
+  });
+
+  it("swaps two assets' files, and its undo swaps them back", () => {
+    const d = doc();
+    const r = applyBatch(
+      d,
+      [
+        { type: "setAssetPath", payload: { asset: "pic", path: "f.ttf" } },
+        { type: "setAssetPath", payload: { asset: "font", path: "p.png" } },
+      ],
+      testContext(),
+    );
+    if ("problem" in r) throw new Error(r.problem);
+    const undone = applyBatch(r.doc, r.inverse, testContext());
+    expect("doc" in undone && sameDocument(undone.doc, d)).toBe(true);
+  });
 });
 
 describeOperation(updateSettings, {
@@ -601,6 +767,7 @@ const NO_CLIP_CHANGE: Record<string, string> = {
   removeMarker: "changes only markers",
   addAsset: "changes only assets",
   removeAsset: "changes only assets",
+  setAssetPath: "changes only assets",
   restoreAsset: "changes only assets",
   restorePref: "changes only prefs",
   muteCheck: "changes only checks",
@@ -712,7 +879,8 @@ describe("a locked track", () => {
 const INTERNAL: Record<string, string> = {
   replaceClips: "the undo of splits and other changes to several clips; puts whole clips back",
   restoreValue: "the undo of the value operations; checks no prop definition",
-  restoreMembers: "the undo of the meta, modifier, settings and check operations",
+  restoreMembers:
+    "the undo of the meta, modifier, settings, check and asset path operations; may put back a path the file already held (#206)",
   restoreRemoved:
     "the undo of a removal that took muted checks with the clips; puts whole clips and the checks back",
   restoreTiming: "the undo of a frame rate change: the settings and every clip as they were",

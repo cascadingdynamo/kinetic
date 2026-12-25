@@ -27,6 +27,7 @@ import { restoreTiming } from "./restore-timing.js";
 import { restoreValue } from "./restore-value.js";
 import { restoreValues } from "./restore-values.js";
 import { setAnimated } from "./set-animated.js";
+import { setAssetPath } from "./set-asset-path.js";
 import { setAudioClip } from "./set-audio-clip.js";
 import { setClipGroup } from "./set-clip-group.js";
 import { setClipMeta } from "./set-clip-meta.js";
@@ -74,6 +75,7 @@ const operations = new Map<string, Operation<unknown>>(
     restoreMembers,
     addAsset,
     removeAsset,
+    setAssetPath,
     restoreAsset,
     addMarker,
     setMarkerName,

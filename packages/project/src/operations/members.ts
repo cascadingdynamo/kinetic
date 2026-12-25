@@ -1,19 +1,22 @@
 /**
  * An object's own members, written and put back exactly, key order included: the shared part of
  * the operations that change members of one object (clip meta and group, a modifier's enabled,
- * track flags, settings, the muted checks) and of their undo, `restoreMembers`.
+ * track flags, an asset's path, a marker's name and frame, settings, the muted checks) and of
+ * their undo, `restoreMembers`.
  *
- * A target is a marker `{ marker }`, a clip `{ clip }`, a clip's modifier `{ clip, modifier }`, a track `{ track }`,
- * `"settings"` or `"project"` (the document itself).
+ * A target is a clip `{ clip }`, a clip's modifier `{ clip, modifier }`, a track `{ track }`, an
+ * asset `{ asset }`, a marker `{ marker }`, `"settings"` or `"project"` (the document itself).
  */
 
 import { joined, quoted, type Sentence, say } from "@kinetic/engine";
 import { z } from "zod";
 import {
+  assetsIn,
   findClip,
   findTrack,
   idField,
   isObj,
+  noAsset,
   noClip,
   noTrack,
   type Obj,
@@ -27,6 +30,7 @@ export type Target =
   | { clip: string; modifier: string }
   | { clip: string }
   | { track: string }
+  | { asset: string }
   | { marker: string }
   | "settings"
   | "project";
@@ -37,21 +41,24 @@ export const targetField: z.ZodType<Target> = z.union([
   z.strictObject({ clip: idField, modifier: idField }),
   z.strictObject({ clip: idField }),
   z.strictObject({ track: idField }),
+  z.strictObject({ asset: idField }),
   z.strictObject({ marker: idField }),
 ]);
 
-export type TargetKind = "clip" | "modifier" | "track" | "marker" | "settings" | "project";
+export type TargetKind =
+  | "clip"
+  | "modifier"
+  | "track"
+  | "asset"
+  | "marker"
+  | "settings"
+  | "project";
 
+/** A modifier's target names its clip too, so it is looked for first. */
 export const kindOf = (t: Target): TargetKind =>
   isReason(t)
     ? t
-    : "modifier" in t
-      ? "modifier"
-      : "clip" in t
-        ? "clip"
-        : "marker" in t
-          ? "marker"
-          : "track";
+    : ((["modifier", "clip", "track", "asset"] as const).find((k) => k in t) ?? "marker");
 
 /** A modifier of a clip, or the reason it isn't there. */
 export function findModifier(
@@ -108,6 +115,21 @@ export function targetOf(
       write: (next) => ({
         ...doc,
         tracks: (doc.tracks as unknown[]).map((x, i) => (i === found.ti ? next : x)),
+      }),
+    };
+  }
+  if ("asset" in t) {
+    const found = assetsIn(doc).filter((a): a is Obj => isObj(a) && a.id === t.asset);
+    const [asset] = found;
+    if (!asset) return noAsset(doc, t.asset);
+    // which of them is meant can't be told (#259)
+    if (found.length > 1)
+      return say`${found.length} assets have the id ${quoted(t.asset)}. Give each its own id in project.json first.`;
+    return {
+      obj: asset,
+      write: (next) => ({
+        ...doc,
+        assets: assetsIn(doc).map((a) => (a === asset ? next : a)),
       }),
     };
   }

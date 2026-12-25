@@ -32,6 +32,7 @@ import {
 import type { CheckResult, UpdateNotice } from "../shared/update-notice.js";
 import { jobsToPage } from "./app-import.js";
 import { appMenuTemplate, createSystemMenu } from "./app-menu.js";
+import { appResources } from "./app-resources.js";
 import { type FileIo, REAL_IO, slowIo, traceIo } from "./atomic-file.js";
 import {
   beginSystemQuit,
@@ -94,7 +95,6 @@ import { startApp } from "./start.js";
 import { projectAtStart } from "./start-project.js";
 import { finishQuitWrites, flushBoundMs, hiddenWaitBoundMs, LOG_SLICE_MS } from "./store-flush.js";
 import { CreatesInFlight, endingCreates } from "./templates/creates-in-flight.js";
-import { resourceRoot } from "./templates/resource-dir.js";
 import { sweepStaleBuilds } from "./templates/stale-builds.js";
 import { createUiWindow, PARTITION } from "./ui-window.js";
 import { createUpdateChecks } from "./update-checks.js";
@@ -472,12 +472,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     },
     safeZonesDir: safeZonesDir(userData),
     documentsDir: app.getPath("documents"),
-    resourceRoot: resourceRoot({
-      isPackaged: app.isPackaged,
-      resourcesPath: process.resourcesPath,
-      repoRoot: join(dirname(fileURLToPath(import.meta.url)), "..", "..", ".."),
-    }),
-    packaged: app.isPackaged,
+    ...appResources(),
     // Tests never open a file manager (it could appear on the owner's desktop): the folder is
     // still made, so a test can see it.
     // Nor a browser: the update badge's page is never opened. Nor a video player.

@@ -92,6 +92,7 @@ type Cmd =
       files: string[];
       at: { x: number; y: number };
     }
+  | { id: number; cmd: "pickFiles"; files: string[] }
   | { id: number; cmd: "emulateViewport"; width: number; height: number }
   | { id: number; cmd: "resize"; width: number; height: number }
   | { id: number; cmd: "reducedMotion"; on: boolean }
@@ -1105,6 +1106,9 @@ startWindowApp({
         });
         return { ok: true };
       }
+      case "pickFiles":
+        process.env.KINETIC_TEST_IMPORT_FILES = JSON.stringify(c.files);
+        return { ok: true };
       case "reducedMotion": {
         // The page sees prefers-reduced-motion as the OS setting would give it.
         attachDebugger(wc);

@@ -92,7 +92,7 @@ export function randomCall(
   /** Now and then an extra member holding an own "__proto__" key, as JSON.parse makes it. */
   const odd = (): Obj =>
     rnd() < 0.3 ? { x: JSON.parse(`{"__proto__": {"a": ${rnd() < 0.5 ? "-0" : "1"}}}`) } : {};
-  switch (int(0, markers ? 24 : 20)) {
+  switch (int(0, markers ? 25 : 21)) {
     case 0:
       return one ? { type: "moveClip", payload: { clip: one.c.id, from: int(0, 300) } } : null;
     case 1: {
@@ -218,10 +218,16 @@ export function randomCall(
         ? { type: "moveClips", payload: { clips: [...new Set(two)], by: int(-40, 40) } }
         : null;
     }
-    case 21:
+    case 20: {
+      // now and then the path an asset has already, its own or another's
+      const a = pick(assets);
+      const path = rnd() < 0.3 ? pick(assets)?.path : `img/y${n}.png`;
+      return a ? { type: "setAssetPath", payload: { asset: a.id, path } } : null;
+    }
     case 22:
     case 23:
-    case 24: {
+    case 24:
+    case 25: {
       const marker = pick((Array.isArray(doc.markers) ? doc.markers : []) as Obj[]);
       const id = marker && { marker: marker.id };
       const kind = id ? int(0, 3) : 0;

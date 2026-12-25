@@ -6,16 +6,26 @@
  * acts during one. A HEIC photo is one macOS made for the tests (`../fixtures/heic`): 64 x 48,
  * turned, so shown as 48 x 64.
  */
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { SNAPSHOT_STEPS } from "../../src/main/snapshots.js";
 import { flushBoundMs } from "../../src/main/store-flush.js";
 import { pngFile, wavFile } from "../helpers/media-files.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
+import { wavFile as soundOf } from "../helpers/sound-bytes.js";
 import { INTEGRATION_TIMEOUT_MS, slowImportMs, slowWritesMs } from "../helpers/test-timeouts.js";
-import { type AppHarness, clickOn, INPUT_WAIT_MS } from "./app-harness.js";
+import {
+  type AppHarness,
+  clickOn,
+  INPUT_WAIT_MS,
+  OPEN_WAIT_MS,
+  press,
+  tabInto,
+  typeText,
+} from "./app-harness.js";
+import { previewPixel } from "./preview-pixel.js";
 import { timelineProject } from "./timeline-project.js";
 import { STORE, TL, timelineWindows } from "./timeline-window.js";
 
@@ -44,13 +54,15 @@ const run = (a: AppHarness, id: string) =>
   a.ui(`window.__kineticTest.api.runCommand(${JSON.stringify(id)}).then(() => 0)`);
 const toasted = (text: string) => `window.__kineticTest.toasts().includes(${JSON.stringify(text)})`;
 
-/** Files outside every project, by name. */
+/** Files outside every project, by name, which may have folders. */
 function outside(files: Record<string, Buffer>): string[] {
   const dir = realTempDir("kinetic-import-window-");
   folders.push(dir);
   return Object.entries(files).map(([name, bytes]) => {
-    writeFileSync(join(dir, name), bytes);
-    return join(dir, name);
+    const at = join(dir, name);
+    mkdirSync(dirname(at), { recursive: true });
+    writeFileSync(at, bytes);
+    return at;
   });
 }
 /** Everything in the project's folder for `kind`, temporary copies too. */
@@ -425,6 +437,124 @@ describe("importing files", () => {
     await a.waitFor(`${DOC}.assets.length === 1`, imported(1));
     expect(await a.ui(`${DOC}.tracks.flatMap((x) => x.clips).length`)).toBe(0);
     await a.whenSettled();
+  });
+
+  // few folders in the missing paths: on a slow disk each costs a look per asset and import
+  it("Find File… brings back a missing file and those that moved along, for all that uses them", {
+    timeout: room(10, 5),
+  }, async () => {
+    const shown = { asset: "photo", w: 300, h: 200 };
+    const image = { id: "p", component: "Image", from: 0, duration: 300, props: shown };
+    const sound = { id: "s", asset: "voice", from: 0, duration: 300 };
+    const missing = ["images/photo.png", "audio/voice.wav", "logo.png", "sign.png"];
+    const dir = project({
+      ...timelineProject([
+        { id: "main", name: "Main", kind: "visual", clips: [image] },
+        { id: "sound", name: "Sound", kind: "audio", clips: [sound] },
+      ]),
+      assets: ["photo", "voice", "logo", "sign"].map((id, i) => ({
+        id,
+        type: id === "voice" ? "audio" : "image",
+        path: missing[i],
+      })),
+    });
+    const [photo = "", voice = ""] = outside({
+      "Film/images/photo.png": pngFile(30, 20, { fill: 200 }),
+      "Film/audio/voice.wav": soundOf(80_000),
+    });
+    mkdirSync(join(dir, "art"));
+    const inProject = (name: string) => {
+      writeFileSync(join(dir, "art", name), pngFile(30, 20));
+      return join(dir, "art", name);
+    };
+    const a = await openTimeline(dir);
+    await run(a, "window.show.checks");
+    await a.waitFor(`${STORE}.checksSettled`, { timeoutMs: OPEN_WAIT_MS });
+
+    const find = (name: string) => `[data-find][aria-label="Find “${name}”…"]`;
+    const focused = (name: string) =>
+      a.waitFor(`document.activeElement.matches(${JSON.stringify(find(name))})`, imported(1));
+    const paths = () => a.ui(`${DOC}.assets.map((x) => x.path)`);
+    /** Where each row and its words are. */
+    const places = () =>
+      a.ui(`JSON.stringify([...document.querySelectorAll(".k-check, .k-check-text")].map((x) => {
+        const r = x.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }))`);
+    const picture = `${previewPixel(540, 960)}[0] === 200`;
+    const wave = `!!document.querySelector('${TL} [data-clip="s"] .k-tlclip-wave-shape')`;
+    const row = `!!document.querySelector('[data-check="missing-asset"]')`;
+    /** Whether the photo is seen, and the voice drawn and heard (by an output without a device). */
+    const used = async (there: boolean) => {
+      await a.waitFor(`(${picture}) === ${there} && ${row} !== ${there}`, imported(1));
+      await a.waitFor(`${wave} === ${there}`);
+      await a.ui(`(() => { window.loud = [];
+        window.__kineticPreview.sound.watch = ({ mix }) =>
+          window.loud.push(mix.left.some((x) => Math.abs(x) > 0.01));
+        ${STORE}.setFrame(0), ${STORE}.play(); return 0; })()`);
+      await a.waitFor(there ? "window.loud.includes(true)" : "window.loud.length >= 5");
+      expect(await a.ui(`${STORE}.pause(), window.loud.includes(true)`)).toBe(there);
+    };
+    await used(false);
+    const before = await places();
+    // the room is there without the button too
+    const show = (as: string) =>
+      a.ui(`document.querySelectorAll(".k-check-act").forEach((x) => (x.style.display = "${as}"))`);
+    await show("none");
+    expect(await places()).toBe(before);
+    await show("");
+
+    // canceled: nothing
+    const said = await a.ui("window.__kineticTest.toasts()");
+    await a.pickFiles([]);
+    await clickOn(a, find("photo.png"));
+    await a.whenSettled();
+    expect(await a.ui("window.__kineticTest.toasts()")).toEqual(said);
+    expect(await places()).toBe(before);
+
+    // by mouse: two at once in one step, and the keyboard goes to the row now in its place
+    await a.pickFiles([photo]);
+    await clickOn(a, find("photo.png"));
+    await a.waitFor(toasted("2 files found"), imported(4));
+    await focused("logo.png");
+    const found = ["assets/images/photo.png", "assets/audio/voice.wav"];
+    expect(await paths()).toEqual([...found, "logo.png", "sign.png"]);
+    await used(true);
+    await run(a, "app.undo");
+    await used(false);
+    expect(await paths()).toEqual(missing);
+    expect(await places()).toBe(before);
+    await run(a, "app.redo");
+    await used(true);
+    expect(await a.ui("window.__kineticTest.history.entries().length")).toBe(1);
+
+    // by keyboard: a sound can't stand in for a picture
+    await a.whenSettled();
+    const left = await places();
+    await a.ui("document.querySelector('[data-checks-filter]').focus(), 0");
+    await tabInto(a, "[data-find]");
+    await a.pickFiles([voice]);
+    press(a, "Enter");
+    await a.waitFor(toasted("Couldn't use voice.wav. Choose a picture."), imported(2));
+    await focused("logo.png");
+    expect(await places()).toBe(left);
+    // in the project already: only the path changes
+    await a.pickFiles([inProject("logo.png")]);
+    press(a, "Enter");
+    await a.waitFor(toasted("1 file found"), imported(2));
+    await focused("sign.png");
+
+    // from the palette
+    await a.pickFiles([inProject("sign.png")]);
+    press(a, "K", ["control"]);
+    await a.waitFor("!!document.querySelector('[data-palette] input')");
+    typeText(a, "find file");
+    const lit = "document.querySelector('[data-palette] .k-menu-row--active .k-menu-row-name')";
+    await a.waitFor(`${lit}?.textContent === "Find File…"`);
+    press(a, "Enter");
+    await a.waitFor("!document.querySelector('[data-find]')", imported(2));
+    expect(await paths()).toEqual([...found, "art/logo.png", "art/sign.png"]);
+    await a.whenSettled();
+    expect(copies(dir, "images")).toEqual(["photo.png"]);
+    expect(await a.errors()).toEqual([]);
   });
 
   const snapshotMs = SNAPSHOT_STEPS * slow;

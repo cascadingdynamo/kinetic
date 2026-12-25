@@ -115,6 +115,7 @@ export const SHOWN: ReadonlySet<string> = new Set([
   "removeTrack",
   "reorderTracks",
   "setAnimated",
+  "setAssetPath",
   "setAudioClip",
   "setClipGroup",
   "setClipMeta",

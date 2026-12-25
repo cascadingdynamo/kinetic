@@ -500,6 +500,10 @@ describe("entryName", () => {
         }),
       ),
     ).toBe("2 Changes");
+    const relink = { type: "setAssetPath", payload: { asset: "logo", path: "images/b.png" } };
+    expect(entryName(entry({ by: "you", seq: 1, calls: [relink, relink] }))).toBe(
+      "Change Asset File",
+    );
   });
 
   it("names another program's save, and anything it can't name, plainly", () => {

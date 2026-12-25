@@ -210,6 +210,7 @@ export const REBASE: Readonly<Record<string, Rule>> = {
   setModifierEnabled: "frameless",
   addAsset: "frameless",
   removeAsset: "frameless",
+  setAssetPath: "frameless",
   restoreAsset: "frameless",
   // a marker is on the project's time: a clip's move leaves it where it is
   addMarker: "frameless",

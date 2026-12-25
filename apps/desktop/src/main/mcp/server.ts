@@ -22,6 +22,7 @@ import type { AnySettingDef } from "../../shared/settings/types.js";
 import { storedUserSettings } from "../agent-access.js";
 import { FailedCalls } from "../failed-calls.js";
 import type { RenderHost } from "../render-host.js";
+import type { ResourceFolder } from "../starter-font.js";
 import { wayOut } from "../way-out.js";
 import { ALLOW_ONCE, Approvals, DONT_ALLOW } from "./approval.js";
 import { EditQueue } from "./edit-queue.js";
@@ -116,6 +117,8 @@ export interface ServeOptions {
   settings: readonly AnySettingDef[];
   diagnostics: Diagnostics;
   renderHost(): Promise<RenderHost>;
+  /** Where the starter fonts are, by resource. */
+  fonts: ResourceFolder;
   stopSignals: readonly NodeJS.Signals[];
   /** Development mode: records where agents stumble, and lets them say so (friction.ts). */
   dev?: boolean;

@@ -88,6 +88,7 @@ export const valueLabel = (v: TimingValue) => {
 export const restoreTiming: Operation<RestoreTimingPayload> = {
   type: "restoreTiming",
   internal: true,
+  putsBackAssets: true,
   rescalesTiming: true,
   schema: z.object({
     values: z.array(

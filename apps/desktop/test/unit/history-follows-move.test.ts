@@ -628,6 +628,23 @@ describe("an agent's save from another process (kinetic apply, #282)", () => {
     expect(title()?.props.h).toBe(1);
   });
 
+  it("a hand-written asset path the agent replaced comes back beside your later change (#206)", async () => {
+    const pic = { id: "pic", type: "image", path: "./pics/logo.png" };
+    file = `${JSON.stringify({ ...DOC, assets: [pic] }, null, 2)}\n`;
+    h.gatePayload(payload({ reason: "open", writes: 0 }), (p) =>
+      store.useStore.getState().applyPayload(p),
+    );
+    agentSave((doc) => {
+      Object.assign(doc, { assets: [{ ...pic, path: "new.png" }] });
+    });
+    await you(addTitle());
+    const asked = chooser(false);
+    await h.undo("others");
+    expect(asked).not.toHaveBeenCalled();
+    expect(JSON.parse(file).assets).toEqual([pic]);
+    expect(title()?.from).toBe(40);
+  });
+
   it("you change a key the agent's save set: still asks", async () => {
     await you(addTitle());
     agentSave(animate);

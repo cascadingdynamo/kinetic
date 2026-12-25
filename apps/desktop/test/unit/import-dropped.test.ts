@@ -69,6 +69,7 @@ beforeEach(() => {
     jobs: createJobs(),
     folderOf: () => "/project",
     writesDone: async () => {},
+    lookAgain: () => {},
   });
 });
 afterEach(() => vi.useRealTimers());

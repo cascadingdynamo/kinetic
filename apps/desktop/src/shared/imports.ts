@@ -6,6 +6,14 @@ import type { OperationCall } from "@kinetic/project";
     way. The page never names a path: main knows them. */
 export type ImportSource = "dialog" | "drop";
 
+/** The asset of the project that the one file chosen is for: it gets the file, and none is added.
+    `missing` (Find File…): only while its own file is missing, and other missing files that moved
+    along with it are found too. */
+export interface Relink {
+  asset: string;
+  missing: boolean;
+}
+
 /** A file that is in the project now. `index`: its place among the files given. */
 export type ImportedAsset = {
   index: number;

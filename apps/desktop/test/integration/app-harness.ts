@@ -585,6 +585,9 @@ export interface AppHarness {
     files: string[],
     at?: { x: number; y: number },
   ): Promise<void>;
+  /** What Import Files… and Find File… get from the file dialog from now on, as `pickedFiles`
+      sets it for a launch; none cancels it. */
+  pickFiles(files: string[]): Promise<void>;
   /** Reloads the UI window's page (from main) and returns once the new page has loaded. */
   reload(): Promise<void>;
   /** The main window gains the focus, as Alt+Tab or a click on it gives it (from an extra
@@ -911,6 +914,9 @@ export async function launchApp(o: {
     },
     async dragFiles(phase, files, at = { x: 400, y: 300 }) {
       await driver.call({ cmd: "dragFiles", phase, files, at });
+    },
+    async pickFiles(files) {
+      await driver.call({ cmd: "pickFiles", files });
     },
     async emulateViewport(width, height) {
       await driver.call({ cmd: "emulateViewport", width, height });

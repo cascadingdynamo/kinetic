@@ -101,6 +101,8 @@ const OWN = "Kinetic's own files, the user's profile or a file the user picked, 
 const DISK_USERS: Record<string, string> = {
   "agent-access.ts": OWN,
   "agent-drafts.ts": CHECKED,
+  "agent-import.ts":
+    "starter-font.ts writes in the project folder, once import-files.ts has checked that folder",
   "agent-requests.ts": FIXED,
   "agent-settings.ts": FIXED,
   "agent-write.ts": FIXED,
@@ -140,6 +142,7 @@ const DISK_USERS: Record<string, string> = {
   "mcp/powers.ts": CHECKED,
   "mcp/projects.ts": CHECKED,
   "mcp/seen.ts": FIXED,
+  "moved-files.ts": CHECKED,
   "mp4-check.ts": GIVEN,
   "output-guard.ts": CHECKED,
   "output-log.ts": OWN,

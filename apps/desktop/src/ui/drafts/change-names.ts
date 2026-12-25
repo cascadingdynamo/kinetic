@@ -291,6 +291,11 @@ const PARTS: Record<string, Parts> = {
     const name = knownAsset(src.names, String(p.asset));
     return one(name !== undefined && t("drafts.change.remove", { name }));
   },
+  setAssetPath: (p, src) => {
+    const value = knownAsset(src.names, String(p.asset));
+    const to = str(p.path);
+    return one(value !== undefined && !!to && t("drafts.change.setting", { value, to }));
+  },
   addMarker: (p, src) => {
     const added = isObj(p.marker) ? p.marker : {};
     if (added.frame === undefined) return undefined;

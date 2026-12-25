@@ -58,6 +58,29 @@ const ROWS: Record<string, Broken[] | string> = {
       call: { type: "removeAsset", payload: { asset: "font" } },
     },
   ],
+  setAssetPath: [
+    {
+      name: "an asset with an absolute path (#206)",
+      breakIt: (d) => {
+        d.assets[1].path = "/home/me/v.png";
+      },
+      call: { type: "setAssetPath", payload: { asset: "pic", path: "v.png" } },
+    },
+    {
+      name: "an asset without a path",
+      breakIt: (d) => {
+        delete d.assets[1].path;
+      },
+      call: { type: "setAssetPath", payload: { asset: "pic", path: "v.png" } },
+    },
+    {
+      name: "an asset whose path isn't text, before a member Kinetic doesn't know",
+      breakIt: (d) => {
+        d.assets[1] = { id: "pic", path: ["v.png"], type: "image", note: "x" };
+      },
+      call: { type: "setAssetPath", payload: { asset: "pic", path: "v.png" } },
+    },
+  ],
   removeClip: [
     {
       name: "a clip with a prop of the wrong type",
@@ -321,7 +344,10 @@ describe("putsBackAssets is for internal undo steps only (#206 review M1)", () =
     });
     expect(open).toEqual([]);
     expect(operationTypes().filter((t) => getOperation(t)?.putsBackAssets)).toEqual([
+      "restoreMembers",
       "restoreAsset",
+      "restoreTiming",
+      "restoreValues",
     ]);
   });
 });

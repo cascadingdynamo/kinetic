@@ -1,6 +1,6 @@
 import { quoted, say } from "@kinetic/engine";
 import { z } from "zod";
-import { isObj, type Obj, takenIds } from "./clips.js";
+import { assetsIn, isObj, type Obj, takenIds } from "./clips.js";
 import { freshId } from "./context.js";
 import { newIdsResultProblem } from "./rules.js";
 import type { Operation, ProjectDoc } from "./types.js";
@@ -12,9 +12,6 @@ export interface AddAssetPayload {
   /** Its place in the assets. Default: last. */
   index?: number;
 }
-
-export const assetsIn = (doc: ProjectDoc): unknown[] =>
-  Array.isArray(doc.assets) ? doc.assets : [];
 
 const placeOf = (doc: ProjectDoc, p: AddAssetPayload): number => p.index ?? assetsIn(doc).length;
 

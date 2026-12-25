@@ -1,7 +1,7 @@
 import { say } from "@kinetic/engine";
 import { z } from "zod";
-import { addAsset, assetsIn } from "./add-asset.js";
-import { isObj, type Obj } from "./clips.js";
+import { addAsset } from "./add-asset.js";
+import { assetsIn, isObj, type Obj } from "./clips.js";
 import { type Neighbours, neighbourFields, placeIn } from "./neighbours.js";
 import { newIdsResultProblem } from "./rules.js";
 import type { Operation } from "./types.js";

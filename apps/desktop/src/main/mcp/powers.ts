@@ -29,10 +29,11 @@ import {
 import type { Diagnostics } from "../../diagnostics/index.js";
 import { agentOf } from "../../shared/change-by.js";
 import { clipName } from "../../shared/clip-name.js";
+import type { StarterFont } from "../../shared/starter-fonts.js";
 import { exportFrames, MAX_CELLS } from "../../worker/protocol.js";
 import { storedUserSettings } from "../agent-access.js";
 import { DraftError, draftRefusal, readDraft } from "../agent-drafts.js";
-import { bringIn, namedFiles } from "../agent-import.js";
+import { bringIn, namedFiles, starterFonts } from "../agent-import.js";
 import {
   type AgentSettingsOptions,
   checkSetting,
@@ -52,6 +53,7 @@ import type { ChangeDocs } from "../project-write.js";
 import type { RenderHost } from "../render-host.js";
 import { hashOf, revisionOf } from "../revision-of.js";
 import { questionAbout } from "../setting-question.js";
+import type { ResourceFolder } from "../starter-font.js";
 import { wayOut } from "../way-out.js";
 import { MAX_OLD_VALUE, sizeOf } from "./budgets.js";
 import type { Turn } from "./edit-queue.js";
@@ -243,6 +245,7 @@ function importOf(
   project: string,
   name: string,
   files: readonly { full: string; place: string | null }[],
+  fonts: readonly StarterFont[],
   draft: boolean,
 ): string | null {
   const pathsOf = (all: readonly string[]) => {
@@ -259,10 +262,16 @@ function importOf(
   const into = `${name}${draft ? ", for a draft to review" : ""}`;
   const own = inside.length > 0 && `${count(inside)} in the project's folder`;
   if (![...outside, ...inside].every(shownWhole)) return null;
-  const wants =
+  const starters =
+    fonts.length > 0 &&
+    `add the starter font${fonts.length === 1 ? "" : "s"} ${pathsOf(fonts.map((f) => f.name))}`;
+  const filesOf =
     outside.length === 0
-      ? `use ${own} as assets of ${into}: ${pathsOf(inside)}`
+      ? own && `use ${own} as assets of ${into}: ${pathsOf(inside)}`
       : `copy ${count(outside)} from outside the project into ${into}: ${pathsOf(outside)}${own ? `; and to use ${own}: ${pathsOf(inside)}` : ""}`;
+  const wants = filesOf
+    ? `${filesOf}${starters ? `; and to ${starters}` : ""}`
+    : `${starters} to ${into}`;
   return wants.length > MAX_ASKED ? null : wants;
 }
 
@@ -287,7 +296,8 @@ export function powersOf(
   projects: readonly string[],
   renderHost: () => Promise<PowerHost>,
   seen: SeenProjects,
-  profile: Profile & { diagnostics?: Pick<Diagnostics, "log"> },
+  /** `fonts`: where the starter fonts are (serveMcp always gives it). */
+  profile: Profile & { diagnostics?: Pick<Diagnostics, "log">; fonts?: ResourceFolder },
   platform: NodeJS.Platform = process.platform,
 ) {
   const made: Made = new Map();
@@ -511,7 +521,7 @@ export function powersOf(
       if (r.ok && r.written && drafted) direct.add(directKey(project, own.agent, drafted));
       return r;
     },
-    async importing(dir, files, { request, mode, onProgress }) {
+    async importing(dir, files, { request, fonts: names = [], mode, onProgress }) {
       await turn?.wait(signal);
       const project = await resolveProject(projects, dir);
       if (typeof project !== "string") return project;
@@ -526,16 +536,17 @@ export function powersOf(
       const { given, refused } = await namedFiles(project, files, (file) =>
         categories.includes("outsideFiles") ? null : (without ?? outsideRefusal(file, "files")),
       );
-      if (given.length === 0) return noneCameIn(refused);
+      const fonts = starterFonts(names);
+      if (given.length === 0 && fonts.length === 0) return noneCameIn(refused);
 
       // one for the reading and the write, so that one yes covers both
       const action: Action = {
         ask: async () => {
           const name = projectNamed(project, projects);
           if (typeof name !== "string") return name;
-          const wants = importOf(project, name, given, inDraft);
+          const wants = importOf(project, name, given, fonts, inDraft);
           if (wants === null) return CANT_SHOW;
-          return { wants, exact: { project, mode: decided.mode, given, ...own } };
+          return { wants, exact: { project, mode: decided.mode, given, fonts, ...own } };
         },
       };
       const first = await allowed(action);
@@ -548,6 +559,11 @@ export function powersOf(
       const r = await bringIn({
         project,
         given,
+        fonts,
+        folderOf: (resource) => {
+          if (!profile.fonts) throw new Error("the powers were not told where the fonts are");
+          return profile.fonts(resource);
+        },
         signal,
         still,
         ...(onProgress ? { progress: onProgress } : {}),

@@ -15,6 +15,7 @@ import {
   dialog,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
+  type OpenDialogOptions,
   type WebContents,
 } from "electron";
 import type {
@@ -22,6 +23,7 @@ import type {
   ImportedAsset,
   ImportSource,
   ImportWrite,
+  Relink,
   ShownJob,
 } from "../shared/imports.js";
 import type { FileIo } from "./atomic-file.js";
@@ -77,12 +79,23 @@ export interface AppImportHost {
   folderOf(sessionId: unknown): string | undefined;
   /** Once every project write asked for so far has ended. */
   writesDone(): Promise<unknown>;
+  /** Has the open project read again. */
+  lookAgain(): void;
   io?: FileIo | undefined;
   testHooks?: boolean | undefined;
 }
 
 const isFullPath = (f: unknown): f is string =>
   typeof f === "string" && isAbsolute(f) && !f.includes("\0");
+
+/** What the page asks a file for; undefined for a plain import. */
+function relinkOf(given: unknown): Relink | undefined {
+  if (given === undefined) return undefined;
+  const { asset, missing } = (given ?? {}) as Partial<Relink>;
+  if (typeof asset !== "string" || typeof missing !== "boolean")
+    throw new Error("imports:choose expects an asset's id and whether its file is missing");
+  return { asset, missing };
+}
 
 const shownFile = (f: ImportedFile): ImportedAsset => {
   const { index, asset, already } = f;
@@ -93,6 +106,12 @@ const shownFile = (f: ImportedFile): ImportedAsset => {
     ? { ...base, kind: f.kind, seconds: f.seconds }
     : { ...base, kind: f.kind };
 };
+
+interface Offered {
+  page: WebContents;
+  files: string[];
+  relink?: Relink;
+}
 
 /** Registers the handlers. */
 export function registerAppImport(h: AppImportHost): {
@@ -105,32 +124,36 @@ export function registerAppImport(h: AppImportHost): {
   let era = new AbortController();
   const running = new Set<Promise<unknown>>();
   /** The files the page may import: the latest of each kind, for the page they were given to. */
-  let offered: Partial<Record<ImportSource, { page: WebContents; files: string[] }>> = {};
-  const offer = (from: ImportSource, page: WebContents, files: unknown): number => {
+  let offered: Partial<Record<ImportSource, Offered>> = {};
+  const offer = (from: ImportSource, page: WebContents, files: unknown, relink?: Relink) => {
     delete offered[from];
     if (!Array.isArray(files) || files.length === 0 || !files.every(isFullPath)) return 0;
-    offered[from] = { page, files };
+    offered[from] = { page, files, ...(relink ? { relink } : {}) };
     return files.length;
   };
 
-  h.handle("imports:choose", async (e, title) => {
+  h.handle("imports:choose", async (e, title, given) => {
     h.requireUi(e, "imports:choose");
+    const relink = relinkOf(given);
     if (h.testHooks && process.env.KINETIC_TEST_IMPORT_FILES !== undefined)
       return offer(
         "dialog",
         e.sender,
         JSON.parse(process.env.KINETIC_TEST_IMPORT_FILES) as unknown,
+        relink,
       );
     // no filter: a file Kinetic can't use is refused with the reason, not dimmed without one
-    const options = {
+    const options: OpenDialogOptions = {
       ...(typeof title === "string" ? { title } : {}),
-      properties: ["openFile" as const, "multiSelections" as const],
+      // a Mac shows no title, and which file is asked for matters here
+      ...(relink && typeof title === "string" ? { message: title } : {}),
+      properties: relink ? ["openFile"] : ["openFile", "multiSelections"],
     };
     const asked = era;
     const win = BrowserWindow.fromWebContents(e.sender);
     const r = await (win ? dialog.showOpenDialog(win, options) : dialog.showOpenDialog(options));
     // the project it was opened for may be gone
-    return r.canceled || era !== asked ? 0 : offer("dialog", e.sender, r.filePaths);
+    return r.canceled || era !== asked ? 0 : offer("dialog", e.sender, r.filePaths, relink);
   });
 
   h.listen("imports:dropped", (e, files) => {
@@ -147,7 +170,7 @@ export function registerAppImport(h: AppImportHost): {
     if (dir === undefined) return { ok: false, problem: CLOSED, refused: [] };
     const page = e.sender;
     if (given?.page !== page) return { ok: false, problem: NOT_CHOSEN, refused: [] };
-    const { files } = given;
+    const { files, relink } = given;
     if (files.length > MOST_FILES) throw new Error("imports:run: too many files");
     const left = era.signal;
     const work = h.jobs.run("import", (signal, progress) =>
@@ -158,6 +181,7 @@ export function registerAppImport(h: AppImportHost): {
         progress,
         converting: (before, total) => progress(before, total, "converting"),
         ...(h.io ? { io: h.io } : {}),
+        ...(relink ? { relink } : {}),
         write: (calls, came) => {
           // a closing project takes no change, though `end` comes only after its last saves
           if (left.aborted || page.isDestroyed() || h.folderOf(sessionId) === undefined)
@@ -185,6 +209,8 @@ export function registerAppImport(h: AppImportHost): {
         code: refusal.code,
         message: refusal.message,
       }));
+      // the file is back, though the project as shown still says it is missing
+      if (r.ok && relink && r.files.length === 0) h.lookAgain();
       if (r.ok) return { ok: true, files: r.files.map(shownFile), refused };
       const { code, message } = left.aborted ? CLOSED : r.refusal;
       const short = r.short === undefined ? {} : { short: r.short };
