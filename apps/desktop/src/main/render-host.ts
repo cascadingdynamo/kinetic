@@ -87,6 +87,7 @@ import {
   noSpace,
   STALL_MS,
   soundOf,
+  whyNotSaved,
 } from "./export-checks.js";
 import {
   CannotWriteError,
@@ -96,7 +97,7 @@ import {
   writeVideoChunk,
 } from "./export-partial.js";
 import { layoutOf } from "./frame-strip.js";
-import { freeBytes, isFull, RESERVE } from "./free-space.js";
+import { freeBytes, RESERVE } from "./free-space.js";
 import { HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { HeartbeatMonitor, ReopenTimer, RestartPolicy } from "./liveness.js";
 import { buildLoadPayload } from "./load-payload.js";
@@ -765,9 +766,10 @@ export class RenderHost {
         id,
         error instanceof ExportRefusedError
           ? error
-          : isFull(error)
-            ? noSpace(code, "writing")
-            : new CannotWriteError(say`cannot write ${fileNamed(stream.out)}: ${named(code)}`),
+          : Object.assign(
+              new CannotWriteError(say`cannot write ${fileNamed(stream.out)}: ${named(code)}`),
+              { code },
+            ),
       );
       return false;
     } finally {
@@ -1481,9 +1483,12 @@ export class RenderHost {
     const asar = await whyNotThrough(out, p.dir);
     if (asar) throw new CannotWriteError(asar);
     // Fail before rendering anything if the file cannot be written.
+    let drive: number;
     try {
-      if (!(await stat(folder)).isDirectory()) throw new Error("not a folder");
+      const there = await stat(folder);
+      if (!there.isDirectory()) throw new Error("not a folder");
       await access(folder, constants.W_OK);
+      drive = there.dev;
     } catch (e) {
       const why = (e as NodeJS.ErrnoException).code ?? (e as Error).message;
       throw new CannotWriteError(
@@ -1512,9 +1517,10 @@ export class RenderHost {
         beforeRename: beforeRename ?? spareProject,
       });
     } catch (e) {
+      const known = await whyNotSaved(out, drive, e);
+      if (known) throw known;
       if ((e as Error).message.startsWith("cannot write")) throw e;
       const why = (e as NodeJS.ErrnoException).code ?? (e as Error).message;
-      if (isFull(e)) throw noSpace(why, "writing");
       throw new CannotWriteError(
         say`cannot write ${fileNamed(out)}: ${fileNamed(partial)} can't be replaced (${named(why)})`,
       );
@@ -1638,8 +1644,7 @@ export class RenderHost {
       // removes <out>.partial only if it is still our file
       await stream.writing?.catch(() => {});
       await claimed.discard();
-      if (isFull(e)) throw noSpace((e as NodeJS.ErrnoException).code as string, "writing");
-      throw e;
+      throw (await whyNotSaved(out, drive, e)) ?? e;
     } finally {
       full?.release();
     }

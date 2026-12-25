@@ -87,8 +87,9 @@ The app gets a **separate render host for exports**, started when needed and clo
 |---|---|
 | Cancel, a drawing or encoder failure | Partial file removed; an existing video is untouched |
 | Disk fills | Export stops, partial file removed, the message names the disk |
-| Drive pulled | Export stops. The partial file is still on the drive when it returns; the next export to that name removes it |
-| Crash or power loss | `<name>.partial` stays; the next export to that name removes it |
+| Drive pulled | Export stops, and the message says the drive or folder is missing. The partial file is still on the drive when it returns. The next export to that name removes it if its mark can be read, and else names it, leaves it and stops |
+| The video that is there can't be replaced: open in another program, or locked | Export stops at the very end and says that this may be why. That video is untouched, and the new one is removed |
+| Crash or power loss | `<name>.partial` stays; the next export to that name removes it. After a power loss as after a pulled drive: only if its mark can be read |
 
 New here: the app remembers the path of its running export, and on its next start removes that one file if it still carries Kinetic's mark and its process is gone. It never searches folders.
 
@@ -174,12 +175,17 @@ On 100 MB test disks, APFS and exFAT gave the same results:
 - **Process killed:** the same leftover, recognized and removed.
 - **Name taken during the export:** the first save refused (`EEXIST`) and left the other file alone; saving the same video under a second name worked.
 
+**The messages, in the real app (2026-12-24, one Mac):** test disks (APFS, 2 GB and 620 MB) that were detached by force or filled up in the middle of an export, from the app in a hidden window, from the command line and by an agent. Each time the reason was the right one. In the app the video already there and the project file were the same bytes afterwards, with the project on another disk and on the one pulled; the command line and the agent weren't checked for that. After the disk was back, the next export from the app removed the unfinished file. A write on a detached disk gave `EIO`; its folder was missing at once, or, where the disk was mounted on a folder of its own, empty and on another device.
+
+**What a drive that is really pulled leaves, simulated (2026-12-24, one Mac):** the export's own writes, 4 MiB a second for 45 seconds, onto 300 MB test disks. Each disk's image was copied right after a chunk, four times, as a drive pulled then would hold it. The next export knew the leftover as Kinetic's in 0 of 3 copies on APFS (the fourth had no file yet), 0 of 4 on exFAT and 1 of 4 on Mac OS Extended. In another run, with copies at other moments, it knew all of them on exFAT. The file's size on the disk was older than its bytes, so the next chunk already stood where the mark was. The next export then names that file and stops, and nothing is lost. The leftover on a disk detached by force was known each time.
+
 ## Not tested
 
 - **Long exports of a real project,** of a heavy one, and on a second computer. [Task 1](#task-1-measure-long-exports-441) measured a light, made-up project on one fast Mac.
 - **What the pictures of a long export show.** Its frames were counted, not compared with drawn ones.
-- The encoder check: how long it takes and whether the software fallback works.
-- Windows and Linux: error codes for a full or pulled disk.
+- **The encoder check's fallback with a real encoder.** The check itself runs with the computer's encoder in every real export the tests make, on all three systems, and took 0.22 to 0.31 s at 1080 × 1920 on one Mac (9 command line exports, no sound). That a first try which refuses, breaks or hangs leads to one without the graphics hardware, and that the export then encodes that way, is tested with stand-in encoders only (`apps/desktop/test/unit/encoder-check.test.ts`).
+- **A drive really pulled out by hand,** on any system: a disk detached by force stood in for it, and copies of a disk for what is left on it. On Windows and Linux neither was tried. The message there doesn't depend on the error's code alone, but on whether the folder is still there.
+- **A video open in a player on Windows:** a test opens it without sharing (`apps/desktop/test/unit/app-export.test.ts`) and runs only on Windows. On a Mac the same message was tried with a locked file.
 - Videos over 4,096 frames get the structural check only. This design doesn't change that.
 
 ## Tasks
