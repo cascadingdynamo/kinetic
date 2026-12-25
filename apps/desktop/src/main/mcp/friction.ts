@@ -36,7 +36,7 @@ const CODES = new Set(
   import.asar import.badPath import.canceled import.cantShow import.changed import.damaged
   import.disk import.diskFull import.empty import.folder import.folderOutside
   import.fontCollection import.heic import.heicFailed import.none import.notFile import.notFound
-  import.otherPlace
+  import.nothing import.otherPlace
   import.project import.raw import.svg import.tooLarge import.unreadable import.unreadableSound
   import.unsupported import.video item.ambiguous item.notFound key.notFound learn.cursorGone
   learn.topicOrQuery learn.unknownTopic learn.unreadable look.badCrop look.badFrame look.badRange

@@ -245,12 +245,14 @@ Every apply is an agent's, so it follows "Agent Edits" in Settings > Agents, a d
 ## import
 
 ```
-kinetic import <dir> <file>... [--request <id> [--draft]] [--as <name>] [--json]
+kinetic import <dir> [<file>...] [--starter-fonts <names>] [--request <id> [--draft]] [--as <name>] [--json]
 ```
 
 Bring pictures, sounds and fonts into a project as assets.
 
 Copies each file into the project's `assets` folder, never replacing a file there and never changing the original, and adds all of them to project.json as one change. A file inside the project folder is used where it is. A file the project has already isn't added again: the answer gives the asset it has. An asset shows or plays nothing until a clip uses it: add one with [apply](#apply); `kinetic learn guide:import` shows how.
+
+`--starter-fonts` adds fonts that come with Kinetic, each with its license beside it in the project, in the same change as the files. One needs no file and only "Agent Edits"; `fromFile` is then the font's name.
 
 Each file that can't come in is refused with its own reason, and the others still come in: then it exits 1, like a copy that skipped a file. A full disk, a refused change or a stop adds nothing at all, and the copies made are removed. Ctrl+C (SIGINT), SIGTERM or SIGHUP stops it so; a change already being written ends whole.
 
@@ -263,7 +265,8 @@ Every import is an agent's, as every apply is, also without `--as` (it is then n
 | Argument | Required | Meaning |
 |---|---|---|
 | `<dir>` | yes | The project folder (holds project.json). |
-| `<file>` | yes | The files to bring in. |
+| `<file>` | no | The files to bring in. |
+| `--starter-fonts <names>` | no | Free fonts that come with Kinetic, by name and with commas between: Inter Bold, Inter Regular, Anton, DM Serif Display, Pacifico, Space Mono. |
 | `--as <name>` | no | The agent importing, shown in the app's History (default: kinetic apply). |
 | `--request <id>` | no | The request this import is one step of. |
 | `--draft` | no | With --request: put the assets in the request's draft, not the project. |

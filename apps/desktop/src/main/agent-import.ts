@@ -1,6 +1,6 @@
 /** What an agent's import does the same way over MCP (mcp/powers.ts) and from the command line
     (cli-import.ts): which of the files it named may come in, and one change or draft with them. */
-import { resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { type Sentence, say } from "@kinetic/engine";
 import {
   createOperationContext,
@@ -8,18 +8,23 @@ import {
   type OperationCall,
   type Refusal,
 } from "@kinetic/project";
+import { STARTER_FONTS, type StarterFont } from "../shared/starter-fonts.js";
 import { DraftError, type DraftKey, draftRefusal, readDraft } from "./agent-drafts.js";
+import { REAL_IO } from "./atomic-file.js";
 import type { ApplyResult } from "./cli-apply.js";
 import { readDraftView, readViewOf } from "./draft-view.js";
 import {
   type ImportedFile,
   type ImportOptions,
+  type ImportResult,
   importFiles,
   type RefusedFile,
 } from "./import-files.js";
+import { reasonOf } from "./keyed-file.js";
 import { asarRefused } from "./mcp/projects.js";
 import { systemPath } from "./mcp/system-path.js";
 import { writeDocumentOf } from "./project-write.js";
+import { placeLicence, type ResourceFolder } from "./starter-font.js";
 import { wayOut } from "./way-out.js";
 
 const BAD_PATH: Refusal & { fix: Sentence } = {
@@ -66,15 +71,23 @@ export async function namedFiles(
   return { given, refused };
 }
 
+/** The starter fonts named `names`, in that order, each once. */
+export const starterFonts = (names: readonly string[]): StarterFont[] =>
+  [...new Set(names)].flatMap((name) => STARTER_FONTS.filter((f) => f.name === name));
+
 export type BroughtIn =
   | { ok: true; files: ImportedFile[]; refused: RefusedFile[]; saved: boolean; draft?: string }
   /** Nothing came in. `whole`: `refusal` stopped them all, and isn't one file's. */
   | { ok: false; refusal: Refusal; refused: RefusedFile[]; whole: boolean };
 
-/** Imports `given` as one change. */
+/** Imports `given` as one change, and with them Kinetic's own `fonts` (`starterFonts`): files like
+    any other, which the app's folder has. The licence of each new one goes beside it before the
+    project lists it, and goes away again with it when the import fails. */
 export async function bringIn(o: {
   project: string;
   given: readonly NamedFile[];
+  fonts: readonly StarterFont[];
+  folderOf: ResourceFolder;
   signal?: AbortSignal;
   progress?: ImportOptions["progress"];
   /** Writes to the project itself, asking `still` under its lock. */
@@ -84,7 +97,7 @@ export async function bringIn(o: {
   /** Stage in this request's draft (#401) in place of `write`. `revision`: its version now. */
   draft?: { key: DraftKey; revision: string | null };
 }): Promise<BroughtIn> {
-  const { project, given, still } = o;
+  const { project, still } = o;
   let saved = false;
   let draft = o.draft?.revision;
   const write: ImportOptions["write"] = async (calls) => {
@@ -128,14 +141,43 @@ export async function bringIn(o: {
       }
     },
   });
-  const r = await importFiles({
-    dir: project,
-    files: given.map((g) => g.full),
-    places: given.map((g) => g.place),
-    ...(o.signal ? { signal: o.signal } : {}),
-    ...(o.progress ? { progress: o.progress } : {}),
-    ...(o.draft ? drafting(o.draft.key) : { write }),
+  const own = o.fonts.map(async (f): Promise<NamedFile> => {
+    const file = join(o.folderOf(f.resource), f.font);
+    // one that isn't there is refused as any other file
+    const full = await REAL_IO.realpath(file).catch(() => file);
+    return { file: f.name, full, place: full };
   });
+  const given = [...o.given, ...(await Promise.all(own))];
+  const takeBack: (() => Promise<void>)[] = [];
+  const { write: save, ...drafted } = o.draft ? drafting(o.draft.key) : { write };
+  let r: ImportResult | undefined;
+  try {
+    r = await importFiles({
+      dir: project,
+      files: given.map((g) => g.full),
+      places: given.map((g) => g.place),
+      ...(o.signal ? { signal: o.signal } : {}),
+      ...(o.progress ? { progress: o.progress } : {}),
+      ...drafted,
+      async write(calls, files) {
+        for (const { index, already, path } of files) {
+          const font = o.fonts[index - o.given.length];
+          if (!font || already) continue;
+          const folder = dirname(join(project, path));
+          try {
+            takeBack.push(await placeLicence(folder, font, o.folderOf, REAL_IO));
+          } catch (e) {
+            const message = say`Couldn't copy into the project folder: ${reasonOf(e)}.`;
+            return { code: "import.disk", message };
+          }
+        }
+        return save(calls, files);
+      },
+    });
+  } finally {
+    // one that can't be removed is whole, and used again
+    if (!r?.ok) for (const back of takeBack) await back().catch(() => {});
+  }
   // as the agent named each; two names may lead to one file
   const named = <T extends { file: string; index: number }>(f: T): T => ({
     ...f,

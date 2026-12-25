@@ -31,9 +31,11 @@ import type { Tool } from "../../src/main/mcp/tool.js";
 import { edit } from "../../src/main/mcp/tools/edit.js";
 import { find } from "../../src/main/mcp/tools/find.js";
 import { importTool } from "../../src/main/mcp/tools/import.js";
+import { resourceFolder } from "../../src/main/templates/resource-dir.js";
 import { wayOut } from "../../src/main/way-out.js";
 import { agentAccess } from "../../src/shared/agent-access.js";
 import { CORE_SETTINGS } from "../../src/shared/settings/core.js";
+import { STARTER_FONTS } from "../../src/shared/starter-fonts.js";
 import { agentWordProblems } from "../agent-words.js";
 import { fontFile, ftyp, gifFile, m4aBoxes, pngFile, wavFile } from "../helpers/media-files.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
@@ -84,7 +86,9 @@ type Reply = "yes" | "no";
 function serve(agent: `agent:${string}` = "agent:Claude") {
   const userDataDir = join(root, "profile");
   mkdirSync(userDataDir, { recursive: true });
-  const profile = { userDataDir, settings: CORE_SETTINGS };
+  const fonts = (resource: string) =>
+    resourceFolder(join(import.meta.dirname, "../../../.."), resource, false);
+  const profile = { userDataDir, settings: CORE_SETTINGS, fonts };
   const seen = new SeenProjects();
   const queue = new EditQueue();
   const approvals = new Approvals();
@@ -269,6 +273,90 @@ describe("what comes in", () => {
     expect(code(none)).toBe("import.none");
     expect(none.text.length).toBeLessThanOrEqual(MAX_REFUSAL);
     expect(none.text).toContain("import.notFound");
+  });
+});
+
+describe("Kinetic's own fonts", () => {
+  const fonts = (...names: string[]) => ({ starter_fonts: names, request_id: "r1" });
+  const starter = (name: string) => {
+    const f = STARTER_FONTS.find((x) => x.name === name) as (typeof STARTER_FONTS)[number];
+    const root = join(import.meta.dirname, "../../../..");
+    return readFileSync(join(resourceFolder(root, f.resource, false), f.font));
+  };
+
+  it("come in by name, each with its license, as one change with the files", async () => {
+    const both = { files: [own("logo.png")], ...fonts("Anton", "Space Mono") };
+    const a = await server.call(both);
+    expect(a.data.assets).toMatchObject([
+      { kind: "image", from_file: "logo.png" },
+      { kind: "font", path: "assets/fonts/Anton-Regular.ttf", from_file: "Anton" },
+      { kind: "font", path: "assets/fonts/SpaceMono-Regular.ttf", from_file: "Space Mono" },
+    ]);
+    expect(a.data).toMatchObject({ saved: true, refused: [] });
+    expect(assets()).toHaveLength(3);
+    const there = [
+      "Anton-OFL.txt",
+      "Anton-Regular.ttf",
+      "SpaceMono-OFL.txt",
+      "SpaceMono-Regular.ttf",
+    ];
+    expect(copies("fonts")).toEqual(there);
+    // again: nothing new
+    const again = await server.call(both);
+    expect(again.data).toMatchObject({ saved: false, assets: [{}, {}, {}] });
+    expect(again.data.assets.map((x) => x.id)).toEqual(a.data.assets.map((x) => x.id));
+    expect(copies("fonts")).toEqual(there);
+  });
+
+  it("need Agent Edits alone, and the question names them", async () => {
+    values[EDITS] = "ask";
+    const asked = await server.call(fonts("Anton", "Pacifico"));
+    expect(asked.asks?.question.text).toContain(
+      'wants to add the starter fonts "Anton" and "Pacifico" to "Spring Sale".',
+    );
+    expect(copies("fonts")).toEqual([]);
+    const more = await server.call({ files: [own("logo.png")], ...fonts("Anton") });
+    expect(more.asks?.question.text).toContain('"logo.png"; and to add the starter font "Anton".');
+    // a yes is for the fonts it named
+    const other = await server.call(fonts("Anton"), { asked });
+    expect(other.asks).toBeDefined();
+    const r = await server.call(fonts("Anton", "Pacifico"), { asked });
+    expect(r.data.assets).toHaveLength(2);
+  });
+
+  it("go into a draft like any file", async () => {
+    const a = await server.call({ ...fonts("Anton"), mode: "draft" });
+    expect(a.data).toMatchObject({ saved: false, draft: expect.any(String) });
+    expect(assets()).toEqual([]);
+    expect(copies("fonts")).toContain("Anton-Regular.ttf");
+  });
+
+  it("a name Kinetic has no font for is refused with those it has, and so is a call with nothing", async () => {
+    const a = await server.call(fonts("Comic Sans"));
+    expect(a.isError).toBe(true);
+    for (const f of STARTER_FONTS) expect(a.text).toContain(f.name);
+    const none = await server.call({ request_id: "r1" });
+    expect(code(none)).toBe("import.nothing");
+    expect(none.text).toContain("starter_fonts");
+  });
+
+  it("one the project has under another name is that asset, and no second file", async () => {
+    const [name, bytes] = ["my-headline.ttf", starter("Anton")];
+    const mine = (await server.call(given(own(name, bytes)))).data.assets[0]?.id;
+    const r = await server.call(fonts("Anton"));
+    expect(r.data).toMatchObject({
+      saved: false,
+      assets: [{ id: mine, path: name, already_there: true, from_file: "Anton" }],
+    });
+    expect(copies("fonts")).toEqual([]);
+  });
+
+  it("a folder that can't take them stops the import, which leaves nothing", async () => {
+    mkdirSync(join(project, "assets"));
+    writeFileSync(join(project, "assets/fonts"), "not a folder");
+    const r = await server.call({ files: [own("logo.png")], ...fonts("Anton") });
+    expect(code(r), r.text).toBe("import.disk");
+    expect(assets()).toEqual([]);
   });
 });
 

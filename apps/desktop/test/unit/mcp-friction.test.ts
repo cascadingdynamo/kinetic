@@ -111,6 +111,7 @@ async function serving(
       settings: coreSettings([]),
       diagnostics: { log: () => {}, reportCrash: async () => undefined } as unknown as Diagnostics,
       renderHost: o.renderHost ?? (() => Promise.reject(new Error(`${MARK} no window`))),
+      fonts: () => "",
       stopSignals: [],
       ...(o.dev === undefined ? {} : { dev: o.dev }),
     });

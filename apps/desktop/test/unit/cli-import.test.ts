@@ -1,6 +1,7 @@
 /** `kinetic import` (#436): the command over the same import as the MCP tool. What an agent may
     reach: mcp-import.test.ts. The copying itself: import-files.test.ts. */
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -18,13 +19,14 @@ import { pngFile, wavFile } from "../helpers/media-files.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
 const at = vi.hoisted(() => ({ dir: "" }));
-vi.mock("electron", () => ({ app: { getPath: () => at.dir } }));
+vi.mock("electron", () => ({ app: { getPath: () => at.dir, isPackaged: true } }));
 vi.mock("../../src/main/render-host.js", () => ({
   RenderHost: { start: () => Promise.reject(new Error("an import draws nothing")) },
   RenderBlockedError: class extends Error {},
   NothingToExportError: class extends Error {},
 }));
 const { runCli } = await import("../../src/main/cli.js");
+const { DEV_RESOURCE_PATHS } = await import("../../src/main/templates/resource-dir.js");
 
 const PNG = pngFile(30, 20, { alpha: true });
 const EDITS = "kinetic.agents.editing";
@@ -94,9 +96,9 @@ const source = (name: string, bytes: Buffer = PNG): string => {
 };
 const assets = (): { path: string }[] =>
   JSON.parse(readFileSync(join(project, "project.json"), "utf8")).assets;
-const copies = () => {
-  const dir = join(project, "assets", "images");
-  return existsSync(dir) ? readdirSync(dir) : [];
+const copies = (folder = "images") => {
+  const dir = join(project, "assets", folder);
+  return existsSync(dir) ? readdirSync(dir).sort() : [];
 };
 const settings = (values: Record<string, string>) =>
   writeFileSync(join(at.dir, "settings.json"), JSON.stringify({ version: 2, values }));
@@ -235,6 +237,114 @@ describe("an import", () => {
     expect(await run("a.png", "--draft")).toBe(2);
     expect(await run("a.png", "--as", "Claude", "--draft")).toBe(2);
     expect(await run()).toBe(2);
+  });
+});
+
+describe("Kinetic's own fonts (--starter-fonts)", () => {
+  beforeEach(() => {
+    // as in the packaged app
+    const resources = join(at.dir, "resources");
+    for (const [to, from] of Object.entries(DEV_RESOURCE_PATHS))
+      cpSync(join(import.meta.dirname, "../../../..", from), join(resources, to), {
+        recursive: true,
+      });
+    Object.assign(process, { resourcesPath: resources });
+  });
+  afterEach(() => {
+    Object.assign(process, { resourcesPath: undefined });
+  });
+
+  it("bring the fonts and their licenses in by name, with or without files", async () => {
+    allow();
+    const r = await json(source("a.png"), "--starter-fonts", "Anton, Inter Bold");
+    expect(r).toMatchObject({
+      code: 0,
+      written: true,
+      assets: [{ kind: "image" }, { fromFile: "Anton" }, { fromFile: "Inter Bold" }],
+    });
+    expect(readdirSync(join(project, "assets/fonts")).sort()).toEqual([
+      "Anton-OFL.txt",
+      "Anton-Regular.ttf",
+      "Inter-Bold.ttf",
+      "Inter-LICENSE.txt",
+    ]);
+    expect(await json("--starter-fonts", "Anton")).toMatchObject({
+      code: 0,
+      written: false,
+      assets: [{ alreadyThere: true }],
+    });
+  });
+
+  it("nothing to import, or a font Kinetic doesn't have, is a usage error", async () => {
+    allow();
+    expect(await run()).toBe(2);
+    expect(err).toContain("--starter-fonts");
+    expect(await run("--starter-fonts", "Anton,Comic Sans")).toBe(2);
+    expect(err).toContain("Comic Sans");
+    expect(err).toContain("DM Serif Display");
+    expect(assets()).toEqual([]);
+  });
+
+  describe("leave no font and no license behind", () => {
+    const fonts = () => copies("fonts");
+    const tty = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
+    beforeEach(() => {
+      allow();
+      Object.defineProperty(process.stdout, "isTTY", { value: true, configurable: true });
+    });
+    afterEach(() => {
+      if (tty) Object.defineProperty(process.stdout, "isTTY", tty);
+      else Reflect.deleteProperty(process.stdout, "isTTY");
+    });
+
+    it.each([[[]], [["--request", "r1", "--draft"]]])(
+      "when the change is refused %j",
+      async (more) => {
+        copying = () => settings({ [EDITS]: "blocked" });
+        expect(await run("--starter-fonts", "Anton,Inter Bold,Inter Regular", ...more)).toBe(1);
+        expect(err).toContain("agentAccess.blocked");
+        expect(fonts()).toEqual([]);
+      },
+    );
+
+    it("when a license can't be copied", async () => {
+      rmSync(join(at.dir, "resources/fonts/anton/OFL.txt"));
+      expect(await run("--starter-fonts", "Inter Bold,Anton")).toBe(1);
+      expect(err).toContain("import.disk");
+      expect(fonts()).toEqual([]);
+      expect(assets()).toEqual([]);
+    });
+
+    it("when it is stopped once they are copied", async () => {
+      copying = () => {
+        if (fonts().includes("Anton-Regular.ttf")) process.emit("SIGINT");
+      };
+      expect(await run("--starter-fonts", "Anton")).toBe(130);
+      expect(fonts()).toEqual([]);
+    });
+
+    it("but what was there before stays, and is used by the next import", async () => {
+      expect(await run("--starter-fonts", "Inter Bold", "--request", "r1", "--draft")).toBe(0);
+      const inter = ["Inter-Bold.ttf", "Inter-LICENSE.txt"];
+      expect(fonts()).toEqual(inter);
+      // the license this one makes is Inter Bold's too
+      rmSync(join(project, "assets/fonts/Inter-LICENSE.txt"));
+      copying = () => settings({ [EDITS]: "blocked" });
+      expect(await run("--starter-fonts", "Inter Regular,Anton")).toBe(1);
+      expect(fonts()).toEqual(inter);
+      allow();
+      copying = () => {};
+      expect(await run("--starter-fonts", "Inter Bold")).toBe(0);
+      expect(assets().map((a) => a.path)).toEqual(["assets/fonts/Inter-Bold.ttf"]);
+      expect(fonts()).toEqual(inter);
+    });
+  });
+
+  it("make nothing in a folder that is no project", async () => {
+    allow();
+    rmSync(join(project, "project.json"));
+    expect(await run("--starter-fonts", "Anton")).toBe(1);
+    expect(readdirSync(project)).toEqual([]);
   });
 });
 

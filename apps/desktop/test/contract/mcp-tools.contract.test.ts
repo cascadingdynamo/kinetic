@@ -118,6 +118,7 @@ const REFUSALS: Record<string, Record<string, object>> = {
   },
   // those of import-files.ts and agent-import.ts, which the command line shares: mcp-import.test.ts
   import: {
+    "import.nothing": { request_id: "r" },
     "import.none": { files: ["nope.png", "there.mp4"], request_id: "r" },
   },
   // its refusals are the operations' and the server's: mcp-edit.test.ts

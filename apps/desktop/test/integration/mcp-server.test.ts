@@ -119,6 +119,22 @@ describe("kinetic mcp", () => {
     expect(await current.end()).toBe(0);
   });
 
+  it("brings in a font of Kinetic's own from the app's resources", async () => {
+    const server = await place.serve();
+    await server.hello();
+    const input = { starter_fonts: ["Anton", "Inter Bold"], request_id: "fonts" };
+    const r = await server.call("import", input);
+    expect(r.result?.structuredContent, textOf(r)).toMatchObject({
+      saved: true,
+      assets: [
+        { path: "assets/fonts/Anton-Regular.ttf", kind: "font" },
+        { path: "assets/fonts/Inter-Bold.ttf", kind: "font" },
+      ],
+      refused: [],
+    });
+    expect(await server.end()).toBe(0);
+  });
+
   it("finds a clip with its values, its component's file and what can be set", async () => {
     const server = await place.serve();
     await server.hello();
