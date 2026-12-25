@@ -156,6 +156,14 @@ export function createPreviewSound() {
   };
   let session: { opens: number; id: number | undefined } | undefined;
   let last = { key: JSON.stringify(NONE), doc: undefined as unknown, project: null as unknown };
+  /** The files main found when it last read the project. */
+  let read: unknown;
+  /** After main read the project again: a file no clip uses may be well now, and while it counts as
+      lost nobody can play it to find out. One that a clip uses is asked for at the next Play. */
+  const forgetUnused = (used: Readonly<Record<string, string>>) => {
+    const kept = new Set([...Object.values(used), trial?.name]);
+    for (const name of [...failures.keys()]) if (!kept.has(name)) player.forget(name);
+  };
   const forget = () => {
     session = undefined;
     tried.clear();
@@ -207,6 +215,10 @@ export function createPreviewSound() {
       // of a newer Kinetic's project only an asset is played
       if (project.load.readOnly) doc = undefined;
       if (last.doc === doc && last.project === project && !turned) return;
+      if (read !== project.waveSources) {
+        read = project.waveSources;
+        forgetUnused(sourcesOf(doc, project.waveSources ?? {}, new Set()));
+      }
       if (playingAsset !== null) tried.add(playingAsset);
       sources = sourcesOf(doc, project.waveSources ?? {}, tried);
       if (playingAsset !== null) {

@@ -600,6 +600,13 @@ export class SoundPlayer {
     }
   }
 
+  /** Drops what was wrong with a sound, as its file may be well again: whoever plays it next asks anew. */
+  forget(name: string): void {
+    this.given.delete(name);
+    this.checked.delete(name);
+    if (this.failures.delete(name)) this.report();
+  }
+
   /** Notes what is wrong with a sound, which `tell` hears. */
   fail(name: string, failure: SoundFailure): void {
     this.failures.set(name, failure);

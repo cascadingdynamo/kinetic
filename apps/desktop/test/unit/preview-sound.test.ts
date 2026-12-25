@@ -683,6 +683,43 @@ describe("the player", () => {
       expect(st().toasts).toEqual([]);
     });
 
+    it("on no clip, refused once, is tried again once the project was read again", async () => {
+      await start();
+      const readAgain = () => useStore.setState({ project: project() });
+      // refused by main, though read before; and by the reader, the first time
+      for (const refuse of [
+        () => {
+          piece = () => ({ reason: "read" });
+        },
+        () => {
+          ask = (name) => Promise.reject(new SoundError("unreadable", name));
+        },
+      ]) {
+        player.setFiles({ ...FILES });
+        refuse();
+        st().playAsset("b");
+        await run(50);
+        // the one a clip uses is asked for again at the next Play, so what is wrong with it stays
+        const lost = problems();
+        expect(lost).toContainEqual(["b", "unreadable-asset-file"]);
+        // an edit alone reads no file
+        st().showDocument({ ...doc });
+        expect(problems()).toEqual(lost);
+        piece = () => ({ seconds: SECONDS });
+        ask = () => undefined;
+        readAgain();
+        expect(problems()).toEqual(lost.filter(([asset]) => asset !== "b"));
+        st().playAsset("b");
+        // read again while it plays: it goes on
+        await run(200);
+        readAgain();
+        await run(200);
+        expect(st().playingAsset).toBe("b");
+        expect(problems().filter(([asset]) => asset === "b")).toEqual([]);
+        st().playAsset(null);
+      }
+    });
+
     it("without an output is told so after its end too, in a project without sound", async () => {
       device = false;
       await start(false, { project: { ...doc, tracks: [] } });
