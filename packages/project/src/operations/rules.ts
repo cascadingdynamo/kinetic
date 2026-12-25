@@ -128,7 +128,7 @@ export function outsideClipsResultProblem(
 /**
  * The check for a change to members of `targets` (`restoreMembers`, the undo of the meta
  * operations): clips and modifiers are checked as a clip change of those clips; tracks, assets,
- * the settings and the project (its muted checks) as a change outside the clips.
+ * markers, the settings and the project (its muted checks) as a change outside the clips.
  */
 export function membersResultProblem(
   before: ProjectDoc,

@@ -87,6 +87,16 @@ describe("changeResult", () => {
     expect(r.changed).toEqual([{ id: "box", name: "Card" }]);
   });
 
+  it("a marker: named, a new one with the id Kinetic made up, and it draws nothing", () => {
+    const r = resultOf([
+      { type: "addMarker", payload: { marker: { name: "Goal", frame: 60 } } },
+      { type: "moveMarker", payload: { marker: "mk_drop", frame: 90 } },
+    ]);
+    expect(r.created).toEqual([{ id: "mk_new1", name: "Goal" }]);
+    expect(r.changed).toEqual([{ id: "mk_drop", name: "Drop" }]);
+    expect(r.verify).toEqual({ kind: "none" });
+  });
+
   const EVERY = "Every frame can change: render across the project.";
 
   it("settings: the whole project, and why", () => {
@@ -297,6 +307,16 @@ describe("touchedScope", () => {
     };
     for (const calls of [[add], [add, edit]])
       expect(resultOf(calls).verify).toEqual({ kind: "none" });
+  });
+
+  it("a marker draws nothing: nothing to render or read back", () => {
+    const { markers, ...without } = exampleProject();
+    const before = { ...without, markers };
+    expect(touchedScope(before, without, touchedValues(before, without))).toEqual({
+      project: false,
+      read: false,
+      ranges: [],
+    });
   });
 
   it("an audio clip draws no frame: read", () => {

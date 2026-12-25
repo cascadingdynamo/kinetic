@@ -68,7 +68,12 @@ export function seeded(seed: number): () => number {
 }
 
 /** One random call that fits the document; many are refused, which is fine (and checked). */
-export function randomCall(doc: ProjectDoc, rnd: () => number, n: number): OperationCall | null {
+export function randomCall(
+  doc: ProjectDoc,
+  rnd: () => number,
+  n: number,
+  markers = true,
+): OperationCall | null {
   const int = (lo: number, hi: number) => lo + Math.floor(rnd() * (hi - lo + 1));
   const pick = <T>(xs: readonly T[]): T | undefined => xs[Math.floor(rnd() * xs.length)];
   const tracks = (Array.isArray(doc.tracks) ? doc.tracks : []) as Obj[];
@@ -87,7 +92,7 @@ export function randomCall(doc: ProjectDoc, rnd: () => number, n: number): Opera
   /** Now and then an extra member holding an own "__proto__" key, as JSON.parse makes it. */
   const odd = (): Obj =>
     rnd() < 0.3 ? { x: JSON.parse(`{"__proto__": {"a": ${rnd() < 0.5 ? "-0" : "1"}}}`) } : {};
-  switch (int(0, 21)) {
+  switch (int(0, markers ? 25 : 21)) {
     case 0:
       return one ? { type: "moveClip", payload: { clip: one.c.id, from: int(0, 300) } } : null;
     case 1: {
@@ -218,6 +223,20 @@ export function randomCall(doc: ProjectDoc, rnd: () => number, n: number): Opera
       const a = pick(assets);
       const path = rnd() < 0.3 ? pick(assets)?.path : `img/y${n}.png`;
       return a ? { type: "setAssetPath", payload: { asset: a.id, path } } : null;
+    }
+    case 22:
+    case 23:
+    case 24:
+    case 25: {
+      const marker = pick((Array.isArray(doc.markers) ? doc.markers : []) as Obj[]);
+      const id = marker && { marker: marker.id };
+      const kind = id ? int(0, 3) : 0;
+      if (kind === 1) return { type: "moveMarker", payload: { ...id, frame: int(0, 400) } };
+      if (kind === 2)
+        return { type: "setMarkerName", payload: { ...id, name: rnd() < 0.3 ? null : `M${n}` } };
+      if (kind === 3) return { type: "removeMarker", payload: id };
+      const frame = rnd() < 0.2 ? zero() : int(0, 400);
+      return { type: "addMarker", payload: { marker: { frame, ...odd() } } };
     }
     default: {
       const t = pick(tracks);

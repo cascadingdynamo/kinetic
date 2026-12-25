@@ -31,6 +31,7 @@ vi.mock("../../src/ui/history.js", async (original) => ({
 }));
 
 import { EMPTY_SELECTION, replaceSelection } from "../../src/shared/selection.js";
+import { handOnFocus } from "../../src/ui/busy-elsewhere.js";
 import { placeAsset } from "../../src/ui/panels/timeline/place-asset.js";
 import { useStore } from "../../src/ui/store.js";
 
@@ -188,6 +189,32 @@ it("leaves the selection to someone who went on while the file was read", async 
   expect((await goes(() => {})).clips).toHaveLength(1);
   expect((await goes(() => (focus = { tagName: "TEXTAREA" }))).clips).toEqual([]);
   expect((await goes(() => (focus = { tagName: "BUTTON" }))).clips).toEqual([]);
+  // the row went (Unused Only) and its panel moved the focus: not the user, until they act there
+  const box = Object.assign(new EventTarget(), {
+    tagName: "DIV",
+    ownerDocument: new EventTarget(),
+    focus: () => (focus = box),
+  });
+  const handOn = () => handOnFocus(row as never, box as never);
+  const then = (type: string, more?: object) => () => {
+    handOn();
+    box.dispatchEvent(Object.assign(new Event(type), more));
+  };
+  expect((await goes(handOn)).clips).toHaveLength(1);
+  // the Enter that added it, still held
+  expect((await goes(then("keydown", { repeat: true }))).clips).toHaveLength(1);
+  expect((await goes(then("keydown"))).clips).toEqual([]);
+  expect((await goes(then("pointerdown"))).clips).toEqual([]);
+  const awayAndBack = () => {
+    then("focusout", { relatedTarget: {} })();
+    focus = box;
+  };
+  expect((await goes(awayAndBack)).clips).toEqual([]);
+  const on = () => {
+    handOn();
+    focus = { tagName: "INPUT", type: "search" };
+  };
+  expect((await goes(on)).clips).toEqual([]);
   const other = replaceSelection({ track: "low" });
   expect(await goes(() => useStore.setState({ selection: other }))).toEqual(other);
 });

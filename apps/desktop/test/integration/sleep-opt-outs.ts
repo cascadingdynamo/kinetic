@@ -35,16 +35,9 @@ export const SLEEP_OPT_OUTS: Record<string, SleepOptOut> = {
   },
   "apps/desktop/test/integration/app-export-smooth.test.ts": {
     reason:
-      "a measurement run by hand, where the time is the point: the pace of a hand's input, and " +
-      "playing as long without an export as with one.",
-    lines: [
-      "await new Promise((r) => setTimeout(r, STEP_MS));",
-      "await new Promise((r) => setTimeout(r, shortMs));",
-      "paced((n) => a.moveHeld([Math.round(x + sway(n) * w * reach), y])),",
-      "play: (about) => playing(() => measure(about, () => paced(() => {}))),",
-      "paced((n) => {",
-      'measure({ round: 0, kind: "control", exporting: false }, () => paced(() => {}), 40),',
-    ],
+      "a measurement run by hand, where the time is the point: playing as long without an export " +
+      "as with one.",
+    lines: ["await new Promise((r) => setTimeout(r, shortMs));"],
   },
   "apps/desktop/test/integration/app-kit-snapshots.test.ts": {
     reason: "the point of the test: two captures 500 ms apart must be identical (time passing).",
@@ -55,6 +48,18 @@ export const SLEEP_OPT_OUTS: Record<string, SleepOptOut> = {
       "the time is the measurement, in the page: a main-realm 100 ms timer must fire on time " +
       "while the main page is hidden (backgroundThrottling off, ADR 0016).",
     lines: ["setTimeout(tick, 100);", "setTimeout(tick, 100);"],
+  },
+  "apps/desktop/test/integration/export-editing.ts": {
+    reason:
+      "for measurements run by hand, where the time is the point: the pace of a hand's input.",
+    lines: [
+      "await new Promise((r) => setTimeout(r, STEP_MS));",
+      "paced((n) => a.moveHeld([Math.round(x + sway(n) * w * reach), y])),",
+      "const play = (about: About) => playing(() => measure(about, () => paced(() => {})));",
+      "const { x, y, stretch } = await dragged(about, ruler, SCRUB);",
+      "const { x, y, stretch } = await dragged(about, held, 0.5);",
+      "paced((n) => {",
+    ],
   },
 };
 

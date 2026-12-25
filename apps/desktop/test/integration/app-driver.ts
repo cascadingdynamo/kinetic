@@ -29,7 +29,13 @@ import { UI_URL } from "../../src/main/ui-window.js";
 import { startWindowApp } from "../../src/main/window-app.js";
 import { BARRIER_INPUT, barrierIds } from "../../src/ui/test-hooks.js";
 import { type AXNode, auditNames } from "../helpers/accessible-names.js";
-import { appPids, endWithTestRun, reportDriverStart } from "../helpers/driver-start.js";
+import {
+  appPids,
+  endWithTestRun,
+  gpuPid,
+  reportDriverStart,
+  tellGpuExits,
+} from "../helpers/driver-start.js";
 import type { EditCommand, NativeMenu } from "./app-harness.js";
 import { realExtraWindows } from "./extra-windows.js";
 import { snapshotWaits, trackMainWork, trackSnapshots, workTracker } from "./main-settled.js";
@@ -96,7 +102,7 @@ type Cmd =
   | { id: number; cmd: "crashRenderer" }
   | { id: number; cmd: "focusMain" }
   | { id: number; cmd: "rendererPid" }
-  | { id: number; cmd: "gpuPid" }
+  | { id: number; cmd: "gpuPid"; from?: "outside" }
   | { id: number; cmd: "frames" }
   | { id: number; cmd: "pace" }
   | { id: number; cmd: "reload"; timeoutMs: number }
@@ -130,6 +136,7 @@ type WinOp =
 const send = (m: unknown) => process.send?.(m);
 endWithTestRun();
 reportDriverStart(send);
+tellGpuExits(send);
 /** The commands that act on the page the test built (refused once it is gone: see outsideLoss). */
 const PAGE_STEPS = new Set<Cmd["cmd"]>([
   "eval",
@@ -941,7 +948,18 @@ startWindowApp({
           "eval",
           null,
           false,
-          () => wc.executeJavaScript(c.js) as Promise<unknown>,
+          async (): Promise<unknown> => {
+            const logged = errors.length;
+            try {
+              return await wc.executeJavaScript(c.js);
+            } catch (e) {
+              // of a script that throws Electron says only that it did: the page's words are in its console
+              if (!(e instanceof Error && e.message.startsWith("Script failed to execute")))
+                throw e;
+              const why = errors.slice(logged).join("; ") || e.message;
+              throw new Error(`${why}, in the script ${c.js.slice(0, 200)}`);
+            }
+          },
           () => true,
           (e) => /^Render frame was disposed/.test(e.message),
         );
@@ -1142,7 +1160,7 @@ startWindowApp({
       case "rendererPid":
         return wc.getOSProcessId();
       case "gpuPid":
-        return electronApp.getAppMetrics().find((m) => m.type === "GPU")?.pid ?? null;
+        return gpuPid(c.from);
       case "windows":
         return app.windows.keys();
       case "allWindows":

@@ -711,9 +711,9 @@ function nextFind(
       t.clips.map((c) => [c.id, { track: t.id, first: c.from, last: c.from + c.duration - 1 }]),
     ),
   );
-  const items = new Map<string, { kind: "clip" | "track" | "asset" | "project"; item: string }>();
-  const add = (kind: "clip" | "track" | "asset" | "project", item: string) =>
-    items.set(`${kind} ${item}`, { kind, item });
+  type Kind = "clip" | "track" | "asset" | "marker" | "project";
+  const items = new Map<string, { kind: Kind; item: string }>();
+  const add = (kind: Kind, item: string) => items.set(`${kind} ${item}`, { kind, item });
   for (const t of about) {
     if ("file" in t) continue;
     const [top = "", id = "", list, member] = t.path;
@@ -724,6 +724,8 @@ function nextFind(
       else if (project.tracks.some((x) => x.id === id)) add("track", id);
     } else if (top === "assets") {
       if (project.assets.some((x) => x.id === id)) add("asset", id);
+    } else if (top === "markers" && id !== "") {
+      if (project.markers?.some((x) => x.id === id)) add("marker", id);
     } else if (top !== "settings") add("project", "project");
   }
   const found = [...items.values()];

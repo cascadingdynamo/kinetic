@@ -4,19 +4,16 @@
  * at the folder that entry copies from.
  */
 import { join } from "node:path";
-
-/** The starter font and its licence (main/starter-font.ts), as a resource's `path`. */
-export const STARTER_FONT_RESOURCE = "fonts";
+import { STARTER_FONT_RESOURCE } from "../../shared/starter-fonts.js";
 
 /**
  * A resource template's `path` to the repo folder it is copied from, repo-relative and
  * `/`-separated: the same string as its `extraResources` entry's `from`, so dev reads exactly the
- * folder the installers ship. One line per resource template, and one for the starter font.
+ * folder the installers ship. One line per resource template, and one for the starter fonts.
  */
 export const DEV_RESOURCE_PATHS: Readonly<Record<string, string>> = Object.freeze({
   "templates/example": "examples/hello-short",
-  // the Example's own files
-  [STARTER_FONT_RESOURCE]: "examples/hello-short/assets/fonts",
+  [STARTER_FONT_RESOURCE]: "apps/desktop/assets/fonts",
 });
 
 /** The folder resource paths are read from: the app's `resources` when packaged, else the repo. */

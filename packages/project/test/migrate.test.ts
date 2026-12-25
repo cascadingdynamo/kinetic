@@ -542,9 +542,9 @@ describe("v2 to v3: clip content time (ADR 0014)", () => {
   const clipOf = (doc: unknown, ti: number, ci: number): Json =>
     ((((doc as Json).tracks as Json[])[ti] as Json).clips as Json[])[ci] as Json;
 
-  it("lists the clip keys v3 gives a meaning", () => {
+  it("lists the keys v3 gives a meaning", () => {
     expect(V2_COLLIDING_KEYS).toEqual({
-      project: [],
+      project: ["markers"],
       track: [],
       clip: ["offset", "contentLength", "seed"],
       audioClip: ["offset"],

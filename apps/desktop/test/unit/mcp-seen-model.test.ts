@@ -59,6 +59,8 @@ function flat(doc: Any): Leaves {
   for (const [k, v] of Object.entries(doc.settings)) put(`S/${k}`, v);
   for (const [k, v] of Object.entries(doc.prefs ?? {})) put(`P/${k}`, v);
   for (const a of doc.assets) for (const k of ["type", "path"]) put(`A/${a.id}/${k}`, a[k]);
+  for (const { id, ...m } of doc.markers ?? [])
+    for (const [k, v] of Object.entries(m)) put(`M/${id}/${k}`, v);
   for (const t of doc.tracks) {
     for (const k of ["name", "kind", "locked", "hidden", "muted"]) put(`T/${t.id}/${k}`, t[k]);
     for (const c of t.clips) {
@@ -133,8 +135,10 @@ class Knows {
       this.open = null;
     };
     goOn();
-    for (const item of answer.items as Any[]) {
-      const letter = { clip: "C", track: "T", asset: "A" } as Record<string, string>;
+    // what a find is near to is told like any marker
+    const near = answer.near ? [{ kind: "marker", ...answer.near }] : [];
+    for (const item of [...near, ...answer.items] as Any[]) {
+      const letter = { clip: "C", track: "T", asset: "A", marker: "M" } as Record<string, string>;
       const at = `${letter[item.kind]}/${item.id}`;
       if (item.kind === "removed") this.clear(`${letter[item.was]}/${item.id}`);
       else if (item.kind === "project") {
@@ -144,6 +148,10 @@ class Knows {
       } else if (item.kind === "asset") {
         this.set(`${at}/type`, item.type);
         this.set(`${at}/path`, item.name);
+      } else if (item.kind === "marker") {
+        this.set(`${at}/name`, item.name === item.id ? undefined : item.name);
+        this.set(`${at}/frame`, item.at_frame);
+        if (detailed) this.whole.add(at);
       } else if (item.kind === "track") {
         this.set(`${at}/name`, item.name);
         this.set(`${at}/kind`, item.type);
@@ -223,6 +231,10 @@ const start = (n = 2, text: (i: number) => string = () => "one") => ({
   schemaVersion: 3,
   settings: { width: 1080, height: 1920, fps: 30, durationFrames: "fit", background: "#101018" },
   assets: [{ id: "logo", type: "image", path: "assets/logo.png" }],
+  markers: [
+    { id: "mk1", name: "one", frame: 110 },
+    { id: "mk2", frame: 30 },
+  ],
   tracks: ["t1", "t2", "t3"].map((id) => ({
     id,
     name: id,
@@ -261,6 +273,7 @@ function anyCall(r: Random, doc: Any): Call {
   const n = ++made;
   const keys = c.props.size?.keyframes ?? [];
   const call = (type: string, payload: object): Call => ({ type, payload });
+  const marker = () => r.of([...(doc.markers ?? []), { id: "none" }]).id;
   return r.of<() => Call>([
     () =>
       call("setProp", {
@@ -315,6 +328,11 @@ function anyCall(r: Random, doc: Any): Call {
         ...(r.chance(0.7) ? { value: r.int(9) } : {}),
       }),
     () => call("addAsset", { asset: { id: `a${n}`, type: "image", path: `a${n}.png` } }),
+    () => call("addMarker", { marker: { id: `mk${n}`, frame: r.int(400), name: `n${r.int(4)}` } }),
+    () => call("moveMarker", { marker: marker(), frame: r.int(400) }),
+    () => call("moveMarker", { marker: marker(), frame: r.int(400) }),
+    () => call("setMarkerName", { marker: marker(), name: r.of([null, `n${r.int(4)}`]) }),
+    () => call("removeMarker", { marker: marker() }),
     () => call("removeAsset", { asset: r.of(doc.assets as { id: string }[])?.id ?? "none" }),
     () =>
       call("setAssetPath", {
@@ -329,13 +347,17 @@ function anyFind(r: Random, doc: Any): FindInput {
   return r
     .of<() => FindInput>([
       () => ({}),
-      () => ({ kind: r.of(["clip", "track", "asset", "component", "project"] as const) }),
+      () => ({ kind: r.of(["clip", "track", "asset", "marker", "component", "project"] as const) }),
       () => (clips.length ? { kind: "clip", item: r.of(clips).id } : {}),
       () => ({ kind: "track", item: r.of(doc.tracks as Any[]).id }),
       () => ({ track: r.of(doc.tracks as Any[]).id }),
       () => ({ from_frame: r.int(200), to_frame: 200 + r.int(400) }),
+      () => (doc.markers?.length ? { near: r.of(doc.markers as Any[]).id } : {}),
       () => ({ changed_by_others: true }),
-      () => ({ changed_by_others: true, kind: r.of(["clip", "track", "project"] as const) }),
+      () => ({
+        changed_by_others: true,
+        kind: r.of(["clip", "track", "marker", "project"] as const),
+      }),
     ])
     .call(null);
 }

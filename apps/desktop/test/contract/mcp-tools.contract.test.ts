@@ -78,6 +78,8 @@ const REFUSALS: Record<string, Record<string, object>> = {
     "find.leftOut": { item: "titles-1", track: "captions" },
     "find.clipsOnly": { kind: "track", from_frame: 3 },
     "find.whichClip": { values_at_frames: [3] },
+    "find.nearAlone": { near: "Goal", kind: "clip" },
+    "find.nearWhat": { within_frames: 9 },
     "values.badFrame": { item: "titles-1", values_at_frames: [3] },
     "values.none": { project: "short", item: "titles-9", values_at_frames: [405] },
     "find.cursorGone": { cursor: "cur_nope" },

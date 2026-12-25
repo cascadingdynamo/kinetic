@@ -565,3 +565,136 @@ describe("undo out of order through the history (#78)", () => {
     expect(file).toBe(first);
   });
 });
+
+describe("a marker's undo never asks about another marker (#753)", () => {
+  const mk = (id: string, frame: number) => ({ id, name: id, frame });
+  const { schemaVersion, ...rest } = DOC;
+  /** `list` as the project's markers, first, in the middle or last among its members. */
+  const PLACES: [string, (list: object[]) => object][] = [
+    ["first", (markers) => ({ markers, schemaVersion, ...rest })],
+    ["in the middle", (markers) => ({ schemaVersion, markers, ...rest })],
+    ["last", (markers) => ({ schemaVersion, ...rest, markers })],
+  ];
+  const open = (doc: object) => {
+    file = `${JSON.stringify(doc, null, 2)}\n`;
+    const load = { project: JSON.parse(file), componentCode: "", assets: [] };
+    const p = { dir: "/p", name: "p", load, problems: [], changed: ["project.json"] };
+    h.gatePayload(
+      { ...p, reason: "open", prefs: {}, writes: 0 } as unknown as ProjectPayload,
+      (x) => store.useStore.getState().applyPayload(x),
+    );
+  };
+  const markers = () => (JSON.parse(file).markers ?? []) as { id: string; frame: number }[];
+  const [a, b, c] = [mk("a", 1), mk("b", 2), mk("c", 3)];
+  const remove = (marker: string) => call("removeMarker", { marker });
+  const add = call("addMarker", { marker: mk("x", 9) });
+  const move = (marker: string) => call("moveMarker", { marker, frame: 50 });
+
+  for (const [place, withMarkers] of PLACES)
+    it.each<[string, object[], OperationCall, OperationCall[], [string, number][]]>([
+      [
+        "the only one, another added",
+        [a],
+        remove("a"),
+        [add],
+        [
+          ["a", 1],
+          ["x", 9],
+        ],
+      ],
+      ["the only one, another added and removed", [a], remove("a"), [add, remove("x")], [["a", 1]]],
+      [
+        "the middle one, the one before removed",
+        [a, b, c],
+        remove("b"),
+        [remove("a")],
+        [
+          ["b", 2],
+          ["c", 3],
+        ],
+      ],
+      [
+        "the middle one, the one after removed",
+        [a, b, c],
+        remove("b"),
+        [remove("c")],
+        [
+          ["a", 1],
+          ["b", 2],
+        ],
+      ],
+      [
+        "the middle one, both others removed",
+        [a, b, c],
+        remove("b"),
+        [remove("a"), remove("c")],
+        [["b", 2]],
+      ],
+      [
+        "the middle one, both replaced",
+        [a, b, c],
+        remove("b"),
+        [add, remove("a"), remove("c")],
+        [
+          ["x", 9],
+          ["b", 2],
+        ],
+      ],
+      [
+        "the middle one, the one before moved",
+        [a, b, c],
+        remove("b"),
+        [move("a")],
+        [
+          ["a", 50],
+          ["b", 2],
+          ["c", 3],
+        ],
+      ],
+      [
+        "an added one, all others removed",
+        [a, b],
+        call("addMarker", { marker: c }),
+        [remove("a"), remove("b")],
+        [],
+      ],
+      [
+        "a moved one, the others removed",
+        [a, b, c],
+        move("b"),
+        [remove("a"), remove("c")],
+        [["b", 2]],
+      ],
+    ])(`the list ${place}: %s`, async (_, list, yours, theirs, want) => {
+      open(withMarkers(list));
+      await run("you", [yours]);
+      for (const t of theirs) await run("agent:bot", [t]);
+      await undo("you");
+      expect(asked).toBe(0);
+      expect(markers().map((m) => [m.id, m.frame])).toEqual(want);
+      // and the agent's, after it
+      for (const _t of theirs) await undo("others");
+      expect(asked).toBe(0);
+      expect(markers().toSorted((x, y) => x.frame - y.frame)).toEqual(list);
+    });
+
+  it.each(PLACES)(
+    "the list %s: with nothing in between it gives back the bytes",
+    async (_, doc) => {
+      for (const [list, id] of [
+        [[a], "a"],
+        [[a, b, c], "a"],
+        [[a, b, c], "b"],
+        [[a, b, c], "c"],
+      ] as const) {
+        open(doc([...list]));
+        const first = file;
+        await run("you", [remove(id)]);
+        expect(file).not.toBe(first);
+        await undo("you");
+        expect(file).toBe(first);
+      }
+      expect(asked).toBe(0);
+    },
+  );
+});

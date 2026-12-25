@@ -27,6 +27,8 @@ vi.mock("../../src/ui/panels/timeline/place-asset.js", async (original) => ({
   ...(await original<object>()),
   placeAsset,
 }));
+// it can't be rendered to a string
+vi.mock("../../src/ui/panels/timeline/waveform/use-wave.js", () => ({ useSpareWave() {} }));
 const applyOp = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("../../src/ui/history.js", async (original) => ({
   ...(await original<object>()),
@@ -97,7 +99,9 @@ describe("a row", () => {
     renderToStaticMarkup(createElement(AssetList, { rows: ids, focused: { current: null } }));
     const of = (type: unknown) => drawn.filter((x) => x.type === type).map((x) => x.props);
     const buttons = of(RowButton);
-    const removes = of(IconButton).filter((p) => p["size"] === "row");
+    const small = of(IconButton).filter((p) => p["size"] === "row");
+    const removes = small.filter((p) => p["label"] === "Remove Asset");
+    const plays = small.filter((p) => p["label"] === "Play Sound");
     const items = of("li");
     for (const each of [buttons, items]) expect(each).toHaveLength(ids.length);
     const call = (p: Props | undefined, name: string, e: object) =>
@@ -116,11 +120,19 @@ describe("a row", () => {
       enter: (i: number) => call(items[i], "onPointerEnter", {}),
       click: (i: number, detail: number, x?: number) => click(buttons[i], detail, x),
       remove: (i: number, detail: number) => click(removes[i], detail),
+      play: (i: number, detail: number) => click(plays[i], detail),
+      plays: plays.length,
       /** A key heard by the row, whatever in it has the focus. */
-      key: (i: number, key: string, repeat = false, onRemove = false) => {
-        const target = { closest: () => (onRemove ? {} : null) };
-        const e = { key, repeat, target, preventDefault: vi.fn() };
-        call(items[i], "onKeyDown", e);
+      key: (
+        i: number,
+        key: string,
+        repeat = false,
+        on: string | false = false,
+        shiftKey = false,
+      ) => {
+        const target = { closest: (s: string) => (s === on ? {} : null) };
+        const e = { key, repeat, shiftKey, target, preventDefault: vi.fn() };
+        call(items[i], "onKeyDown", { ...e, nativeEvent: e });
         return e.preventDefault.mock.calls.length > 0;
       },
     };
@@ -182,10 +194,63 @@ describe("a row", () => {
     expect(placeAsset.mock.calls).toEqual([["a", "a.png", undefined]]);
   });
 
+  it("has its clips selected by Shift+Enter, and is never added by it", () => {
+    const at = { from: 0, duration: 10 };
+    const clips = [
+      { id: "one", component: "Image", props: { asset: "a" }, ...at },
+      { id: "other", component: "Image", props: { asset: "b" }, ...at },
+      { id: "two", component: "Image", props: { asset: "a" }, ...at, from: 20 },
+    ];
+    const project = {
+      settings: { width: 10, height: 10, fps: 30, durationFrames: "fit", background: "#000000" },
+      assets: ["a", "b", "c"].map((id) => ({ id, type: "image", path: `assets/${id}.png` })),
+      tracks: [{ id: "v", name: "V", kind: "visual", clips }],
+    };
+    useStore.setState({ project: { fps: 30, load: { project } } as never });
+    const reveal = vi.fn();
+    const off = setTimelineViewport({ reveal } as never);
+    try {
+      const r = rows({ ...picture("a"), uses: 2 }, "c");
+      const shiftEnter = (i: number, held = false) => r.key(i, "Enter", held, false, true);
+      expect(shiftEnter(0)).toBe(true);
+      expect(shiftEnter(0, true)).toBe(true);
+      expect(useStore.getState().selection.clips).toEqual(["one", "two"]);
+      expect(reveal.mock.calls).toEqual([["v", "two"]]);
+      // no clip uses it: the selection stays, and the row's button doesn't hear the key either
+      expect(shiftEnter(1)).toBe(true);
+      expect(useStore.getState().selection.clips).toEqual(["one", "two"]);
+      expect(placeAsset).not.toHaveBeenCalled();
+    } finally {
+      off();
+      useStore.setState({ project: null });
+    }
+  });
+
+  it("of a sound plays and stops by its button and P, once a press; no other row has either", () => {
+    const sound = (id: string): AssetRow => ({ ...picture(id), kind: "audio" });
+    const r = rows(sound("a"), "b", { ...sound("c"), file: "unreadable" });
+    const playing = () => useStore.getState().playingAsset;
+    expect(r.plays).toBe(1);
+    r.enter(0);
+    r.play(0, 1);
+    r.play(0, 2);
+    expect(playing()).toBe("a");
+    expect(r.key(0, "p", true)).toBe(true);
+    expect(playing()).toBe("a");
+    expect(r.key(0, "p")).toBe(true);
+    expect(playing()).toBeNull();
+    expect(r.key(0, "Enter", false, ".k-assets-play")).toBe(true);
+    expect(playing()).toBe("a");
+    for (const other of [1, 2]) expect(r.key(other, "p")).toBe(true);
+    expect(playing()).toBe("a");
+    expect(placeAsset).not.toHaveBeenCalled();
+    useStore.getState().playAsset(null);
+  });
+
   it("has Enter on its Remove Asset press that, and nothing else", () => {
     const r = rows("a");
-    expect(r.key(0, "Enter", false, true)).toBe(true);
-    expect(r.key(0, "Enter", true, true)).toBe(true);
+    expect(r.key(0, "Enter", false, ".k-assets-remove")).toBe(true);
+    expect(r.key(0, "Enter", true, ".k-assets-remove")).toBe(true);
     expect(applyOp).toHaveBeenCalledTimes(1);
     expect(placeAsset).not.toHaveBeenCalled();
   });
@@ -198,7 +263,7 @@ describe("a row", () => {
 
   it("being dragged leaves its keys and its menu without effect, also before it is drawn anew", () => {
     // rendered once, so these are the handlers from before the drag, as for a key right after a move
-    const r = rows("a");
+    const r = rows({ ...picture("a"), kind: "audio" });
     const { off, pressed, move, esc } = page();
     // a menu asks where the pointer is
     const opened = vi.fn(() => 0);
@@ -215,9 +280,10 @@ describe("a row", () => {
     try {
       r.press(0, pressed);
       move();
-      for (const key of ["Delete", "Backspace", "Enter"]) expect(r.key(0, key)).toBe(true);
+      for (const key of ["Delete", "Backspace", "Enter", "p"]) expect(r.key(0, key)).toBe(true);
       expect(applyOp).not.toHaveBeenCalled();
       expect(placeAsset).not.toHaveBeenCalled();
+      expect(useStore.getState().playingAsset).toBeNull();
       expect(r.key(0, "ContextMenu")).toBe(true);
       menu();
       expect(opened).not.toHaveBeenCalled();

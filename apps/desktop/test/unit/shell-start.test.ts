@@ -36,6 +36,9 @@ vi.mock("../../src/ui/editing/commands.js", () => ({
 vi.mock("../../src/ui/panels/timeline/commands.js", () => ({
   registerTimelineCommands: step("registerTimelineCommands"),
 }));
+vi.mock("../../src/ui/panels/assets/commands.js", () => ({
+  registerAssetsCommands: step("registerAssetsCommands"),
+}));
 vi.mock("../../src/ui/panels/preview/playback.js", () => ({
   startPlayback: step("startPlayback"),
 }));
@@ -180,6 +183,7 @@ describe("core start (before any extension)", () => {
       "registerCodeEditorCommands",
       "registerKeyframeCommands",
       "registerTimelineCommands",
+      "registerAssetsCommands",
       "registerOutputStatus",
       "registerRestartStatus",
       "registerUpdateStatus",
@@ -196,6 +200,7 @@ describe("core start (before any extension)", () => {
       "off registerUpdateStatus",
       "off registerRestartStatus",
       "off registerOutputStatus",
+      "off registerAssetsCommands",
       "off registerTimelineCommands",
       "off registerKeyframeCommands",
       "off registerCodeEditorCommands",

@@ -7,7 +7,7 @@ Every change to a project's project.json is an operation: a call `{ "type": ...,
 ## Rules every operation follows
 
 - Time is in whole frames (0 or more) at the project's `fps`, never seconds: frame 90 at 30 fps is 3 s. A clip covers `from` to `from + duration - 1`.
-- Give a new clip, track, asset or modifier an id that nothing else in the project has. Every one is refused an id that is taken, except that a new clip isn't refused the id of a modifier or a key: don't give it one. A key's id only has to differ from every other key's. An operation that adds something without an id makes one up.
+- Give a new clip, track, asset, marker or modifier an id that nothing else in the project has. Every one is refused an id that is taken, except that a new clip isn't refused the id of a modifier or a key: don't give it one. A key's id only has to differ from every other key's. An operation that adds something without an id makes one up.
 - A locked track's clips can't change until it is unlocked with `setTrackMeta`. The lock is the user's: ask them before you do.
 - An easing is a name (`linear`, `hold`, `easeInQuad`, `easeOutQuad`, `easeInOutQuad`, `easeInCubic`, `easeOutCubic`, `easeInOutCubic`, `easeInBack`, `easeOutBack`, `easeInOutBack`) or { "cubicBezier": [x1, y1, x2, y2] }.
 - An exported video has the sound of every audio clip that isn't disabled, muted with its track or at volume 0. Solo is only for the user's Preview.
@@ -50,6 +50,13 @@ Every example and refusal below runs on this project (a check proves each exampl
       "id": "heading",
       "type": "font",
       "path": "fonts/Heading.ttf"
+    }
+  ],
+  "markers": [
+    {
+      "id": "mk_drop",
+      "name": "Drop",
+      "frame": 120
     }
   ],
   "tracks": [
@@ -781,6 +788,98 @@ Refused, for example, when:
 - there is no such asset: `{"asset":"nope","path":"images/logo-2.png"}` gives `There is no asset "nope". Assets: "logo", "music", "inter", "heading".`
 - the path is not relative to the project folder: `{"asset":"logo","path":"/home/me/logo-2.png"}` gives `The asset path "/home/me/logo-2.png" must be relative to the project folder, like "images/logo.png"`
 - two assets have the id (here a second "logo"): `{"asset":"logo","path":"images/logo-2.png"}` gives `2 assets have the id "logo". Give each its own id in project.json first.`
+
+## addMarker
+
+Adds a marker: a frame of the video with a name, such as the moment of a goal. Without an id it gets a new one. Undo removes it.
+
+When to use it: To keep a moment that clips or keys are timed to, so it can be found by name. To move it later use moveMarker; to rename it use setMarkerName.
+
+To check the result (verify `none`): A marker draws nothing: nothing to render.
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `marker` | object | yes | The marker as project.json holds it: frame at least (a frame of the video, 0 or more; it may be past the end), and name. Several markers may share a frame or a name. |
+
+Example:
+
+```json
+{"type":"addMarker","payload":{"marker":{"name":"Goal","frame":212}}}
+```
+
+Refused, for example, when:
+
+- the frame is below 0: `{"marker":{"name":"Goal","frame":-1}}` gives `marker.frame must be a whole number of frames (0 or more)`
+- the id is taken: `{"marker":{"id":"title","frame":212}}` gives `The id "title" is already used in this project. Give another, or leave it out.`
+
+## setMarkerName
+
+Names a marker, or takes its name out. Undo puts the old name back.
+
+When to use it: To rename a marker. Its id stays, so whatever names it by id still finds it. To put it at another frame use moveMarker.
+
+To check the result (verify `none`): A marker draws nothing: nothing to render.
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `marker` | text | yes | The id of the marker. |
+| `name` | text or null | yes | Its new name; null takes it out. |
+
+Example:
+
+```json
+{"type":"setMarkerName","payload":{"marker":"mk_drop","name":"Impact"}}
+```
+
+Refused, for example, when:
+
+- there is no such marker: `{"marker":"nope","name":"Impact"}` gives `There is no marker "nope". Markers: "mk_drop" ("Drop") at frame 120.`
+
+## moveMarker
+
+Puts a marker at another frame. No clip or key moves with it. Undo puts it back.
+
+When to use it: When the moment a marker stands for is at another frame. To move the clips timed to it too, use moveClips in the same batch, by the same frames.
+
+To check the result (verify `none`): A marker draws nothing: nothing to render.
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `marker` | text | yes | The id of the marker. |
+| `frame` | whole number 0 or more | yes | Its new frame, a frame of the video (0 or more). It may be past the end. |
+
+Example:
+
+```json
+{"type":"moveMarker","payload":{"marker":"mk_drop","frame":130}}
+```
+
+Refused, for example, when:
+
+- there is no such marker: `{"marker":"nope","frame":130}` gives `There is no marker "nope". Markers: "mk_drop" ("Drop") at frame 120.`
+- the frame is not whole: `{"marker":"mk_drop","frame":12.5}` gives `Bad moveMarker payload: frame must be a whole number of frames (0 or more)`
+
+## removeMarker
+
+Removes a marker. No clip or key changes. Undo puts it back.
+
+When to use it: To take out a marker nothing is timed to any more. To put it at another frame use moveMarker.
+
+To check the result (verify `none`): A marker draws nothing: nothing to render.
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `marker` | text | yes | The id of the marker. |
+
+Example:
+
+```json
+{"type":"removeMarker","payload":{"marker":"mk_drop"}}
+```
+
+Refused, for example, when:
+
+- there is no such marker: `{"marker":"nope"}` gives `There is no marker "nope". Markers: "mk_drop" ("Drop") at frame 120.`
 
 ## updateSettings
 

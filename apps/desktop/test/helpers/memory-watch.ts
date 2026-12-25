@@ -42,6 +42,10 @@ export interface Look {
   processes: Used[];
   totalMb: number;
 }
+/** With when it ended (`Date.now()`). */
+export interface TimedLook extends Look {
+  at: number;
+}
 
 /**
  * The processes under `root` that run `program`, and all that those started, from
@@ -118,6 +122,8 @@ export function peakOf(looks: readonly Look[]): Memory {
   const before = new Map(looks[0]?.processes.map((p) => [p.pid, p.mostMb]));
   const most = new Map<number, { kind: Kind; mb: number }>();
   for (const p of looks.flatMap((l) => l.processes)) {
+    // it ended during that look; the others have its figure, and without others there is none
+    if (!Number.isFinite(p.mb) && most.has(p.pid)) continue;
     const record = p.mostMb > (before.get(p.pid) ?? 0) ? p.mostMb : 0;
     most.set(p.pid, { kind: p.kind, mb: Math.max(most.get(p.pid)?.mb ?? 0, p.mb, record) });
   }
@@ -125,10 +131,11 @@ export function peakOf(looks: readonly Look[]): Memory {
     k,
     [...most.values()].reduce((n, p) => (p.kind === k ? n + p.mb : n), 0),
   ]);
-  return { ...Object.fromEntries(sums), total: Math.max(0, ...looks.map((l) => l.totalMb)) };
+  const totals = looks.map((l) => l.totalMb).filter(Number.isFinite);
+  return { ...Object.fromEntries(sums), total: Math.max(0, ...totals) };
 }
 
-/** The pause between two looks. */
+/** The pause between two looks, unless a watch asks for another. */
 const PAUSE_MS = 200;
 /** Memory the computer may swap out during one watch: other programs swap a little all the time. */
 const MAX_SWAPPED_MB = 512;
@@ -140,10 +147,11 @@ export interface WatchOptions {
   minFreeMb: number;
   /** A folder for `footprint`'s answer. */
   dir: string;
+  pauseMs?: number;
 }
 
 export class MemoryWatch {
-  readonly looks: Look[] = [];
+  readonly looks: TimedLook[] = [];
   /** Why the guard ended the app, once it has. */
   stopped: string | undefined;
   /** The pid of the app's page, once it has one. */
@@ -227,14 +235,14 @@ export class MemoryWatch {
         await this.kill();
       }
       try {
-        this.looks.push(await this.look());
+        this.looks.push({ ...(await this.look()), at: Date.now() });
         misses = 0;
       } catch (e) {
         // a process that ends during a look can spoil it; five in a row are no accident
         if (++misses === 5) throw e;
       }
       this.tell();
-      await new Promise((r) => setTimeout(r, PAUSE_MS));
+      await new Promise((r) => setTimeout(r, this.o.pauseMs ?? PAUSE_MS));
     }
   }
 }

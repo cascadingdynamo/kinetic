@@ -108,8 +108,9 @@ export interface ViewportApi {
   zoomAt(point: Point, factor: number): void;
   /** Zoom by `factor` around the box's centre (Zoom In and Out commands). */
   zoomBy(factor: number): void;
-  /** Move the content by (dx, dy) pixels, inside the pan limits. */
-  panBy(dx: number, dy: number): void;
+  /** Bring content x `from` to `to` into view: `from` goes to the middle, unless enough of it shows
+      already (all of it, or `enough` pixels). Asked for again before a render, it moves nothing. */
+  showX(from: number, to: number, enough: number): void;
   /** Move the view by parts of the box, as a scroll (keyboard pan): +x shows what is right. */
   stepBy(fx: number, fy: number): void;
   /** Back to "fit": the caller's scale follows the box again. */
@@ -174,6 +175,16 @@ export function useViewport(o: ViewportOptions): ViewportApi {
     },
     [commit],
   );
+  const showX = useCallback(
+    (from: number, to: number, enough: number) => {
+      const { scale, offset } = model.current; // as it is now: a pan not rendered yet counts
+      const [x, end] = [offset.x + from * scale, offset.x + to * scale];
+      const { w } = latest.current.size; // 0: a hidden tab
+      const seen = Math.min(end, w) - Math.max(x, 0);
+      if (w > 0 && seen < Math.min(enough, end - x)) panBy(w / 2 - x, 0);
+    },
+    [panBy],
+  );
   const stepBy = useCallback(
     (fx: number, fy: number) => {
       const { o: opts, size: s } = latest.current;
@@ -183,7 +194,8 @@ export function useViewport(o: ViewportOptions): ViewportApi {
     [commit],
   );
   const fit = useCallback(() => {
-    const { o: opts } = latest.current;
+    const { o: opts, size: s, pad } = latest.current;
+    model.current = fitView(s, opts.content, pad, opts.axis);
     opts.onScale("fit");
     opts.onCenter(null);
   }, []);
@@ -347,7 +359,7 @@ export function useViewport(o: ViewportOptions): ViewportApi {
     panning,
     zoomAt,
     zoomBy,
-    panBy,
+    showX,
     stepBy,
     fit,
     onWheel,

@@ -99,15 +99,18 @@ export interface HeldBack extends Dependence {
 export const SHOWN: ReadonlySet<string> = new Set([
   "addAsset",
   "addClip",
+  "addMarker",
   "addModifier",
   "addTrack",
   "moveClip",
   "moveClips",
+  "moveMarker",
   "moveModifier",
   "muteCheck",
   "removeAsset",
   "removeClip",
   "removeKeyframe",
+  "removeMarker",
   "removeModifier",
   "removeTrack",
   "reorderTracks",
@@ -117,6 +120,7 @@ export const SHOWN: ReadonlySet<string> = new Set([
   "setClipGroup",
   "setClipMeta",
   "setKeyframe",
+  "setMarkerName",
   "setModifierEnabled",
   "setProp",
   "setTrackMeta",
@@ -248,6 +252,8 @@ const SETTINGS: Readonly<Record<string, Kind>> = {
   background: "background",
 };
 const ASSET: Readonly<Record<string, Kind>> = { id: "asset", type: "asset", path: "asset" };
+/** Nothing drawn or heard reads a marker, as nothing reads a name; its frame also counts as one. */
+const MARKER: Readonly<Record<string, Kind>> = { id: "words", name: "words", frame: "words" };
 const TRACK: Readonly<Record<string, Kind>> = {
   id: "layer",
   kind: "layer",
@@ -375,6 +381,11 @@ export function kindsOf(doc: ProjectDoc, t: Value, ctx: OperationContext): (Kind
       );
       return [known ? "checks" : undefined];
     }
+    if (a === "markers") {
+      const at = read(doc, t);
+      if (c !== undefined) return [kindIn(MARKER, c)];
+      return ["words", ...[at].flat().flatMap((m) => kindsIn(MARKER, m))];
+    }
     if (b === undefined) return [undefined];
     if (a === "settings") return [kindIn(SETTINGS, b)];
     const table = a === "assets" ? ASSET : a === "tracks" ? TRACK : undefined;
@@ -476,36 +487,39 @@ function namesIn(t: Value, docs: readonly ProjectDoc[]): string[] {
     if (a === "modifiers" && t.path.length === 2) return [b as string];
     return t.path.at(-2) === "keyframes" ? [t.path.at(-1) as string] : [];
   }
+  if (a === "markers") return b !== undefined && t.path.length === 2 ? [b] : [];
   return b !== undefined && (a === "assets" || (a === "tracks" && t.path.length === 2)) ? [b] : [];
 }
 
 /** The ids of the list whose membership or order `w` changes, in `doc`; null where the place shows
-    nowhere: assets, and a track's clips, which never overlap. */
+    nowhere: assets, markers, and a track's clips, which never overlap. */
 function orderAt(w: Value, doc: ProjectDoc): unknown[] | null {
   if (w.path.length === 0 || w.path.at(-1) === "#place") return null;
   const list = read(doc, { ...w, path: w.path.slice(0, -1) });
-  const anywhere = w.clip === undefined && (w.path[0] === "assets" || w.path[2] === "clips");
+  const anywhere =
+    w.clip === undefined &&
+    (["assets", "markers"].includes(w.path[0] as string) || w.path[2] === "clips");
   if (!Array.isArray(list) || (anywhere && w.path.at(-1) !== "#order")) return null;
   return list.map((x) => (isObj(x) ? x.id : x));
 }
 
-/** An undo without where a member goes among the others of its object: that is each project's own,
-    and says nothing. */
-function placeless(calls: readonly OperationCall[] | null): unknown {
-  return calls?.map((c) => {
-    const p = c.payload;
-    if (!isObj(p)) return c;
-    if (c.type === "restoreValue") {
-      const { index: _, container: _c, ...rest } = p;
-      return { ...c, payload: rest };
-    }
-    if (c.type !== "restoreMembers" || !Array.isArray(p.restore)) return c;
-    const restore = p.restore.map((r) => ({
-      ...r,
-      members: r.members.map(({ index: _, ...m }: Obj) => m),
-    }));
-    return { ...c, payload: { ...p, restore } };
-  });
+/** An undo call without where a member goes among the others of its object, or a marker in its list
+    (and whether that list stays when it is empty): that is each project's own, and says nothing. */
+function placeless(c: OperationCall): OperationCall {
+  const p = c.payload;
+  if (!isObj(p)) return c;
+  if (c.type === "restoreValue") {
+    const { index: _, container: _c, ...rest } = p;
+    return { ...c, payload: rest };
+  }
+  if (c.type === "addMarker" || c.type === "removeMarker")
+    return { ...c, payload: { marker: p.marker } };
+  if (c.type !== "restoreMembers" || !Array.isArray(p.restore)) return c;
+  const restore = p.restore.map((r) => ({
+    ...r,
+    members: r.members.map(({ index: _, ...m }: Obj) => m),
+  }));
+  return { ...c, payload: { ...p, restore } };
 }
 
 const EXTENT = Object.keys(CLIP_MEMBERS).filter((k) => CLIP_MEMBERS[k] === "extent");
@@ -606,7 +620,7 @@ export function dependence(
   const names = new Set<string>();
   namesGiven(call.payload, names);
   namesGiven(
-    proposed.inverse.map((c) => c.payload),
+    proposed.inverse.map((c) => placeless(c).payload),
     names,
   );
   let clear = true;
@@ -701,7 +715,10 @@ export function dependence(
     sameDocument(list(wrote), list(changedSince(now.before, now.after))) &&
     // the undo of a value the creator chose over their own gives theirs back
     (chosen !== undefined ||
-      sameDocument(placeless(rebaseCalls(proposed.inverse, moves)), placeless(now.inverse))) &&
+      sameDocument(
+        rebaseCalls(proposed.inverse, moves)?.map(placeless),
+        now.inverse.map(placeless),
+      )) &&
     values.every(
       (w) =>
         sameDocument(

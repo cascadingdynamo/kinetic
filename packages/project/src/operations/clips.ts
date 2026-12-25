@@ -310,13 +310,14 @@ export function eachKeyed(clip: Obj, fn: (v: Keyed, at: Place) => void): void {
   });
 }
 
-/** Every id the document holds (assets, tracks, clips, modifiers, keyframes): ids to avoid. */
+/** Every id the document holds (assets, markers, tracks, clips, modifiers, keyframes): ids to avoid. */
 export function takenIds(doc: ProjectDoc): Set<string> {
   const out = new Set<string>();
   const add = (v: unknown) => {
     if (isObj(v) && typeof v.id === "string") out.add(v.id);
   };
   if (Array.isArray(doc.assets)) doc.assets.forEach(add);
+  if (Array.isArray(doc.markers)) doc.markers.forEach(add);
   for (const t of tracksOf(doc)) {
     add(t);
     for (const c of t.clips) {
@@ -350,8 +351,8 @@ export function clipRulesProblem(
   const ids = new Set<string>();
   const keyIds = new Set<string>();
   const taken = (id: string) => say`The id ${quoted(id)} is already used in this project`;
-  if (Array.isArray(doc.assets))
-    for (const a of doc.assets) {
+  for (const list of [doc.assets, doc.markers])
+    for (const a of Array.isArray(list) ? list : []) {
       if (!isObj(a) || typeof a.id !== "string") continue;
       if (ids.has(a.id)) return taken(a.id);
       ids.add(a.id);

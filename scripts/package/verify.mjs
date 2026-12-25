@@ -158,15 +158,21 @@ function missingLicences(files, base, label) {
   );
 }
 
-/** What `extraResources` puts under the app's resources: the Example template's folder, and the
-    starter font, never without its licence. */
-const RESOURCES = [
+const FONTS = new URL("../../apps/desktop/assets/fonts", import.meta.url);
+/** What `extraResources` puts under the app's resources: the Example template's folder with the
+    starter font Inter Bold, and the other starter fonts, none without its licence. */
+const resources = () => [
   "resources/templates/example/project.json",
-  "resources/fonts/Inter-Bold.ttf",
-  "resources/fonts/LICENSE.txt",
+  "resources/templates/example/assets/fonts/Inter-Bold.ttf",
+  "resources/templates/example/assets/fonts/LICENSE.txt",
+  ...readdirSync(FONTS, { recursive: true })
+    .filter((f) => /\.(ttf|txt)$/.test(f))
+    .map((f) => `resources/fonts/${f.split(sep).join("/")}`),
 ];
 function missingResources(files, base, label) {
-  return RESOURCES.filter((p) => !files.includes(`${base}${p}`)).map((p) => `${label}: no ${p}`);
+  return resources()
+    .filter((p) => !files.includes(`${base}${p}`))
+    .map((p) => `${label}: no ${p}`);
 }
 
 /** Files that must never ship: test-only entries, TypeScript's build cache and a test run's

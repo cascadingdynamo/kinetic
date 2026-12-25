@@ -4,7 +4,8 @@
  * clashes with what was written since, `clashesWith`; else its calls follow a later whole-clip
  * move, `rebaseCalls`). When neither asks, the project must come back exactly as it was before A,
  * the order of tracks, clips and assets included: a removed item goes back next to its neighbours,
- * not at an index the other change made stale.
+ * not at an index the other change made stale. Markers have no order (ADR 0021): theirs, and their
+ * list's place in the file, may differ, but the undo of one never asks about another.
  *
  * `KINETIC_FUZZ_SEEDS=<n>` runs n times as many seeds.
  */
@@ -125,6 +126,14 @@ function longLists(): ProjectDoc {
   return r.doc;
 }
 
+/** `d` with its markers by id at the end: neither their order nor the list's place says anything. */
+function unordered({ markers, ...d }: ProjectDoc): ProjectDoc {
+  const list = (markers ?? []) as { id: string }[];
+  return list.length > 0
+    ? { ...d, markers: list.toSorted((a, b) => (a.id < b.id ? -1 : 1)) }
+    : (d as ProjectDoc);
+}
+
 describe("two tracks' changes undone out of order", () => {
   it.each<[string, Edit, () => ProjectDoc]>([
     ["single edits", single, editingDoc],
@@ -157,7 +166,7 @@ describe("two tracks' changes undone out of order", () => {
         const uB = undoAfter(uA, tB, B.inverse, touchedValues(B.doc, uA));
         if (!uB) continue;
         checked++;
-        const at = firstDifference(uB, d);
+        const at = firstDifference(unordered(uB), unordered(d));
         if (at !== null) wrong.push({ seed, a: ca, b: cb, at });
       }
       expect(checked).toBeGreaterThan(1000);
@@ -166,6 +175,54 @@ describe("two tracks' changes undone out of order", () => {
     },
     300_000,
   );
+
+  it(`${SEEDS} seeded pairs of marker changes: each undone and redone after the other's, without a question about another marker`, () => {
+    const wrong: unknown[] = [];
+    let checked = 0;
+    /** The next marker edit of a random call, now and then a removal of all of them. */
+    const markerEdit: Edit = (d, rnd, n) => {
+      const all = (d.markers ?? []) as { id: string }[];
+      if (rnd() < 0.15)
+        return all.map((m) => ({ type: "removeMarker", payload: { marker: m.id } }));
+      for (;;) {
+        const c = randomCall(d, rnd, n);
+        if (c?.type.endsWith("Marker") || c?.type === "setMarkerName") return [c];
+      }
+    };
+    const about = (t: Touched[]) => t.map((x) => ("path" in x ? x.path[1] : undefined));
+    for (let seed = 1; seed <= SEEDS; seed++) {
+      const rnd = seeded(seed);
+      const pick = (n: number) => Math.floor(rnd() * n);
+      const members = Object.entries(editingDoc());
+      const list = Array.from({ length: pick(5) }, (_, i) => ({ id: `mk_${i}s`, frame: i }));
+      if (list.length > 0) members.splice(pick(members.length + 1), 0, ["markers", list]);
+      const d = Object.fromEntries(members) as ProjectDoc;
+      const edit = rnd() < 0.5 ? markerEdit : batchOf(markerEdit);
+      const ca = edit(d, rnd, 10);
+      const A = ca.length > 0 && run(d, ca, authorContext("a"));
+      if (!A) continue;
+      const tA = touchedValues(d, A.doc);
+      const U = run(A.doc, A.inverse, noNewIds());
+      if (!U || firstDifference(U.doc, d) !== null) wrong.push({ seed, a: ca, exact: false });
+      if (!U || tA.length === 0) continue;
+      /** B after `from`, then `calls` (A's undo or redo), then B's undo: back to `to`. */
+      const between = (from: ProjectDoc, calls: OperationCall[], to: ProjectDoc) => {
+        const cb = edit(from, rnd, 20);
+        const B = cb.length > 0 && run(from, cb, authorContext("b"));
+        const tB = B ? touchedValues(from, B.doc) : [];
+        if (!B || tB.length === 0 || about(tA).some((id) => about(tB).includes(id))) return;
+        checked++;
+        const uA = undoAfter(B.doc, tA, calls, tB);
+        const uB = uA && undoAfter(uA, tB, B.inverse, touchedValues(B.doc, uA));
+        if (!uB || firstDifference(unordered(uB), unordered(to)) !== null)
+          wrong.push({ seed, a: ca, b: cb, asked: !uB });
+      };
+      between(A.doc, A.inverse, d);
+      between(d, U.inverse, A.doc);
+    }
+    expect(checked).toBeGreaterThan(1000);
+    expect(wrong.slice(0, 5)).toEqual([]);
+  }, 60_000);
 
   it.each<[string, OperationCall[], OperationCall]>([
     [

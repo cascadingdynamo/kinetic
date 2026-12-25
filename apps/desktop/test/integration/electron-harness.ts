@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 // @ts-expect-error plain .mjs script
 import * as distUse from "../../bin/dist-use.mjs";
+import { type GpuExit, noteGpuExit } from "../helpers/gpu-exit.js";
 import {
   DRIVER_START_MS,
   outlivedIsFailure,
@@ -88,7 +89,8 @@ export interface CliRun {
 /**
  * Runs the real CLI in `cwd` with extra environment variables (`undefined` removes one); resolves
  * when it exits, with its output. Without a KINETIC_USER_DATA of the test's own it gets an empty
- * profile: never this computer's, whose Agents settings decide what `apply` may do.
+ * profile: never this computer's, whose Agents settings decide what `apply` may do. No
+ * `--mute-audio` as the window apps get: to the CLI it is an unknown option, and it plays nothing.
  */
 export function runCli(
   args: string[],
@@ -315,7 +317,8 @@ export async function launchSecond(o: {
   buildOnce();
   const electron = createRequire(import.meta.url)("electron") as unknown as string;
   const diagDir = mkdtempSync(join(tmpdir(), "kinetic-diag-"));
-  const child = spawn(electron, [join(desktopDir, "dist", "main.cjs"), o.folder], {
+  // the switch last: the app takes its folder from the first place
+  const child = spawn(electron, [join(desktopDir, "dist", "main.cjs"), o.folder, "--mute-audio"], {
     stdio: "ignore",
     env: {
       ...process.env,
@@ -405,9 +408,13 @@ export async function startDriver(
     child = spawn(
       electron,
       [
+        // the script first, as in every dev run: the app takes it from there (Copy AI App Setup)
+        join(desktopDir, "dist", o.script ?? "test-driver.cjs"),
+        "--mute-audio", // no test makes a sound
+        // Chromium ends an app at the third exit, and some here are Electron's fault (gpu-exit.ts)
+        ...(process.platform === "linux" ? ["--disable-gpu-process-crash-limit"] : []),
         ...(hold > 0 ? ["--gpu-startup-dialog"] : []),
         ...(o.args ?? []),
-        join(desktopDir, "dist", o.script ?? "test-driver.cjs"),
       ],
       { stdio: ["ignore", "pipe", "pipe", "ipc"], env },
     );
@@ -486,12 +493,14 @@ export async function startDriver(
         startStage?: string;
         startError?: string;
         pids?: number[];
+        gpuExit?: GpuExit;
         id?: number;
         result?: unknown;
         error?: unknown;
       }) => {
         // every message from the driver carries the app's processes as they are then
         if (m.pids) knownPids = m.pids;
+        if (m.gpuExit) noteGpuExit(m.gpuExit, env.KINETIC_TEST_FILE);
         if (failed !== undefined) return; // A ready message can race the kill.
         if (m.startStage) observed(m.startStage);
         if (m.startError !== undefined && !started) {

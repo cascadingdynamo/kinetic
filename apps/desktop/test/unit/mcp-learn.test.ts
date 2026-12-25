@@ -556,7 +556,9 @@ describe("the guides for a first project", () => {
         "component contentLength duration enabled from group id label modifiers name offset props seed transform",
       );
       expect(names(track("visual"))).toBe("clips hidden id kind locked muted name");
-      expect(names(projectSchema.shape)).toBe("assets checks schemaVersion settings tracks");
+      expect(names(projectSchema.shape)).toBe(
+        "assets checks markers schemaVersion settings tracks",
+      );
     });
 
     it("no modifiers of a project's own", async () => {

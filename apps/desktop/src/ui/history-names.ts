@@ -7,7 +7,7 @@
  * key or id only when no definition says more. Pure: what to read names from (`NameSource`) is
  * passed in.
  */
-import { getModifier, type PropDef } from "@kinetic/engine";
+import { getModifier, type PropDef, plain } from "@kinetic/engine";
 import { type OperationCall, registryOf, type Touched } from "@kinetic/project";
 import type { ProjectChangeBy as ChangeBy } from "../shared/bridge.js";
 import { agentOf, DEFAULT_AGENT } from "../shared/change-by.js";
@@ -15,6 +15,7 @@ import { clipName as shownClipName } from "../shared/clip-name.js";
 import type { ComponentTable } from "../shared/component-table.js";
 import { clipIdOf, isObj, type Obj, str } from "../shared/names-before.js";
 import { en, listText, type StringKey, t, type UiText, userText } from "../shared/strings/index.js";
+import { formatTime, type TimeFormat } from "../shared/time-format.js";
 
 /**
  * What names an entry: who made it and what it did (the fields of `history.ts`'s `Entry` it reads,
@@ -32,8 +33,8 @@ export interface Named {
   /** The values it changed: what names a save from another process (`kinetic apply`), which
       has no calls. */
   readonly touched?: readonly Touched[];
-  /** What names it, kept when the entry was recorded (`namesBefore`): the clips, tracks and
-      assets it refers to as they were before the change, so a clip removed later (or by this
+  /** What names it, kept when the entry was recorded (`namesBefore`): the clips, tracks,
+      assets and markers it refers to as they were before the change, so a clip removed later (or by this
       change) or renamed since keeps its name, component, asset and modifiers. Absent: names come from
       the `NameSource`'s document. */
   readonly before?: unknown;
@@ -50,10 +51,15 @@ export interface NameSource {
   /** Documents to look a clip, track or asset up in when `doc` lacks it, first first (the
       conflict question's entries' documents from before: a clip one of them removed). */
   readonly earlier?: readonly unknown[];
+  /** Where a marker without a name is looked up for its time, first first; `doc` and `earlier`
+      when absent (the conflict question's: where it was last, not before the changes). */
+  readonly timesFrom?: readonly unknown[];
   readonly components?: ComponentTable | null;
   readonly settingTitle?: (id: string) => string | undefined;
   /** A project setting's value in words; undefined for one that has none (a list and the like). */
   readonly settingValue?: (id: string, value: unknown) => string | undefined;
+  /** How a time is written, for a marker without a name; seconds when absent. */
+  readonly timeFormat?: TimeFormat;
   /** A check's name by what a mute calls it; undefined for one that no source names. */
   readonly checkTitle?: (check: string) => string | undefined;
   /** A label key's text in the current language, Kinetic's or a running extension's (the page
@@ -119,7 +125,7 @@ function clipOf(src: NameSource, id: string | undefined): Obj | undefined {
   return undefined;
 }
 
-/** The item with this id in the list `key` (tracks, assets) of the first document that has it. */
+/** The item with this id in the list `key` (tracks, assets, markers) of the first document that has it. */
 function itemOf(src: NameSource, key: string, id: string): Obj | undefined {
   for (const doc of docsOf(src)) {
     const item = isObj(doc) ? byId(doc[key], id) : undefined;
@@ -240,8 +246,10 @@ const OP_NAMES: Record<
   addAsset: () => t("history.op.addAsset"),
   addClip: () => t("history.op.addClip"),
   addModifier: () => t("history.op.addModifier"),
+  addMarker: () => t("history.op.addMarker"),
   addTrack: () => t("history.op.addTrack"),
   moveClip: () => t("history.op.moveClip"),
+  moveMarker: () => t("history.op.moveMarker"),
   moveModifier: () => t("history.op.moveModifier"),
   muteCheck: () => t("history.op.muteCheck"),
   unmuteCheck: () => t("history.op.unmuteCheck"),
@@ -259,6 +267,7 @@ const OP_NAMES: Record<
       ? t("history.op.removeKeyframeOf", { value, count: calls.length })
       : t("history.op.removeKeyframe");
   },
+  removeMarker: () => t("history.op.removeMarker"),
   removeModifier: () => t("history.op.removeModifier"),
   removeTrack: () => t("history.op.removeTrack"),
   reorderTracks: () => t("history.op.reorderTracks"),
@@ -279,6 +288,7 @@ const OP_NAMES: Record<
       ? t("history.op.setKeyframeOf", { value, count: calls.length })
       : t("history.op.setKeyframe");
   },
+  setMarkerName: () => t("history.op.setMarkerName"),
   setModifierEnabled: (calls, src) => {
     const ids = new Set(
       calls.map((c) => (isObj(c.payload) ? `${clipIdOf(c)}/${str(c.payload.modifier)}` : "")),
@@ -432,6 +442,32 @@ export const clipNameIn = (src: NameSource, clip: Obj): string =>
 /** A track's name; undefined when no document of `src` has one for it. */
 export const knownTrack = (src: NameSource, id: string): string | undefined =>
   str(itemOf(src, "tracks", id)?.name) || undefined;
+/** The most characters of a value (a clip's whole text) or a marker's name a sentence says. */
+const TEXT_MAX = 60;
+
+/** A text on one line, cut when it is very long; empty when nothing of it can be seen. */
+export function short(text: string): UiText {
+  const line = plain(text).trim() && text.trim().replace(/\s+/g, " ");
+  return userText(line.length > TEXT_MAX ? `${line.slice(0, TEXT_MAX).trimEnd()}…` : line);
+}
+
+/** A marker's name (`short`) from the first document of `src` that has it, or its time when it has
+    none there (`timesFrom`); undefined when none has it. */
+export function knownMarker(
+  src: NameSource,
+  id: string,
+): { name: string } | { time: string } | undefined {
+  const name = short(str(itemOf(src, "markers", id)?.name) ?? "");
+  if (name) return { name };
+  for (const doc of src.timesFrom ?? docsOf(src)) {
+    const marker = isObj(doc) ? byId(doc.markers, id) : undefined;
+    if (!isObj(doc) || !marker) continue;
+    const fps = isObj(doc.settings) ? doc.settings.fps : undefined;
+    if (typeof marker.frame === "number" && typeof fps === "number")
+      return { time: formatTime(marker.frame, fps, src.timeFormat ?? "seconds") };
+  }
+  return undefined;
+}
 /** An asset's path; undefined when no document of `src` has the asset. */
 export const knownAsset = (src: NameSource, id: string): string | undefined =>
   str(itemOf(src, "assets", id)?.path) || undefined;
@@ -462,12 +498,12 @@ const TIMING = new Set(["from", "duration"]);
  * project.json): a clip by its Timeline name; each name the same however deep the path goes
  * inside it (a keyframe of Opacity is Opacity).
  */
-export function touchedName(touched: Touched, src: NameSource = {}, useClipId = false): UiText {
+export function touchedName(touched: Touched, src: NameSource = {}, useIds = false): UiText {
   if ("file" in touched) return userText(touched.file.split(/[\\/]/).at(-1) ?? touched.file);
   const { clip, path } = touched;
   const [first, second] = path;
   if (clip !== undefined) {
-    const name = useClipId ? clip : clipName(src, clip);
+    const name = useIds ? clip : clipName(src, clip);
     const value = valueOfClip(path, clip, src);
     if (value !== undefined) return t("history.value.ofClip", { value, clip: name });
     if (first !== undefined && TIMING.has(first)) return t("history.value.timing", { clip: name });
@@ -484,29 +520,41 @@ export function touchedName(touched: Touched, src: NameSource = {}, useClipId = 
     return t("history.value.pref", { setting: settingName(src, second) });
   if (first === "assets" && second !== undefined)
     return t("history.value.asset", { asset: knownAsset(src, second) ?? second });
+  if (first === "markers") {
+    const id = markerIdOf(touched);
+    if (id === undefined) return t("history.value.markers");
+    const marker = (useIds ? undefined : knownMarker(src, id)) ?? { name: id };
+    return "time" in marker
+      ? t("history.value.markerAt", marker)
+      : t("history.value.marker", { marker: marker.name });
+  }
   // the whole file: its name, never translated
   return userText("project.json");
 }
 
+/** The marker a value belongs to; undefined for the list, its order and any other value. */
+const markerIdOf = (v: Touched): string | undefined =>
+  !("file" in v) && v.path[0] === "markers" && v.path[1] !== "#order" ? v.path[1] : undefined;
+
 /** The most values a sentence names; the rest are counted. */
 export const VALUES_NAMED = 3;
 
-/** Start and length are one timing change per clip. If two clips share a value label,
-    use ids throughout the list so one clip's id can't collide with another's name. */
+/** Start and length are one timing change per clip. If two clips or two markers
+    share a value label, use ids throughout the list so one's id can't collide with another's name. */
 function valueNames(
   values: readonly Touched[],
   src: NameSource,
   named?: (v: Touched) => string | undefined,
 ): string[] {
-  const clips = new Map<string, string | undefined>();
+  const owners = new Map<string, string | undefined>();
   for (const value of values) {
     const name = named?.(value) ?? touchedName(value, src);
-    const clip = "clip" in value ? value.clip : undefined;
-    if (clips.has(name) && clips.get(name) !== clip)
+    const owner = "clip" in value ? value.clip : markerIdOf(value);
+    if (owners.has(name) && owners.get(name) !== owner)
       return [...new Set(values.map((v) => named?.(v) ?? touchedName(v, src, true)))];
-    clips.set(name, clip);
+    owners.set(name, owner);
   }
-  return [...clips.keys()];
+  return [...owners.keys()];
 }
 
 /** Values as one list for a sentence: each named once, up to `VALUES_NAMED`, then how many more.

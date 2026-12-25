@@ -32,7 +32,7 @@ const CODES = new Set(
   export.badRange export.badSounds export.blocked export.cannotWrite export.cantShow export.exists
   export.inUse export.noEncoder export.noFolder export.noSoundEncoder export.noSpace export.notMp4
   export.notYours export.nothing find.badRange find.clipsOnly find.cursorElse
-  find.cursorGone find.leftOut find.whichClip
+  find.cursorGone find.leftOut find.nearAlone find.nearWhat find.whichClip
   import.asar import.badPath import.canceled import.cantShow import.changed import.damaged
   import.disk import.diskFull import.empty import.folder import.folderOutside
   import.fontCollection import.heic import.heicFailed import.none import.notFile import.notFound
@@ -44,7 +44,7 @@ const CODES = new Set(
   look.cropTooLarge look.noFullSize
   look.motionBefore look.noChanges look.noClip look.noMotion look.notAlike
   look.notThere look.oneCrop look.oneList look.oneWay look.stalled look.tooMany look.zoneNotForSize
-  modifier.notFound modifier.unknownType moveClips.beforeZero moveClips.indexes moveClips.noTrack
+  marker.notFound modifier.notFound modifier.unknownType moveClips.beforeZero moveClips.indexes moveClips.noTrack
   moveClips.repeated moveClips.unreadableTrack operation.internal operation.unknown path.outside
   path.unusable project.gone project.linksOut project.needed project.notJson project.notObject
   project.notReachable project.tooDeep project.unreadable project.writeFailed read.expired

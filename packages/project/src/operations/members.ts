@@ -1,10 +1,11 @@
 /**
  * An object's own members, written and put back exactly, key order included: the shared part of
  * the operations that change members of one object (clip meta and group, a modifier's enabled,
- * track flags, an asset's path, settings, the muted checks) and of their undo, `restoreMembers`.
+ * track flags, an asset's path, a marker's name and frame, settings, the muted checks) and of
+ * their undo, `restoreMembers`.
  *
  * A target is a clip `{ clip }`, a clip's modifier `{ clip, modifier }`, a track `{ track }`, an
- * asset `{ asset }`, `"settings"` or `"project"` (the document itself).
+ * asset `{ asset }`, a marker `{ marker }`, `"settings"` or `"project"` (the document itself).
  */
 
 import { joined, quoted, type Sentence, say } from "@kinetic/engine";
@@ -21,6 +22,7 @@ import {
   type Obj,
   withClips,
 } from "./clips.js";
+import { noMarker } from "./markers.js";
 import { isReason, type Refusal, reasonText } from "./refusal.js";
 import type { OperationCall, ProjectDoc } from "./types.js";
 
@@ -29,6 +31,7 @@ export type Target =
   | { clip: string }
   | { track: string }
   | { asset: string }
+  | { marker: string }
   | "settings"
   | "project";
 
@@ -39,13 +42,23 @@ export const targetField: z.ZodType<Target> = z.union([
   z.strictObject({ clip: idField }),
   z.strictObject({ track: idField }),
   z.strictObject({ asset: idField }),
+  z.strictObject({ marker: idField }),
 ]);
 
-export type TargetKind = "clip" | "modifier" | "track" | "asset" | "settings" | "project";
+export type TargetKind =
+  | "clip"
+  | "modifier"
+  | "track"
+  | "asset"
+  | "marker"
+  | "settings"
+  | "project";
 
 /** A modifier's target names its clip too, so it is looked for first. */
 export const kindOf = (t: Target): TargetKind =>
-  isReason(t) ? t : ((["modifier", "clip", "track"] as const).find((k) => k in t) ?? "asset");
+  isReason(t)
+    ? t
+    : ((["modifier", "clip", "track", "asset"] as const).find((k) => k in t) ?? "marker");
 
 /** A modifier of a clip, or the reason it isn't there. */
 export function findModifier(
@@ -84,6 +97,15 @@ export function targetOf(
   if (t === "settings") {
     if (!isObj(doc.settings)) return say`settings in project.json is not an object`;
     return { obj: doc.settings, write: (next) => ({ ...doc, settings: next }) };
+  }
+  if ("marker" in t) {
+    const list = Array.isArray(doc.markers) ? (doc.markers as unknown[]) : [];
+    const mi = list.findIndex((m) => isObj(m) && m.id === t.marker);
+    if (mi < 0) return noMarker(doc, t.marker);
+    return {
+      obj: list[mi] as Obj,
+      write: (next) => ({ ...doc, markers: list.map((m, i) => (i === mi ? next : m)) }),
+    };
   }
   if ("track" in t) {
     const found = findTrack(doc, t.track);

@@ -8,8 +8,8 @@
  *
  * Chromium drives an output without a device by a timer, and drops each buffer whose turn it missed
  * (`FakeAudioWorker`), so on a starved machine the output itself runs slower than real time. The
- * clock is therefore held against the output's own time, and against the computer's when the output
- * kept pace with it.
+ * clock is therefore held against what is heard, that against the output's own time, and the clock
+ * against the computer's too when the output kept pace with it.
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -68,9 +68,12 @@ sound.watch = (b) => {
 };
 let times = [];
 const look = () => {
-  // the output's own time, without the clock's reading of it
-  const { output } = sound;
-  times.push([performance.now(), sound.elapsed(), output, (output?.time() ?? 0) / 48]);
+  const { output, base } = sound;
+  // what is heard, before the clock: a buffer that comes in between must not put the clock behind it
+  const at = output?.heard()?.at ?? 0;
+  // the output's own time, which the clock doesn't read
+  const own = (output?.time() ?? 0) / 48;
+  times.push([performance.now(), sound.elapsed(), output, own, at, base / 48]);
   requestAnimationFrame(look);
 };
 requestAnimationFrame(look);
@@ -94,33 +97,50 @@ window.heard = {
   times: () => {
     let back = 0;
     for (let i = 1; i < times.length; i++) if (times[i][1] < times[i - 1][1]) back++;
-    const moving = times.filter(([, t]) => t > 0);
+    // from where the sound leads on: \`base\` is the place in the output that belongs to time 0
+    const start = times.findIndex((row) => row[1] > 0 && Number.isFinite(row[5]));
+    if (start < 0) throw new Error("the clock never ran with the sound");
+    const moving = times.slice(start);
     const [first, last] = [moving[0], moving.at(-1)];
-    // \`given\`: how far the output came, a new one counted on from the last. While it stands still
-    // for LOST_MS or more the computer's clock leads: \`alone\` is that time, never too short
-    let [given, alone, since, outputs, behind, ahead] = [0, 0, first[0], 1, 0, 0];
+    // the first look falls anywhere between two buffers, so the clock may be ahead by then
+    const lead = first[1] - (first[4] - first[5]);
+    // \`given\`: how far what is heard came, a new output counted on from the last (\`own\`: the same
+    // of its own time). While it stands still for LOST_MS or more the computer's clock leads:
+    // \`alone\` is that time, never too short
+    let [given, own, alone, since, outputs, behind, ahead] = [0, 0, 0, first[0], 1, 0, 0];
+    // how far what is heard strays from the output's own time: the clock goes by what is heard, so
+    // the two could be wrong together
+    let apart = 0;
     for (let i = 1; i < moving.length; i++) {
       const [before, row] = [moving[i - 1], moving[i]];
       let still = row[0] - since;
       if (still < LOST_MS) still = 0;
-      if (row[2] !== before[2]) outputs++;
-      else if (row[3] !== before[3]) {
-        given += row[3] - before[3];
+      if (row[2] === before[2]) own += row[3] - before[3];
+      else outputs++;
+      apart = Math.max(apart, Math.abs(row[3] - row[4] - (first[3] - first[4])));
+      if (row[2] === before[2] && row[4] !== before[4]) {
+        given += row[4] - before[4];
         alone += still;
         still = 0;
         since = before[0];
       }
-      const played = row[1] - first[1];
+      const played = lead + row[1] - first[1];
       behind = Math.max(behind, given - played);
       ahead = Math.max(ahead, played - given - alone - still);
     }
     const wall = last[0] - first[0];
-    return { back, drift: last[1] - first[1] - wall, output: given - wall, outputs, behind, ahead };
+    return { back, drift: last[1] - first[1] - wall, output: own - wall, outputs, behind, ahead, apart };
   },
-  compare: async (played, solo = []) => {
+  // with an asset: that one played by itself, whole
+  compare: async (played, solo = [], asset) => {
     const run = runs.at(-1);
-    const items = resolveSound(soloView(project().load.project, solo));
-    const out = { blocks: run.length, first: run[0].pos, late: 0, wrong: 0, gaps: 0, steps: 0, held: 0, loud: 0 };
+    let items = resolveSound(soloView(project().load.project, solo));
+    if (asset) {
+      const { seconds } = await window.kinetic.project.soundPiece(project().waveSources[asset], 0, 0, project().sessionId);
+      const end = Math.ceil(seconds * 48000);
+      items = [{ clipId: asset, asset, start: 0, end, contentStart: 0, volume: 1 }];
+    }
+    const out = { blocks: run.length, missing: (items[0]?.end ?? 0) - run.reduce((n, b) => n + b.left.length, 0), first: run[0].pos, late: 0, wrong: 0, gaps: 0, steps: 0, held: 0, loud: 0 };
     for (const [i, b] of run.entries()) {
       const before = run[i - 1];
       if (b.held) out.held++;
@@ -263,13 +283,13 @@ describe("sound in the Preview", () => {
       // a hang bound: an output at a fifth of its speed needs 100 s for these 20
       await blocks(a, PLAY_MS / 100, PLAY_MS + 160_000);
       const times = (await a.ui("window.heard.times()")) as Record<
-        "back" | "drift" | "output" | "outputs" | "behind" | "ahead",
+        "back" | "drift" | "output" | "outputs" | "behind" | "ahead" | "apart",
         number
       >;
       await a.ui(`${STORE}.pause()`);
       const r = await compare(a, { frame: 0, lo: 0, hi: 719, loop: MINUTES > 0 });
       console.info(
-        `${r.blocks} blocks, late: ${r.late}, held up: ${r.held}, drift against the computer's clock: ${times.drift} ms, the output's own: ${times.output} ms (${times.outputs} opened); against the output, at most ${times.behind} ms behind and ${times.ahead} ms ahead`,
+        `${r.blocks} blocks, late: ${r.late}, held up: ${r.held}, drift against the computer's clock: ${times.drift} ms, the output's own: ${times.output} ms (${times.outputs} opened); against the output, at most ${times.behind} ms behind and ${times.ahead} ms ahead; what is heard, at most ${times.apart} ms from the output's own time`,
       );
       expect(r).toMatchObject(EXACT);
       expect(r.loud).toBeGreaterThan(48_000);
@@ -278,9 +298,12 @@ describe("sound in the Preview", () => {
       expect(times.back).toBe(0);
       // the computer's clock leads until a slow start has its sound, so the two may differ a little
       const near = 150 + MINUTES * 60;
+      // both are read from the output, which goes on by a whole buffer (21 ms) at once
+      expect(times.apart).toBeLessThan(100);
       // whatever the output's speed, the clock goes with it: between two buffers it goes on by
-      // itself for LOST_MS (250) at most, and never faster than the computer's
-      expect(times.behind).toBeLessThan(near);
+      // itself for LOST_MS (250) at most, and never faster than the computer's. It is never behind
+      // what is heard, but by a buffer (21 ms) where page and output both stood still that long
+      expect(times.behind).toBeLessThan(50);
       expect(times.ahead).toBeLessThan(250 + near);
       expect(times.drift).toBeLessThan(near);
       // an output that kept pace leaves the clock no excuse
@@ -387,6 +410,35 @@ describe("sound in the Preview", () => {
     expect(await a.ui("window.heard.times().back")).toBe(0);
     // still muted
     expect(await state()).toEqual(before);
+  }, 120_000);
+
+  it("an asset played by itself is its file, whole, while the Preview is muted; then the project again", async () => {
+    const a = await open([MUSIC]);
+    const muted = () => a.ui("window.__kineticPreview.sound.muted");
+    await a.ui("window.__kineticTest.api.runCommand('playback.mute').then(() => 0)");
+    await a.ui(`${STORE}.play()`);
+    await blocks(a, 5);
+    expect(await muted()).toBe(true);
+    // on no clip, and an MP3: read from its start
+    await a.ui(`${STORE}.playAsset("tone.mp3")`);
+    expect(await muted()).toBe(false);
+    expect(await a.ui(`${STORE}.playback.playing`)).toBe(false);
+    await a.waitFor(`${STORE}.playingAsset === null`, { label: "its end", timeoutMs: 60_000 });
+    expect(await muted()).toBe(true);
+    const own = (await a.ui(
+      'window.heard.compare({ frame: 0, fps: 48000 }, [], "tone.mp3")',
+    )) as Record<string, number>;
+    expect(own).toMatchObject({ ...EXACT, first: 0, missing: 0 });
+    expect(own.loud).toBeGreaterThan(10_000);
+    // nothing more goes out until the next Play, which is the project's sound, muted as before
+    await a.ui(`window.heard.forget(), ${STORE}.setFrame(30), 0`);
+    await a.settle();
+    expect(await a.ui("window.heard.blocks()")).toBe(0);
+    await a.ui(`${STORE}.play()`);
+    await blocks(a, 5);
+    await a.ui(`${STORE}.pause()`);
+    expect(await compare(a, { frame: 30, lo: 0, hi: 719 })).toMatchObject(EXACT);
+    expect(await muted()).toBe(true);
   }, 120_000);
 
   it("the output falls silent and comes back without a click", async () => {

@@ -40,6 +40,7 @@ import type { Operation, OperationCall, ProjectDoc } from "./types.js";
 export { aboutProblems, type FieldSchema, payloadFields, UNIT_WORDS } from "./about.js";
 export { type AddAssetPayload, addAsset } from "./add-asset.js";
 export { type AddClipPayload, addClip } from "./add-clip.js";
+export { type AddMarkerPayload, addMarker } from "./add-marker.js";
 export { type AddModifierPayload, addModifier } from "./add-modifier.js";
 export { type AddTrackPayload, addTrack } from "./add-track.js";
 export {
@@ -52,6 +53,7 @@ export {
 export { exampleProject } from "./example-project.js";
 export { type MoveClipPayload, moveClip } from "./move-clip.js";
 export { type MoveClipsPayload, moveClips } from "./move-clips.js";
+export { type MoveMarkerPayload, moveMarker } from "./move-marker.js";
 export { type MoveModifierPayload, moveModifier } from "./move-modifier.js";
 export { type MuteCheckPayload, muteCheck } from "./mute-check.js";
 export {
@@ -78,6 +80,7 @@ export {
 export { type RemoveAssetPayload, removeAsset } from "./remove-asset.js";
 export { type RemoveClipPayload, removeClip } from "./remove-clip.js";
 export { type RemoveKeyframePayload, removeKeyframe } from "./remove-keyframe.js";
+export { type RemoveMarkerPayload, removeMarker } from "./remove-marker.js";
 export { type RemoveModifierPayload, removeModifier } from "./remove-modifier.js";
 export { type RemoveTrackPayload, removeTrack } from "./remove-track.js";
 export { type ReorderTracksPayload, reorderTracks } from "./reorder-tracks.js";
@@ -100,6 +103,7 @@ export { type SetAudioClipPayload, setAudioClip } from "./set-audio-clip.js";
 export { type SetClipGroupPayload, setClipGroup } from "./set-clip-group.js";
 export { type SetClipMetaPayload, setClipMeta } from "./set-clip-meta.js";
 export { type SetKeyframePayload, setKeyframe } from "./set-keyframe.js";
+export { type SetMarkerNamePayload, setMarkerName } from "./set-marker-name.js";
 export { type SetModifierEnabledPayload, setModifierEnabled } from "./set-modifier-enabled.js";
 export {
   isSettingId,

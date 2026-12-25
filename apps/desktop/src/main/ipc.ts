@@ -53,6 +53,7 @@ import type { SafeZoneSource } from "../shared/safe-zone-files.js";
 import { SANDBOX_GUIDE_URL } from "../shared/sandbox.js";
 import { coreSetting } from "../shared/settings/core.js";
 import { schemaOf } from "../shared/settings/define.js";
+import { STARTER_FONTS } from "../shared/starter-fonts.js";
 import { type AppState, StateSchema } from "../shared/state-schema.js";
 import { type SystemMenu, SystemMenuSchema } from "../shared/system-menu.js";
 import {
@@ -137,12 +138,12 @@ import {
   ProjectSnapshots,
   snapshotsKeptOf,
 } from "./snapshots.js";
-import { copyStarterFont } from "./starter-font.js";
+import { copyStarterFont, readStarterFonts } from "./starter-font.js";
 import { flushBoundMs } from "./store-flush.js";
 import { createProject, takenNames } from "./templates/create-project.js";
 import { CreatesInFlight } from "./templates/creates-in-flight.js";
 import { readNewProjectRequest } from "./templates/request.js";
-import { resourceFolder, STARTER_FONT_RESOURCE } from "./templates/resource-dir.js";
+import { resourceFolder } from "./templates/resource-dir.js";
 import { updateReleaseUrl } from "./update-candidate.js";
 import type { createUpdateDownload } from "./update-download.js";
 import { AsarPathError } from "./way-out.js";
@@ -1480,22 +1481,33 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     projectWrites = run.catch(() => {});
     return run;
   });
-  // in the writes' queue, so closing the project or the app waits for a copy under way
-  handle("project:copyStarterFont", (e, owner: unknown) => {
-    requireUi(e, "project:copyStarterFont");
+  /** Where a resource's folder is, for the starter fonts. */
+  const starterFolder = (call: string) => {
     const { resourceRoot } = services;
-    if (!resourceRoot) throw new Error("project:copyStarterFont needs services.resourceRoot");
+    if (!resourceRoot) throw new Error(`${call} needs services.resourceRoot`);
+    return (resource: string) => resourceFolder(resourceRoot, resource, services.packaged ?? false);
+  };
+  handle("project:starterFonts", (e) => {
+    requireUi(e, "project:starterFonts");
+    return readStarterFonts(
+      starterFolder("project:starterFonts"),
+      services.io ?? REAL_IO,
+      (font, error) =>
+        services.diagnostics?.log("warn", "A starter font can't be read", { font, error }),
+    );
+  });
+  // in the writes' queue, so closing the project or the app waits for a copy under way
+  handle("project:copyStarterFont", (e, owner: unknown, name?: unknown) => {
+    requireUi(e, "project:copyStarterFont");
+    const folderOf = starterFolder("project:copyStarterFont");
+    const font = name === undefined ? STARTER_FONTS[0] : STARTER_FONTS.find((f) => f.name === name);
+    if (!font) throw new Error("project:copyStarterFont: Kinetic has no such starter font");
     const run = projectWrites.then(async (): Promise<StarterFontAnswer> => {
       const s = session;
       const open = () => !leaving && session === s && ownsSession(owner);
       if (!s || !open()) return { problem: "closed" };
-      const source = resourceFolder(
-        resourceRoot,
-        STARTER_FONT_RESOURCE,
-        services.packaged ?? false,
-      );
-      const r = await copyStarterFont(s.dir, source, services.io ?? REAL_IO, open);
-      if ("problem" in r) services.diagnostics?.log("warn", "The starter font wasn't copied", r);
+      const r = await copyStarterFont(s.dir, font, folderOf, services.io ?? REAL_IO, open);
+      if ("problem" in r) services.diagnostics?.log("warn", "A starter font wasn't copied", r);
       return r;
     });
     projectWrites = run.catch(() => {});

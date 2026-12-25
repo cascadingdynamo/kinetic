@@ -122,6 +122,31 @@ export const draftChanges = {
     slot: "label",
     note: "A change in the draft review. {clip}: a clip's name or '2 Clips'.",
   },
+  "drafts.change.addMarker": {
+    text: "Add Marker {marker} at {time}",
+    slot: "label",
+    note: "A change in the draft review. {marker}: the new marker's name. {time}: where it goes.",
+  },
+  "drafts.change.addMarkerAt": {
+    text: "Add Marker at {time}",
+    slot: "label",
+    note: "As drafts.change.addMarker, for a marker without a name.",
+  },
+  "drafts.change.moveMarker": {
+    text: "Move Marker {marker} to {time}",
+    slot: "label",
+    note: "A change in the draft review. {marker}: the marker's name, or its time when it has none. {time}: where it goes.",
+  },
+  "drafts.change.renameMarker": {
+    text: "Rename Marker {marker} to {to}",
+    slot: "label",
+    note: "A change in the draft review. {marker}: the marker's name now, or its time when it has none. {to}: its new name.",
+  },
+  "drafts.change.removeMarker": {
+    text: "Remove Marker {marker}",
+    slot: "label",
+    note: "A change in the draft review. {marker}: the marker's name, or its time when it has none.",
+  },
   "drafts.change.addTrack": {
     text: "Add Track {track}",
     slot: "label",

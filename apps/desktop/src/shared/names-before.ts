@@ -41,9 +41,9 @@ const pick = (o: Obj, keys: readonly string[]): Obj =>
 
 /**
  * What an entry keeps to name itself (re-review S1): from `doc`, the document before the change,
- * only the clips, tracks and assets `calls` and `touched` refer to, each with only what a name is
- * read from (a clip's name, component, asset and modifiers' id, type and name; a track's name; an
- * asset's path, also of a kept clip's sound). Document-shaped, so the lookups here read it as they
+ * only the clips, tracks, assets and markers `calls` and `touched` refer to, each with only what a name is
+ * read from (a clip's name, component, asset and modifiers' id, type and name; a track's name; a marker's
+ * name and frame, with the frame rate; an asset's path, also of a kept clip's sound). Document-shaped, so the lookups here read it as they
  * read a document; its size follows the entry's, never the project's, and it shares nothing with
  * the document. Every entry keeps it the same way: a change made in Kinetic, a kept change, a save
  * from another process. Undefined when there is no document.
@@ -57,6 +57,7 @@ export function namesBefore(
   const clips = new Set<string>();
   const tracks = new Set<string>();
   const assets = new Set<string>();
+  const markers = new Set<string>();
   for (const c of calls) {
     const clip = clipIdOf(c);
     if (clip !== undefined) clips.add(clip);
@@ -68,6 +69,7 @@ export function namesBefore(
     if (v.clip !== undefined) clips.add(v.clip);
     const [first, second] = v.path;
     if (first === "tracks" && typeof second === "string") tracks.add(second);
+    if (first === "markers" && typeof second === "string") markers.add(second);
     if (first === "assets" && typeof second === "string") assets.add(second);
   }
   const keptTracks = (Array.isArray(doc.tracks) ? doc.tracks : [])
@@ -91,5 +93,19 @@ export function namesBefore(
   const keptAssets = (Array.isArray(doc.assets) ? doc.assets : [])
     .filter((a): a is Obj => isObj(a) && assets.has(str(a.id) ?? ""))
     .map((a) => pick(a, ["id", "path"]));
-  return { tracks: keptTracks, assets: keptAssets };
+  const keptMarkers = (Array.isArray(doc.markers) ? doc.markers : [])
+    .filter((m): m is Obj => isObj(m) && markers.has(str(m.id) ?? ""))
+    .map((m) => ({
+      ...pick(m, ["id", "name"]),
+      ...(typeof m.frame === "number" ? { frame: m.frame } : {}),
+    }));
+  // one without a name is told by its time
+  const fps = isObj(doc.settings) ? doc.settings.fps : undefined;
+  return {
+    tracks: keptTracks,
+    assets: keptAssets,
+    ...(keptMarkers.length > 0
+      ? { markers: keptMarkers, ...(typeof fps === "number" ? { settings: { fps } } : {}) }
+      : {}),
+  };
 }

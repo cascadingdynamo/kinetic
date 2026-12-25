@@ -266,6 +266,8 @@ describe("the Inspector asks the clip source (ADR 0015)", () => {
 
 /** Files that listen for keys with a listener of their own, not a control's `onKeyDown`. */
 const KEY_LISTENERS: Record<string, string> = {
+  "busy-elsewhere.ts":
+    "notices that the user acted since the focus was handed on; runs nothing and leaves the key be",
   "commands/registry.ts": "the one handler that runs commands from their shortcuts",
   "extension-host/user-action.ts": "notes that the user pressed something; acts on no key",
   "layout/api.ts": "Escape cancels a panel drag, only while one is under way",

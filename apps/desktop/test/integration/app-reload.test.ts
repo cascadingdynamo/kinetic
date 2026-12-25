@@ -12,6 +12,7 @@ import { INTEGRATION_TIMEOUT_MS, slowWritesMs } from "../helpers/test-timeouts.j
 import {
   type AppHarness,
   EXAMPLE_PROJECT,
+  endGpu,
   INPUT_WAIT_MS,
   launchApp,
   OPEN_WAIT_MS,
@@ -145,8 +146,9 @@ describe("hot reload", () => {
   });
 });
 
-/** Draws the picture, then tells through its clip error which load of this code drew it, how many
-    pictures the worker has decoded so far, how wide this one is and how often it was drawn. */
+/** Draws the picture, then tells through its clip error how often this code was loaded, how many
+    pictures the worker has decoded so far, how wide this one is, whether its own WebGL context works
+    (0 too where there is no WebGL) and how often it was drawn. */
 const COUNTS = `import { defineComponent } from "kinetic";
 const g = globalThis as any;
 g.loads = (g.loads ?? 0) + 1;
@@ -159,13 +161,17 @@ if (g.decodes === undefined) {
     return decode.apply(g, given);
   };
 }
+const canvas = new OffscreenCanvas(8, 8);
+let gl: any;
 export default defineComponent({
   name: "Counts",
   props: {},
   draw(ctx, _props, _time, h) {
+    gl ??= canvas.getContext("webgl");
+    const webgl = gl && !gl.isContextLost() ? 1 : 0;
     const picture = h.image("pic");
     ctx.drawImage(picture, 0, 0);
-    const told = { load: g.loads, decoded: g.decodes, wide: picture.width, drawn: ++g.draws };
+    const told = { load: g.loads, decoded: g.decodes, wide: picture.width, webgl, drawn: ++g.draws };
     throw new Error(Object.entries(told).map((t) => t.join(" ")).join(", ") + ";");
   },
 });
@@ -185,14 +191,33 @@ const png = (width: number, height = 8) => {
 };
 
 /** Opens a project with this picture as `pic`, an empty track, the Counts clip and `above` it. */
-async function openPicture(picture: Buffer, above: Record<string, unknown>[] = []) {
+const openPicture = (picture: Buffer, above: Record<string, unknown>[] = []) =>
+  openCounting({ id: "pic", type: "image", path: "assets/pic.png" }, picture, COUNTS, above);
+
+/** The picture as a clip above Counts, whose error placeholder fills the frame. */
+const photo = (modifiers: Record<string, unknown>[] = []) => ({
+  id: "photo",
+  name: "Photo",
+  kind: "visual",
+  clips: [
+    { id: "p", component: "Image", from: 0, duration: 600, props: { asset: "pic" }, modifiers },
+  ],
+});
+const PHOTO_SEEN = `${previewPixel(540, 960)}.join() === "0,255,0,255"`;
+
+async function openCounting(
+  asset: { id: string; type: string; path: string },
+  bytes: Buffer,
+  code: string,
+  above: Record<string, unknown>[] = [],
+) {
   const dir = mkdtempSync(join(tmpdir(), "kinetic-pictures-"));
   temps.push(dir);
-  const file = join(dir, "assets", "pic.png");
+  const file = join(dir, asset.path);
   mkdirSync(join(dir, "assets"));
   mkdirSync(join(dir, "components"));
-  writeFileSync(file, picture);
-  writeFileSync(join(dir, "components", "Counts.ts"), COUNTS);
+  writeFileSync(file, bytes);
+  writeFileSync(join(dir, "components", "Counts.ts"), code);
   const clip = { id: "c", component: "Counts", from: 0, duration: 600, props: {} };
   const doc = {
     ...timelineProject([
@@ -200,7 +225,7 @@ async function openPicture(picture: Buffer, above: Record<string, unknown>[] = [
       { id: "top", name: "Top", kind: "visual", clips: [clip] },
       ...above,
     ]),
-    assets: [{ id: "pic", type: "image", path: "assets/pic.png" }],
+    assets: [asset],
   };
   writeFileSync(join(dir, "project.json"), JSON.stringify(doc, null, 2));
   const a = await launchApp({ size: [1280, 800], folder: dir });
@@ -228,18 +253,111 @@ async function edit(a: AppHarness, n: number, from: number) {
   await a.whenSettled(edits.timeoutMs);
 }
 
-describe("pictures over edits", () => {
+/** Ends the GPU process and waits until a canvas like the app's own (gpu-back.ts) heard of the next
+    one, and for what the app asked its worker for then. At most twice in one app: after the third
+    end Chromium gives no WebGL any more, or ends the app (app-harness.test.ts). */
+async function loseGpu(a: AppHarness) {
+  await a.ui(`(() => {
+    const c = (window.__hears = document.createElement("canvas"));
+    c.getContext("2d").fillRect(0, 0, 1, 1);
+    c.addEventListener("contextrestored", () => { window.__hears = null; });
+  })(), 0`);
+  await endGpu(a);
+  await a.waitFor("window.__hears === null", { label: "the page heard of the loss" });
+  await a.whenSettled();
+}
+
+/** Tells, as COUNTS does, which `version` of this code drew, how often the worker loaded any, how many
+    fonts it has registered and how wide a word is in the project's. */
+const TYPE = (version: number) => `import { defineComponent } from "kinetic";
+const g = globalThis as any;
+g.loads = (g.loads ?? 0) + 1;
+g.draws ??= 0;
+export default defineComponent({
+  name: "Counts",
+  props: {},
+  draw(ctx, _props, _time, h) {
+    ctx.font = "100px " + h.font("brand");
+    const wide = Math.round(ctx.measureText("Kinetic").width);
+    const told = { version: ${version}, load: g.loads, fonts: g.fonts.size, wide, drawn: ++g.draws };
+    throw new Error(Object.entries(told).map((t) => t.join(" ")).join(", ") + ";");
+  },
+});
+`;
+/** The test font, and one with letters twice as wide: the same with half the units to an em. */
+const FONT = readFileSync(new URL("../fixtures/fonts/Inter-Bold.ttf", import.meta.url));
+const wideFont = () => {
+  const font = Buffer.from(FONT);
+  const head = font.readUInt32BE(font.indexOf("head", 12, "latin1") + 8);
+  font.writeUInt16BE(font.readUInt16BE(head + 18) / 2, head + 18);
+  return font;
+};
+
+describe("what the Preview's worker keeps over edits", () => {
+  it("a font is registered once and code is loaded once over edits; a replaced font, new code and their undo show at once", {
+    timeout: INTEGRATION_TIMEOUT_MS + slowWritesMs(2 * EDITS + 6, slow),
+  }, async () => {
+    const asset = { id: "brand", type: "font", path: "assets/brand.ttf" };
+    const { a, dir, file } = await openCounting(asset, FONT, TYPE(1));
+    await a.waitFor(`${told("version")} === 1`, { timeoutMs: OPEN_WAIT_MS });
+    await a.whenSettled();
+    const now = async () => ({
+      version: await a.ui(told("version")),
+      load: await a.ui(told("load")),
+      fonts: await a.ui(told("fonts")),
+      wide: await a.ui(told("wide")),
+    });
+    const first = await now();
+    expect(first).toMatchObject({ load: 1, fonts: 1 });
+    const wide = first.wide as number;
+    // the fallback font's width would be another one
+    expect(wide).toBeGreaterThan(100);
+
+    const drawn = (await a.ui(told("drawn"))) as number;
+    await edit(a, EDITS, 0);
+    expect(await a.ui(told("drawn"))).toBeGreaterThan(drawn);
+    expect(await now()).toEqual(first);
+
+    // put there whole, so no half-written one is read
+    const replace = async (at: string, bytes: string | Buffer) => {
+      writeFileSync(join(dir, "next"), bytes);
+      await a.moveFolder(join(dir, "next"), at); // a file moves by the same rules
+    };
+    const code = join(dir, "components", "Counts.ts");
+    await replace(file, wideFont());
+    await a.waitFor(`Math.abs(${told("wide")} - ${2 * wide}) < 3`, {
+      ...edits,
+      label: "the new font",
+    });
+    await a.whenSettled();
+    expect(await now()).toMatchObject({ version: 1, load: 2, fonts: 1 });
+    await edit(a, 1, 300);
+    expect(await now()).toMatchObject({ version: 1, load: 2, fonts: 1 });
+    await replace(file, FONT);
+    await a.waitFor(`${told("wide")} === ${wide}`, { ...edits, label: "the first font again" });
+
+    await replace(code, TYPE(2));
+    await a.waitFor(`${told("version")} === 2`, { ...edits, label: "the new code" });
+    expect(await now()).toMatchObject({ fonts: 1, wide });
+    await replace(code, TYPE(1));
+    await a.waitFor(`${told("version")} === 1`, { ...edits, label: "the first code again" });
+    await a.whenSettled();
+    await edit(a, 1, 400);
+    expect(await now()).toMatchObject({ version: 1, fonts: 1, wide });
+  });
+
   it("a picture is decoded once over a fast series of edits, and again when its file is replaced", {
     timeout: INTEGRATION_TIMEOUT_MS + slowWritesMs(EDITS + 2, slow),
   }, async () => {
     const { a, dir, file } = await openPicture(png(64));
     await a.waitFor(`${told("wide")} === 64`, { timeoutMs: OPEN_WAIT_MS });
     await a.whenSettled();
-    const first = (await a.ui(told("load"))) as number;
+    const first = (await a.ui(told("drawn"))) as number;
     expect(await a.ui(told("decoded"))).toBe(1);
 
     await edit(a, EDITS, 0);
-    expect(await a.ui(told("load"))).toBeGreaterThan(first + 1);
+    expect(await a.ui(told("drawn"))).toBeGreaterThan(first);
+    expect(await a.ui(told("load")), "the components' code is loaded once").toBe(1);
     expect(await a.ui(told("decoded"))).toBe(1);
     expect(await a.ui(told("wide"))).toBe(64);
 
@@ -253,7 +371,8 @@ describe("pictures over edits", () => {
   });
 
   // Chromium decodes a file into ordinary memory, not the GPU's: the kept picture outlasts it. The
-  // frame on the canvas doesn't, so the Preview draws it again (gpu-back.ts).
+  // frame on the canvas doesn't, so the Preview draws it again (gpu-back.ts). Nor does a context of
+  // the component's own, so its code is loaded again too, once.
   // A modifier draws the clip on a canvas of its own, which the ended process takes along too.
   it.each([
     ["plain", []],
@@ -264,52 +383,87 @@ describe("pictures over edits", () => {
       timeout: INTEGRATION_TIMEOUT_MS + slowWritesMs(1, slow),
     },
     async (_name, modifiers) => {
-      // above Counts, whose error placeholder fills the frame
-      const photo = {
-        id: "p",
-        component: "Image",
-        from: 0,
-        duration: 600,
-        props: { asset: "pic" },
-        modifiers,
-      };
-      const { a } = await openPicture(png(400, 400), [
-        { id: "photo", name: "Photo", kind: "visual", clips: [photo] },
-      ]);
-      const seen = `${previewPixel(540, 960)}.join() === "0,255,0,255"`;
-      await a.waitFor(seen, { timeoutMs: OPEN_WAIT_MS, label: "the picture at first" });
+      const { a } = await openPicture(png(400, 400), [photo(modifiers)]);
+      await a.waitFor(PHOTO_SEEN, { timeoutMs: OPEN_WAIT_MS, label: "the picture at first" });
       await a.whenSettled();
       const loads = (await a.ui(told("load"))) as number;
       const draws = (await a.ui(told("drawn"))) as number;
+      const webgl = await a.ui(told("webgl"));
 
-      const pid = await a.gpuPid();
-      if (!pid) throw new Error("the app has no GPU process");
-      process.kill(pid, "SIGKILL");
-      await vi.waitFor(
-        async () => {
-          const now = await a.gpuPid();
-          expect(now).not.toBeNull();
-          expect(now).not.toBe(pid);
-        },
-        { timeout: OPEN_WAIT_MS },
-      );
+      await endGpu(a);
       // the canvas can still hold the old picture here, so the new draw is counted: its answer
       // replaces the picture before the count is told
       await a.waitFor(`${told("drawn")} > ${draws}`, {
         label: "the frame drawn again, with nothing asked for",
       });
-      await a.waitFor(seen, { label: "the picture back on screen" });
+      await a.waitFor(PHOTO_SEEN, { label: "the picture back on screen" });
+      expect([await a.ui(told("load")), await a.ui(told("webgl"))]).toEqual([loads + 1, webgl]);
+
+      // lost once more on this frame: its load or drawing may be why, so it isn't drawn by itself
+      const drawn = await a.ui(told("drawn"));
+      await loseGpu(a);
+      expect(await a.ui(told("drawn"))).toBe(drawn);
 
       await a.ui(`${STORE}.setFrame(1)`);
       await a.whenSettled();
       expect(await a.ui(`${previewCanvas}.dataset.shown`)).toBe("1");
-      expect(await a.ui(seen), "the picture in a new frame, before any edit").toBe(true);
-      expect(await a.ui(told("load"))).toBe(loads);
+      expect(await a.ui(PHOTO_SEEN), "the picture in a new frame, before any edit").toBe(true);
+      expect([await a.ui(told("load")), await a.ui(told("webgl"))]).toEqual([loads + 2, webgl]);
 
+      const again = (await a.ui(told("drawn"))) as number;
       await edit(a, 1, 0);
-      expect(await a.ui(told("load"))).toBeGreaterThan(loads);
+      expect(await a.ui(told("drawn"))).toBeGreaterThan(again);
+      expect([await a.ui(told("load")), await a.ui(told("webgl"))]).toEqual([loads + 2, webgl]);
       expect(await a.ui(told("decoded"))).toBe(1);
-      await a.waitFor(seen, { label: "the picture after an edit" });
+      await a.waitFor(PHOTO_SEEN, { label: "the picture after an edit" });
     },
   );
+
+  it("a change of layout loads nothing again, though the Preview gets a new canvas", {
+    timeout: INTEGRATION_TIMEOUT_MS + slowWritesMs(3, slow),
+  }, async () => {
+    const { a } = await openPicture(png(64));
+    await a.waitFor(`${told("load")} === 1`, { timeoutMs: OPEN_WAIT_MS });
+    await a.whenSettled();
+    const loads: unknown[] = [];
+    for (const id of ["layout.preset.Compact", "layout.toggleFocus", "layout.toggleFocus"]) {
+      await a.ui(`(window.__canvas = ${previewCanvas}, 0)`);
+      await a.ui(`window.__kineticTest.api.runCommand("${id}").then(() => 0)`);
+      await a.waitFor(
+        `${previewCanvas}?.dataset.shown === "0" && ${previewCanvas} !== window.__canvas`,
+        { label: `the frame on a new canvas after ${id}` },
+      );
+      await edit(a, 1, loads.length * 10); // what was forgotten comes with the next load
+      loads.push(await a.ui(told("load")));
+    }
+    expect(loads).toEqual([1, 1, 1]);
+  });
+
+  it("a GPU process lost while the Preview is closed, and again on the same frame: the picture is right both times without an edit", {
+    timeout: INTEGRATION_TIMEOUT_MS + slowWritesMs(1, slow),
+  }, async () => {
+    const { a } = await openPicture(png(400, 400), [photo()]);
+    await a.waitFor(PHOTO_SEEN, { timeoutMs: OPEN_WAIT_MS, label: "the picture at first" });
+    await a.whenSettled();
+    const now = async () => ({
+      seen: await a.ui(PHOTO_SEEN),
+      load: await a.ui(told("load")),
+      webgl: await a.ui(told("webgl")),
+    });
+    const first = await now();
+    expect(first).toMatchObject({ seen: true, load: 1 });
+
+    await a.ui('(window.__kineticLayout.closePanel("preview"), 0)');
+    await a.waitFor(`!${previewCanvas}`, { label: "the Preview closed" });
+    await loseGpu(a);
+    await a.ui('(window.__kineticLayout.showPanel("preview"), 0)');
+    await a.waitFor(`${previewCanvas}?.dataset.shown === "0"`, { label: "the Preview open again" });
+    await a.whenSettled();
+    expect(await now()).toEqual({ ...first, load: 2 });
+
+    // opening the Preview drew the frame, no loss did: so it is still drawn by itself once
+    await loseGpu(a);
+    await a.waitFor(`${told("load")} === 3`, { label: "the frame drawn again by itself" });
+    expect(await now()).toEqual({ ...first, load: 3 });
+  });
 });

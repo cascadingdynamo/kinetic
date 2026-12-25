@@ -29,9 +29,8 @@ import { Announce } from "../../look/kit/VisuallyHidden.js";
 import { useStore } from "../../store.js";
 import { retryDisabled } from "./commands.js";
 import { MAX_ZOOM, MIN_ZOOM, useVideoSize } from "./format.js";
-import { onGpuBack } from "./gpu-back.js";
 import { usePreviewHandles } from "./PreviewHandles.js";
-import { attachCanvas, redrawPreview, usePreviewUi } from "./playback.js";
+import { attachCanvas, usePreviewUi } from "./playback.js";
 import { SafeZonesOverlay } from "./SafeZones.js";
 import { Transport } from "./Transport.js";
 import { setPreviewViewport } from "./viewport-handle.js";
@@ -71,13 +70,7 @@ function PreviewBody({ full }: { full: boolean }) {
 
   useEffect(() => {
     const c = canvas.current;
-    if (!c) return;
-    const detach = attachCanvas(c);
-    const off = onGpuBack(c.ownerDocument, redrawPreview);
-    return () => {
-      off();
-      detach();
-    };
+    return c ? attachCanvas(c) : undefined;
   }, []);
 
   // The zoom and the pan are the store's (100% is one video pixel per device pixel); the kit

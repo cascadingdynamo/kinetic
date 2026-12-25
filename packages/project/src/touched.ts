@@ -408,6 +408,17 @@ export function mergeTouched(a: readonly Touched[], b: readonly Touched[]): Touc
   );
 }
 
+/** The markers by id, a project without the list as one without markers: so adding the first one or
+    removing the last touches that marker alone. A list that comes or goes empty is all of it. */
+function diffMarkers(a: unknown, b: unknown, out: Out): void {
+  const [x, y] = [a ?? [], b ?? []];
+  if (Array.isArray(x) && Array.isArray(y) && x.length + y.length > 0)
+    diffValue(x, y, ["markers"], undefined, out);
+  else if (a === undefined || b === undefined) {
+    if (a !== b) out.push({ path: ["markers"] });
+  } else diffValue(a, b, ["markers"], undefined, out);
+}
+
 /**
  * Every value that differs from `before` to `after`, named as `touchedValues` names them, with no
  * cap: what a value-by-value undo puts back (`restoreTimingCall`).
@@ -422,20 +433,20 @@ export function changedValues(
   const tb = after.tracks;
   const ia = Array.isArray(ta) ? idsOf(ta) : null;
   const ib = Array.isArray(tb) ? idsOf(tb) : null;
-  if (ia && ib && ta !== tb) {
-    const { tracks: _a, ...restA } = before;
-    const { tracks: _b, ...restB } = after;
-    diffObject(restA, restB, [], undefined, out);
-    diffTracks(ta as Obj[], tb as Obj[], ia, ib, out);
-    // only "tracks" itself moved among the top keys (the rest's order diffObject saw)
-    if (
-      reordered(Object.keys(before), Object.keys(after)) &&
-      !reordered(Object.keys(restA), Object.keys(restB))
-    )
-      out.push({ path: ["#order"] });
-  } else {
-    diffObject(before, after, [], undefined, out);
-  }
+  const byId = ia && ib && ta !== tb;
+  const { tracks: _a, markers: ma, ...restA } = before;
+  const { tracks: _b, markers: mb, ...restB } = after;
+  if (!byId && ta !== undefined) Object.assign(restA, { tracks: ta });
+  if (!byId && tb !== undefined) Object.assign(restB, { tracks: tb });
+  diffObject(restA, restB, [], undefined, out);
+  diffMarkers(ma, mb, out);
+  if (byId) diffTracks(ta as Obj[], tb as Obj[], ia, ib, out);
+  // only "tracks" or "markers" itself moved among the top keys (the rest's order diffObject saw)
+  if (
+    reordered(Object.keys(before), Object.keys(after)) &&
+    !reordered(Object.keys(restA), Object.keys(restB))
+  )
+    out.push({ path: ["#order"] });
   return out;
 }
 
@@ -594,6 +605,11 @@ export function undoReach(calls: readonly { type: string; payload: unknown }[]):
         for (const t of place) out.push({ ...t, clip: p.clip });
         break;
       }
+      case "addMarker":
+        // not `besides`: markers have no order, so where it goes back depends on no other
+        if (isObj(p.marker) && typeof p.marker.id === "string")
+          out.push({ path: ["markers", p.marker.id] });
+        break;
       case "restoreRemoved":
         // the clips its call puts back, and the project's checks member whole
         if (isObj(p.call)) out.push(...undoReach([p.call as { type: string; payload: unknown }]));
@@ -705,5 +721,6 @@ function memberBase(t: unknown): { clip?: string; path: string[] } | null {
   if (typeof t.clip === "string") return { clip: t.clip, path: [] };
   if (typeof t.track === "string") return { path: ["tracks", t.track] };
   if (typeof t.asset === "string") return { path: ["assets", t.asset] };
+  if (typeof t.marker === "string") return { path: ["markers", t.marker] };
   return null;
 }

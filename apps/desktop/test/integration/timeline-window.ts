@@ -51,8 +51,8 @@ export const BIG = clipGrid(10, 50);
 /**
  * `project(doc?)`: a copy of the example, or with `doc` as its project.json (written, never read
  * back). `openTimeline(dir, clips?, size?, pickedFiles?)`: the app on it (default 1280x800; the
- * last two are what Import Files… gets from the file dialog, and the Export Video dialog's Choose…
- * from the folder dialog). Returns once
+ * next two are what Import Files… gets from the file dialog, and the Export Video dialog's Choose…
+ * from the folder dialog; `args` are switches for Electron). Returns once
  * the clips (or, with `clips` false, the Timeline body) show. Registers the file's cleanup.
  */
 export function timelineWindows() {
@@ -74,12 +74,14 @@ export function timelineWindows() {
     size?: [number, number],
     pickedFiles?: string[],
     pickedExportFolder?: string,
+    args?: string[],
   ): Promise<AppHarness> => {
     const a = await launchApp({
       size: size ?? [1280, 800],
       folder: dir,
       ...(pickedFiles ? { pickedFiles } : {}),
       ...(pickedExportFolder !== undefined ? { pickedExportFolder } : {}),
+      ...(args ? { args } : {}),
     });
     apps.push(a);
     if (size) await verifyEditingSize(a, size);

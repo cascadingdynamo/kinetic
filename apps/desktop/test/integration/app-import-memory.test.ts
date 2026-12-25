@@ -4,18 +4,21 @@
  * `npm run measure:import-memory` (scripts/import-memory.mjs), on a Mac, and a phase that runs out
  * of memory or time is a result, not a failure. What the figures are: ../helpers/memory-watch.ts.
  *
- * Each case is a new app on a new project. The four phases:
+ * Each case is a new app on a new project. The five phases:
  * - import: the pictures are dropped on the Timeline, copied, decoded and shown;
  * - idle editing: one small edit, which loads the project again, then about ten quiet seconds
  *   (so the peak is the edit's, and the settled figure that of an app nobody touches);
  * - preview: a second of playback in each picture's clip;
- * - export: `kinetic export` of a second of each picture, with the app closed.
+ * - export from the app: a second of each picture, asked for as the dialog does, until the file is
+ *   saved. The clips are made that short before the phase begins;
+ * - export: `kinetic export` of the same, with the app closed.
  */
-import { readFileSync, rmSync, statfsSync, statSync, writeFileSync } from "node:fs";
+import { rmSync, statfsSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { arch, cpus, loadavg, release, totalmem } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import type { ExportStart, ExportState } from "../../src/shared/exports.js";
 import {
   copyPicture,
   makePicture,
@@ -26,6 +29,7 @@ import {
   type CaseResult,
   type MemoryResult,
   markdown,
+  notExported,
   PHASES,
   type PhaseResult,
 } from "../helpers/memory-report.js";
@@ -33,6 +37,7 @@ import { computerMemory, MemoryWatch, memoryOf, peakOf } from "../helpers/memory
 import { realTempDir } from "../helpers/real-temp-dir.js";
 import type { AppHarness } from "./app-harness.js";
 import { runCli } from "./electron-harness.js";
+import { EXPORTS, SESSION } from "./export-editing.js";
 import { timelineProject } from "./timeline-project.js";
 import { STORE, TL, timelineWindows } from "./timeline-window.js";
 
@@ -192,17 +197,37 @@ async function playEach(a: AppHarness): Promise<void> {
   await allShown(a);
 }
 
-/** Exports a second of each picture; the app is closed, so the test may write the project. */
-async function exportEach(dir: string): Promise<void> {
-  const file = join(dir, "project.json");
-  const doc = JSON.parse(readFileSync(file, "utf8")) as {
-    tracks: { id: string; clips: { from: number; duration: number }[] }[];
-  };
-  const clips = doc.tracks.find((t) => t.id === "top")?.clips ?? [];
-  for (const [i, clip] of clips.entries())
-    Object.assign(clip, { from: i * SECOND, duration: SECOND });
-  writeFileSync(file, JSON.stringify(doc));
-  const last = String(clips.length * SECOND - 1);
+/** Leaves a second of each picture, one after another from the first frame on, for the exports. */
+async function secondOfEach(a: AppHarness): Promise<void> {
+  const clips = (await a.ui(PICTURES)) as { id: string; from: number }[];
+  const calls = clips.flatMap(({ id, from }, i) => [
+    { type: "trimClip", payload: { clip: id, edge: "end", frame: from + SECOND } },
+    { type: "moveClips", payload: { clips: [id], by: i * SECOND - from } },
+  ]);
+  await a.ui(
+    `window.__kineticTest.history.applyBatch(${JSON.stringify(calls)}, { by: "you" }).then(() => 0)`,
+  );
+  await settled(a);
+  const now = (await a.ui(`${PICTURES}.map((c) => [c.from, c.duration])`)) as number[][];
+  expect(now).toEqual(clips.map((_, i) => [i * SECOND, SECOND]));
+  await allShown(a);
+}
+
+/** Exports the first `frames` frames from the open app. */
+async function exportFromApp(a: AppHarness, frames: number, watch: MemoryWatch): Promise<void> {
+  const first = watch.looks.length - 1;
+  const started = (await a.ui(`${EXPORTS}.place(${SESSION}).then(() => ${EXPORTS}.start({
+    sessionId: ${SESSION}, name: "from-app", range: { first: 0, last: ${frames - 1} } }))`)) as ExportStart;
+  if (!started.ok) throw new Error(`no export started: ${JSON.stringify(started)}`);
+  await a.waitFor(`${EXPORTS}.state().then((s) => s?.state !== "running")`, long);
+  const end = (await a.ui(`${EXPORTS}.state()`)) as ExportState | null;
+  const wrong = notExported(end, watch.looks.slice(first));
+  if (wrong) throw new Error(wrong);
+}
+
+/** Exports the same with the app closed. */
+async function exportClosed(dir: string, frames: number): Promise<void> {
+  const last = String(frames - 1);
   const args = ["export", dir, "--from", "0", "--to", last, "--out", join(dir, "out.mp4")];
   const r = await runCli([...args, "--json"], { cwd: dir });
   if (r.code !== 0)
@@ -222,7 +247,7 @@ describe.skipIf(!asked || process.platform !== "darwin")("memory with large pict
 
   for (const c of cases) {
     const name = `${c.count} × ${c.size.name} ${c.format.toUpperCase()}`;
-    it(name, { timeout: options.repeat * 6 * PHASE_MS }, async () => {
+    it(name, { timeout: options.repeat * (PHASES.length + 2) * PHASE_MS }, async () => {
       const into: CaseResult = {
         name,
         width: c.size.width,
@@ -237,7 +262,8 @@ describe.skipIf(!asked || process.platform !== "darwin")("memory with large pict
         into.runs.push({ load: loadavg()[0] ?? 0, phases });
       };
       try {
-        const needMb = c.decodedMb + APP_MB + minFreeMb;
+        // twice: an export from the app has the pictures once more
+        const needMb = 2 * c.decodedMb + APP_MB + minFreeMb;
         const { availableMb } = await computerMemory();
         if (short) return notRun(short);
         if (availableMb < needMb)
@@ -267,7 +293,7 @@ describe.skipIf(!asked || process.platform !== "darwin")("memory with large pict
             notRun(short);
             continue;
           }
-          into.runs.push(await once(files, minFreeMb));
+          await once(into, files, minFreeMb);
           save();
         }
       } catch (e) {
@@ -279,9 +305,11 @@ describe.skipIf(!asked || process.platform !== "darwin")("memory with large pict
     });
   }
 
-  async function once(files: string[], minFreeMb: number): Promise<CaseResult["runs"][number]> {
-    const load = loadavg()[0] ?? 0;
+  /** Adds a run to `into`, each phase as soon as it is over: what ends the test keeps those. */
+  async function once(into: CaseResult, files: string[], minFreeMb: number): Promise<void> {
     const phases: PhaseResult[] = [];
+    into.runs.push({ load: loadavg()[0] ?? 0, phases });
+    const well = () => phases.every((p) => p.result === "ok");
     const program = createRequire(import.meta.url)("electron") as unknown as string;
     const watch = new MemoryWatch({ program, minFreeMb, dir: pictures });
     /** Runs a phase unless one before it went wrong. */
@@ -292,6 +320,7 @@ describe.skipIf(!asked || process.platform !== "darwin")("memory with large pict
           ? { phase, result: `not run, after ${wrong.phase} went wrong` }
           : await measure(watch, phase, rest, act),
       );
+      save();
     };
     let dir = "";
     try {
@@ -305,11 +334,17 @@ describe.skipIf(!asked || process.platform !== "darwin")("memory with large pict
       await next("import", REST, () => dropOnTimeline(a, files));
       await next("idle editing", IDLE, () => smallEdit(a));
       await next("preview", REST, () => playEach(a));
-      if (phases.some((p) => p.result !== "ok")) await watch.kill();
+      if (well()) {
+        await secondOfEach(a);
+        await watch.more(REST);
+      }
+      const frames = files.length * SECOND;
+      await next("export from the app", REST, () => exportFromApp(a, frames, watch));
+      if (!well()) await watch.kill();
       await a.quit("cleanup").catch(() => {});
       watch.page = undefined;
       if (!watch.stopped) await watch.more(2);
-      await next("export", 2, () => exportEach(dir));
+      await next("export", 2, () => exportClosed(dir, frames));
     } catch (e) {
       // the app didn't open or close: the phases it kept from running say so
       const why = watch.stopped ? `stopped, ${watch.stopped}` : words(e);
@@ -320,7 +355,6 @@ describe.skipIf(!asked || process.platform !== "darwin")("memory with large pict
       rmSync(dir, { recursive: true, force: true }); // up to a GB of copies for each run
       if (watch.stopped) short = `because in a case before it ${watch.stopped}`;
     }
-    return { load, phases };
   }
 
   it("has a result for every case", () => {

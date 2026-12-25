@@ -2,7 +2,7 @@
 
 Kinetic is licensed under the GNU General Public License v3.0 or later; see [LICENSE](LICENSE). Copyright (C) 2026 cascadingdynamo.
 
-This list covers the desktop app's production dependencies in `package-lock.json`, including those of its workspace packages. It also includes code copied into the MCP SDK and the example project's Inter font. The last column identifies what ships in the packaged app. Each component remains under its own license, reproduced or linked below.
+This list covers the desktop app's production dependencies in `package-lock.json`, including those of its workspace packages. It also includes code copied into the MCP SDK and the [starter fonts](#fonts). The last column identifies what ships in the packaged app. Each component remains under its own license, reproduced or linked below.
 
 ## Summary
 
@@ -67,6 +67,11 @@ This list covers the desktop app's production dependencies in `package-lock.json
 | zod | 4.6.7 | MIT | https://github.com/colinhacks/zod | yes |
 | zustand | 5.1.0 | MIT | https://github.com/pmndrs/zustand | yes |
 | Inter font (Inter-Bold.ttf) | as bundled | OFL-1.1 | https://github.com/rsms/inter | yes (starter font and bundled example project) |
+| Inter font (Inter-Regular.ttf) | 4.1 | OFL-1.1 | https://github.com/rsms/inter | yes (starter font) |
+| Anton font (Anton-Regular.ttf) | as bundled | OFL-1.1 | https://github.com/googlefonts/AntonFont | yes (starter font) |
+| DM Serif Display font (DMSerifDisplay-Regular.ttf) | as bundled | OFL-1.1 | https://github.com/google/fonts/tree/main/ofl/dmserifdisplay | yes (starter font) |
+| Pacifico font (Pacifico-Regular.ttf) | as bundled | OFL-1.1 | https://github.com/googlefonts/Pacifico | yes (starter font) |
+| Space Mono font (SpaceMono-Regular.ttf) | as bundled | OFL-1.1 | https://github.com/googlefonts/spacemono | yes (starter font) |
 
 ## Electron, Chromium and FFmpeg
 
@@ -86,9 +91,15 @@ The file also contains parts of [Emscripten](https://github.com/emscripten-core/
 
 **Replacing it:** you may change the library and use Kinetic with your version, and take the app apart to debug that. Build the file by the steps in the archive and put it in place of the one in `resources/app.asar` (`npx @electron/asar extract` and `pack`), or build Kinetic from its own source with it.
 
-## Inter font
+## Fonts
 
-Kinetic ships the Inter typeface (Inter-Bold.ttf) as its starter font, which Add Text copies into a project that has no font, and in the example project, Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter), licensed under the SIL Open Font License, Version 1.1 (OFL-1.1). The full license text is in [examples/hello-short/assets/fonts/LICENSE.txt](examples/hello-short/assets/fonts/LICENSE.txt), next to the font file (the test fixture copy carries the same text in [apps/desktop/test/fixtures/fonts/Inter-LICENSE.txt](apps/desktop/test/fixtures/fonts/Inter-LICENSE.txt)).
+Kinetic ships six starter fonts, unchanged. Adding text to a project that has no font, or choosing one of them, copies the font into the project with its license beside it. All are licensed under the SIL Open Font License, Version 1.1 (OFL-1.1); each full license text ships next to its font file.
+
+- **Inter** (Inter-Bold.ttf, also in the example project, and Inter-Regular.ttf): Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter). License: [examples/hello-short/assets/fonts/LICENSE.txt](examples/hello-short/assets/fonts/LICENSE.txt) and the same text in [apps/desktop/assets/fonts/inter/LICENSE.txt](apps/desktop/assets/fonts/inter/LICENSE.txt) (the test fixture copy carries it in [apps/desktop/test/fixtures/fonts/Inter-LICENSE.txt](apps/desktop/test/fixtures/fonts/Inter-LICENSE.txt)).
+- **Anton** (Anton-Regular.ttf): Copyright 2020 The Anton Project Authors (https://github.com/googlefonts/AntonFont.git). License: [apps/desktop/assets/fonts/anton/OFL.txt](apps/desktop/assets/fonts/anton/OFL.txt).
+- **DM Serif Display** (DMSerifDisplay-Regular.ttf): Copyright 2014-2018 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'. All Rights Reserved. Source is a trademark of Adobe in the United States and/or other countries. Copyright 2019 Google LLC. License: [apps/desktop/assets/fonts/dmserifdisplay/OFL.txt](apps/desktop/assets/fonts/dmserifdisplay/OFL.txt).
+- **Pacifico** (Pacifico-Regular.ttf): Copyright 2018 The Pacifico Project Authors (https://github.com/googlefonts/Pacifico). License: [apps/desktop/assets/fonts/pacifico/OFL.txt](apps/desktop/assets/fonts/pacifico/OFL.txt).
+- **Space Mono** (SpaceMono-Regular.ttf): Copyright 2016 The Space Mono Project Authors (https://github.com/googlefonts/spacemono). License: [apps/desktop/assets/fonts/spacemono/OFL.txt](apps/desktop/assets/fonts/spacemono/OFL.txt).
 
 ## License texts
 

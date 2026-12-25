@@ -2,15 +2,18 @@ import { quoted } from "@kinetic/engine";
 import { aboutProblems } from "./about.js";
 import { addAsset } from "./add-asset.js";
 import { addClip } from "./add-clip.js";
+import { addMarker } from "./add-marker.js";
 import { addModifier } from "./add-modifier.js";
 import { addTrack } from "./add-track.js";
 import { moveClip } from "./move-clip.js";
 import { moveClips } from "./move-clips.js";
+import { moveMarker } from "./move-marker.js";
 import { moveModifier } from "./move-modifier.js";
 import { muteCheck } from "./mute-check.js";
 import { removeAsset } from "./remove-asset.js";
 import { removeClip } from "./remove-clip.js";
 import { removeKeyframe } from "./remove-keyframe.js";
+import { removeMarker } from "./remove-marker.js";
 import { removeModifier } from "./remove-modifier.js";
 import { removeTrack } from "./remove-track.js";
 import { reorderTracks } from "./reorder-tracks.js";
@@ -29,6 +32,7 @@ import { setAudioClip } from "./set-audio-clip.js";
 import { setClipGroup } from "./set-clip-group.js";
 import { setClipMeta } from "./set-clip-meta.js";
 import { setKeyframe } from "./set-keyframe.js";
+import { setMarkerName } from "./set-marker-name.js";
 import { setModifierEnabled } from "./set-modifier-enabled.js";
 import { setProjectPref } from "./set-project-pref.js";
 import { setProp } from "./set-prop.js";
@@ -73,6 +77,10 @@ const operations = new Map<string, Operation<unknown>>(
     removeAsset,
     setAssetPath,
     restoreAsset,
+    addMarker,
+    setMarkerName,
+    moveMarker,
+    removeMarker,
     updateSettings,
     restoreTiming,
     restoreValues,

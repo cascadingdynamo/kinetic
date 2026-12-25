@@ -26,7 +26,7 @@ import {
 import { isKeyFrameLeaf, isShiftMarker, type Touched } from "./touched.js";
 
 /** Shown: everything an item, or the project itself, has of its own: all of it but what is listed
-    apart (a track's clips; the project's tracks and assets). */
+    apart (a track's clips; the project's tracks, assets and markers). */
 export const OWN = "#own";
 /** Unseen: whatever an item has beside the members named here. Only a change of all of it meets it. */
 const REST = "#rest";
@@ -38,8 +38,9 @@ const own = (names: string[]) => [...names.filter((k) => k !== "id" && k !== "cl
 const CLIP = ["#place", ...own(membersOf(visualClipSchema, audioClipSchema))];
 const TRACK = own(membersOf(visualTrackSchema, audioTrackSchema));
 const ASSET = own(membersOf(projectSchema.shape.assets.element));
+const MARKER = own(membersOf(projectSchema.shape.markers.unwrap().element));
 const SETTINGS = membersOf(projectSchema.shape.settings);
-const LISTS = new Set(["tracks", "assets"]);
+const LISTS = new Set(["tracks", "assets", "markers"]);
 
 const listOf = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter(isObj) : []);
 const trackPath = (id: string): string[] => ["tracks", id];
@@ -53,12 +54,13 @@ function parts(t: Value): Value[] | null {
   if (path.length !== 2) return null;
   const each = (names: string[]): Value[] => names.map((k) => ({ path: [...path, k] }));
   if (path[0] === "assets") return each(ASSET);
+  if (path[0] === "markers") return each(MARKER);
   return path[0] === "tracks" ? [...each(TRACK), { path: [...path, "clips", "#order"] }] : null;
 }
 
 /**
  * Every value `doc` has, and each place where one could be: what is unseen for a chain that has been
- * shown nothing. Something new (a clip, a track, an asset) meets none of it; a new key, modifier or
+ * shown nothing. Something new (a clip, a track, an asset, a marker) meets none of it; a new key, modifier or
  * setting does, as the one that was there may have been taken away.
  */
 export function everyValue(doc: ProjectDoc): Touched[] {
@@ -76,6 +78,7 @@ export function everyValue(doc: ProjectDoc): Touched[] {
       ...listOf(t.clips).map((c) => ({ clip: String(c.id), path: [] })),
     ]),
     ...listOf(doc.assets).map((a) => ({ path: ["assets", String(a.id)] })),
+    ...listOf(doc.markers).map((m) => ({ path: ["markers", String(m.id)] })),
   ];
 }
 
@@ -87,7 +90,9 @@ function covers(s: readonly string[], u: Value): boolean {
   // a whole-clip move is told by where the clip is now
   if (isShiftMarker(u)) return s.length === 0 || (s.length === 1 && s[0] === "from");
   if (s.at(-1) !== OWN) return starts(s, u.path);
-  if (s.length === 1) return !LISTS.has(u.path[0] as string);
+  // all of `markers` is only a list that came or went empty: no marker was in it
+  if (s.length === 1)
+    return !LISTS.has(u.path[0] as string) || (u.path.length === 1 && u.path[0] === "markers");
   return u.path.length > 2 && u.path[2] !== "clips" && starts(s.slice(0, -1), u.path);
 }
 
@@ -119,21 +124,24 @@ export function withoutShown(unseen: readonly Touched[], shown: readonly Touched
   return unseen.flatMap((u): Touched[] => ("file" in u ? [u] : left(u)));
 }
 
-/** Whether changes in `doc` can be told apart: each track and each clip has an id of its own. */
+/** Whether changes in `doc` can be told apart: each track, clip and marker has an id of its own. */
 function comparable(doc: ProjectDoc): boolean {
-  if (!Array.isArray(doc.tracks)) return false;
+  const { markers = [] } = doc;
+  if (!Array.isArray(doc.tracks) || !Array.isArray(markers)) return false;
   const ids = (list: unknown[]) => list.map((x) => (isObj(x) ? x.id : undefined));
   const unique = (all: unknown[]) =>
     all.every((id) => typeof id === "string") && new Set(all).size === all.length;
   return (
     unique(ids(doc.tracks)) &&
+    unique(ids(markers)) &&
     doc.tracks.every((t) => Array.isArray(t.clips)) &&
     unique(doc.tracks.flatMap((t) => ids(t.clips)))
   );
 }
 
-/** The lists whose order is a value of its own; the order of an object's names says nothing. */
-const ORDERED = new Set([...LISTS, "clips", "modifiers", "keyframes"]);
+/** The lists whose order is a value of its own; the order of markers or an object's names says
+    nothing. */
+const ORDERED = new Set(["tracks", "assets", "clips", "modifiers", "keyframes"]);
 
 /** Every value that differs from `before` to `after`, whole-clip moves marked; null when the two
     can't be compared. `before` may be in an older format. */

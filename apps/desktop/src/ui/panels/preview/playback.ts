@@ -34,6 +34,7 @@ import {
 import { layout } from "../../layout/index.js";
 import { notifyAll } from "../../listeners.js";
 import { keepFocusAcross } from "../../look/kit/focus-modality.js";
+import { mainDocument } from "../../look/kit/host-window.js";
 import { setPageComponents } from "../../page-components.js";
 import type { Played } from "../../preview/sound/played.js";
 import { createPreviewSound } from "../../preview/sound/preview-sound.js";
@@ -43,6 +44,7 @@ import { soloTracks } from "../../solo.js";
 import { playStartFrame, type StoreState, useStore } from "../../store.js";
 import { activeRange, type PlayRange } from "../play-range.js";
 import { isDropping, nextFrame, playedFrames, rawFrame } from "./clock.js";
+import { onGpuBack } from "./gpu-back.js";
 import { samePicture } from "./same-picture.js";
 
 /** How long "Dropping frames" stays up after the last late frame, so it doesn't flicker. */
@@ -90,6 +92,8 @@ let canvas: { element: HTMLCanvasElement; ctx: ImageBitmapRenderingContext } | u
 /** A gesture frame may still show intermediate pixels until this same gesture ends. */
 let inFlight: "gesture" | "frame" | "before-retry" | null = null;
 let loadPending = false;
+/** A loss `redrawPreview` leaves alone: the next frame asked for needs a load first. */
+let lost = false;
 /** The frame on the canvas, or null when the canvas needs drawing (new canvas or new project). */
 let shown: PreviewGeometry | null = null;
 // Keep equivalent grips hittable while the worker redraws the reloaded view (#364).
@@ -125,8 +129,8 @@ export function usePreviewGeometry(): PreviewGeometry | null {
  * any other frame is (one bad frame never stops playback).
  */
 let failedFrame: number | null = null;
-/** The frame that was last redrawn by itself (`redrawPreview`), until another one or a changed
-    project is drawn. */
+/** The frame that was last redrawn by itself (`redrawPreview`), until another one, a changed
+    project or a new canvas is drawn. */
 let redrawn: number | null = null;
 /** The frame that waits for a file on its way (`lacksAwaited`): the last picture stays meanwhile. */
 let waiting: { view: LoadPayload; frame: number } | null = null;
@@ -165,6 +169,7 @@ function drawnOf(load: LoadPayload): LoadPayload {
 export function attachCanvas(c: HTMLCanvasElement): () => void {
   const ctx = c.getContext("bitmaprenderer");
   canvas = ctx ? { element: c, ctx } : undefined;
+  redrawn = null; // drawn now because it is asked for, not by itself
   setShown(null);
   pump();
   return () => {
@@ -174,12 +179,16 @@ export function attachCanvas(c: HTMLCanvasElement): () => void {
   };
 }
 
-/** Draws the current frame again: the canvas lost it (gpu-back.ts). The grips stay meanwhile.
-    Only once for a frame, however late the next loss comes: its own drawing may be what ends the
-    GPU process, and would again. */
-export function redrawPreview(): void {
+/** Loads everything and draws the current frame again: the canvas lost it, and components their own
+    canvases (gpu-back.ts). The grips stay meanwhile. With the Preview closed it only loads.
+    Only once for a frame, however late the next loss comes: the load or the drawing may be what
+    ends the GPU process, and would again. */
+function redrawPreview(): void {
+  worker?.forget();
   const { frame } = store().playback;
-  if (frame === redrawn) return;
+  lost = frame === redrawn;
+  if (lost) return;
+  loadPending = true;
   redrawn = frame;
   if (inFlight) inFlight = "before-retry"; // it may have been drawn before the loss
   failedFrame = null;
@@ -192,6 +201,8 @@ export function startPlayback(): () => void {
   if (running) return () => {};
   running = true;
   const off = useStore.subscribe(sync);
+  // for the app's life: a loss counts with the Preview closed too, a new canvas is none
+  const offGpu = onGpuBack(mainDocument(), redrawPreview);
   const offGesture = subscribeGesture(() => {
     if (inFlight === "gesture") inFlight = "frame";
   });
@@ -202,6 +213,7 @@ export function startPlayback(): () => void {
   sync(store(), { ...store(), project: null, playback: { ...store().playback, playing: false } });
   return () => {
     off();
+    offGpu();
     offSettings();
     offGesture();
     offHistory();
@@ -215,6 +227,7 @@ export function startPlayback(): () => void {
     retryAll = undefined;
     drawn = undefined;
     loadPending = false;
+    lost = false;
     inFlight = null;
     setShown(null);
     clockFrame = null;
@@ -325,8 +338,8 @@ function sync(s: StoreState, prev: StoreState): void {
     else sound.player.stop();
     if (p.dropping) store().setDropping(false);
   }
-  // a jump, also while the last frame's sound is still heard
-  else if (!p.playing && p.frame !== q.frame) sound.player.stop();
+  // a jump, also while the last frame's sound is still heard; an asset's own sound goes on
+  else if (!p.playing && p.frame !== q.frame && s.playingAsset === null) sound.player.stop();
   pump();
 }
 
@@ -403,6 +416,7 @@ function tick(): void {
 }
 
 function loadWorker(w: PreviewWorker, load: LoadPayload, view: LoadPayload): void {
+  lost = false;
   const dir = store().project?.dir ?? "";
   w.load(view).then(
     // Schema, props and asset-decoding problems are found only here: into Live Checks.
@@ -510,6 +524,7 @@ function pump(): void {
   if (waiting?.view === drawn && waiting.frame === want && awaitedAssets().length > 0) return;
   waiting = null;
   if (want !== redrawn) redrawn = null;
+  if (lost) loadWorker(w, loaded, drawn);
   inFlight = gestureInProgress() ? "gesture" : "frame";
   const asked = { view: drawn, gen: anchor.gen, raw: clockRaw(), awaited: awaitedAssets() };
   w.frame(want).then(

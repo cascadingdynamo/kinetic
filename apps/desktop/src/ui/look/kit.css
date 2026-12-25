@@ -1371,6 +1371,70 @@ textarea {
   background: var(--k-raised);
   color: var(--k-text);
 }
+/* Select pictures: the page draws the list, looking as a Menu does; the system's shows words alone.
+   The browser places it under the control, or above, inside the window. */
+.k-select--pictures,
+.k-select--pictures::picker(select) {
+  appearance: base-select;
+}
+.k-select--pictures {
+  align-items: center;
+  /* a long choice is cut before the chevron, as in the system's */
+  overflow: clip;
+  overflow-clip-margin: content-box;
+  white-space: nowrap;
+}
+.k-select--pictures::picker-icon,
+.k-select--pictures option::checkmark {
+  display: none;
+}
+.k-select--pictures::picker(select) {
+  max-width: var(--k-menu-max-w);
+  padding: var(--k-space-1);
+  border: 0;
+  border-radius: var(--k-radius);
+  background: var(--k-raised);
+  box-shadow: var(--k-shadow);
+  overscroll-behavior: contain;
+  animation: k-fade var(--k-dur-fast) var(--k-ease);
+}
+.k-select--pictures option:not([hidden]) {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-2);
+  height: var(--k-asset-row-h);
+  padding: 0 var(--k-space-2) 0 var(--k-menu-item-pad);
+  border-radius: var(--k-radius-sm);
+  cursor: pointer;
+}
+.k-select--pictures option:hover,
+.k-select--pictures option:focus-visible {
+  background: var(--k-press);
+}
+.k-select--pictures option:active {
+  background: var(--k-hover);
+}
+.k-select--pictures option:focus-visible {
+  outline: var(--k-focus);
+  outline-offset: calc(-1 * var(--k-focus-offset));
+}
+.k-select-check {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--k-space-1);
+  display: inline-grid;
+  place-items: center;
+  width: var(--k-icon-sm);
+}
+.k-select-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 /* Select width="content": as wide as its longest choice, at most its container. */
 .k-field--content {
   flex: none;
@@ -3202,6 +3266,16 @@ button.k-status-item--bad:hover {
   .k-btn--sm {
     height: auto;
     min-height: var(--k-control-h-sm);
+    white-space: normal;
+  }
+  .k-empty {
+    padding-inline: 0;
+    overflow-wrap: anywhere; /* some systems' letters are wider: a word that doesn't fit breaks */
+  }
+  .k-empty .k-btn {
+    height: auto;
+    min-height: var(--k-control-h);
+    padding: var(--k-space-1);
     white-space: normal;
   }
 }

@@ -3,7 +3,7 @@
  * `addComponent` puts a clip of a component where `landing` says, as one entry, and `addTrack`
  * an empty track on top. A clip's starting values are written into it, so a later default never
  * changes an old project (a default its own component refuses is left out). A project without a
- * font gets the starter font first (`project.copyStarterFont`) when the component wants one;
+ * font gets the starter font first (`copyStarterFont`) when the component wants one;
  * Undo takes back the clip and what came with it but leaves that file, which the next one uses
  * again. Afterwards the clip is the selection: with the Inspector on screen its words are ready
  * to type over, and a clip without words has the keyboard itself.
@@ -15,7 +15,6 @@ import {
   type ProjectDoc,
   applyBatch as tryBatch,
 } from "@kinetic/project";
-import type { StarterFontAnswer } from "../../../shared/bridge.js";
 import { componentName } from "../../../shared/clip-name.js";
 import { isProjectComponent } from "../../../shared/component-table.js";
 import { replaceSelection } from "../../../shared/selection.js";
@@ -25,9 +24,9 @@ import { applyBatch, endGestureFirst } from "../../history.js";
 import type { Text } from "../../look/kit/text.js";
 import { pageComponents, subscribePageComponents } from "../../page-components.js";
 import { getProjectSelection, setProjectSelection } from "../../selection.js";
+import { copyStarterFont, fontAsset } from "../../starter-fonts.js";
 import { useStore } from "../../store.js";
 import { videoSizeOf } from "../../video-size.js";
-import { carryWindow } from "../../window-scope.js";
 import { askTextFocus } from "../inspector/text-focus.js";
 import { isOnScreen } from "../on-screen.js";
 import { sayClipAdded, sayTrackAdded } from "./clip-added.js";
@@ -103,19 +102,6 @@ export const newTrack = (
   payload: { track: { id, name: newTrackName(m, made), kind, clips: [] } },
 });
 
-function fontFix(problem: Extract<StarterFontAnswer, { problem: string }>["problem"]) {
-  switch (problem) {
-    case "diskFull":
-      return t("timeline.font.diskFull.fix");
-    case "readOnly":
-      return t("timeline.font.readOnly.fix");
-    case "notFolder":
-      return t("timeline.font.notFolder.fix");
-    default:
-      return t("timeline.font.failed.fix");
-  }
-}
-
 /** How long a new clip is, in whole frames. */
 export const newClipLength = (fps: number): number => Math.max(1, Math.round(SECONDS * fps));
 
@@ -166,7 +152,6 @@ export async function addComponent(component: string, place?: PointerPlace): Pro
   if (!opened) return;
   const playhead = { frame: asked.playback.frame, fps: opened.fps };
   const focused = getProjectSelection().track;
-  const askedIn = carryWindow();
 
   let copied: string | undefined;
   const wants = (kind: string) =>
@@ -180,17 +165,8 @@ export async function addComponent(component: string, place?: PointerPlace): Pro
     !opened.load.readOnly &&
     opened.sessionId !== undefined
   ) {
-    const r = await window.kinetic.project
-      .copyStarterFont(opened.sessionId)
-      .catch((): StarterFontAnswer => ({ problem: "failed" }));
-    if (useStore.getState().project?.sessionId !== opened.sessionId) return;
-    if ("problem" in r) {
-      if (r.problem === "closed") return;
-      const words = { what: t("timeline.font.what"), fix: fontFix(r.problem) };
-      askedIn(() => useStore.getState().toast(t("app.error.toast", words), "bad"));
-      return;
-    }
-    copied = r.path;
+    copied = await copyStarterFont();
+    if (copied === undefined) return;
   }
 
   // the document as it is now: it may have changed during the copy
@@ -201,8 +177,9 @@ export async function addComponent(component: string, place?: PointerPlace): Pro
   const calls: OperationCall[] = [];
   let font = firstAsset(project.load.project, "font");
   if (font === undefined && copied !== undefined) {
-    font = newId("a");
-    calls.push({ type: "addAsset", payload: { asset: { id: font, type: "font", path: copied } } });
+    const added = fontAsset(project.load.project, copied);
+    font = added.id;
+    calls.push(...added.calls);
   }
   const duration = newClipLength(project.fps);
   const from = placeAt(playhead, project.fps).frame;
@@ -246,7 +223,7 @@ export async function addComponent(component: string, place?: PointerPlace): Pro
   if (words !== undefined && isOnScreen("inspector"))
     askTextFocus(id, ["props", words], () => timelineViewport()?.focusClip?.(id) ?? false);
   setProjectSelection(replaceSelection({ clips: [id] }));
-  timelineViewport()?.reveal?.(track, words === undefined ? id : undefined);
+  timelineViewport()?.reveal?.(track, id, words === undefined);
   if (await written) sayClipAdded(box.name, after.tracks[box.track]?.name ?? track);
 }
 

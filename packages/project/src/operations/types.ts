@@ -76,7 +76,13 @@ export interface Operation<P> {
  * don't learn them (`payloadFields` leaves them out), so `about` doesn't describe them. The about
  * guard keeps this list and the marks in step.
  */
-export type UndoOnlyField = "after" | "before" | "repairIndex" | "keepList" | "places";
+export type UndoOnlyField =
+  | "after"
+  | "before"
+  | "repairIndex"
+  | "keepList"
+  | "places"
+  | "listIndex";
 
 export interface OperationAbout<P> {
   summary: string;
