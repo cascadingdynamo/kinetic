@@ -81,8 +81,9 @@ export type BroughtIn =
   | { ok: false; refusal: Refusal; refused: RefusedFile[]; whole: boolean };
 
 /** Imports `given` as one change, and with them Kinetic's own `fonts` (`starterFonts`): files like
-    any other, which the app's folder has. The licence of each new one goes beside it before the
-    project lists it, and goes away again with it when the import fails. */
+    any other, which the app's folder has. The licence of each goes beside it before the project
+    lists it, also of one that was there without; a new font's goes away again with it when the
+    import fails. */
 export async function bringIn(o: {
   project: string;
   given: readonly NamedFile[];
@@ -149,7 +150,6 @@ export async function bringIn(o: {
   });
   const given = [...o.given, ...(await Promise.all(own))];
   const takeBack: (() => Promise<void>)[] = [];
-  const { write: save, ...drafted } = o.draft ? drafting(o.draft.key) : { write };
   let r: ImportResult | undefined;
   try {
     r = await importFiles({
@@ -158,22 +158,28 @@ export async function bringIn(o: {
       places: given.map((g) => g.place),
       ...(o.signal ? { signal: o.signal } : {}),
       ...(o.progress ? { progress: o.progress } : {}),
-      ...drafted,
-      async write(calls, files) {
-        for (const { index, already, path } of files) {
+      ...(o.draft ? drafting(o.draft.key) : { write }),
+      async beside(files) {
+        let no: Refusal | null = null;
+        const allowed = async () => {
+          no = await still();
+          if (no) throw new Error("the user no longer allows it");
+        };
+        for (const { index, path } of files) {
           const font = o.fonts[index - o.given.length];
-          if (!font || already) continue;
+          if (!font) continue;
           const folder = dirname(join(project, path));
           try {
-            takeBack.push(await placeLicence(folder, font, o.folderOf, REAL_IO));
+            takeBack.push(await placeLicence(folder, font, o.folderOf, REAL_IO, allowed));
           } catch (e) {
+            if (no) return no;
             // the disk's own errors are told as for a file's copy: a full one is import.diskFull
             if ((e as NodeJS.ErrnoException).code !== undefined) throw e;
             const message = say`Couldn't copy into the project folder: ${reasonOf(e)}.`;
             return { code: "import.disk", message };
           }
         }
-        return save(calls, files);
+        return null;
       },
     });
   } finally {

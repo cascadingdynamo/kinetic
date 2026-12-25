@@ -236,7 +236,7 @@ describe("what comes in", () => {
       const again = await s.call(input);
       expect(again.data).toMatchObject({ saved: false, assets: [{ already_there: true }] });
       expect(again.data.assets[0]?.id).toBe(first.data.assets[0]?.id);
-      expect(again.data.note).toBe("Nothing was added: the project has these files already.");
+      expect(again.data.note).toBe("No asset was added: the project has these files already.");
     }
     expect(projectText()).toBe(text);
     expect(copies()).toEqual(["photo.png"]);
@@ -278,10 +278,10 @@ describe("what comes in", () => {
 
 describe("Kinetic's own fonts", () => {
   const fonts = (...names: string[]) => ({ starter_fonts: names, request_id: "r1" });
-  const starter = (name: string) => {
+  const starter = (name: string, file: "font" | "licence" = "font") => {
     const f = STARTER_FONTS.find((x) => x.name === name) as (typeof STARTER_FONTS)[number];
     const root = join(import.meta.dirname, "../../../..");
-    return readFileSync(join(resourceFolder(root, f.resource, false), f.font));
+    return readFileSync(join(resourceFolder(root, f.resource, false), f[file]));
   };
 
   it("come in by name, each with its license, as one change with the files", async () => {
@@ -349,6 +349,48 @@ describe("Kinetic's own fonts", () => {
       assets: [{ id: mine, path: name, already_there: true, from_file: "Anton" }],
     });
     expect(copies("fonts")).toEqual([]);
+  });
+
+  it("one that is there without its license gets it, if the user still allows changes", async () => {
+    mkdirSync(join(project, "assets/fonts"), { recursive: true });
+    await server.call(given(own("assets/fonts/Anton-Regular.ttf", starter("Anton"))));
+    expect(copies("fonts")).toEqual(["Anton-Regular.ttf"]);
+    values[EDITS] = "ask";
+    const asked = await server.call(fonts("Anton"));
+    expect(copies("fonts")).toEqual(["Anton-Regular.ttf"]);
+    // the user's no comes while the other font is copied
+    values[EDITS] = "allowed";
+    const no = await server.call(fonts("Anton", "Pacifico"), {
+      progress: () =>
+        writeFileSync(
+          join(root, "profile/settings.json"),
+          JSON.stringify({ version: 2, values: { [EDITS]: "blocked" } }),
+        ),
+    });
+    expect(code(no)).toBe("agentAccess.blocked");
+    expect(copies("fonts")).toEqual(["Anton-Regular.ttf"]);
+    values[EDITS] = "ask";
+    const r = await server.call(fonts("Anton"), { asked });
+    expect(r.data, r.text).toMatchObject({ saved: false, assets: [{ already_there: true }] });
+    expect(copies("fonts")).toEqual(["Anton-OFL.txt", "Anton-Regular.ttf"]);
+  });
+
+  it("one that is there with its license under the license's own name gets no second one", async () => {
+    // as in a project made from the Example template
+    mkdirSync(join(project, "assets/fonts"), { recursive: true });
+    await server.call(given(own("assets/fonts/Inter-Bold.ttf", starter("Inter Bold"))));
+    own("assets/fonts/LICENSE.txt", starter("Inter Bold", "licence"));
+    const r = await server.call(fonts("Inter Bold"));
+    expect(r.data, r.text).toMatchObject({ assets: [{ already_there: true }] });
+    expect(copies("fonts")).toEqual(["Inter-Bold.ttf", "LICENSE.txt"]);
+  });
+
+  it("come in when the call also has an empty list of files, or the other way round", async () => {
+    const a = await server.call({ files: [], ...fonts("Anton") });
+    expect(a.data.assets, a.text).toHaveLength(1);
+    const b = await server.call({ files: [own("logo.png")], ...fonts() });
+    expect(b.data.assets, b.text).toHaveLength(1);
+    expect(code(await server.call({ files: [], ...fonts() }))).toBe("import.nothing");
   });
 
   it("a folder that can't take them stops the import, which leaves nothing", async () => {

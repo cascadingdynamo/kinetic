@@ -22,7 +22,6 @@ const input = z.strictObject({
     .describe("The project's folder. May be left out while the server has one project."),
   files: z
     .array(z.string().min(1))
-    .min(1)
     .max(MAX_FILES, {
       error: `at most ${MAX_FILES} in one import: send the rest as more imports with the same request_id`,
     })
@@ -32,7 +31,6 @@ const input = z.strictObject({
     ),
   starter_fonts: z
     .array(z.enum(STARTER_FONTS.map((f) => f.name)))
-    .min(1)
     .optional()
     .describe(
       "Free fonts that come with Kinetic, by name: for a text, without a file of the user's.",
@@ -125,7 +123,7 @@ function answerOf({ files, refused, saved, draft }: Imported): z.output<typeof o
   };
   const isNew = files.some((f) => !f.already);
   const note = !isNew
-    ? `Nothing was added: ${draft ? "this request's draft" : "the project"} has these files already.`
+    ? `No asset was added: ${draft ? "this request's draft" : "the project"} has these files already.`
     : draft
       ? "The files are in the project's folder, but their assets are in this request's draft, not in the project. Call find with this request_id before you edit, and use the read_id it gives. Tell the user it waits for their review in Kinetic: Edit > Review Agent Drafts."
       : undefined;
@@ -183,7 +181,7 @@ export const importTool = defineTool({
   async run({ project, files = [], starter_fonts: fonts, request_id: request, mode }, context) {
     const { importing } = context.can;
     if (!importing) throw new Error("import was given no power to import");
-    if (files.length === 0 && !fonts)
+    if (files.length === 0 && !fonts?.length)
       return {
         code: "import.nothing",
         message: say`There is nothing to import: give \`files\`, \`starter_fonts\` or both.`,

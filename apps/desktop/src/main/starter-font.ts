@@ -81,8 +81,9 @@ async function place(
   }
 }
 
-/** Puts `starter`'s licence in `folder` under the font's own name (Inter-LICENSE.txt). What takes it
-    away again, if this made it: not while a font of that name is there, which needs it too. */
+/** Puts `starter`'s licence in `folder` under the font's own name (Inter-LICENSE.txt), unless it is
+    there under its own, as in the Example. What takes it away again, if this made it: not while a
+    font of that name is there, which needs it too. */
 export async function placeLicence(
   folder: string,
   starter: StarterFont,
@@ -91,6 +92,7 @@ export async function placeLicence(
   recheck?: () => Promise<void>,
 ): Promise<() => Promise<void>> {
   const bytes = await io.readFile(join(folderOf(starter.resource), starter.licence));
+  if (await holds(io, join(folder, basename(starter.licence)), bytes)) return async () => {};
   const family = `${basename(starter.font).split("-")[0]}-`;
   const { name, made } = await place(
     io,

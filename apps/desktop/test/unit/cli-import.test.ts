@@ -350,15 +350,22 @@ describe("Kinetic's own fonts (--starter-fonts)", () => {
       expect(fonts()).toEqual(inter);
       // the license this one makes is Inter Bold's too
       rmSync(join(project, "assets/fonts/Inter-LICENSE.txt"));
-      copying = () => settings({ [EDITS]: "blocked" });
+      rmSync(join(at.dir, "resources/fonts/anton/OFL.txt"));
       expect(await run("--starter-fonts", "Inter Regular,Anton")).toBe(1);
       expect(fonts()).toEqual(inter);
-      allow();
-      copying = () => {};
       expect(await run("--starter-fonts", "Inter Bold")).toBe(0);
       expect(assets().map((a) => a.path)).toEqual(["assets/fonts/Inter-Bold.ttf"]);
       expect(fonts()).toEqual(inter);
     });
+  });
+
+  it("one that is there without its license gets it", async () => {
+    allow();
+    await run("--starter-fonts", "Anton");
+    const license = join(project, "assets/fonts/Anton-OFL.txt");
+    rmSync(license);
+    expect(await json("--starter-fonts", "Anton")).toMatchObject({ code: 0, written: false });
+    expect(existsSync(license)).toBe(true);
   });
 
   it("make nothing in a folder that is no project", async () => {
