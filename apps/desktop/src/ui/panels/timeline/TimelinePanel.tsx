@@ -411,7 +411,8 @@ function TimelineBody() {
         if (!scroller) return;
         const lane = layoutRef.current.lanes.find((l) => l.track === track);
         if (lane) {
-          const below = lane.y + lane.height - scroller.clientHeight;
+          // one that doesn't fit shows from its top, where its clips are
+          const below = Math.min(lane.y, lane.y + lane.height - scroller.clientHeight);
           if (lane.y < scroller.scrollTop) scroller.scrollTop = lane.y;
           else if (below > scroller.scrollTop) scroller.scrollTop = below;
         }

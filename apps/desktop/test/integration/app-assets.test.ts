@@ -1091,6 +1091,52 @@ describe("Select Asset's Clips", () => {
     expect((await at((await a.ui(SELECTED)) as string)).seen).toBe(true);
     await a.whenSettled();
   });
+
+  it("keeps a clip in view when its lane is taller than the Timeline, however often it is asked", {
+    timeout: room(0),
+  }, async () => {
+    const key = (id: string) => ({ keyframes: [{ id, frame: 5, value: 1 }] });
+    const keys = (names: string[]) => Object.fromEntries(names.map((n) => [n, key(n)]));
+    const a = await open(FILES, [
+      {
+        id: "r",
+        component: "Rect",
+        from: 0,
+        duration: 30,
+        props: keys(["w", "h", "radius"]),
+        transform: keys(["x", "y", "scale", "rotation", "opacity", "anchorX"]),
+      },
+      picture("a", "photo", 60),
+    ]);
+    await clickOn(a, { js: `document.querySelector('${TL} [data-clip="r"] button')` });
+    await a.waitFor(`${SELECTED} === "r"`);
+    await clickOn(a, { js: `document.querySelector('${TL} [aria-label="Show Keyframe Rows"]')` });
+    await a.waitFor(`document.querySelectorAll('${TL} .k-tl-rowname').length === 9`);
+    /** The clip's top and bottom in the part of the lanes that shows, and that part's height. */
+    const place = async () =>
+      (await a.ui(`(() => { const b = document.querySelector('${TL} .k-tl-body');
+        const top = b.getBoundingClientRect().top;
+        const c = document.querySelector('${TL} [data-clip="a"] button').getBoundingClientRect();
+        return { top: c.top - top, bottom: c.bottom - top, height: b.clientHeight }; })()`)) as {
+        top: number;
+        bottom: number;
+        height: number;
+      };
+    const before = await place();
+    // the lane under it starts below all that shows
+    expect(
+      await a.ui(`document.querySelector('${TL} .k-tl-head[data-track="sound"]').offsetTop`),
+    ).toBeGreaterThan(before.height);
+    expect(before.top).toBeGreaterThanOrEqual(0);
+    expect(before.bottom).toBeLessThanOrEqual(before.height);
+    for (let i = 0; i < 2; i++) {
+      await a.ui(`(${button("photo")}.focus(), 0)`);
+      press(a, "Enter", ["shift"]);
+      await a.waitFor(`document.activeElement?.closest("[data-clip]")?.dataset.clip === "a"`);
+      await a.settle();
+      expect(await place()).toEqual(before);
+    }
+  });
 });
 
 const fixture = (name: string) =>
