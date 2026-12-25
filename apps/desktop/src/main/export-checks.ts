@@ -149,17 +149,12 @@ const isGone = (folder: string, dev: number) =>
     (now) => now.dev !== dev,
     (e: NodeJS.ErrnoException) => isAbsent(e) || DRIVE_FAILS.includes(e.code ?? ""),
   );
-const works = (look: Promise<unknown>) =>
-  look.then(
-    () => true,
-    () => false,
-  );
 
 const folderGone = () =>
   new ExportRefusedError(
     {
       code: "export.cannotWrite",
-      message: say`The export stopped: the folder for \`out_file\` is gone. Its drive was disconnected, or the folder was moved or deleted. The export didn't touch the project, and only a finished video ever replaces one that is there. An unfinished video may still be in that folder: the next export to the same file removes it.`,
+      message: say`The export stopped: the folder for \`out_file\` is gone. Its drive was disconnected, or the folder was moved or deleted. The export didn't touch the project, and only a finished video ever replaces one that is there. An unfinished video, its name ending in .partial, may still be in that folder. The next export to the same file removes it, or stops when it can't tell that it is Kinetic's: another name works then.`,
       field: "out_file",
       fix: say`Ask the user to connect the drive again, or give \`out_file\` in another folder. Then export again.`,
     },
@@ -169,16 +164,16 @@ const videoOpen = (code: string) =>
   new ExportRefusedError(
     {
       code: "export.cannotWrite",
-      message: say`The export stopped: another program has \`out_file\` open, or it is locked (${named(code)}). It is unchanged, and the new video was not kept.`,
+      message: say`The export stopped: \`out_file\` couldn't be replaced (${named(code)}). The file that is there may be open in another program, or locked. It is unchanged, and the new video was not saved.`,
       field: "out_file",
-      fix: say`Give \`out_file\` another name, or ask the user to close or unlock the video that is there. Then export again.`,
+      fix: say`Give \`out_file\` another name, or ask the user to close or unlock the file that is there. Then export again.`,
     },
     "export.videoOpen",
   );
 
 /** What stopped the export to `out`, whose folder was on the drive `dev`, when `error` is a failed
-    write and a look at the disk tells: no room, the folder gone, or the video that is there open
-    elsewhere or locked. Undefined for the rest: the error then speaks for itself. */
+    write and a look at the disk tells: no room, the folder gone, or the video that is there not
+    to be replaced. Undefined for the rest: the error then speaks for itself. */
 export async function whyNotSaved(
   out: string,
   dev: number,
@@ -196,9 +191,10 @@ export async function whyNotSaved(
   }
   const refused =
     syscall === "rename" && dest === out && ["EBUSY", "EPERM", "EACCES"].includes(code);
-  return refused && (await works(lstat(out))) && (await works(access(folder, constants.W_OK)))
-    ? videoOpen(code)
-    : undefined;
+  if (!refused) return undefined;
+  const looks = Promise.all([lstat(out), access(folder, constants.W_OK)]);
+  const [there] = await looks.catch(() => []);
+  return there?.isFile() ? videoOpen(code) : undefined;
 }
 
 /** Refuses an export to `out` that has no room, and says when room may run short. The file already

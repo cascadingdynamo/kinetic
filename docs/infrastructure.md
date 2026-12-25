@@ -93,7 +93,7 @@ The homes are the owner's provisional placement (2026-12-16): where each step be
 | The app is killed | Says so at the next launch, and doesn't reopen the project by itself |
 | A panel crashes | Stays inside its panel, with Try Again |
 | An extension fails to start | Its registrations are undone, with a notice |
-| An export stops | The partial file is removed; a later export clears what a hard kill or a pulled drive left. A full drive, a drive that is gone and a video open in another program each have their own message |
+| An export stops | The partial file is removed; a later export clears what a hard kill left, and what a pulled drive left if it can still tell that it is Kinetic's. A full drive, a drive that is gone and a video that can't be replaced each have their own message |
 | A project save fails | The change is kept and can be retried |
 | Two programs write at once | One lock, and a stale one is recognised |
 

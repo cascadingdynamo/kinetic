@@ -775,7 +775,7 @@ describe("a failure", () => {
     "because the video is in use when it is replaced (%s), and only then",
     async (code) => {
       failAt("rename", code);
-      const said = `The export stopped: another program has the video open, or it is locked (${code}). It is unchanged, and the new video was not kept.`;
+      const said = `The export stopped: the video couldn't be replaced (${code}). The file that is there may be open in another program, or locked. It is unchanged, and the new video was not saved.`;
       await failed("export.videoOpen", said);
       kept();
       // the same error at another step says nothing about that video
@@ -785,6 +785,15 @@ describe("a failure", () => {
       kept();
     },
   );
+
+  it("because a folder has the video's name by then: that is no video in use", async () => {
+    failAt("rename", "EPERM", () => {
+      rmSync(out());
+      mkdirSync(out());
+    });
+    await failed("export.cannotWrite", expect.stringContaining("EPERM"));
+    expect(files()).toEqual(["teaser.mp4"]);
+  });
 
   // a Mac's lock and Windows' sharing; Linux has neither without root
   it.skipIf(process.platform === "linux")("because the video is really in use", async () => {
@@ -834,6 +843,7 @@ describe("a failure", () => {
         if (step === "rename") {
           // its mark was off already, so nothing tells it from a file of the user's
           expect(next).toMatchObject({ problem: { code: "export.nameTaken" } });
+          expect(message).toContain("or stops when it can't tell that it is Kinetic's");
           rmSync(partial);
         } else expect(next).toMatchObject({ state: "done" });
         expect(files()).toEqual(["teaser.mp4"]);

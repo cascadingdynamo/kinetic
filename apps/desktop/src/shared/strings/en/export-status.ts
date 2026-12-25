@@ -219,14 +219,14 @@ export const exportStatus = {
     note: 'Follows "The drive or folder is missing.", or alone "Couldn\'t export teaser.mp4."',
   },
   "export.failed.open": {
-    text: "The video being replaced is open in another app or locked.",
+    text: "The older video couldn't be replaced.",
     slot: "errorWhat",
-    note: "Why a running export failed: the new video was ready, but the older one of that name can't be replaced while another app has it open or the system has it locked. The next sentence says what to do.",
+    note: "Why a running export failed: the new video was ready, but the system refused to replace the older one of that name. Another app may have it open, or it may be locked: Kinetic can't tell which. The next sentence says what to do.",
   },
   "export.failed.open.fix": {
     text: "Close it if it's open, or try another name.",
     slot: "errorFix",
-    note: 'Follows "The video being replaced is open in another app or locked.", or alone "Couldn\'t export teaser.mp4." \'It\' is the video that is there already.',
+    note: "Follows \"The older video couldn't be replaced.\", or alone \"Couldn't export teaser.mp4.\" 'It' is the video that is there already.",
   },
   "export.failed.write": {
     text: "Kinetic couldn't save the video.",
