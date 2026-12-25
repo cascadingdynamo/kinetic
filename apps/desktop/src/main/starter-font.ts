@@ -1,16 +1,40 @@
 /**
- * The starter font (Inter Bold) copied into a project that has none, for Add Text. It ships as a
- * resource with its licence, and both are copied: a shared project is a copy the licence covers
- * too. Never over a file that is there: the same bytes are used as they are, another file's name
- * is passed over (`Inter-Bold-2.ttf`), compared without case so a project works on every system.
+ * The starter fonts (shared/starter-fonts.ts) for the page, and the copying of one into a project (Add
+ * Text, the Inspector's font list). Each ships as a resource with its licence, and both are copied:
+ * a shared project is a copy the licence covers too. Never over a file that is there: the same
+ * bytes are used as they are, another file's name is passed over (`Inter-Bold-2.ttf`), compared
+ * without case so a project works on every system.
  */
-import { join, parse } from "node:path";
+import { basename, join, parse } from "node:path";
 import type { StarterFontAnswer } from "../shared/bridge.js";
+import { STARTER_FONTS, type StarterFont } from "../shared/starter-fonts.js";
+import type { LoadAsset } from "../worker/protocol.js";
 import type { FileIo } from "./atomic-file.js";
 import { ensurePlainFolder, NotAFolderError } from "./local-folder.js";
+import { hashOf } from "./revision-of.js";
 import { createStagedFile, PublishedWithTemporaryLink } from "./staged-file.js";
 
-const FONT = "Inter-Bold.ttf";
+/** The folder of a resource (`resourceFolder` for this app). */
+export type ResourceFolder = (resource: string) => string;
+
+/** The starter fonts' files for the page, each `id` its name. One that can't be read is left out,
+    and told to `unread`: it couldn't be copied either. */
+export async function readStarterFonts(
+  folderOf: ResourceFolder,
+  io: FileIo,
+  unread: (font: string, error: unknown) => void,
+): Promise<LoadAsset[]> {
+  const read = STARTER_FONTS.map(async (f): Promise<LoadAsset[]> => {
+    try {
+      const bytes = new Uint8Array(await io.readFile(join(folderOf(f.resource), f.font)));
+      return [{ id: f.name, kind: "font", bytes, contentHash: hashOf(bytes) }];
+    } catch (e) {
+      unread(f.name, e);
+      return [];
+    }
+  });
+  return (await Promise.all(read)).flat();
+}
 
 class ProjectClosed extends Error {}
 
@@ -55,10 +79,11 @@ async function place(
   }
 }
 
-/** Copies the font and its licence from `source` into the project at `dir` while `stillOpen`. */
+/** Copies `starter` and its licence into the project at `dir` while `stillOpen`. */
 export async function copyStarterFont(
   dir: string,
-  source: string,
+  starter: StarterFont,
+  folderOf: ResourceFolder,
   io: FileIo,
   stillOpen: () => boolean,
 ): Promise<StarterFontAnswer> {
@@ -66,15 +91,18 @@ export async function copyStarterFont(
     if (!stillOpen()) throw new ProjectClosed();
   };
   try {
-    const font = await io.readFile(join(source, FONT));
-    const licence = await io.readFile(join(source, "LICENSE.txt"));
+    const source = folderOf(starter.resource);
+    const font = await io.readFile(join(source, starter.font));
+    const licence = await io.readFile(join(source, starter.licence));
     await recheck();
     const folder = join(dir, "assets", "fonts");
     await ensurePlainFolder(io, join(dir, "assets"));
     await ensurePlainFolder(io, folder);
-    // the licence first: the font is never there without it
-    await place(io, folder, "Inter-LICENSE.txt", licence, recheck);
-    return { path: `assets/fonts/${await place(io, folder, FONT, font, recheck)}` };
+    const file = basename(starter.font);
+    // the licence first, under the font's name (Inter-LICENSE.txt): the font is never without it
+    const licenceFile = `${file.split("-")[0]}-${basename(starter.licence)}`;
+    await place(io, folder, licenceFile, licence, recheck);
+    return { path: `assets/fonts/${await place(io, folder, file, font, recheck)}` };
   } catch (e) {
     if (e instanceof ProjectClosed) return { problem: "closed" };
     if (e instanceof NotAFolderError) return { problem: "notFolder" };

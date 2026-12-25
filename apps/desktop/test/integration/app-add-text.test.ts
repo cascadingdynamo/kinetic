@@ -224,7 +224,9 @@ describe("Add Text", () => {
         .find((x) => x.selectedOptions[0]?.textContent === "Same.ttf")`;
     expect(
       await a.ui(
-        `[...(${select}).options].map((o) => [o.textContent, o.getAttribute("aria-label")])`,
+        // the project's own: the starter fonts come after them
+        `[...(${select}).options].slice(0, 2)
+          .map((o) => [o.textContent, o.getAttribute("aria-label")])`,
       ),
     ).toEqual(paths.map((path) => ["Same.ttf", path]));
     await a.ui(`(${select}).focus({ focusVisible: true })`);

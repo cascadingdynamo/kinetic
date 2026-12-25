@@ -13,7 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { AAC_ENCODER } from "../package/aac-source.mjs";
 // @ts-expect-error plain .mjs script
 import * as verifier from "../package/verify.mjs";
-import { asar, ENCODER, encoder, notices, UI_PRODUCTION } from "./fake-app.js";
+import { asar, ENCODER, encoder, notices, STARTER_FONT_FILES, UI_PRODUCTION } from "./fake-app.js";
 
 interface Expected {
   kind: "release" | "build";
@@ -113,11 +113,10 @@ const LICENCES = [
 ];
 
 /** What `extraResources` puts under the app's resources: the Example template's project file, and
-    the starter font with its licence. */
+    the starter fonts with their licences. */
 const RESOURCES = [
   "resources/templates/example/project.json",
-  "resources/fonts/Inter-Bold.ttf",
-  "resources/fonts/LICENSE.txt",
+  ...STARTER_FONT_FILES.map((f) => `resources/${f}`),
 ];
 
 /** What the component bundler needs in the asar. */
@@ -425,7 +424,7 @@ describe.skipIf(process.platform !== "linux")("verify", () => {
     60_000,
   );
 
-  it("requires the Example template, the starter font and its licence in every package", async () => {
+  it("requires the Example template and each starter font with its licence in every package", async () => {
     const problems = await check(
       fakeOut({
         win: { ...GOOD.win, without: RESOURCES },
@@ -433,12 +432,14 @@ describe.skipIf(process.platform !== "linux")("verify", () => {
         deb: { ...GOOD.deb, without: RESOURCES },
       }),
     );
-    expect(problems).toEqual(
+    expect(problems.sort()).toEqual(
       [
         "Kinetic-1.2.3-windows-x64-setup.exe",
         "Kinetic-1.2.3-linux-x64.AppImage",
         "kinetic_1.2.3_amd64.deb",
-      ].flatMap((f) => RESOURCES.map((r) => `${f}: no ${r}`)),
+      ]
+        .flatMap((f) => RESOURCES.map((r) => `${f}: no ${r}`))
+        .sort(),
     );
   }, 60_000);
 

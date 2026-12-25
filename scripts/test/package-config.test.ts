@@ -1,12 +1,13 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { basename, join, relative, sep } from "node:path";
 import { describe, expect, it } from "vitest";
+import { DEV_RESOURCE_PATHS } from "../../apps/desktop/src/main/templates/resource-dir.js";
 import {
-  DEV_RESOURCE_PATHS,
   STARTER_FONT_RESOURCE,
-} from "../../apps/desktop/src/main/templates/resource-dir.js";
+  STARTER_FONTS,
+} from "../../apps/desktop/src/shared/starter-fonts.js";
 import {
   listTemplates,
   registerBuiltInTemplates,
@@ -149,15 +150,40 @@ describe("electron-builder config: template resources", () => {
   });
 });
 
-describe("electron-builder config: the starter font", () => {
-  it("ships the font and its licence from the folder dev reads", () => {
+describe("electron-builder config: the starter fonts", () => {
+  const root = join(import.meta.dirname, "../..");
+  const files = STARTER_FONTS.flatMap((f) =>
+    [f.font, f.licence].map((path) => ({ resource: f.resource, path })),
+  );
+
+  it("ships them and their licences, and nothing else, from the folder dev reads", () => {
     const entry = (config.extraResources ?? []).find((e) => e.to === STARTER_FONT_RESOURCE);
     expect(entry).toEqual({
       from: DEV_RESOURCE_PATHS[STARTER_FONT_RESOURCE],
       to: STARTER_FONT_RESOURCE,
     });
-    const from = join(import.meta.dirname, "../..", entry?.from ?? "");
-    expect(readdirSync(from).sort()).toEqual(["Inter-Bold.ttf", "LICENSE.txt"]);
+    const from = join(root, entry?.from ?? "");
+    const there = readdirSync(from, { recursive: true, withFileTypes: true })
+      .filter((e) => e.isFile() && e.name !== ".DS_Store")
+      .map((e) => relative(from, join(e.parentPath, e.name)).split(sep).join("/"));
+    const own = files.filter((f) => f.resource === STARTER_FONT_RESOURCE).map((f) => f.path);
+    expect(there.sort()).toEqual(own.sort());
+  });
+
+  it.each(files)("ships $resource/$path", ({ resource, path }) => {
+    const entry = (config.extraResources ?? []).find((e) => e.to === resource);
+    expect(entry?.from).toBe(DEV_RESOURCE_PATHS[resource]);
+    expect(existsSync(join(root, entry?.from ?? "", path))).toBe(true);
+  });
+
+  it("names each in the notices, with its copyright line", () => {
+    const notices = readFileSync(join(root, "THIRD_PARTY_NOTICES.md"), "utf8");
+    for (const f of STARTER_FONTS) {
+      const licence = join(root, DEV_RESOURCE_PATHS[f.resource] ?? "", f.licence);
+      const copyright = readFileSync(licence, "utf8").split(/\r?\n/)[0] as string;
+      expect(notices).toContain(copyright);
+      expect(notices).toContain(basename(f.font));
+    }
   });
 });
 

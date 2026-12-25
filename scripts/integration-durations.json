@@ -63,6 +63,7 @@
     "app-shell.test.ts": 283,
     "app-snapshots.test.ts": 425,
     "app-space-rule.test.ts": 259,
+    "app-starter-fonts.test.ts": 200,
     "app-tab-overflow.test.ts": 491,
     "app-text-menu.test.ts": 25,
     "app-timeline-clip-states.test.ts": 232,

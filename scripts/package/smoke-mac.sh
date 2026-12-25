@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Smoke-tests the Mac disk image on a Mac, before release-mac.yml adds it to a release: copies
-# Kinetic.app out of it as a user does, checks its version, signature, licence files and
-# Example template, then starts it and exports with it (smoke.sh). Never touches /Applications or the user's profile.
+# Kinetic.app out of it as a user does, checks its version, signature, licence files, Example
+# template and starter fonts, then starts it and exports with it (smoke.sh). Never touches /Applications or the user's profile.
 #
 # Usage: scripts/package/smoke-mac.sh <folder with one Kinetic-<version>-mac-arm64.dmg>
 set -euo pipefail
@@ -37,12 +37,15 @@ version="$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.pl
 [ "$version" = "$want" ] || fail "the app's version is \"$version\", expected \"$want\""
 # A broken signature makes macOS call a downloaded app damaged, with no way to open it.
 codesign --verify --deep --strict "$app" || fail "the app's signature is broken"
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# the starter fonts: Inter Bold is the Example's, the others are a folder of their own
+fonts=("$repo"/apps/desktop/assets/fonts/*/*)
 for f in LICENSE THIRD_PARTY_NOTICES.md LICENSE.electron.txt LICENSES.chromium.html \
-  templates/example/project.json fonts/Inter-Bold.ttf fonts/LICENSE.txt; do
+  templates/example/project.json templates/example/assets/fonts/{Inter-Bold.ttf,LICENSE.txt} \
+  "${fonts[@]#"$repo"/apps/desktop/assets/}"; do
   [ -s "$app/Contents/Resources/$f" ] || fail "no $f in the app"
 done
 
-repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # the sound encoder is byte for byte the one whose source is on the release page
 node "$repo/scripts/package/aac-source.mjs" packaged "$app/Contents/Resources/app.asar" \
   "$app/Contents/Resources/THIRD_PARTY_NOTICES.md" || fail "the sound encoder or its notices"

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs script
 import * as script from "../../../../scripts/import-memory.mjs";
 import { copyPicture, makePicture, pictureSize } from "../helpers/large-pictures.js";
-import { type CaseResult, markdown, median } from "../helpers/memory-report.js";
+import { type CaseResult, markdown, median, notExported } from "../helpers/memory-report.js";
 import {
   appProcesses,
   type Look,
@@ -168,6 +168,16 @@ describe("the memory", () => {
     expect(peakOf([look(100, 200), look(300, 900)])).toMatchObject({ page: 900, total: 300 });
   });
 
+  it("keeps the peak of a process that ends during a look, which then has no figure for it", () => {
+    const looks = [100, 300, Number.NaN].map((mb) => ({
+      processes: [{ pid: 1, kind: "renderHost" as const, mb, mostMb: mb }],
+      totalMb: mb,
+    }));
+    expect(peakOf(looks)).toMatchObject({ renderHost: 300, total: 300 });
+    // seen only then, it has no peak: not a small one
+    expect(peakOf(looks.slice(2)).renderHost).toBeNaN();
+  });
+
   it("reads what the computer has left", () => {
     const text = [
       "Mach Virtual Memory Statistics: (page size of 16384 bytes)",
@@ -269,5 +279,58 @@ describe("the report", () => {
     // saved as JSON, a figure that isn't there is null
     const saved = JSON.parse(JSON.stringify({ computer: "A Mac", started: "now", cases }));
     expect(markdown(saved)).toBe(text);
+  });
+
+  it("tells an export from the app from one with it closed, and says when it was none", () => {
+    const memory = (renderHost: number, total: number) => ({
+      ...{ main: 1, page: 2, renderHost, gpu: 3, other: 4, total },
+    });
+    const run = (result: string, total: number): CaseResult["runs"][number] => ({
+      load: 1,
+      phases: [
+        { phase: "export from the app", result, peak: memory(50, total) },
+        { phase: "export", result: "ok", peak: memory(60, 70) },
+      ],
+    });
+    const runs = [run("ok", 900), run("the export's process was never seen", 5), run("ok", 700)];
+    const cases = [{ name: "1 × 12 MP PNG", width: 4000, height: 3000, runs }];
+    const text = markdown({ computer: "A Mac", started: "now", options: {}, cases });
+    const rows = text.split("\n").filter((l) => l.startsWith("| 1 × 12 MP PNG |"));
+    expect(rows.map((r) => r.split(" | ")[1])).toEqual([
+      ...["import", "idle editing", "preview", "export from the app", "export"],
+    ]);
+    // the failed run's small number isn't in the median
+    expect(rows[3]).toContain("| 2 of 3 ok: the export's process was never seen |");
+    expect(rows[3]).toContain("| – / **800 (700–900)** / – |");
+    expect(rows[4]).toContain("| 3 of 3 ok |");
+  });
+
+  it("takes only a saved export with every picture, whose process was seen", () => {
+    const look = (...pids: number[]): Look => ({
+      processes: pids.map((pid) => ({
+        pid,
+        kind: pid > 5 ? "renderHost" : "page",
+        mb: 9,
+        mostMb: 9,
+      })),
+      totalMb: 9,
+    });
+    const about = { id: 1, name: "a.mp4", project: "p" };
+    const done = {
+      ...{ ...about, state: "done" as const, frames: 30, fps: 30, width: 2, height: 2, bytes: 9 },
+      ...{ warnings: [], notes: [], failedClips: 0, unlikeFrames: 0, sound: null },
+    };
+    const seen = [look(1), look(1, 6), look(1)];
+    expect(notExported(done, seen)).toBeUndefined();
+    expect(notExported({ ...done, failedClips: 2 }, seen)).toMatch(/2 clips/);
+    expect(notExported(done, [look(1), look(1)])).toMatch(/never seen/);
+    // seen only in the look during which it ended, without a figure
+    const ended = readFootprint('{"processes":[{"pid":6}]}', [{ pid: 6, kind: "renderHost" }]);
+    expect(notExported(done, [look(1), ended, look(1)])).toMatch(/never seen/);
+    // one that was there before belongs to something else
+    expect(notExported(done, [look(1, 6), look(1, 6)])).toMatch(/never seen/);
+    expect(notExported(null, seen)).toMatch(/no export was saved/);
+    const problem = { code: "export.failed", message: "The disk is full." };
+    expect(notExported({ ...about, state: "failed", problem }, seen)).toMatch(/disk is full/);
   });
 });
