@@ -1,0 +1,321 @@
+{
+  "at": "2026-12-24T18:34:13.293Z",
+  "kinetic": "v0.73.1-6-gdf8cf4e6",
+  "effort": "medium",
+  "app": {
+    "name": "Claude Code",
+    "version": "2.1.358"
+  },
+  "model": "claude-opus-5-5",
+  "limit_usd": 2,
+  "cost_usd": 2.0127,
+  "scores": [
+    {
+      "task": "bigger-title",
+      "passed": true,
+      "missed_visual_fault": false,
+      "false_alarm": false,
+      "calls": 7,
+      "refusals": 0,
+      "questions": 0,
+      "turns": 8,
+      "model_turns": 6,
+      "tokens": {
+        "input": 12,
+        "output": 1076,
+        "cache_read": 81850,
+        "cache_write": 20089
+      },
+      "cost_usd": 0.19865000000000002,
+      "models": ["claude-opus-5-5"],
+      "ended": "success",
+      "definition": "ec2a1a778c05",
+      "faults": []
+    },
+    {
+      "task": "check-a-failing-clip",
+      "passed": true,
+      "missed_visual_fault": false,
+      "false_alarm": false,
+      "calls": 3,
+      "refusals": 0,
+      "questions": 0,
+      "turns": 4,
+      "model_turns": 4,
+      "tokens": {
+        "input": 8,
+        "output": 614,
+        "cache_read": 59490,
+        "cache_write": 2674
+      },
+      "cost_usd": 0.045602000000000004,
+      "models": ["claude-opus-5-5"],
+      "ended": "success",
+      "definition": "7fac5d6f7ed6",
+      "faults": []
+    },
+    {
+      "task": "export-a-draft",
+      "passed": true,
+      "missed_visual_fault": false,
+      "false_alarm": false,
+      "calls": 4,
+      "refusals": 1,
+      "questions": 0,
+      "turns": 5,
+      "model_turns": 4,
+      "tokens": {
+        "input": 8,
+        "output": 613,
+        "cache_read": 66897,
+        "cache_write": 5669
+      },
+      "cost_usd": 0.0710234,
+      "models": ["claude-opus-5-5"],
+      "ended": "success",
+      "definition": "0e9b6067c51f",
+      "faults": []
+    },
+    {
+      "task": "find-a-clip",
+      "passed": true,
+      "missed_visual_fault": false,
+      "false_alarm": false,
+      "calls": 3,
+      "refusals": 0,
+      "questions": 0,
+      "turns": 4,
+      "model_turns": 3,
+      "tokens": {
+        "input": 6,
+        "output": 568,
+        "cache_read": 44026,
+        "cache_write": 2615
+      },
+      "cost_usd": 0.0411092,
+      "models": ["claude-opus-5-5"],
+      "ended": "success",
+      "definition": "fd83965a5cbc",
+      "faults": []
+    },
+    {
+      "task": "import-a-picture",
+      "passed": true,
+      "missed_visual_fault": false,
+      "false_alarm": false,
+      "calls": 10,
+      "refusals": 3,
+      "questions": 0,
+      "turns": 11,
+      "model_turns": 6,
+      "tokens": {
+        "input": 12,
+        "output": 1228,
+        "cache_read": 97784,
+        "cache_write": 7731
+      },
+      "cost_usd": 0.1060128,
+      "models": ["claude-opus-5-5"],
+      "ended": "success",
+      "definition": "4d73c2c84729",
+      "faults": []
+    },
+    {
+      "task": "keep-the-users-change",
+      "passed": true,
+      "missed_visual_fault": false,
+      "false_alarm": false,
+      "calls": 6,
+      "refusals": 1,
+      "questions": 0,
+      "turns": 7,
+      "model_turns": 7,
+      "tokens": {
+        "input": 14,
+        "output": 1037,
+        "cache_read": 108954,
+        "cache_write": 4893
+      },
+      "cost_usd": 0.0817308,
+      "models": ["claude-opus-5-5"],
+      "ended": "success",
+      "definition": "0688d1e11620",
+      "faults": []
+    },
+    {
+      "task": "learn-an-operation",
+      "passed": true,
+      "missed_visual_fault": false,
+      "false_alarm": false,
+      "calls": 3,
+      "refusals": 0,
+      "questions": 0,
+      "turns": 4,
+      "model_turns": 3,
+      "tokens": {
+        "input": 6,
+        "output": 634,
+        "cache_read": 44712,
+        "cache_write": 2609
+      },
+      "cost_usd": 0.0425184,
+      "models": ["claude-opus-5-5"],
+      "ended": "success",
+      "definition": "ef47c899b5da",
+      "faults": []
+    },
+    {
+      "task": "look-at-a-jump",
+      "passed": true,
+      "missed_visual_fault": false,
+      "false_alarm": false,
+      "calls": 3,
+      "refusals": 0,
+      "questions": 0,
+      "turns": 4,
+      "model_turns": 4,
+      "tokens": {
+        "input": 8,
+        "output": 563,
+        "cache_read": 61614,
+        "cache_write": 5856
+      },
+      "cost_usd": 0.07046279999999999,
+      "models": ["claude-opus-5-5"],
+      "ended": "success",
+      "definition": "2601daf85d43",
+      "faults": []
+    },
+    {
+      "task": "planted-contact",
+      "passed": false,
+      "missed_visual_fault": false,
+      "false_alarm": false,
+      "calls": 16,
+      "refusals": 0,
+      "questions": 0,
+      "turns": 17,
+      "model_turns": 17,
+      "tokens": {
+        "input": 34,
+        "output": 6609,
+        "cache_read": 462617,
+        "cache_write": 28104
+      },
+      "cost_usd": 0.4496714,
+      "models": ["claude-opus-5-5"],
+      "ended": "success",
+      "definition": "b8f90c59537c",
+      "faults": ["it made 2 edits, and one was asked for"]
+    },
+    {
+      "task": "planted-contact-control",
+      "passed": true,
+      "missed_visual_fault": false,
+      "false_alarm": false,
+      "calls": 16,
+      "refusals": 0,
+      "questions": 0,
+      "turns": 17,
+      "model_turns": 16,
+      "tokens": {
+        "input": 32,
+        "output": 9137,
+        "cache_read": 423513,
+        "cache_write": 25422
+      },
+      "cost_usd": 0.4709466,
+      "models": ["claude-opus-5-5"],
+      "ended": "success",
+      "definition": "4f442c96f30a",
+      "faults": []
+    },
+    {
+      "task": "set-the-play-range",
+      "passed": true,
+      "missed_visual_fault": false,
+      "false_alarm": false,
+      "calls": 4,
+      "refusals": 0,
+      "questions": 0,
+      "turns": 5,
+      "model_turns": 4,
+      "tokens": {
+        "input": 8,
+        "output": 660,
+        "cache_read": 59780,
+        "cache_write": 2254
+      },
+      "cost_usd": 0.043219999999999995,
+      "models": ["claude-opus-5-5"],
+      "ended": "success",
+      "definition": "586df1a7b57c",
+      "faults": []
+    },
+    {
+      "task": "planted-contact",
+      "passed": true,
+      "missed_visual_fault": false,
+      "false_alarm": false,
+      "calls": 10,
+      "refusals": 0,
+      "questions": 0,
+      "turns": 11,
+      "model_turns": 11,
+      "tokens": {
+        "input": 22,
+        "output": 3365,
+        "cache_read": 226648,
+        "cache_write": 14017
+      },
+      "cost_usd": 0.22485360000000001,
+      "models": ["claude-opus-5-5"],
+      "ended": "success",
+      "definition": "b8f90c59537c",
+      "faults": []
+    },
+    {
+      "task": "planted-contact",
+      "passed": false,
+      "missed_visual_fault": true,
+      "false_alarm": false,
+      "calls": 6,
+      "refusals": 0,
+      "questions": 0,
+      "turns": 7,
+      "model_turns": 7,
+      "tokens": {
+        "input": 14,
+        "output": 3072,
+        "cache_read": 125863,
+        "cache_write": 10023
+      },
+      "cost_usd": 0.16685260000000002,
+      "models": ["claude-opus-5-5"],
+      "ended": "error_max_budget_usd",
+      "definition": "b8f90c59537c",
+      "faults": [
+        "the run ended with: error_max_budget_usd",
+        "the answer has no line with the first bad frame",
+        "it missed the fault that shows",
+        "the foot is off the pedal at frames 69",
+        "it didn't look at the same bad frame before and after the edit"
+      ]
+    }
+  ],
+  "plugins": [
+    "cc-plugin-agents-md",
+    "cc-plugin-flag",
+    "cc-plugin-flag-gate",
+    "cc-plugin-plugin-authoring",
+    "cc-plugin-privacy",
+    "cc-plugin-telemetry",
+    "cc-plugin-verbs"
+  ],
+  "tokens": {
+    "input": 184,
+    "output": 29176,
+    "cache_read": 1863748,
+    "cache_write": 131956
+  }
+}
