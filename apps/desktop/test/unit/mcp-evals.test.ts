@@ -20,6 +20,7 @@ import {
   BASELINE,
   compare,
   definitionOf,
+  MAX_TASK_USD,
   type Saved,
   unmeasured,
 } from "../../../../evals/mcp/baseline.js";
@@ -30,9 +31,9 @@ import type { manyClips } from "../../../../evals/mcp/many-clips.js";
 import { readProject, writeProject } from "../../../../evals/mcp/project-json.js";
 import {
   CLAUDE,
+  expectedUsd,
   impersonal,
   isolationFaults,
-  MAX_TASK_USD,
   optionsOf,
   planOf,
   type Run,
@@ -862,7 +863,7 @@ describe("the runner", () => {
   async function run(o: {
     limit: number;
     costs: number[];
-    each?: number;
+    each?: (name: string) => number;
     names?: string[];
     baseline?: readonly Saved[];
     /** What comes back instead, once the costs are used up. */
@@ -872,10 +873,10 @@ describe("the runner", () => {
     const told: string[] = [];
     const budgets: number[] = [];
     const costs = [...o.costs];
-    await runEvals({
+    const { exitCode } = await runEvals({
       names: o.names ?? ["find-a-clip", "find-a-clip", "find-a-clip"],
       limit: o.limit,
-      each: o.each ?? 0.1,
+      each: o.each ?? (() => 0.1),
       about,
       ...(o.baseline ? { baseline: o.baseline } : {}),
       results,
@@ -891,7 +892,7 @@ describe("the runner", () => {
     });
     const [file] = readdirSync(results);
     const text = file === undefined ? "{}" : readFileSync(join(results, file), "utf8");
-    return { told: told.join("\n"), budgets, text, saved: JSON.parse(text) };
+    return { told: told.join("\n"), budgets, text, saved: JSON.parse(text), exitCode };
   }
 
   it("gives each run what is left of the limit, and stops when that is too little", async () => {
@@ -1019,6 +1020,61 @@ describe("the runner", () => {
     const short = await run({ ...o, limit: 0.25, baseline: BASELINE });
     expect(short.saved.scores).toHaveLength(2);
   });
+
+  it("expects a task to cost what it did when it ended well, else what they all do", () => {
+    const [one] = BASELINE as [Saved];
+    const score = (task: string, cost_usd: number, ended = "success") => ({
+      ...(one.scores[0] as Saved["scores"][number]),
+      ...{ task, cost_usd, ended },
+    });
+    const scores = [score("a", 0.4), score("a", 0.6), score("b", 0.1)];
+    const cut = [score("a", 0.1, "error_max_budget_usd"), score("c", 0.3, "error_max_budget_usd")];
+    const rounds = [{ ...one, scores: [...scores, ...cut] }];
+    expect(expectedUsd(rounds, "a")).toBeCloseTo(0.5);
+    expect(expectedUsd(rounds, "c")).toBeCloseTo(0.3);
+    expect(expectedUsd([...rounds, { ...one, effort: "other", scores }], "c")).toBeCloseTo(0.3);
+    expect(expectedUsd([{ ...one, model: "other" }], "a")).toBeUndefined();
+    // the two that were cut off at $0.13 and $0.15
+    const { each } = planOf(["--limit", "2"]);
+    for (const task of ["planted-contact", "planted-contact-control"])
+      expect(each(task)).toBeGreaterThan(0.2);
+  });
+
+  it("starts no task with less left than it is expected to cost, and says which it left out", async () => {
+    const { budgets, saved, told, exitCode } = await run({
+      names: ["find-a-clip", "planted-contact", "find-a-clip"],
+      limit: 0.5,
+      costs: [0.2, 0.1],
+      each: (name) => (name === "planted-contact" ? 0.4 : 0.1),
+    });
+    expect(budgets).toEqual([0.5, 0.3]);
+    expect(saved.scores.map((s: { task: string }) => s.task)).toEqual([
+      "find-a-clip",
+      "find-a-clip",
+    ]);
+    expect(saved.stopped).toContain("planted-contact costs about $0.4, and $0.3 was left");
+    expect(told).toContain(saved.stopped);
+    expect(exitCode).toBe(1);
+  });
+
+  it("settles nothing by a repeat that the round's limit cut off, and never passes it", async () => {
+    const cutOff = {
+      transcript: session([FOUND], "", { subtype: "error_max_budget_usd", total_cost_usd: 0.16 }),
+    };
+    const o = { names: ["find-a-clip"], costs: [0.1, 0.1], baseline: BASELINE };
+    const cut = await run({ ...o, limit: 0.35, last: () => cutOff });
+    expect(cut.saved.scores[2]).toMatchObject({
+      passed: false,
+      ended: "error_max_budget_usd",
+      budget_usd: 0.15,
+    });
+    // its other repeat did fail
+    expect(cut.told).toContain("REGRESSION  find-a-clip");
+    const only = await run({ ...o, costs: [0.1], limit: 0.25, last: () => cutOff });
+    expect(only.told).toContain("Not settled  find-a-clip");
+    expect(only.told).not.toContain("REGRESSION");
+    expect(only.exitCode).toBe(1);
+  });
 });
 
 describe("the baseline", () => {
@@ -1081,7 +1137,31 @@ describe("the baseline", () => {
     // one repeat that failed is enough, one that passed isn't
     expect(compare(runs(false, false), BASELINE).regressed).toBe(true);
     expect(compare(runs(false, true), BASELINE).regressed).toBe(false);
-    for (const cut of [runs(false), runs(false, true)]) expect(said(cut)).toContain("Not settled");
+    for (const cut of [runs(false), runs(false, true)]) {
+      expect(said(cut)).toContain("Not settled");
+      expect(compare(cut, BASELINE).unsettled).toBe(true);
+    }
+    expect(compare(runs(false, true, true), BASELINE).unsettled).toBe(false);
+  });
+
+  it("tells a repeat that the round's limit cut off from one that failed", () => {
+    const task = "planted-contact";
+    const ending = (ended: string, budget_usd?: number) => {
+      const saved = round({}, [task, false], [task, true], [task, false]);
+      const last = saved.scores.at(-1) as Saved["scores"][number];
+      Object.assign(last, { ended, ...(budget_usd ? { budget_usd } : {}) });
+      return compare(saved, BASELINE);
+    };
+    const cut = ending("error_max_budget_usd", 0.15);
+    expect(cut).toMatchObject({ regressed: false, unsettled: true });
+    expect(cut.lines.join("\n")).toMatch(/Not settled {2}planted-contact: .*limit cut/);
+    for (const failed of [
+      ending("error_max_budget_usd", MAX_TASK_USD),
+      ending("success", 0.15),
+      // a record from before the budget was kept
+      ending("error_max_budget_usd"),
+    ])
+      expect(failed).toMatchObject({ regressed: true, unsettled: false });
   });
 
   it("asks to look into more than 15% more tokens, and never calls that a regression", () => {
