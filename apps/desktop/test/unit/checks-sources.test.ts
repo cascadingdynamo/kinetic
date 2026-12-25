@@ -131,6 +131,29 @@ describe("built-in check sources", () => {
       { asset: "song", type: "audio", name: "song.wav" },
     ]);
   });
+  it("tells missing files of one name apart by their folders, not two assets of one file", () => {
+    const paths = ["intro/logo.png", "outro/logo.png", "a/song.png", "a/song.png"];
+    const assets = paths.map((path, n) => ({ id: `a${n}`, type: "image", path }));
+    useStore.setState({
+      project: { load: { project: { assets } } } as never,
+      problems: assets.map(({ id }, n) => ({
+        severity: "error",
+        code: "missing-asset-file",
+        message: say`${quoted(id)} isn't there`,
+        path: ["assets", n, "path"],
+        asset: id,
+      })),
+      workerProblems: [],
+      soundProblems: [],
+      clipErrors: [],
+    });
+    expect(listChecks().map((row) => missingFileOf(row)?.name)).toEqual([
+      "intro/logo.png",
+      "outro/logo.png",
+      "song.png",
+      "song.png",
+    ]);
+  });
   it("names the imported helper's source address as well as the clip and frame", () => {
     const location = { file: "components/lib/helper.ts", line: 4, column: 8 };
     useStore.setState({ clipErrors: [{ ...clip, location }] });

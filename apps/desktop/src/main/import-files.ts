@@ -474,9 +474,9 @@ class Import {
               this.#known.filter((k) => k.mine),
             );
             if (twin) return answer(s, twin, false);
-            const folder = await this.#folder(s.facts.kind);
+            const folder = await this.#folderFor(s);
             if (!folders.has(folder)) {
-              await io.mkdir(folder, true);
+              await this.#ofFolder(s, io.mkdir(folder, true));
               folders.add(folder);
             }
             const copy = await this.#copy(s, folder, (n) => {
@@ -604,7 +604,9 @@ class Import {
     for (const a of drafted ? listOf(drafted) : own) {
       if (typeof a?.id !== "string") continue;
       this.#ids.add(a.id);
-      if (typeof a.path !== "string" || assetPathProblem(a.path) !== null) continue;
+      if (typeof a.path !== "string") continue;
+      // one written by hand may break the rule, and its asset still be given a file
+      if (a.id !== o.relink?.asset && assetPathProblem(a.path) !== null) continue;
       const file = await this.#fileIn(a.path);
       this.#known.push({ id: a.id, type: a.type, path: a.path, file, mine: false });
     }
@@ -618,12 +620,16 @@ class Import {
     this.#given = [];
     if (!picked || !into || (missing && !(await this.#isMissing(into.path)))) return;
     this.#given.push({ ...picked, into });
-    if (!missing) return;
+    // a path that breaks the rule doesn't say where the others were
+    if (!missing || assetPathProblem(into.path) !== null) return;
     const others = this.#known.filter((k) => k !== into && k.file === null);
     const { io, o } = this;
     const found = { file: picked.file, path: into.path };
-    const places = await movedAlong(found, [...new Set(others.map((k) => k.path))], io, o.signal);
+    const paths = [...new Set(others.map((k) => k.path))].filter((path) => path !== into.path);
+    const places = await movedAlong(found, paths, this.#root, io, o.signal);
     for (const k of others) {
+      // the very same missing file; its kind is looked at as any other's
+      if (k.path === into.path) this.#given.push({ ...picked, index: this.#given.length, into: k });
       const place = places.get(k.path);
       if (place !== undefined && (await this.#isMissing(k.path)))
         this.#given.push({ index: this.#given.length, file: place, place, into: k });
@@ -636,7 +642,7 @@ class Import {
     try {
       const { path: at, outside } = await this.#trace(path);
       // links without an end give the path itself
-      if (outside) return at === resolve(this.#root, path);
+      if (outside) return at === resolve(this.#root, path) && isInside(this.#root, at);
       return !(await this.io.stamp(at)).plain;
     } catch (e) {
       return isAbsent(e);
@@ -821,8 +827,8 @@ class Import {
       if (!local && assetPathProblem(path) === null && asarItem(path) === null)
         return { at: s.real, path, stamp: s.stamp };
     }
-    const folder = await this.#folder(s.facts.kind);
-    const names = await this.#namesIn(folder);
+    const folder = await this.#folderFor(s);
+    const names = await this.#ofFolder(s, this.#namesIn(folder));
     for (let n = 1; ; n++) {
       const wanted = this.#nameFor(s, n);
       const taken = names.get(nameKey(wanted));
@@ -918,6 +924,22 @@ class Import {
       }
     } finally {
       await other.close().catch(() => {});
+    }
+  }
+
+  #folderFor(s: Source): Promise<string> {
+    return this.#ofFolder(s, this.#folder(s.facts.kind));
+  }
+
+  /** A step on the folder a file is copied to. With `relink`, only the file picked stops everything
+      when it fails: one that came along stays missing, untold. A full disk stops both. */
+  async #ofFolder<T>(s: Source, step: Promise<T>): Promise<T> {
+    try {
+      return await step;
+    } catch (e) {
+      const itsOwn = this.o.relink && s.index > 0 && !isFull(e);
+      if (!itsOwn || !(e instanceof Stopped || codeOf(e) !== undefined)) throw e;
+      throw new Refused({ code: "import.disk", why: say`Kinetic can't use the folder for it.` });
     }
   }
 

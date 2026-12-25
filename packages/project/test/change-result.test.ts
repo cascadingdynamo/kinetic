@@ -219,6 +219,16 @@ describe("changeResult", () => {
       expect(resultOf([relink(asset, "a.bin")]).verify, asset).toEqual({ kind: "read" });
   });
 
+  it("an asset's new file among more changes than are told one by one: the frames all the same", () => {
+    const add = (_: unknown, i: number) => ({
+      type: "addAsset",
+      payload: { asset: { type: "image", path: `images/${i}.png` } },
+    });
+    const relink = { type: "setAssetPath", payload: { asset: "heading", path: "fonts/b.ttf" } };
+    const r = resultOf([relink, ...Array.from({ length: 300 }, add)]);
+    expect(r.verify).toEqual({ kind: "frames", ranges: [{ from: 0, to: 89 }] });
+  });
+
   it("a removed clip is named in changed, as it was", () => {
     expect(resultOf([{ type: "removeClip", payload: { clip: "box" } }])).toMatchObject({
       changed: [{ id: "box", name: "box" }],

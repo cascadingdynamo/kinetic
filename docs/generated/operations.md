@@ -770,7 +770,7 @@ Changes which file an asset stands for: every clip that uses the asset shows or 
 
 When to use it: To give an asset its file back when it is missing, moved or renamed, or to replace the file for every clip at once. The new file must be in the project folder already (`guide:import` says how to bring one in). To change the asset of one clip use setProp or setAudioClip.
 
-To check the result (verify `frames`): Render the frames of the clips that use the asset. A sound isn't in the frames: read the project back.
+To check the result (verify `frames`): Render the frames of the clips that use the asset. A sound isn't in the frames: call check, which says when its file is missing.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|

@@ -70,7 +70,9 @@ export async function chooseAndImport(place?: PointerPlace): Promise<string[]> {
 /** Find File…: asks for a missing file and gives it to its asset, and main finds the others that
     moved along with it (main/moved-files.ts). True once Live Checks has it as missing no more. */
 export async function findFile(file: MissingFile): Promise<boolean> {
-  const name = userText(oneLine(file.name, 64));
+  const line = oneLine(file.name, Number.POSITIVE_INFINITY);
+  // cut at its start: files of one name differ in the last folders
+  const name = userText(line.length <= 64 ? line : `…${line.slice(-63)}`);
   const relink = { asset: file.asset, missing: true };
   const count = await choose(t("import.find.title", { file: name }), relink);
   if (count === 0 || !(await start(count, "dialog", { find: file }))) return false;

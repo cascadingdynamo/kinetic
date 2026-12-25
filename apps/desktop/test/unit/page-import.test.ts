@@ -441,6 +441,15 @@ describe("Find File…", () => {
     expect(useStore.getState().selection.clips).toEqual([]);
   });
 
+  it("keeps the end of a long path in the dialog: there the files of one name differ", async () => {
+    const name = `${"long folder/".repeat(9)}intro/logo.png`;
+    choose.mockResolvedValue(0);
+    await findFile({ asset: "logo", type: "image", name });
+    const title: string = choose.mock.calls[0]?.[0];
+    expect(title).toMatch(/^Find “….*intro\/logo\.png”$/);
+    expect(title).toHaveLength("Find “”".length + 64);
+  });
+
   it("says one file found, and nothing when the file had come back", async () => {
     imports([picture(0, { asset: "logo" })], [], gives);
     const one = findFile(missing("logo"));

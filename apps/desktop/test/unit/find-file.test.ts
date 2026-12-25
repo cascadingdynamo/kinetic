@@ -17,8 +17,9 @@ import { basename, dirname, join, sep } from "node:path";
 import { say } from "@kinetic/engine";
 import type { OperationCall, Refusal } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type FileIo, REAL_IO } from "../../src/main/atomic-file.js";
+import { type FileIo, type FileStamp, REAL_IO } from "../../src/main/atomic-file.js";
 import { type ImportOptions, importFiles } from "../../src/main/import-files.js";
+import { movedAlong } from "../../src/main/moved-files.js";
 import { applyProjectBatch } from "../../src/main/project-write.js";
 import { agentWordProblems } from "../agent-words.js";
 import { ftyp, pngFile, wavFile } from "../helpers/media-files.js";
@@ -93,6 +94,21 @@ const fault = (code: string) => Object.assign(new Error(code), { code });
 /** Finds `picked` for the asset, `logo` unless named. */
 const find = (picked: string, o: Partial<ImportOptions> = {}, asset = "logo") =>
   importFiles({ dir, files: [picked], relink: { asset, missing: true }, write, ...o });
+
+/** The disk, with the folders of `other` on disks of their own. */
+function drives(...other: string[]): Partial<FileIo> {
+  const on = (path: string, stamp: FileStamp): FileStamp => {
+    const n = other.findIndex((at) => path === at || path.startsWith(at + sep));
+    return n < 0 ? stamp : { ...stamp, dev: BigInt(n + 1) };
+  };
+  return {
+    stamp: async (path) => on(path, await REAL_IO.stamp(path)),
+    open: async (path, how) => {
+      const file = await REAL_IO.open(path, how);
+      return { ...file, stamp: async () => on(path, await file.stamp()) };
+    },
+  };
+}
 
 /** Every place outside the project that is looked at, by the step that did. */
 function watched() {
@@ -206,6 +222,78 @@ describe("a project.json written by somebody else", () => {
     expect(above.at("Pictures")).toEqual([]);
   });
 
+  it("reaches nothing outside the project when the file picked lies in it, also behind a link", async () => {
+    dir = join(downloads, "film");
+    mkdirSync(dir);
+    put(join(downloads, "tax/scan.png"), SECRET);
+    const spy = "Downloads/tax/scan.png";
+    const picked = join(dir, "images/logo.png");
+    const eye = await spied({ logo: "Downloads/film/images/logo.png", spy, picked });
+    expect(eye.at("tax")).toEqual([]);
+    expect(paths().logo).toBe("images/logo.png");
+    // a link that came with the project, to a folder beside it
+    mkdirSync(join(downloads, "stuff"));
+    symlinkSync(join(downloads, "stuff"), join(dir, "pics"), "junction");
+    symlinkSync(dir, join(home, "shortcut"), "junction");
+    for (const project of [dir, join(home, "shortcut")]) {
+      const linked = join(project, "pics/logo.png");
+      const o = { logo: "Downloads/stuff/logo.png", spy, picked: linked };
+      expect((await spied(o)).at("tax")).toEqual([]);
+    }
+  });
+
+  it.runIf(process.platform === "darwin")(
+    "can't get further by the second path a Mac has for every folder",
+    async () => {
+      const second = (at: string) => join("/System/Volumes/Data", at);
+      put(join(home, "Pictures/scan.png"), SECRET);
+      const logo = "Downloads/logo.png";
+      await spied({ logo, spy: "Pictures/scan.png", picked: second(join(home, logo)) });
+      dir = join(downloads, "film");
+      mkdirSync(dir);
+      put(join(downloads, "tax/scan.png"), SECRET);
+      const picked = second(join(dir, "images/logo.png"));
+      const spy = "Downloads/tax/scan.png";
+      await spied({ logo: "Downloads/film/images/logo.png", spy, picked });
+      // nor from a folder at the top of the disk, which holds the home folder under that name
+      vi.stubEnv("HOME", "/Users/me");
+      const io: FileIo = {
+        ...REAL_IO,
+        realpath: async (at) => at,
+        readlink: () => Promise.reject(fault("EINVAL")),
+        stamp: async () => ({ ...(await REAL_IO.stamp(home)), ino: 0n }),
+      };
+      const found = { file: second("/Applications/logo.png"), path: "Applications/logo.png" };
+      const scan = "Users/me/Pictures/scan.png";
+      expect(await movedAlong(found, [scan], "/Users/me/film", io)).toEqual(new Map());
+    },
+  );
+
+  it("can't reach another drive, beside the one picked from or inside it", async () => {
+    vi.stubEnv("HOME", join(home, "me"));
+    vi.stubEnv("USERPROFILE", join(home, "me"));
+    const [usb, backup] = [join(home, "Volumes/USB"), join(home, "Volumes/Backup")];
+    const inside = join(usb, "images/inside");
+    for (const at of [backup, inside]) put(join(at, "scan.png"), SECRET);
+    put(join(usb, "a.png"), pngFile(3, 3));
+    const listed = {
+      logo: "Volumes/USB/images/logo.png",
+      spy: "Volumes/Backup/scan.png",
+      spy2: "Volumes/USB/images/inside/scan.png",
+      a: "Volumes/USB/a.png",
+    };
+    lists(listed);
+    // "inside" first: it is on its own disk, not on the one around it
+    const eye = watched();
+    const io = { ...eye.io, ...drives(inside, usb, backup) };
+    const r = await find(put(join(usb, "images/logo.png")), { io });
+    // the climb ends at the drive itself: the other one isn't even looked at
+    expect(eye.at("Backup")).toEqual([]);
+    expect(r).toMatchObject({ ok: true, files: [{ asset: "logo" }, { asset: "a" }], refused: [] });
+    expect(paths()).toMatchObject({ spy: listed.spy, spy2: listed.spy2 });
+    expect(copies()).toEqual(["a.png", "logo.png"]);
+  });
+
   it.each(["con.png", "NUL", "com1.wav", "aux/scan.png", "scan.png:hidden"])(
     "can't name a device or a part of a file (%s)",
     async (name) => {
@@ -290,8 +378,12 @@ describe("a project.json written by somebody else", () => {
     const places = [picked, "a.png", "icons", "icons/b.png"].map((p) =>
       p === picked ? p : join(downloads, p),
     );
-    // the folder it was picked in, by itself, and whether the home folder is where it is told to be
-    const allowed = [...places, downloads, home];
+    // the folder it was picked in and those above, by themselves
+    const allowed = [...places, downloads, "/System/Volumes/Data"];
+    for (let at = home; ; at = dirname(at)) {
+      allowed.push(at);
+      if (at === dirname(at)) break;
+    }
     expect(eye.seen.filter((s) => !allowed.includes(s.slice(s.indexOf(" ") + 1)))).toEqual([]);
     expect(eye.seen.filter((s) => s.startsWith("readdir"))).toEqual([]);
   });
@@ -394,6 +486,10 @@ describe("the other missing files", () => {
     expect(await find(put(join(downloads, "logo.png")))).toMatchObject({ files: [{}, {}] });
     expect(paths()).toEqual({ logo: "assets/images/logo-2.png", twin: "assets/images/logo-2.png" });
     expect(copies()).toEqual(["logo-2.png"]);
+    // whatever the one picked is called
+    lists({ logo: "assets/images/old.png", twin: "assets/images/old.png" });
+    expect(await find(put(join(downloads, "new.png")))).toMatchObject({ files: [{}, {}] });
+    expect(new Set(Object.values(paths())).size).toBe(1);
   });
 
   it("are the ones that are missing now: not one that is there, nor one the disk can't tell of", async () => {
@@ -423,6 +519,34 @@ describe("the other missing files", () => {
       there: "assets/images/there.png",
       locked: "assets/images/locked.png",
     });
+  });
+});
+
+describe("an asset whose path was written by hand", () => {
+  it.each(["./images/logo.png", "images//logo.png", "a/../logo.png", "images\\logo.png"])(
+    "gets the file picked, and Undo gives its path back (%s)",
+    async (path) => {
+      lists({ logo: path, a: "images/a.png" });
+      const before = readFileSync(join(dir, "project.json"), "utf8");
+      for (const at of ["a.png", "images/a.png"]) put(join(downloads, at), pngFile(3, 3));
+      const r = await find(put(join(downloads, "logo.png")));
+      expect(r).toMatchObject({ ok: true, files: [{ asset: "logo" }], refused: [] });
+      // such a path says nothing about where the others are
+      expect(paths()).toEqual({ logo: r.ok && r.files[0]?.path, a: "images/a.png" });
+      const undo = calls[0]?.undo ?? [];
+      await applyProjectBatch(dir, undo, {}, undefined, undefined, undefined, undefined, {
+        step: "undo",
+      });
+      expect(readFileSync(join(dir, "project.json"), "utf8")).toBe(before);
+    },
+  );
+
+  it("is left alone when it leads out of the project: that is another fault", async () => {
+    for (const path of ["../out/logo.png", join(home, "out/logo.png")]) {
+      lists({ logo: path });
+      const r = await find(put(join(downloads, "logo.png")), { write: never });
+      expect(r).toEqual({ ok: true, files: [], refused: [] });
+    }
   });
 });
 
@@ -656,6 +780,61 @@ describe("when something goes wrong", () => {
       expect(copies()).toEqual(["logo-2.png"]);
     },
   );
+
+  it.each<[string, () => Partial<FileIo> | undefined]>([
+    [
+      "leads out of the project",
+      () => {
+        mkdirSync(join(dir, "assets"));
+        symlinkSync(downloads, join(dir, "assets/audio"), "junction");
+        return undefined;
+      },
+    ],
+    ["is a file", () => void put(join(dir, "assets/audio"), "theirs")],
+    [
+      "can't be made",
+      () => ({
+        mkdir: (path, deep) =>
+          path.endsWith("audio") ? Promise.reject(fault("EACCES")) : REAL_IO.mkdir(path, deep),
+      }),
+    ],
+  ])("the folder for one of the others %s: it stays missing, unsaid", async (_, happens) => {
+    lists({ ...listed, big: "assets/images/voice.wav" });
+    put(join(downloads, "voice.wav"), wavFile(1));
+    const io = happens();
+    expect(await find(picked, io ? { io } : {})).toMatchObject({
+      ok: true,
+      files: [{ asset: "logo" }],
+      refused: [],
+    });
+    expect(paths()).toEqual({
+      logo: "assets/images/logo-2.png",
+      big: "assets/images/voice.wav",
+    });
+  });
+
+  it("the picked file's own folder can't be used, or the disk is full at any step: nothing changes", async () => {
+    const mkdir: FileIo["mkdir"] = (path, deep) =>
+      path.endsWith("audio") ? Promise.reject(fault("ENOSPC")) : REAL_IO.mkdir(path, deep);
+    lists({ ...listed, big: "assets/images/voice.wav" });
+    put(join(downloads, "voice.wav"), wavFile(1));
+    const full = await find(picked, { io: { mkdir } });
+    expect(full).toMatchObject({ ok: false, refusal: { code: "import.diskFull" } });
+    expect(copies()).toEqual([]);
+    // its old path is elsewhere: one that leads out isn't a missing file
+    const elsewhere = { logo: "images/logo.png" };
+    lists(elsewhere);
+    rmSync(join(dir, "assets"), { recursive: true });
+    mkdirSync(join(dir, "assets"));
+    symlinkSync(downloads, join(dir, "assets/images"), "junction");
+    const out = await find(picked);
+    expect(out).toMatchObject({
+      ok: false,
+      refusal: { code: "import.folderOutside" },
+      refused: [],
+    });
+    expect(paths()).toEqual(elsewhere);
+  });
 
   it("it is canceled, while it copies or before it has looked for the others", async () => {
     const halfway = new AbortController();

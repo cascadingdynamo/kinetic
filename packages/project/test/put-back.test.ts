@@ -346,6 +346,8 @@ describe("putsBackAssets is for internal undo steps only (#206 review M1)", () =
     expect(operationTypes().filter((t) => getOperation(t)?.putsBackAssets)).toEqual([
       "restoreMembers",
       "restoreAsset",
+      "restoreTiming",
+      "restoreValues",
     ]);
   });
 });
