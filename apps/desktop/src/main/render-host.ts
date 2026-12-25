@@ -49,6 +49,7 @@ import {
   type DisabledClip,
   withCrashes,
 } from "../shared/render-recovery.js";
+import { type SoundCheck, soundCheck, soundKey } from "../shared/sound-check.js";
 import { MAX_REPLY_BYTES, pictureOf, validPng } from "../shared/worker-messages.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
 import type {
@@ -161,14 +162,15 @@ export class NothingToExportError extends Error {
     marked with its reason (`markMuted` with the project's document), as every other answer's. */
 export class RenderBlockedError extends Error {
   readonly problems: Problem[];
-  /** `sounds`: its errors are the sounds that stopped an export; the project itself can be drawn. */
+  /** `sounds`: its errors are the sounds that stopped an export or a measurement; the project itself can be drawn. */
   constructor(
     problems: Problem[],
     doc: unknown,
     readonly sounds = false,
+    cannot = "The project cannot be rendered",
   ) {
     const first = problems.find((p) => p.severity === "error");
-    super(`The project cannot be rendered: ${first?.message ?? "unknown problem"}`);
+    super(`${cannot}: ${first?.message ?? "unknown problem"}`);
     this.name = "RenderBlockedError";
     this.problems = markMuted(problems, doc);
   }
@@ -199,7 +201,7 @@ export interface JobOptions {
 
 type Result = Extract<
   HostReply,
-  { type: "frame" | "checked" | "done" | "inspected" | "strip" | "heard" | "encoder" }
+  { type: "frame" | "checked" | "done" | "inspected" | "strip" | "heard" | "measured" | "encoder" }
 >;
 
 interface ExportStream {
@@ -879,6 +881,9 @@ export class RenderHost {
         this.heartbeat.warm();
         p.onProgress?.(msg.done, msg.total);
         return;
+      case "measuring":
+        p.onProgress?.(msg.done, msg.total);
+        return;
       case "checked":
         this.heartbeat.warm();
         if (p.draw) p.draw.frame++;
@@ -946,6 +951,7 @@ export class RenderHost {
       case "inspected":
       case "strip":
       case "heard":
+      case "measured":
       case "encoder":
         this.finish(msg.jobId);
         p.resolve(msg);
@@ -1029,6 +1035,7 @@ export class RenderHost {
       request.type === "strip" ||
       request.type === "compare" ||
       request.type === "listen" ||
+      request.type === "measure" ||
       request.type === "try-encoder"
         ? ""
         : (o.stream?.recovery ?? recoveryFile(project, load.componentCode));
@@ -1332,6 +1339,69 @@ export class RenderHost {
       return null;
     } finally {
       await reader.drain();
+    }
+  }
+
+  /**
+   * Measures the sound of the saved project `p`, mixed as an export would, and never changes
+   * anything. The app, agents and the command line all ask here, with what `loadProjectFolder` read
+   * and no check of their own: it refuses (`RenderBlockedError`) only a project that can't be read
+   * and a sound that is heard and can't be used. Nothing else matters to a sound: not a missing
+   * picture, not a component that doesn't build. `onProgress`: seconds of sound. `key`: what the
+   * answer was measured from (`soundKey`).
+   */
+  async measureSound(
+    p: LoadedProject,
+    o: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void } = {},
+  ): Promise<{ check: SoundCheck; key: string }> {
+    const { signal, onProgress } = o;
+    const refused = (problems: Problem[], sounds: boolean) =>
+      new RenderBlockedError(problems, p.json, sounds, "The sound can't be measured");
+    if (signal?.aborted) throw abortError();
+    if (p.json === null) throw refused(p.problems, false);
+    const { project, problems } = validateProject(p.json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
+    // which components there are only the worker knows
+    if (!project)
+      throw refused(
+        problems.filter((x) => x.code !== "unknown-component"),
+        false,
+      );
+    const sound = soundOf(project);
+    if (!sound) return { check: soundCheck(project, null), key: soundKey(project, {}) };
+    const heard = new Set(sound.items.map((item) => item.clipId));
+    const wrong = problems.filter(
+      ({ code, clipId = "" }) =>
+        (code === "unknown-asset" || code === "asset-kind-mismatch") && heard.has(clipId),
+    );
+    if (wrong.length > 0) throw refused(wrong, true);
+    const { stallTimeoutMs } = this.limits;
+    // a disk that is gone can keep this for good
+    const sounds = await unlessStopped(exportSounds(p, stallTimeoutMs), signal);
+    const key = soundKey(project, sounds.tokens);
+    try {
+      const { result } = await this.run(
+        // a refusal for a sound then names nothing else that is wrong
+        { ...p, problems: [] },
+        // nothing of the project is loaded for it
+        { project: p.json, componentCode: "", assets: [] },
+        (jobId) => ({
+          type: "measure",
+          jobId,
+          sound,
+          fps: project.settings.fps,
+          assets: project.assets.map(({ id, path }) => ({ id, path })),
+          stallTimeoutMs,
+        }),
+        signal,
+        { sounds, onProgress },
+      );
+      const r = await result;
+      if (r.type !== "measured") throw new Error("render host sent an unexpected reply");
+      return { check: soundCheck(project, r), key };
+    } catch (e) {
+      throw e instanceof RenderBlockedError ? refused(e.problems, true) : e;
+    } finally {
+      sounds.close();
     }
   }
 

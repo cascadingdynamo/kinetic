@@ -89,6 +89,7 @@
     "mcp-evals.test.ts": 70,
     "mcp-look.test.ts": 138,
     "mcp-server.test.ts": 198,
+    "measure-sound.test.ts": 12,
     "modifiers.test.ts": 2,
     "render-host.test.ts": 92,
     "sound-reader.test.ts": 151

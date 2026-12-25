@@ -5,7 +5,14 @@
  * at once would take each other's places in `SoundFiles`, which then gives healthy files up. How
  * long one may take is main's to say, which sees each read from the disk.
  */
-import { mixSound, SOUND_RATE, type SoundReader, sampleAtFrame, soundNeeds } from "@kinetic/engine";
+import {
+  type MixedSound,
+  mixSound,
+  SOUND_RATE,
+  type SoundReader,
+  sampleAtFrame,
+  soundNeeds,
+} from "@kinetic/engine";
 import { SoundPrinter } from "../shared/sound-prints.js";
 import {
   MAX_OPEN,
@@ -84,6 +91,8 @@ export class ExportMix {
     private readonly files: Pick<SoundFiles, "facts" | "samples" | "close">,
     /** Told before each sound is read, so that a wait can be limited for it alone. */
     private readonly reading: () => void = () => {},
+    /** Gets each stretch before it is cut off at full level, for a `SoundMeter`. */
+    private readonly uncut?: (sides: MixedSound["uncut"]) => void,
   ) {
     this.print = new SoundPrinter(sound.length);
   }
@@ -129,7 +138,8 @@ export class ExportMix {
       const silent = Math.max(start, item.start, at);
       if (silent < Math.min(start + length, item.end)) this.silent.set(clipId, silent);
     }
-    const { left, right, cut } = mixSound(items, readers, start, length);
+    const { left, right, cut, uncut } = mixSound(items, readers, start, length);
+    this.uncut?.(uncut);
     this.cut += cut;
     this.print.add(left, right);
     this.done += length;

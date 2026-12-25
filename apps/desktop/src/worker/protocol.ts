@@ -8,6 +8,7 @@ import {
   type ClipSaid,
   type Sentence,
   type SoundItem,
+  type SoundReading,
   say,
   type Transform,
 } from "@kinetic/engine";
@@ -359,6 +360,17 @@ export type HostJob =
   /** Decodes the sound of a checked export, `samples` long, and compares it with the print of what
       was mixed (shared/sound-prints.ts). Answered with `heard`. */
   | { type: "listen"; jobId: number; size: number; samples: number; mixed: Uint8Array }
+  /** Mixes `sound`, all of a project's, as an export does, and measures it. No project code runs,
+      nothing is written. Answered with some `measuring` and one `measured`. `assets`: all of the
+      project's in their order, to name a bad one. */
+  | {
+      type: "measure";
+      jobId: number;
+      sound: ExportSound;
+      fps: number;
+      assets: { id: string; path: string }[];
+      stallTimeoutMs: number;
+    }
   /** Draw `first` to `last` for their clip errors only. From `until` on (as `Date.now()`) no new
       frame is started, but one is always drawn. Answered with a `checked` for each frame. */
   | ({
@@ -407,6 +419,9 @@ export type HostReply =
   /** `silent`: nothing in the file's sound is loud enough to be heard. `unlike`: the moments, 0.1 s
       each, where it isn't what was mixed. */
   | { type: "heard"; jobId: number; silent: boolean; unlike: number[] }
+  /** Seconds of the sound, at most ten times a second. */
+  | { type: "measuring"; jobId: number; done: number; total: number }
+  | { type: "measured"; jobId: number; reading: SoundReading; broken: BrokenSound[] }
   /** `png` is null only for a compare job without pairs; `prints` only from a compare job. */
   | { type: "strip"; jobId: number; png: Uint8Array | null; prints?: Uint8Array }
   /** One frame of `pairs` at its own size: as drawn from an export job, as decoded from a compare
@@ -439,7 +454,7 @@ export type HostReply =
       prints?: Uint8Array;
     }
   /** `problems`: what makes it unrenderable, when the worker didn't say so. `sounds`: they are the
-      sounds that stop an export, and nothing else is wrong. */
+      sounds that stop an export or a measurement, and nothing else is wrong. */
   | {
       type: "fatal";
       jobId: number;
