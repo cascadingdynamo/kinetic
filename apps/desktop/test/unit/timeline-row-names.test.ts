@@ -158,6 +158,7 @@ describe("clips that share a track", () => {
     expect(layout.height).toBe(34 + 4 * 20);
     const view = { scale: 10, offset: { x: 0, y: 0 } };
     const scene = timelineScene({
+      before: undefined,
       model,
       layout,
       view,

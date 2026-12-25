@@ -755,6 +755,47 @@ describe("PreviewWorker", () => {
     await expect(f).rejects.toThrow();
   });
 
+  describe("the components' description", () => {
+    const described = (min: number): FromWorker => ({
+      type: "loaded",
+      problems: [],
+      components: {
+        Box: {
+          source: "project",
+          props: { w: { kind: "number", default: 1, animatable: true, min } },
+        },
+      },
+    });
+
+    it("is the same object after an edit, whose answer leaves it out, until another one comes", async () => {
+      const pw = new PreviewWorker();
+      const first = pw.load(payload());
+      const w = FakeWorker.all[0] as FakeWorker;
+      w.reply(described(1));
+      const { components } = await first;
+      expect(Object.keys(components)).toEqual(["Box"]);
+      for (const background of ["#111111", "#222222"]) {
+        const edit = pw.load(payload("code-1", background));
+        w.reply({ type: "loaded", problems: [] });
+        expect((await edit).components).toBe(components);
+      }
+      const code = pw.load(payload("code-2"));
+      w.reply(described(2));
+      expect((await code).components.Box?.props.w?.min).toBe(2);
+    });
+
+    it("must come with a worker's first answer", async () => {
+      const pw = new PreviewWorker();
+      await loadedWorker(pw);
+      FakeWorker.all[0]?.onerror?.({ message: "boom", preventDefault() {} } as ErrorEvent);
+      const load = failure(pw.load(payload()));
+      expect(FakeWorker.all).toHaveLength(2);
+      FakeWorker.all[1]?.reply({ type: "loaded", problems: [] });
+      expect((await load).message).toBe("The render worker sent an invalid message");
+      expect(FakeWorker.all[1]?.terminated).toBe(true);
+    });
+  });
+
   describe("what a load sends", () => {
     const asset = (id: string, contentHash: string, kind: "image" | "font" = "image") => ({
       ...{ id, kind, contentHash, bytes: new Uint8Array(1000) },

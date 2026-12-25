@@ -96,7 +96,7 @@ it("sends what a bundle that changes String.prototype threw as a fact, and the p
   });
   const loaded = await next("loaded");
   expect(JSON.stringify(loaded)).not.toContain("FORGED");
-  const problems = problemsOf(loaded.problems, p, loaded.components);
+  const problems = problemsOf(loaded.problems, p, loaded.components ?? {});
   expect(problems.map((x) => x.message)).toContain('Component code failed to load: "b"');
   for (const x of problems) expect(x.message).not.toMatch(/\n|FORGED/);
 });

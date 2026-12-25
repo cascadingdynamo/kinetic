@@ -35,7 +35,7 @@ import { layout } from "../../layout/index.js";
 import { notifyAll } from "../../listeners.js";
 import { keepFocusAcross } from "../../look/kit/focus-modality.js";
 import { mainDocument } from "../../look/kit/host-window.js";
-import { setPageComponents } from "../../page-components.js";
+import { pageComponentFiles, pageComponents, setPageComponents } from "../../page-components.js";
 import type { Played } from "../../preview/sound/played.js";
 import { createPreviewSound } from "../../preview/sound/preview-sound.js";
 import { isSuperseded, PreviewWorker } from "../../preview/worker-client.js";
@@ -357,21 +357,23 @@ function played(s: StoreState): Played | null {
 
 /**
  * Tells main which props the open project's components declare (or null: they didn't build), for
- * the operations' component table (spec §4.1): in the app they compile only in this worker.
+ * the operations' component table (spec §4.1): in the app they compile only in this worker. An edit
+ * leaves them as they are: then nobody is told, as every reader of the table would work again.
  */
 function publishComponents(
   dir: string,
   components: Record<string, ComponentInfo> | null,
   complete: boolean,
 ): void {
+  const table = publishedTable(components, complete);
+  const files = components ? componentFiles(components) : undefined;
+  // the files too: while a component doesn't build there is no table to know an edit by
+  if (files && files === pageComponentFiles() && table === pageComponents()) return;
   // the page runs each change on its own copy first, with the same table (ui/history.ts), and
   // the Inspector reads its words and sections from it
   if (typeof window !== "undefined")
     window.kinetic?.project?.publishComponents(dir, components, complete);
-  setPageComponents(
-    publishedTable(components, complete),
-    components ? componentFiles(components) : undefined,
-  );
+  setPageComponents(table, files);
 }
 
 /** The clock's unwrapped position now (it keeps counting past the end while looping). */

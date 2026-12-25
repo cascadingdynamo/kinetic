@@ -355,6 +355,20 @@ describe("TRANSFORM_FIELDS and transformValue", () => {
 });
 
 describe("selectedClips", () => {
+  it("makes something only of the clips asked for, not of the whole project", () => {
+    let made = 0;
+    const track = {
+      get kind() {
+        made++;
+        return "visual";
+      },
+      clips: Array.from({ length: 500 }, (_, i) => ({ id: `c${i}` })),
+    };
+    const found = selectedClips({ tracks: [track] }, ["c400", "c3"]);
+    expect(found.map((c) => c.clip.id)).toEqual(["c400", "c3"]);
+    expect(made).toBe(2);
+  });
+
   const doc = {
     tracks: [
       { id: "v", kind: "visual", clips: [{ id: "a", from: 0, duration: 5, component: "Box" }] },
@@ -366,6 +380,12 @@ describe("selectedClips", () => {
     expect(selectedClips(doc, ["b", "a", "zz"]).map((c) => [c.clip.id, c.visual])).toEqual([
       ["b", false],
       ["a", true],
+    ]);
+    // the first clip of an id, however often it is asked for
+    const twice = { tracks: [{ kind: "audio", clips: [{ id: "a", n: 1 }] }, ...doc.tracks] };
+    expect(selectedClips(twice, ["a", "a"]).map((c) => [c.clip.n, c.visual])).toEqual([
+      [1, false],
+      [1, false],
     ]);
   });
   it("nothing from a document that isn't one", () => {

@@ -100,7 +100,8 @@ interface FrameRequest extends Waiter<PreviewFrame> {
   code: string;
 }
 
-/** A load's answer: the worker's problems, and the props of the components it loaded. */
+/** A load's answer: the worker's problems, and the props of the components it loaded, which are the
+    same object as long as they are the same. */
 export interface Loaded {
   problems: Problem[];
   components: Record<string, ComponentInfo>;
@@ -126,6 +127,8 @@ export class PreviewWorker {
   private worker: Worker | undefined;
   /** What `worker` was sent last and still has: it needs that again only when it has changed. */
   private has: Pick<LoadPayload, "componentCode" | "assets"> | undefined;
+  /** What `worker` told of its components: the same object until it tells anew. */
+  private components: Record<string, ComponentInfo> | undefined;
   private payload: LoadPayload | undefined;
   private activation: { id: number; accepted: boolean } | undefined;
   private readonly skip = new Set<string>();
@@ -254,6 +257,7 @@ export class PreviewWorker {
     const worker = new Worker("render-worker.js", { type: "module" });
     this.worker = worker;
     this.has = undefined;
+    this.components = undefined;
     this.picture = pictureOf(null);
     this.drew = false;
     worker.onmessage = (e: MessageEvent<FromWorker>) => {
@@ -429,13 +433,16 @@ export class PreviewWorker {
         this.guard();
         return;
       case "loaded": {
+        this.components = m.components ?? this.components;
+        const { components } = this;
+        if (!components) throw new PreviewRenderError("The render worker sent an invalid message");
         const e = this.expecting.shift();
         if (e?.kind === "load") {
           // made here, not in the worker, whose component code could change the words
-          const { problems, projectLoaded } = checkLoad(m.problems, e.project, m.components);
+          const { problems, projectLoaded } = checkLoad(m.problems, e.project, components);
           // A failed reload keeps drawing the previous valid project, without editable handles.
           if (projectLoaded) this.picture = pictureOf(e.project);
-          for (const w of e.waiters) w.resolve({ problems, components: m.components });
+          for (const w of e.waiters) w.resolve({ problems, components });
         }
         this.guard();
         return;

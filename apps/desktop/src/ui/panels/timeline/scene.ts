@@ -16,7 +16,7 @@
  * so a zoomed-in Timeline still says what each clip is.
  */
 
-import type { ClipLabel } from "@kinetic/project";
+import { type ClipLabel, sameDocument } from "@kinetic/project";
 import { keySchema } from "../../editing/key-schema.js";
 import { keyShape } from "../../editing/keyframes.js";
 import { KEY_ROW_HEIGHT } from "../../look/kit/timeline-geometry.js";
@@ -117,6 +117,8 @@ export interface SceneInput {
   selected: ReadonlySet<string>;
   selectedKeys?: ReadonlySet<string>;
   schema?: ReturnType<typeof keySchema>;
+  /** The scene drawn last: what is drawn as it was keeps its object. */
+  before: Scene | undefined;
 }
 
 const builtins = keySchema(null);
@@ -218,7 +220,21 @@ export function timelineScene(o: SceneInput): Scene {
       keyRows,
     });
   }
-  return { lanes, clips, height: layout.height };
+  return {
+    lanes: kept(o.before?.lanes, lanes),
+    clips: kept(o.before?.clips, clips),
+    height: layout.height,
+  };
+}
+
+/** `now`, with the object of `before` wherever it says the same: a memoised clip or header is then
+    not drawn again, so a step of a drag draws the dragged clip and not every clip on screen. */
+function kept<T extends { readonly id: string }>(before: readonly T[] = [], now: readonly T[]) {
+  const was = new Map(before.map((d) => [d.id, d]));
+  return now.map((d) => {
+    const old = was.get(d.id);
+    return old && sameDocument(old, d) ? old : d;
+  });
 }
 
 function addMark(row: DrawnKey[], mark: DrawnKey, selected: ReadonlySet<string> | undefined): void {

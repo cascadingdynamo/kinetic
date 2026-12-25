@@ -179,8 +179,30 @@ it("a drag imports no code, loads no file, takes no canvas, and still says what 
   expect(fontsDrawn).toEqual(Array(20).fill(["sans"]));
   expect(canvases.length).toBeLessThanOrEqual(1);
   expect(problems("load-failed").map((p) => p.length)).toEqual(Array(21).fill(1));
+  // the same code has the same props: they are told once
+  expect(answers.flatMap((m) => (m.type === "loaded" ? ["components" in m] : []))).toEqual([
+    true,
+    ...Array(20).fill(false),
+  ]);
   expect(problems("asset-failed")).toEqual(
     Array(21).fill([expect.objectContaining({ id: "bad", as: "a font", index: 2 })]),
+  );
+});
+
+it("says with every edit that the components' props couldn't be told", async () => {
+  components.set("Odd", {
+    ...shows,
+    get props(): never {
+      throw new Error("no props");
+    },
+  } as ComponentDef<object>);
+  load([]);
+  change([]);
+  change([]);
+  await answered(3);
+  components.delete("Odd");
+  expect(problems("describe-failed")).toEqual(
+    Array(3).fill([{ form: "describe-failed", thrown: "no props" }]),
   );
 });
 

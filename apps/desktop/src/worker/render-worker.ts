@@ -112,8 +112,15 @@ interface Loaded extends Files {
 }
 let loaded: Loaded | undefined;
 /** What the last `load` brought, for the edits after it: importing the code again would keep it twice,
-    as a worker never gives a module back. `files`: their bytes only until they are read. */
-let brought: { code: ReturnType<typeof loadComponents>; files: LoadAsset[] | Files } | undefined;
+    as a worker never gives a module back. `files`: their bytes only until they are read. `untold`: once
+    the components' props were told, what was wrong with that. */
+let brought:
+  | {
+      code: ReturnType<typeof loadComponents>;
+      files: LoadAsset[] | Files;
+      untold?: WorkerProblem[];
+    }
+  | undefined;
 // A failed reload keeps drawing the last valid project, whose handles cannot edit the new one.
 let current = false;
 
@@ -235,13 +242,18 @@ async function load(m: Extract<ToWorker, { type: "load" | "project" }>): Promise
     for (const [hash, face] of before?.faces ?? [])
       if (!files.faces.has(hash)) scope.fonts.delete(face);
   }
-  let info: Record<string, ComponentInfo> = {};
-  try {
-    info = describeComponents(components, sources);
-  } catch (e) {
-    problems.push({ form: "describe-failed", thrown: messageOf(e) });
+  let info: Record<string, ComponentInfo> | undefined;
+  if (!brought.untold) {
+    info = {};
+    brought.untold = [];
+    try {
+      info = describeComponents(components, sources);
+    } catch (e) {
+      brought.untold.push({ form: "describe-failed", thrown: messageOf(e) });
+    }
   }
-  post({ type: "loaded", problems, components: info });
+  problems.push(...brought.untold);
+  post({ type: "loaded", problems, ...(info ? { components: info } : {}) });
 }
 
 function newLayer(width: number, height: number) {

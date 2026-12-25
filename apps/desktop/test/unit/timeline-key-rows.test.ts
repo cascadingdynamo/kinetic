@@ -61,6 +61,7 @@ function draw(open: boolean, scale = 5, x = 0, selectedKeys = new Set(["c"]), so
   const view = { scale, offset: { x, y: 0 } };
   const layout = layoutLanes(source, TIMELINE_DIMS, new Set(open ? ["title"] : []));
   const scene = timelineScene({
+    before: undefined,
     model: source,
     layout,
     view,

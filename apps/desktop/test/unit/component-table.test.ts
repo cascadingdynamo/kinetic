@@ -101,6 +101,12 @@ describe("componentTable", () => {
     }
   });
 
+  it("builds one table for one description, so that its identity says whether anything changed", () => {
+    const info = describeComponents(registry);
+    expect(componentTable(info)).toBe(componentTable(info));
+    expect(componentTable(describeComponents(registry))).not.toBe(componentTable(info));
+  });
+
   it("leaves out a component whose description it can't read (the data comes from component code)", () => {
     const table = componentTable({
       Good: { source: "project", props: { a: { kind: "number", default: 0, animatable: true } } },
