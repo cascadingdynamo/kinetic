@@ -274,7 +274,7 @@ describe.skipIf(process.platform === "win32")("the app a run starts", () => {
 process.stdin.once("data", () => { throw new Error("crash"); });
 const about = { kinetic: "v1", effort: "", app: { name: "fake", version: "1" } };
 await runEvals({
-  names: ["find-a-clip", "find-a-clip"], limit: 5, each: 0.1, about, say: () => {},
+  names: ["find-a-clip", "find-a-clip"], limit: 5, each: () => 0.1, about, say: () => {},
   results: ${JSON.stringify(join(results, "saved"))},
   run: (name, task, budget) => runTask(${JSON.stringify(app)}, ${JSON.stringify(base)}, name, task, budget, ${JSON.stringify(WAITS)}),
 });
