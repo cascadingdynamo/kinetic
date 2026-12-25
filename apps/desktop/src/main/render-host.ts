@@ -1358,7 +1358,9 @@ export class RenderHost {
     const refused = (problems: Problem[], sounds: boolean) =>
       new RenderBlockedError(problems, p.json, sounds, "The sound can't be measured");
     if (signal?.aborted) throw abortError();
-    if (p.json === null) throw refused(p.problems, false);
+    const loadErrors = p.problems.filter((x) => x.severity === "error");
+    // a file that is only `null` was read, and validating says what is wrong with it
+    if (p.json === null && loadErrors.length > 0) throw refused(p.problems, false);
     const { project, problems } = validateProject(p.json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
     // which components there are only the worker knows
     if (!project)
@@ -1369,10 +1371,18 @@ export class RenderHost {
     const sound = soundOf(project);
     if (!sound) return { check: soundCheck(project, null), key: soundKey(project, {}) };
     const heard = new Set(sound.items.map((item) => item.clipId));
-    const wrong = problems.filter(
-      ({ code, clipId = "" }) =>
-        (code === "unknown-asset" || code === "asset-kind-mismatch") && heard.has(clipId),
-    );
+    const used = new Set(sound.items.map((item) => item.asset));
+    const wrong = [
+      ...problems.filter(
+        ({ code, clipId = "" }) =>
+          (code === "unknown-asset" || code === "asset-kind-mismatch") && heard.has(clipId),
+      ),
+      // the page finds a file that is gone or can't be read itself, but not that its path is refused
+      ...loadErrors.filter(
+        ({ code, asset = "" }) =>
+          code !== "missing-asset-file" && code !== "unreadable-asset-file" && used.has(asset),
+      ),
+    ];
     if (wrong.length > 0) throw refused(wrong, true);
     const { stallTimeoutMs } = this.limits;
     // a disk that is gone can keep this for good

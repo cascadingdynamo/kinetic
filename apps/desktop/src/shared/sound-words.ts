@@ -70,7 +70,7 @@ const helps = (problem: SoundProblem, again: Sentence): Sentence => {
 };
 const JOBS = {
   export: { cannot: say`The export can't use`, again: say`export again` },
-  measure: { cannot: say`The sound can't be measured without`, again: say`measure again` },
+  measure: { cannot: say`Measuring needs`, again: say`measure again` },
 };
 
 /** What stops an export or a measurement (`job`), by asset id, in the project's order, each with what

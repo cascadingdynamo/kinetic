@@ -10,6 +10,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -31,7 +32,7 @@ import { failureOf } from "../../src/main/mcp/export-file.js";
 import { refusalText } from "../../src/main/mcp/run-tool.js";
 import { exportTool } from "../../src/main/mcp/tools/export.js";
 import * as mp4 from "../../src/main/mp4-check.js";
-import type { LoadedProject } from "../../src/main/project-folder.js";
+import { type LoadedProject, loadProjectFolder } from "../../src/main/project-folder.js";
 import { RenderHost } from "../../src/main/render-host.js";
 import { PreviewRecovery, RenderRecovery, recoveryFile } from "../../src/main/render-recovery.js";
 import * as waves from "../../src/main/waveform-files.js";
@@ -2151,6 +2152,46 @@ it.each([
   expect(sounds).toBe(true);
   expect(problems.map((x) => x.code)).toEqual([code]);
   expect(jobs).toEqual([]);
+});
+
+/** What `loadProjectFolder` reads of a folder with this project.json. */
+const loadedFrom = (json: unknown) => {
+  const dir = join(page.profile, "project");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "project.json"), JSON.stringify(json));
+  return loadProjectFolder(dir, {
+    bundle: async () => ({ code: "", files: [], problems: [] }),
+  });
+};
+
+it("says of a project.json that is only null what is wrong with it", async () => {
+  const { problems } = await refusal(await loadedFrom(null));
+  expect(problems.map((x) => x.message)).toEqual(["Project must be a JSON object"]);
+});
+
+it("says that a heard sound is outside the project folder, and no more", async () => {
+  const jobs = measuringPage();
+  const { json } = sounding();
+  const asset = (path: string, id = "s") => ({ id, type: "audio", path });
+  // no clip uses the second one
+  const assets = [asset("../s.wav"), asset("../unheard.wav", "u")];
+  const { sounds, problems } = await refusal(await loadedFrom({ ...(json as Doc), assets }));
+  expect(sounds).toBe(true);
+  expect(problems.map((x) => x.message)).toEqual([
+    'asset path must stay inside the project folder: "../s.wav" (asset "s")',
+  ]);
+  expect(jobs).toEqual([]);
+});
+
+// making a link needs a right that Windows accounts may lack
+it.skipIf(process.platform === "win32")("says the same of a link that leads out", async () => {
+  const { json } = sounding();
+  mkdirSync(join(page.profile, "project"));
+  symlinkSync(join(page.profile, "s.wav"), join(page.profile, "project", "s.wav"));
+  const { problems } = await refusal(await loadedFrom(json));
+  expect(problems.map((x) => x.message)).toEqual([
+    'asset path must stay inside the project folder: "s.wav" (asset "s")',
+  ]);
 });
 
 it("names a sound that the page can't use, and nothing else that is wrong", async () => {
