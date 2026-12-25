@@ -1,7 +1,7 @@
 /**
  * What `npm run measure:export-smooth` makes of its numbers. The limits were set before the first
- * measurement. From the export design (docs/superpowers/specs/2026-12-21-m4-export-design.md, "Not
- * tested"): slow frames (95th percentile) within 20 ms or 1.5 times those without an export, at
+ * measurement. From the export design (docs/superpowers/specs/2026-12-21-m4-export-design.md, Task
+ * 1): slow frames (95th percentile) within 20 ms or 1.5 times those without an export, at
  * most one frame over 100 ms a minute, main's lag (99th percentile) under 50 ms. The design names
  * none for the two others, so they take the repository's own: the frame after an input ends within
  * 50 ms (the Timeline's frame ceiling, frame-ceiling.ts), and the Preview's next picture comes within two
@@ -45,11 +45,13 @@ export function median(values: readonly number[]): number {
 
 /** Too few say nothing: a drag shows a new picture only where the playhead moves. */
 const FEWEST = 10;
-const p95 = (values: readonly number[]) =>
+export const p95 = (values: readonly number[]) =>
   values.length < FEWEST ? Number.NaN : percentile(values, 0.95);
 const plays = (s: Stretch) => s.kind === "play" || s.kind === "whole";
+export const FRAME = { name: "frame p95", of: (s: Stretch) => p95(s.gaps), floor: 20, times: 1.5 };
+export const LAG = { name: "main lag p99", of: (s: Stretch) => s.mainLag, floor: 50, times: 0 };
 export const MEASURES = [
-  { name: "frame p95", of: (s: Stretch) => p95(s.gaps), floor: 20, times: 1.5 },
+  FRAME,
   {
     name: "paint p95",
     of: (s: Stretch) => (plays(s) ? p95(s.painted) : Number.NaN),
@@ -58,8 +60,8 @@ export const MEASURES = [
   },
   { name: "input p95", of: (s: Stretch) => p95(s.inputs), floor: 50, times: 1.5 },
   { name: "picture p95", of: (s: Stretch) => p95(s.pictures), floor: 2000 / 30, times: 1.5 },
-  { name: "main lag p99", of: (s: Stretch) => s.mainLag, floor: 50, times: 0 },
-] as const;
+  LAG,
+];
 
 /**
  * "ok": the median with an export is within the limit, and so is every round but one. "worse": it

@@ -1,6 +1,6 @@
 # M4: export from the app
 
-**Status:** approved (owner, 2026-12-21), see [Decisions](#decisions-owner-2026-12-21). Tasks 2 to 7 are built. Covers #440, #441, #442, #65, #308 and #47. #64 waits for a signed Mac app.
+**Status:** approved (owner, 2026-12-21), see [Decisions](#decisions-owner-2026-12-21). Tasks 2 to 7 are built; Task 1 is [measured](#task-1-measure-long-exports-441), with the app's memory over its limits. Covers #440, #441, #442, #65, #308 and #47. #64 waits for a signed Mac app.
 
 ## In short
 
@@ -15,7 +15,7 @@ After this:
 - When it is done, one click shows the file in its folder or plays it. When it fails, the app says what happened and what to do.
 - A half-written video never has the final name, and an existing file is replaced only after a clear yes.
 
-Most of the hard part exists. The command line and agents already export to disk piece by piece and check the result. The app has never used that code. **#441 is mostly done** (PR #600); what is left is proving it at 10 and 30 minutes and with sound.
+Most of the hard part exists. The command line and agents already export to disk piece by piece and check the result. The app has never used that code. **#441 is mostly done** (PR #600): at 10 and 30 minutes every frame is in the file, the sound is in place and editing stays within this design's limits. The app's memory goes over its limits, also when as much is edited with no export at all: the Preview takes more the longer a project is edited, and an export adds about 0.4 GB ([Task 1](#task-1-measure-long-exports-441)).
 
 ## What exists
 
@@ -181,7 +181,8 @@ On 100 MB test disks, APFS and exFAT gave the same results:
 
 ## Not tested
 
-- **Real 10 and 30 minute exports:** memory, speed, size against the estimate, and smooth editing meanwhile. A harness is written and builds but was **not run**, because it opens a window. Pass: memory grows under 100 MB between the first and last quarter and peaks under 1.5 GB; the editor window's slow frames (95th percentile) stay within 20 ms or 1.5 times idle; at most one frame over 100 ms a minute; main process lag under 50 ms (99th percentile); every frame present. Its window is a stand-in, so Task 7 repeats this in the real editor.
+- **Long exports of a real project,** of a heavy one, and on a second computer. [Task 1](#task-1-measure-long-exports-441) measured a light, made-up project on one fast Mac.
+- **What the pictures of a long export show.** Its frames were counted, not compared with drawn ones.
 - **The encoder check's fallback with a real encoder.** The check itself runs with the computer's encoder in every real export the tests make, on all three systems, and took 0.22 to 0.31 s at 1080 × 1920 on one Mac (9 command line exports, no sound). That a first try which refuses, breaks or hangs leads to one without the graphics hardware, and that the export then encodes that way, is tested with stand-in encoders only (`apps/desktop/test/unit/encoder-check.test.ts`).
 - **A drive really pulled out by hand,** on any system: a disk detached by force stood in for it, and copies of a disk for what is left on it. On Windows and Linux neither was tried. The message there doesn't depend on the error's code alone, but on whether the folder is still there.
 - **A video open in a player on Windows:** a test opens it without sharing (`apps/desktop/test/unit/app-export.test.ts`) and runs only on Windows. On a Mac the same message was tried with a locked file.
@@ -192,8 +193,74 @@ On 100 MB test disks, APFS and exFAT gave the same results:
 Each is one PR. The job list comes from the import design's Task 3, which is built first. Changes to `encoder.ts` here and in the sound design's Task 6 take turns.
 
 ### Task 1: measure long exports (#441)
-Run the harness at 10 and 30 minutes, add a long case to the stress tests and fix what misses. Writing to disk is already built, so this is what is left of #441. Depends on nothing. The sound design's Task 9 repeats it with sound.
+Measure exports of 10 and 30 minutes and fix what misses. Writing to disk is already built, so this is what is left of #441. Depends on nothing. The sound design's Task 9 repeats it with a real project.
 **Risk:** Medium. It may change the stream or time limits that every export uses.
+
+Pass: memory grows under 100 MB between the first and last quarter and peaks under 1.5 GB; the editor window's slow frames (95th percentile) stay within 20 ms or 1.5 times those without an export; at most one frame over 100 ms a minute; main process lag under 50 ms (99th percentile); every frame present, and the beats of the sound in place.
+
+The 1.5 GB was set for something smaller than the app. The harness it was written for, never run, had a stand-in window that only painted a canvas, not the editor. It added up the resident memory of that window, the main process, the GPU process and the render host, and allowed 1,500 MB of 10^6 bytes. The measurement below reads the physical footprint of the real editor, in MB of 2^20 bytes, and holds it to 1,536 of them (the harness's 1,500 are 1,431). The limit stays until the owner decides whether it is the right one for the real editor.
+
+**Result (2026-12-24, measured on fac149d7): the file and the editing hold every limit at both lengths, the app's memory neither of its two.** `npm run measure:export-long`: 1080 × 1920 at 30 fps, moving shapes, a sound over the whole length, on an Apple M5 Pro with 15 cores. The app was edited from the first second of the export to the saved file; just before the check at the end it waited for up to 3 seconds, so that editing falls into the check too, though that stretch partly runs on after the file is saved. Each column is one run; the slow frames are the highest of the export's first seconds, its drawing, the check at its end and all of it.
+
+| Measure | Limit | 10 min | 10 min | 10 min | 30 min | 30 min |
+|---|---|---|---|---|---|---|
+| Memory, last quarter against the first (MB) | under 100 more | **111** | **125** | **140** | **284** | **384** |
+| Memory, highest (MB) | under 1,536 | **1,877** | **1,894** | **1,761** | **2,350** | **2,466** |
+| Slow frames, playing (ms; limit) | 20 or 1.5 times | 19.4 (28.6) | 19.3 (28.6) | 19.9 (29.4) | 20.1 (30.1) | 20.0 (29.9) |
+| Slow frames, scrubbing (ms; limit) | 20 or 1.5 times | 18.4 (26.7) | 18.0 (26.7) | 18.8 (27.8) | 19.6 (28.6) | 19.3 (28.2) |
+| Slow frames, dragging a clip (ms; limit) | 20 or 1.5 times | 25.9 (32.4) | 22.6 (33.6) | 25.6 (34.5) | 26.0 (38.7) | 27.4 (36.4) |
+| Slow frames, typing (ms; limit) | 20 or 1.5 times | 17.7 (26.7) | 18.4 (26.6) | 19.6 (27.6) | 18.7 (28.5) | 18.7 (27.9) |
+| Frames over 100 ms, all editing | one a minute | 0 in 1.2 min | 0 in 1.2 min | 0 in 1.2 min | 0 in 3.9 min | 0 in 3.6 min |
+| Main process lag (ms) | under 50 | 10.0 | 10.1 | 13.7 | 11.4 | 12.7 |
+| Frames in the file | all | 18,000 | 18,000 | 18,000 | 54,000 | 54,000 |
+| First and last beat | 1 sample off | 0 | 0 | 0 | 0 | 0 |
+| From Export to the saved file (s) | none | 77 | 78 | 78 | 242 | 229 |
+| of that, the check at the end (s) | none | 1.7 | 1.8 | 2.2 | 5.4 | 5.2 |
+| Size, and what the app reckons with (MB) | none | 20 (473) | 20 (473) | 20 (473) | 60 (1,418) | 60 (1,418) |
+| Load during the export, median (range) | | 10.5 (9.9 to 11.2) | 7.9 (6.9 to 8.7) | 8.1 (7.7 to 12.0) | 9.6 (6.6 to 12.3) | 9.1 (6.9 to 10.8) |
+
+| Memory (MB), first quarter → last | 10 min | 10 min | 10 min | 30 min | 30 min |
+|---|---|---|---|---|---|
+| Page with its workers | 834 → 929 | 849 → 944 | 709 → 835 | 1,073 → 1,304 | 1,058 → 1,414 |
+| Render host (draws the video) | 238 → 246 | 231 → 238 | 243 → 239 | 247 → 268 | 241 → 269 |
+| GPU | 353 → 345 | 347 → 371 | 355 → 349 | 348 → 365 | 350 → 355 |
+| Main (writes the file) | 141 → 141 | 147 → 139 | 143 → 142 | 141 → 145 | 144 → 149 |
+| Other | 125 → 123 | 123 → 123 | 122 → 122 | 122 → 123 | 121 → 123 |
+
+A fourth run of 10 minutes, after the last change to the test, was closer: 102 MB more and 1,676 MB at most. Everything else in it held.
+
+What the export adds, from the last look before Export to the look with the highest total (the fourth run of 10 minutes is in it too). The kinds don't quite add up, as the total counts shared memory once.
+
+| Memory (MB) | 10 min | 10 min | 10 min | 10 min | 30 min | 30 min |
+|---|---|---|---|---|---|---|
+| Whole app, before → highest | 1,397 → 1,877 | 1,417 → 1,894 | 1,219 → 1,761 | 1,248 → 1,676 | 1,530 → 2,350 | 1,499 → 2,466 |
+| More by then | 480 | 477 | 542 | 427 | 820 | 967 |
+| of that, render host | 275 | 275 | 277 | 271 | 284 | 322 |
+| GPU | 80 | 118 | 77 | 70 | 101 | 82 |
+| Main | 34 | −10 | 47 | 16 | 11 | 35 |
+| Other | 5 | 4 | 0 | 3 | −1 | 4 |
+| Page with its workers | 89 | 95 | 144 | 71 | 428 | 527 |
+| **Highest total without the page** | 906 | 926 | 950 | 902 | 971 | 964 |
+
+And the same editing with no export, from the ninth round on, for as many rounds as fit beside one (9 rounds in 83 seconds and 26 in 238; two runs each, made for this comparison and not part of the command):
+
+| Memory (MB) | Beside 10 min | As long without | Beside 30 min | As long without |
+|---|---|---|---|---|
+| Page, highest against just before | 73 to 147 more | 215 and 360 more | 434 and 543 more | 497 and 530 more |
+| Page, last quarter against the first | 95 to 126 more | 103 and 288 more | 231 and 357 more | 222 and 309 more |
+| Whole app, last quarter against the first | 102 to 140 more | 119 and 280 more | 284 and 384 more | 226 and 318 more |
+| Whole app, highest | 1,676 to 1,894 | 1,632 and 1,635 | 2,350 and 2,466 | 1,977 and 2,105 |
+
+- **The peak is the editor and the export together.** The app was at 1.2 to 1.5 GB before Export was pressed, after about 75 seconds of editing. Apart from the page, 356 to 440 MB came on top, most of it the render host. At 10 minutes that is most of the rise; at 30 the page's own growth is the larger part. In one extra run nobody edited during a 10 minute export: 1,178 MB at most, and less in the last quarter than in the first.
+- **The growth is the Preview's, not the export's.** Without the page, the app took at most 52 MB more in the last quarter, at both lengths. With no export at all the page grew as much, at 10 minutes even more, and the whole app went over both limits too. So no change to the export alone can bring the app within them.
+- **At 10 minutes the growth is only just over.** The first quarter starts when Export is pressed, while the render host is still starting. Without its first 5 seconds, the four runs have 93, 121, 132 and 94 MB more, so two are under 100. At 30 minutes it makes no difference (277 and 378), and the highest total is clearly over at both.
+- **Fewer frames were painted at times while playing beside a 30 minute export.** The limit on the frames really painted, which isn't one of this design's three (see Task 7), was passed in 13 of 52 rounds beside the two 30 minute exports (up to 42.9 ms, limits 35.6 and 34.9) and in 2 of 24 without. The medians are within it (25.1 and 24.4 ms beside an export, 23.8 and 23.2 without), so the tool's verdict is "unclear" in both runs. At 10 minutes it was 1 of 38 beside and 2 of 48 without. The cause wasn't looked into.
+- **The Preview keeps memory for good,** with and without an export. Every step of a drag and every typed value hands its worker the whole project, and the worker imports the components' code again ([#211](https://github.com/cascadingdynamo/kinetic/issues/211)). A worker never gives back a module it has imported. About 990 such steps (eight drags, 18 seconds) left about 140 MB that a forced collection didn't free, with 52 KB of code; when the worker used the module it had, they left nothing.
+- **A project with a font loses more:** each step adds the font once more and keeps it. With one font of 420 KB, two drags (4 seconds) left about 135 MB. The project measured above has no font.
+- **Closing both leaks isn't enough at 30 minutes.** Tried in one run each, not built: 10 minutes held both limits, just (15 MB more, 1,519 MB at most); 30 minutes didn't (135 MB more, 1,916 MB at most). The rest is memory that is no longer used but not collected yet: each step makes much of it, and the browser engine takes its time. With both leaks closed and a collection forced after every four rounds of editing, the page was back at 219 to 236 MB each time, 16 rounds long.
+- **Dragging passes only by the "1.5 times",** as in Task 7: it is over 20 ms without an export too.
+- **What this doesn't show:** one fast Mac, one light project without pictures or fonts, whose video is far smaller than the app reckons with. A heavy project draws about 20 frames a second (Task 7), so 30 minutes of it would take 45. The window was hidden, at 60 Hz, the sound went to an output without a device, and every drag ended with Escape. In the check at the end of a 10 minute export there is only time for playing. What the pictures in the file show was not compared with anything: its frames were counted by their times, and the app's own check compares none in a video this long either.
+- **Not part of the stress tests:** a run takes 4 to 7 minutes, and memory is read only on a Mac.
 
 ### Task 2: export a range from the CLI and MCP
 `first` and `last` through `exportMp4`, the options, the approval text and the generated docs. Depends on nothing.
