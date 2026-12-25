@@ -3,7 +3,9 @@ import { resolve } from "node:path";
 import { SOUND_RATE } from "@kinetic/engine";
 import { expect, it } from "vitest";
 // @ts-expect-error plain .mjs script
-import { askedRun } from "../../../../scripts/export-long.mjs";
+import { askedRun, runEnv } from "../../../../scripts/export-long.mjs";
+// @ts-expect-error plain .mjs script
+import { buildMode } from "../../build-defines.mjs";
 import { around, beats, findBeats } from "../helpers/beats.js";
 import { type LongRun, type LongStretch, longReport } from "../helpers/long-report.js";
 import type { TimedLook } from "../helpers/memory-watch.js";
@@ -17,6 +19,14 @@ it("takes lengths in whole minutes, and refuses others", () => {
   for (const wrong of ["0", "1.5", "10,", "x"])
     expect(() => askedRun(["--minutes", wrong]), wrong).toThrow("--minutes");
   expect(() => askedRun(["--rounds", "2"])).toThrow();
+});
+
+it("measures the build that ships, whatever the shell asks for", () => {
+  for (const shell of [{}, { KINETIC_PACKAGE_BUILD: "0", NODE_ENV: "development" }]) {
+    const env = runEnv({ minutes: [30] }, { PATH: "/bin", ...shell });
+    expect(buildMode(env)).toEqual({ nodeEnv: "production", strictStrings: false });
+    expect(env).toMatchObject({ PATH: "/bin", KINETIC_EXPORT_LONG: '{"minutes":[30]}' });
+  }
 });
 
 it("finds a beat that is late or quiet, also over a tone", () => {
