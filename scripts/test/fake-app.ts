@@ -1,6 +1,7 @@
 /** What a packaged app has in it, small enough to make in a test: its app.asar and notices. */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { STARTER_FONTS } from "../../apps/desktop/src/shared/starter-fonts.js";
 
 /** The packaged UI bundle: React's production build (issue #40). */
 export const UI_PRODUCTION =
@@ -50,3 +51,8 @@ export function asar(files: string[], contents: Record<string, string | null> = 
   json.copy(head, 16);
   return Buffer.concat([head, ...data]);
 }
+
+/** The starter fonts' files, each with its licence, under the app's resources. */
+export const STARTER_FONT_FILES = [
+  ...new Set(STARTER_FONTS.flatMap((f) => [f.font, f.licence].map((p) => `${f.resource}/${p}`))),
+];
