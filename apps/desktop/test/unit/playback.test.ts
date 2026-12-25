@@ -1230,6 +1230,33 @@ describe("the component table the Preview publishes to main (spec §4.1)", () =>
     expect(page.pageComponentFiles()?.get("Box")).toBe("components/B.ts");
   });
 
+  it("publishes a table once, however many edits come after it, and again after a failure", async () => {
+    const page = await import("../../src/ui/page-components.js");
+    const heard = vi.fn();
+    const off = page.subscribePageComponents(heard);
+    const loads = asked.length;
+    published.length = 0;
+    loadAnswer = () => Promise.resolve({ problems: [], components: box });
+    for (let i = 0; i < 5; i++) await reload();
+    expect(asked.length - loads).toBe(5);
+    expect(published).toEqual([["/p", box, true]]);
+    expect(heard).toHaveBeenCalledTimes(1);
+    const problem = { severity: "error", code: "component-build", message: "x", path: [] };
+    loadAnswer = () => Promise.resolve({ problems: [problem], components: box });
+    await reload();
+    expect(published.at(-1)).toEqual(["/p", box, false]);
+    loadAnswer = () => Promise.reject(new Error("stalled"));
+    await reload();
+    loadAnswer = () => Promise.resolve({ problems: [], components: box });
+    await reload();
+    expect(published.slice(2)).toEqual([
+      ["/p", null, false],
+      ["/p", box, true],
+    ]);
+    expect(page.pageComponents()?.has("Box")).toBe(true);
+    off();
+  });
+
   it("publishes none when the load fails", async () => {
     loadAnswer = () => Promise.reject(new Error("stalled"));
     await reload();

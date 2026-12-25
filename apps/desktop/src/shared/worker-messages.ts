@@ -151,14 +151,15 @@ function valid(m: FromWorker, picture: Picture, files?: Set<string>): boolean {
       return (
         Array.isArray(m.problems) &&
         m.problems.every((w) => problem(w, known)) &&
-        record(m.components) &&
-        Object.values(m.components).every(
-          (c) =>
-            c &&
-            (c.source === "project" || c.source === "builtin") &&
-            (c.file === undefined || known(c.file)) &&
-            record(c.props),
-        )
+        (m.components === undefined ||
+          (record(m.components) &&
+            Object.values(m.components).every(
+              (c) =>
+                c &&
+                (c.source === "project" || c.source === "builtin") &&
+                (c.file === undefined || known(c.file)) &&
+                record(c.props),
+            )))
       );
     case "drawing":
       return clips.has(m.clipId) && text(m.component);

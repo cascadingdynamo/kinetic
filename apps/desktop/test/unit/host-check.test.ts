@@ -118,6 +118,15 @@ const words = (
       : say`${quoted(`${clipId} at ${frame}`)}`,
 });
 
+it("stops at a load's answer without the components' description", () => {
+  start({ first: 4, last: 6 });
+  worker().say({ type: "loaded", problems: [] });
+  expect(replies.at(-1)).toMatchObject({
+    type: "fatal",
+    message: "The render worker sent an invalid message",
+  });
+});
+
 it("draws the whole range in one worker, and tells each frame's errors", () => {
   start({ first: 4, last: 6, skip: ["old"] });
   expect(worker().got[1]).toEqual({
