@@ -11,6 +11,9 @@ import { pathToFileURL } from "node:url";
 import { type EvalTask, REPO } from "./load-task.js";
 import type { Score } from "./score.js";
 
+/** What one task may cost, in US dollars: one that goes astray doesn't spend the whole limit. */
+export const MAX_TASK_USD = 1;
+
 /** What a saved file says. */
 export interface Saved {
   at: string;
@@ -26,8 +29,13 @@ export interface Saved {
   /** All runs' tokens. Missing in records made before it was added. */
   tokens?: Score["tokens"];
   stopped?: string;
-  /** `definition`: see `definitionOf`. */
-  scores: (Omit<Score, "faults"> & { definition: string; faults?: string[] })[];
+  /** `definition`: see `definitionOf`. `budget_usd`: what the run was given at most. Missing in
+      records made before it was kept. */
+  scores: (Omit<Score, "faults"> & {
+    definition: string;
+    budget_usd?: number;
+    faults?: string[];
+  })[];
 }
 
 export const RESULTS = join(import.meta.dirname, "results");
@@ -76,15 +84,21 @@ const conditionsOf = (r: Saved) => [
   `a limit of $${r.limit_usd}`,
 ];
 
+/** Whether what was left of the round's limit ended a run, and not the task's own cap: then it says
+    nothing about the task. */
+const cutOff = ({ ended, budget_usd = MAX_TASK_USD }: Saved["scores"][number]) =>
+  ended === "error_max_budget_usd" && budget_usd < MAX_TASK_USD;
+
 /** Holds a round against the baseline. A task that failed is judged by the runs of it that follow. */
 export function compare(
   round: Saved,
   baseline: readonly Saved[],
-): { lines: string[]; regressed: boolean } {
+): { lines: string[]; regressed: boolean; unsettled: boolean } {
   const lines: string[] = [];
   const changed: string[] = [];
   const unknown: string[] = [];
   let regressed = false;
+  let unsettled = false;
   let failed = 0;
   let now = 0;
   let was = 0;
@@ -96,14 +110,18 @@ export function compare(
     const at = runs.findIndex((s) => !s.passed);
     if (at >= 0) {
       failed++;
-      const repeats = runs.slice(at + 1);
+      const repeats = runs.slice(at + 1).filter((s) => !cutOff(s));
       const again = repeats.filter((s) => !s.passed).length;
       if (again > 0) {
         regressed = true;
         lines.push(`REGRESSION  ${task}: it failed, and again in ${again} of ${repeats.length}.`);
-      } else if (repeats.length < 2)
-        lines.push(`Not settled  ${task}: it failed and wasn't repeated twice. Run it again.`);
-      else lines.push(`${task} failed once and passed both repeats: no regression.`);
+      } else if (repeats.length < 2) {
+        unsettled = true;
+        const why = runs.some(cutOff) ? ": the round's limit cut a run off" : "";
+        lines.push(
+          `Not settled  ${task}: it failed and wasn't repeated twice${why}. Run it again.`,
+        );
+      } else lines.push(`${task} failed once and passed both repeats: no regression.`);
     }
     const [first] = runs;
     const known = baseline.flatMap((r) => r.scores.filter((s) => s.task === task));
@@ -150,7 +168,7 @@ export function compare(
     lines.push(
       `Conditions differ: ${differ.join("; ")}. When that needs a new baseline: docs/guide/ax.md, Measured.`,
     );
-  return { lines, regressed };
+  return { lines, regressed, unsettled };
 }
 
 // shortcut: not every file an answer comes from (the engine's words for components, the drawing of
