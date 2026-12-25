@@ -1,7 +1,14 @@
 /** The memory measurement's result as Markdown: medians over the repeats, and their spread. */
-import { KINDS, type Kind, type Memory } from "./memory-watch.js";
+import type { ExportState } from "../../src/shared/exports.js";
+import { KINDS, type Kind, type Look, type Memory } from "./memory-watch.js";
 
-export const PHASES = ["import", "idle editing", "preview", "export"] as const;
+export const PHASES = [
+  "import",
+  "idle editing",
+  "preview",
+  "export from the app",
+  "export",
+] as const;
 export interface PhaseResult {
   phase: (typeof PHASES)[number];
   /** "ok", or why there is no whole measurement: out of memory, out of time, not run. */
@@ -35,6 +42,19 @@ export const COLUMNS: Record<Kind | "total", string> = {
   total: "Total",
 };
 
+/** Why an export from the app that came to `end` has no figures worth keeping, if it has none.
+    `looks`: from the last one before it on. */
+export function notExported(end: ExportState | null, looks: readonly Look[]): string | undefined {
+  if (end?.state !== "done") return `no export was saved: ${JSON.stringify(end)}`;
+  if (end.failedClips) return `${end.failedClips} clips are not in the video`;
+  const before = new Set(looks[0]?.processes.map((p) => p.pid));
+  // a look in which it ended has no figure for it
+  const own = looks.some((l) =>
+    l.processes.some((p) => p.kind === "renderHost" && Number.isFinite(p.mb) && !before.has(p.pid)),
+  );
+  return own ? undefined : "the export's process was never seen";
+}
+
 export function median(values: readonly number[]): number {
   const v = values.toSorted((a, b) => a - b);
   const half = v.length >> 1;
@@ -66,8 +86,9 @@ export function markdown(r: MemoryResult): string {
     "",
     "MB of physical footprint: before / **peak** / settled, medians over the runs that ended well,",
     "or of all runs when none did. In brackets the lowest and the highest. The total counts shared",
-    "memory once, so it isn't the sum. Export runs by itself, with the app closed; it has ended by",
-    "the time its memory has settled.",
+    "memory once, so it isn't the sum. An export from the app runs beside the open app, in a render",
+    "host of its own. The last export runs by itself, with the app closed. Each has ended by the time",
+    "its memory has settled.",
     "",
     `| Pictures | Phase | Result | Seconds | ${kinds.map((k) => COLUMNS[k]).join(" | ")} |`,
     `|---|---|---|---|${kinds.map(() => "---|").join("")}`,

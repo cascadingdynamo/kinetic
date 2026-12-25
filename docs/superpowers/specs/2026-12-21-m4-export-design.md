@@ -79,7 +79,7 @@ An import uses the same place, through the same job list. While both run, the pl
 - **System shutdown** is never held up. The export stops as well as time allows.
 - **Sleep:** the app asks the system not to suspend it during an export (Electron's `powerSaveBlocker`, `prevent-app-suspension`); the screen may still turn off.
 
-The app gets a **separate render host for exports**, started when needed and closed afterwards. One host can serve several jobs, but a crash of its process fails all of them, so sharing the Preview's or thumbnails' host would join their fates. The cost is a second copy of the project's images in memory during an export.
+The app gets a **separate render host for exports**, started when needed and closed afterwards. One host can serve several jobs, but a crash of its process fails all of them, so sharing the Preview's or thumbnails' host would join their fates. The cost is a second copy of the project's images in memory during an export; with large photos that is a lot ([measured](2026-12-21-m4-import-design.md#memory-with-large-photos)).
 
 ### What stays on disk
 
