@@ -798,6 +798,18 @@ describe("when something goes wrong", () => {
           path.endsWith("audio") ? Promise.reject(fault("EACCES")) : REAL_IO.mkdir(path, deep),
       }),
     ],
+    ...["EACCES", "EPERM", "EROFS"].map((code): [string, () => Partial<FileIo>] => [
+      `is there but can't be written to (${code})`,
+      () => {
+        mkdirSync(join(dir, "assets/audio"), { recursive: true });
+        return {
+          open: (path, how) =>
+            how === "new" && basename(dirname(path)) === "audio"
+              ? Promise.reject(fault(code))
+              : REAL_IO.open(path, how),
+        };
+      },
+    ]),
   ])("the folder for one of the others %s: it stays missing, unsaid", async (_, happens) => {
     lists({ ...listed, big: "assets/images/voice.wav" });
     put(join(downloads, "voice.wav"), wavFile(1));

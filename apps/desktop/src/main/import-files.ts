@@ -155,6 +155,8 @@ function codeOf(e: unknown): string | undefined {
   return typeof code === "string" ? code : undefined;
 }
 const isFull = (e: unknown) => codeOf(e) === "ENOSPC" || codeOf(e) === "EDQUOT";
+/** The disk doesn't let Kinetic write there. */
+const isDenied = (e: unknown) => ["EACCES", "EPERM", "EROFS"].includes(codeOf(e) ?? "");
 
 /** A step on the file to import: its failure is that file's, never the project's. */
 async function ofSource<T>(step: Promise<T>): Promise<T> {
@@ -479,10 +481,12 @@ class Import {
               await this.#ofFolder(s, io.mkdir(folder, true));
               folders.add(folder);
             }
-            const copy = await this.#copy(s, folder, (n) => {
+            const copying = this.#copy(s, folder, (n) => {
               done = Math.min(done + n, before + cost(s));
               o.progress?.(done, total);
             });
+            // any other fault while it copies is the drive's, and stops everything
+            const copy = await this.#ofFolder(s, copying, isDenied);
             return answer(s, this.#add(s, copy), false);
           } finally {
             // one refused halfway counts as gone through, so the total stays right
@@ -932,13 +936,17 @@ class Import {
   }
 
   /** A step on the folder a file is copied to. With `relink`, only the file picked stops everything
-      when it fails: one that came along stays missing, untold. A full disk stops both. */
-  async #ofFolder<T>(s: Source, step: Promise<T>): Promise<T> {
+      when it fails: one that came along stays missing, untold. A full disk stops both, as does what
+      `itsFault` leaves out. */
+  async #ofFolder<T>(
+    s: Source,
+    step: Promise<T>,
+    itsFault = (e: unknown) => e instanceof Stopped || codeOf(e) !== undefined,
+  ): Promise<T> {
     try {
       return await step;
     } catch (e) {
-      const itsOwn = this.o.relink && s.index > 0 && !isFull(e);
-      if (!itsOwn || !(e instanceof Stopped || codeOf(e) !== undefined)) throw e;
+      if (!this.o.relink || s.index === 0 || isFull(e) || !itsFault(e)) throw e;
       throw new Refused({ code: "import.disk", why: say`Kinetic can't use the folder for it.` });
     }
   }
