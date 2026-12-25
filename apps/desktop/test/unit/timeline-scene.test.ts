@@ -12,6 +12,7 @@ import {
   KEY_HALF_PX,
   matesOf,
   OVERSCAN_PX,
+  type Scene,
   TIMELINE_DIMS,
   timelineScene,
 } from "../../src/ui/panels/timeline/scene.js";
@@ -22,7 +23,7 @@ const NONE: ReadonlySet<string> = new Set();
 
 function sceneOf(
   doc: unknown,
-  o: { view: View; width: number; height: number; scrollTop?: number },
+  o: { view: View; width: number; height: number; scrollTop?: number; before?: Scene },
   selected = NONE,
 ) {
   const model = buildTimeline(doc);
@@ -34,6 +35,7 @@ function sceneOf(
     scrollTop: o.scrollTop ?? 0,
     viewHeight: o.height,
     selected,
+    before: o.before,
   });
 }
 
@@ -208,6 +210,51 @@ describe("the Timeline's scene", () => {
     expect(right.clips.find((x) => x.id === "c0_1")?.keys).toMatchObject([
       { frame: 20, x: KEY_HALF_PX },
     ]);
+  });
+
+  it("keeps every clip and lane that is drawn the same, so a step of a drag draws one clip", () => {
+    const box = { view: view(2), width: 2000, height: 600 };
+    /** The project with a clip changed, every part of it a new object. */
+    const changed = (clip: object, track: object = {}) => {
+      const doc = structuredClone(bigProject(10, 50)) as unknown as {
+        tracks: { clips: object[] }[];
+      };
+      Object.assign(doc.tracks[4] ?? {}, track);
+      Object.assign(doc.tracks[4]?.clips[7] ?? {}, clip);
+      return doc;
+    };
+    const moved = (s: Scene, before: Scene) => [
+      ...s.clips.filter((c) => !before.clips.includes(c)).map((c) => c.id),
+      ...s.lanes.filter((l) => !before.lanes.includes(l)).map((l) => l.id),
+    ];
+    const first = sceneOf(changed({}), box);
+    expect(first.clips.length).toBeGreaterThan(400);
+    let before = first;
+    for (const from of [141, 142, 143]) {
+      const s = sceneOf(changed({ from }), { ...box, before });
+      expect(moved(s, before)).toEqual(["c4_7"]);
+      expect(s.clips.find((c) => c.id === "c4_7")?.from).toBe(from);
+      before = s;
+    }
+    // what is kept is what would be drawn: nothing old stays
+    for (const [clip, track] of [
+      [{ name: "New" }],
+      [{ enabled: false }],
+      [{ duration: 9 }],
+      [{ label: "teal" }],
+      [{}, { locked: true, name: "Other" }],
+    ] as [object, object?][]) {
+      const doc = changed(clip, track);
+      expect(sceneOf(doc, { ...box, before })).toEqual(sceneOf(doc, box));
+    }
+    const selected = new Set(["c4_7"]);
+    expect(moved(sceneOf(changed({}), { ...box, before: first }, selected), first)).toEqual([
+      "c4_7",
+    ]);
+    const zoomed = { ...box, view: view(3) };
+    expect(sceneOf(changed({}), { ...zoomed, before: first })).toEqual(
+      sceneOf(changed({}), zoomed),
+    );
   });
 
   it("gives a clip under a pixel wide room to be seen and hit", () => {

@@ -111,6 +111,7 @@ import {
   type DrawnLane,
   matesOf,
   playheadKeyFrame,
+  type Scene,
   TIMELINE_DIMS,
   timelineScene,
 } from "./scene.js";
@@ -292,6 +293,7 @@ function TimelineBody() {
     shownView.current = nowShown;
   });
   // not the playhead: playing redraws only the ruler, the line and the clips it meets
+  const drawn = useRef<Scene>(undefined);
   const scene = useMemo(
     () =>
       timelineScene({
@@ -304,9 +306,11 @@ function TimelineBody() {
         selected,
         selectedKeys,
         schema,
+        before: drawn.current,
       }),
     [model, layout, view, vp.size.w, shown, selected, selectedKeys, schema],
   );
+  drawn.current = scene;
   // one function for every clip and every render, so a memoised clip stays as it was
   const modelRef = useRef(model);
   modelRef.current = model;
