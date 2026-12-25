@@ -159,7 +159,7 @@ it.skipIf(!asked).each(run.minutes)(
     const build = builtInMode(DESKTOP, stageBuildEnv())
       ? "the build that ships"
       : "the test's build";
-    const title = `A video of ${minutes} min, ${width} × ${height} at ${FPS} fps, ${build}, ${cpus()[0]?.model}, ${cpus().length} cores`;
+    const title = `A video of ${minutes} min, ${width} × ${height} at ${FPS} fps, ${build}, with the test's main program, ${cpus()[0]?.model}, ${cpus().length} cores`;
     console.log(`## ${title}\n\n${text}`);
     results.push({ title, build, over, ...result });
     if (run.out) writeFileSync(run.out, JSON.stringify(results));

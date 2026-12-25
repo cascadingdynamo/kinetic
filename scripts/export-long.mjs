@@ -1,9 +1,12 @@
 // Measures a whole long export in the real app: memory, editing beside it from the start to the
-// saved file, and that file's frames, length and beats. It measures the build that ships (React's
-// production code), with the test's own handles, which every build has and only a test turns on.
+// saved file, and that file's frames, length and beats. The page, its workers and the render
+// host run the files that ship (React's production code), with the test's own handles turned on.
+// The main process doesn't: it runs the test's program (app-driver.ts), which draws the window
+// off-screen, gets every painted frame as an image, collects after each 128 MB of them, and leaves
+// out the MCP server and the command line. So the app's total isn't an installed app's.
 // Mac only (memory is read with footprint).
 // Never part of a check: the window test (apps/desktop/test/integration/app-export-long.test.ts)
-// skips itself without this script's variable. Hidden windows, no sound; about 4 minutes for a
+// skips itself without this script's variable. No window is shown, no sound; about 4 minutes for a
 // video of 10 minutes and 7 for one of 30.
 // Usage: npm run measure:export-long [-- --minutes 10,30] [--out <file.json>]
 import { spawnSync } from "node:child_process";

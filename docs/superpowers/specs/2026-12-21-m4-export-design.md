@@ -1,6 +1,6 @@
 # M4: export from the app
 
-**Status:** approved (owner, 2026-12-21), see [Decisions](#decisions-owner-2026-12-21). Tasks 2 to 7 are built; Task 1 is [measured](#task-1-measure-long-exports-441): the build that ships held every limit in one export of 10 minutes and three of 30, with little memory to spare at 30, and an earlier one of 30 was over. Covers #440, #441, #442, #65, #308 and #47. #64 waits for a signed Mac app.
+**Status:** approved (owner, 2026-12-21), see [Decisions](#decisions-owner-2026-12-21). Tasks 2 to 7 are built; Task 1 is [measured](#task-1-measure-long-exports-441): the build that ships held every limit in one export of 10 minutes and three of 30, with little memory to spare at 30, and an earlier one of 30 was over. That is in the test's off-screen window, with the test's own main program; an installed app's total wasn't measured. Covers #440, #441, #442, #65, #308 and #47. #64 waits for a signed Mac app.
 
 ## In short
 
@@ -15,7 +15,7 @@ After this:
 - When it is done, one click shows the file in its folder or plays it. When it fails, the app says what happened and what to do.
 - A half-written video never has the final name, and an existing file is replaced only after a clear yes.
 
-Most of the hard part exists. The command line and agents already export to disk piece by piece and check the result. The app has never used that code. **#441 is mostly done** (PR #600): at 10 and 30 minutes every frame is in the file, the sound is in place and editing stays within this design's limits. The build that ships also held the app's memory limits, in one run of 10 minutes and in three new ones of 30. At 30 minutes little was left: 1,493 to 1,520 MB of 1,536, and one earlier run took 1,572. The test's build, with React's development code, was over in both of its last runs of 30 minutes, with 1,620 and 1,820 MB. An export adds about 0.4 GB to what editing takes ([Task 1](#task-1-measure-long-exports-441)).
+Most of the hard part exists. The command line and agents already export to disk piece by piece and check the result. The app has never used that code. **#441 is mostly done** (PR #600): at 10 and 30 minutes every frame is in the file, the sound is in place and editing stays within this design's limits. The build that ships also held the app's memory limits, in one run of 10 minutes and in three new ones of 30. At 30 minutes little was left: 1,493 to 1,520 MB of 1,536, and one earlier run took 1,572. All of this was measured in the test's off-screen window, with the test's own main program; an installed app's total wasn't measured. The test's build, with React's development code, was over in both of its last runs of 30 minutes, with 1,620 and 1,820 MB. An export adds about 0.4 GB to what editing takes ([Task 1](#task-1-measure-long-exports-441)).
 
 ## What exists
 
@@ -200,13 +200,13 @@ Pass: memory grows under 100 MB between the first and last quarter and peaks und
 
 The 1.5 GB was set for something smaller than the app. The harness it was written for, never run, had a stand-in window that only painted a canvas, not the editor. It added up the resident memory of that window, the main process, the GPU process and the render host, and allowed 1,500 MB of 10^6 bytes. The measurement below reads the physical footprint of the real editor, in MB of 2^20 bytes, and holds it to 1,536 of them (the harness's 1,500 are 1,431). The limit stays until the owner decides whether it is the right one for the real editor.
 
-**Result (2026-12-25): [the build that ships](#in-the-build-that-ships-measured-on-c073fcaf) held every limit in all four new runs, one of 10 minutes and three of 30.** At 30 minutes the highest total was 16 to 43 MB under its limit. With the one run made before these, it held the limit on the highest total in three of four runs of 30 minutes, and the limit on growth in all four.
+**Result (2026-12-25): [the build that ships](#in-the-build-that-ships-measured-on-c073fcaf) held every limit in all four new runs, one of 10 minutes and three of 30.** At 30 minutes the highest total was 16 to 43 MB under its limit. With the one run made before these, it held the limit on the highest total in three of four runs of 30 minutes, and the limit on growth in all four. All were measured in the test's off-screen window, with the test's own main program. An installed app's total wasn't measured, and [the difference could be more than what was left](#in-the-build-that-ships-measured-on-c073fcaf).
 
 The older runs are of the test's build, which has React's development code. There the app's memory held both of its limits at 10 minutes; at 30 it was over the highest total in both runs, and over the growth in one. That was with [less work at each edit](#with-less-work-at-each-edit-measured-on-36af2844) and, before it, the [Preview's fix](#with-the-previews-fix-measured-on-feff0ca8) (#211). Before both, memory was over both limits at both lengths.
 
 #### In the build that ships (measured on c073fcaf)
 
-`npm run measure:export-long` now measures the build that `npm run package` makes, and its output says so. The limits, the lengths and the editing are the same, on the same Mac. Each column is one run, and none was left out. "Earlier" is the one extra run of [the section below](#with-less-work-at-each-edit-measured-on-36af2844), made in the same kind of build on 36af2844, before the starter fonts and a few other changes to the app.
+`npm run measure:export-long` now measures the build that `npm run package` makes, and its output says so, except that the main process runs the test's own program (the last point below). The limits, the lengths and the editing are the same, on the same Mac. Each column is one run, and none was left out. "Earlier" is the one extra run of [the section below](#with-less-work-at-each-edit-measured-on-36af2844), made in the same kind of build on 36af2844, before the starter fonts and a few other changes to the app.
 
 | Measure | Limit | 10 min | 30 min | 30 min | 30 min | 30 min, earlier |
 |---|---|---|---|---|---|---|
@@ -241,7 +241,12 @@ The older runs are of the test's build, which has React's development code. Ther
 - **These runs had a quieter Mac.** Their median load was 4.5 to 6.6, the earlier run's 12.1. Everything but the page took about as much in all four, so most of the 52 to 79 MB between them and the earlier run is the page's. Whether the load or the changes to the app made that difference isn't known, and no run in this build at a higher load followed.
 - **The page goes up and comes down again.** In each run of 30 minutes, once or twice, it fell by 131 to 212 MB from one look to the next, to 400 to 450 MB, and then rose again. So about that much of it was probably only waiting to be collected. The run of 10 minutes had no such fall.
 - **How much of the page's highest is in use can't be read** without changing the run. The footprint doesn't tell the two apart, and the browser engine's own count of its heap includes what it hasn't collected yet.
-- **What this doesn't show.** The files are those of the build that ships, but they ran in the test's hidden window, from the repository and not from an installed app, with the test's own handles turned on. The rest is as [before](#before-the-fix-measured-on-fac149d7): one fast Mac and one light project.
+- **The main process isn't the one that ships.** The page, its workers and the render host run the files that ship, with the test's own handles turned on. The main process runs the test's program, which is built from the same sources but differs in memory:
+  - It draws the window off-screen, so main receives every painted frame as an image, and it collects garbage after every 128 MB of them ([why](../../guide/app-shell.md#tests)). The app that ships does neither.
+  - It leaves out the MCP server and the command line, which the app that ships loads.
+
+  This holds for every run of this measurement, old and new, so they compare with each other. How far the total differs from an installed app's, and in which direction, wasn't measured. It could be more than the 16 to 43 MB that were left: during these exports main took between 113 and 174 MB, at times 30 to 49 MB more or less from one look to the next.
+- **What else this doesn't show.** The app ran from the repository, not installed. The rest is as [before](#before-the-fix-measured-on-fac149d7): one fast Mac and one light project.
 
 #### With less work at each edit (measured on 36af2844)
 
@@ -389,7 +394,7 @@ And the same editing with no export, from the ninth round on, for as many rounds
 - **The Preview kept memory for good,** with and without an export. Every step of a drag and every typed value handed its worker the whole project, and the worker imported the components' code again ([#211](https://github.com/cascadingdynamo/kinetic/issues/211)). A worker never gives back a module it has imported. About 990 such steps (eight drags, 18 seconds) left about 140 MB that a forced collection didn't free, with 52 KB of code; when the worker used the module it had, they left nothing.
 - **A project with a font lost more:** each step added the font once more and kept it. With one font of 420 KB, two drags (4 seconds) left about 135 MB. The project measured above has no font.
 - **Dragging passes only by the "1.5 times",** as in Task 7: it is over 20 ms without an export too.
-- **What this doesn't show:** one fast Mac, one light project without pictures or fonts, whose video is far smaller than the app reckons with. A heavy project draws about 20 frames a second (Task 7), so 30 minutes of it would take 45. The window was hidden, at 60 Hz, the sound went to an output without a device, and every drag ended with Escape. In the check at the end of a 10 minute export there is only time for playing. What the pictures in the file show was not compared with anything: its frames were counted by their times, and the app's own check compares none in a video this long either.
+- **What this doesn't show:** one fast Mac, one light project without pictures or fonts, whose video is far smaller than the app reckons with. A heavy project draws about 20 frames a second (Task 7), so 30 minutes of it would take 45. The window was off-screen, at 60 Hz, the sound went to an output without a device, and every drag ended with Escape. In the check at the end of a 10 minute export there is only time for playing. What the pictures in the file show was not compared with anything: its frames were counted by their times, and the app's own check compares none in a video this long either.
 - **Not part of the stress tests:** a run takes 4 to 7 minutes, and memory is read only on a Mac.
 
 ### Task 2: export a range from the CLI and MCP
