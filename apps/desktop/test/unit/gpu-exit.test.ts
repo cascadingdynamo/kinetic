@@ -23,15 +23,24 @@ const known: GpuExit = {
   resizedMsAgo: 1200,
 };
 
+const onWindows = { exitCode: -2147483645, resizedMsAgo: 181 };
+
 describe("isKnownGpuExit: Electron's own fault, or a finding", () => {
   it.each<[string, Partial<GpuExit>, NodeJS.Platform, boolean]>([
-    ["as the probe saw it", {}, "linux", true],
-    ["5 s after the size changed", { resizedMsAgo: 5000 }, "linux", true],
-    ["later than that", { resizedMsAgo: 5001 }, "linux", false],
-    ["no size changed at all", { resizedMsAgo: null }, "linux", false],
-    ["another code", { exitCode: 139 }, "linux", false],
-    ["on a Mac", {}, "darwin", false],
-    ["on Windows", {}, "win32", false],
+    ["Linux, as the probe saw it", {}, "linux", true],
+    ["Linux, 5 s after the size changed", { resizedMsAgo: 5000 }, "linux", true],
+    ["Linux, later than that", { resizedMsAgo: 5001 }, "linux", false],
+    ["Linux, no size changed at all", { resizedMsAgo: null }, "linux", false],
+    ["Linux, another code", { exitCode: 139 }, "linux", false],
+    ["Linux, Windows' code", onWindows, "linux", false],
+    ["Windows, as the probe saw it", onWindows, "win32", true],
+    ["Windows, 0.5 s after the size changed", { ...onWindows, resizedMsAgo: 500 }, "win32", true],
+    ["Windows, later than that", { ...onWindows, resizedMsAgo: 501 }, "win32", false],
+    ["Windows, no size changed at all", { ...onWindows, resizedMsAgo: null }, "win32", false],
+    ["Windows, another code", { ...onWindows, exitCode: -1073741819 }, "win32", false],
+    ["Windows, Linux's code", { ...onWindows, exitCode: 133 }, "win32", false],
+    ["a Mac, Linux's code", {}, "darwin", false],
+    ["a Mac, Windows' code", onWindows, "darwin", false],
   ])("%s", (_name, over, platform, expected) => {
     expect(isKnownGpuExit({ ...known, ...over }, platform)).toBe(expected);
   });
