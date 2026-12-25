@@ -49,10 +49,12 @@ import { AGENT_NAME, AGENT_NAME_RULE, agentBy, DEFAULT_AGENT } from "../shared/c
 import { CodedError } from "../shared/coded-error.js";
 import { ipcMessage } from "../shared/project-error.js";
 import { coreSettings } from "../shared/settings/core.js";
+import { STARTER_FONTS } from "../shared/starter-fonts.js";
 import { propInfoLine } from "../worker/describe-components.js";
 import { storedUserSettings } from "./agent-access.js";
 import { DraftError, draftRefusal, readDraft } from "./agent-drafts.js";
 import { NO_REQUEST, workModeOf } from "./agent-work-mode.js";
+import { appResourceFolder } from "./app-resources.js";
 import {
   type ApplyRefusal,
   type ApplyResult,
@@ -856,6 +858,18 @@ class Cli {
   }
 
   async import(pos: Record<string, string>, files: string[], o: Options): Promise<number> {
+    const fonts =
+      typeof o["starter-fonts"] === "string"
+        ? o["starter-fonts"].split(",").flatMap((f) => f.trim() || [])
+        : [];
+    const names = STARTER_FONTS.map((f) => f.name);
+    const other = fonts.find((f) => !names.includes(f));
+    if (other !== undefined)
+      throw new UsageError(
+        say`import: Kinetic has no starter font ${quoted(other)}. It has ${joined(names.map(quoted), ", ")}.`,
+      );
+    if (files.length === 0 && fonts.length === 0)
+      throw new UsageError(say`import: missing <file> or --starter-fonts <names>`);
     const editor = editorOf(o);
     const tty = !o.json && process.stdout.isTTY === true;
     let shown = false;
@@ -867,6 +881,8 @@ class Cli {
         files.map((f) => userPath(f)),
         {
           ...editor,
+          fonts,
+          folderOf: appResourceFolder,
           stored: () => storedUserSettings(app.getPath("userData")),
           signal: stop.signal,
           progress: (done, total) => {
@@ -1072,6 +1088,7 @@ class Cli {
       settings: await settingsHere(),
       diagnostics: this.diag,
       renderHost: () => this.renderHost(),
+      fonts: appResourceFolder,
       stopSignals: STOP_SIGNALS,
       dev: o.dev === true,
     });

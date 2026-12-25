@@ -3,9 +3,11 @@
  * project's folder needs the user's second yes (`also`); what may be looked at, and when, is decided
  * behind `context.can.importing` (powers.ts, import-files.ts).
  */
+import { say } from "@kinetic/engine";
 import { isRefusal } from "@kinetic/project";
 import { z } from "zod";
 import { MAX_SOUND_SECONDS } from "../../../shared/readable-sounds.js";
+import { STARTER_FONTS } from "../../../shared/starter-fonts.js";
 import { MAX_ANSWER, sizeOf } from "../budgets.js";
 import { cutSentence } from "../quote.js";
 import { systemPath } from "../system-path.js";
@@ -20,12 +22,18 @@ const input = z.strictObject({
     .describe("The project's folder. May be left out while the server has one project."),
   files: z
     .array(z.string().min(1))
-    .min(1)
     .max(MAX_FILES, {
       error: `at most ${MAX_FILES} in one import: send the rest as more imports with the same request_id`,
     })
+    .optional()
     .describe(
       `The files, each by its path in full, or from the project's folder. At most ${MAX_FILES}.`,
+    ),
+  starter_fonts: z
+    .array(z.enum(STARTER_FONTS.map((f) => f.name)))
+    .optional()
+    .describe(
+      "Free fonts that come with Kinetic, by name: for a text, without a file of the user's.",
     ),
   request_id: z
     .string()
@@ -115,7 +123,7 @@ function answerOf({ files, refused, saved, draft }: Imported): z.output<typeof o
   };
   const isNew = files.some((f) => !f.already);
   const note = !isNew
-    ? `Nothing was added: ${draft ? "this request's draft" : "the project"} has these files already.`
+    ? `No asset was added: ${draft ? "this request's draft" : "the project"} has these files already.`
     : draft
       ? "The files are in the project's folder, but their assets are in this request's draft, not in the project. Call find with this request_id before you edit, and use the read_id it gives. Tell the user it waits for their review in Kinetic: Edit > Review Agent Drafts."
       : undefined;
@@ -147,7 +155,7 @@ export const importTool = defineTool({
     when: async ({ project, files }, context) => {
       const dir = await context.project(project);
       if (typeof dir !== "string") return false;
-      for (const file of files)
+      for (const file of files ?? [])
         if (!file.includes("\0") && (await context.isOutside(dir, systemPath(file)))) return true;
       return false;
     },
@@ -155,6 +163,7 @@ export const importTool = defineTool({
   description: [
     "Brings pictures, sounds and fonts from the user's computer into the project as assets, which clips can then use. It copies each file into the project's `assets` folder and never changes the original.",
     "- Import only files the user named or asked you to look for.",
+    "- `starter_fonts` adds fonts that come with Kinetic, each with its license beside it in the project. Give `files`, `starter_fonts` or both.",
     "- The user decides in Kinetic's settings whether agents reach files outside the project's folder. Kinetic may ask them first, with each path in full, so give all the files of one request in one call.",
     "- Before the user allows it, no answer tells whether a file outside the project is there. A path that leads elsewhere through a link is refused, with the real one to give.",
     "- `assets` has each file that is in the project now: its `id`, which clips name it by, its `path` there, and `width` and `height` as shown, or `seconds`. `transparency` says that the file can hold see-through pixels, not that it does. `seconds` is what the file says.",
@@ -169,13 +178,21 @@ export const importTool = defineTool({
   hints: { readOnly: false, destructive: true },
   example: { files: ["/Users/sam/Pictures/photo.jpg"], request_id: "add-the-photo" },
   evals: ["import-a-picture"],
-  async run({ project, files, request_id: request, mode }, context) {
+  async run({ project, files = [], starter_fonts: fonts, request_id: request, mode }, context) {
     const { importing } = context.can;
     if (!importing) throw new Error("import was given no power to import");
+    if (files.length === 0 && !fonts?.length)
+      return {
+        code: "import.nothing",
+        message: say`There is nothing to import: give \`files\`, \`starter_fonts\` or both.`,
+        field: "files",
+        fix: say`Give the files' paths, the starter fonts' names, or both.`,
+      };
     const dir = await context.project(project);
     if (isRefusal(dir)) return dir;
     const r = await importing(dir, files, {
       request,
+      ...(fonts ? { fonts } : {}),
       ...(mode === undefined ? {} : { mode }),
       ...(context.progress ? { onProgress: context.progress } : {}),
     });
