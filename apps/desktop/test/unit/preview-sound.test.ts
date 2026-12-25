@@ -705,9 +705,18 @@ describe("the player", () => {
         // an edit alone reads no file
         st().showDocument({ ...doc });
         expect(problems()).toEqual(lost);
+        // still so: that stays told, also while it is asked for again
+        const told: unknown[] = [];
+        const off = useStore.subscribe(() => told.push(problems()));
+        readAgain();
+        await run(50);
+        off();
+        expect(told.length).toBeGreaterThan(0);
+        for (const now of told) expect(now).toEqual(lost);
         piece = () => ({ seconds: SECONDS });
         ask = () => undefined;
         readAgain();
+        await run(50);
         expect(problems()).toEqual(lost.filter(([asset]) => asset !== "b"));
         st().playAsset("b");
         // read again while it plays: it goes on
@@ -757,7 +766,11 @@ describe("the player", () => {
       await run(400);
       expect(st().playingAsset).toBe("b");
       expect(st().toasts).toEqual([]);
+      // the project is read again meanwhile: it is as broken as before, so it ends there all the same
+      expect(problems()).toContainEqual(["b", "unreadable-asset-file"]);
+      useStore.setState({ project: project({ waveSources: { a: "file-a", b: "file-b2" } }) });
       await run(500);
+      expect(problems()).toContainEqual(["b", "unreadable-asset-file"]);
       expect(st().playingAsset).toBeNull();
       // its row has no badge for that, and looks as after a sound that ended
       expect(st().toasts.map((x) => x.text)).toEqual([

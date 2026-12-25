@@ -755,7 +755,7 @@ describe("Sort and Filter", () => {
   });
 
   it("a change of order shows the keyboard's row, or else the list's start", {
-    timeout: room(1) + slowImportMs(1, slow),
+    timeout: room(2) + slowImportMs(2, slow),
   }, async () => {
     const many = Array.from({ length: 60 }, (_, n) => ({
       id: `m${n}`,
@@ -794,6 +794,21 @@ describe("Sort and Filter", () => {
         timeoutMs: INPUT_WAIT_MS + slowImportMs(1, slow) + slowWritesMs(1, slow),
       });
       expect(await a.ui(`${list}.scrollTop > 0 && ${FOCUSED} === "m0"`)).toBe(true);
+      await a.whenSettled();
+
+      // a name that the search doesn't find: the search goes, not the row or the keyboard
+      const field = `document.querySelector('${PANEL} input')`;
+      await a.ui(`(${field}.focus(), 0)`);
+      typeText(a, "zz");
+      await a.waitFor(`${ORDER} === "m0"`);
+      await clickOn(a, { js: button("m0") });
+      writeFileSync(join(made, "brand.png"), pngFile(8, 8));
+      await a.pickFiles([join(made, "brand.png")]);
+      press(a, "R");
+      await a.waitFor(`${row("m0")}?.textContent.includes("brand.png") && ${seen("m0")}`, {
+        timeoutMs: INPUT_WAIT_MS + slowImportMs(1, slow) + slowWritesMs(1, slow),
+      });
+      expect(await a.ui(`${field}.value === "" && ${FOCUSED} === "m0"`)).toBe(true);
       await a.whenSettled();
     } finally {
       rmSync(made, { recursive: true, force: true });
@@ -1273,6 +1288,31 @@ describe("a sound played in the panel", () => {
     await a.whenSettled();
     expect({ file: file(), history: await a.ui(history) }).toEqual(before);
     expect(await a.ui(`${CLIPS}.length`)).toBe(1);
+    expect(await a.errors()).toEqual([]);
+  });
+
+  it("that is no sound keeps its badge and its problem after an edit elsewhere", {
+    timeout: room(1),
+  }, async () => {
+    const bad = { id: "bad", type: "audio", path: "assets/audio/bad.wav" };
+    const a = await open([FILES[0] as object, bad], [], {
+      "audio/bad.wav": Buffer.from("no sound"),
+    });
+    const told = `!!${row("bad")}.querySelector("[data-badge='asset-unreadable']")
+      && ${STORE}.soundProblems.some((x) => x.asset === "bad")`;
+    await clickOn(a, { js: button("bad") });
+    press(a, "P");
+    await a.waitFor(told);
+    await a.ui(`(window.lost = 0, window.__kineticPreview.store.subscribe(
+      () => { if (!(${STORE}.soundProblems.some((x) => x.asset === "bad"))) window.lost++; }), 0)`);
+    const sources = `${STORE}.project.waveSources`;
+    await a.ui(`(window.sources = ${sources}, 0)`);
+    await clickOn(a, { js: button("photo") }, { clickCount: 2 });
+    await a.waitFor(`${CLIPS}.length === 1 && ${sources} !== window.sources`, wait);
+    await a.whenSettled();
+    await a.settle();
+    expect(await a.ui(told)).toBe(true);
+    expect(await a.ui("window.lost")).toBe(0);
     expect(await a.errors()).toEqual([]);
   });
 

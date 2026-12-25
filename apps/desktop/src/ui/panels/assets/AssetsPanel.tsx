@@ -86,7 +86,7 @@ import {
   whyNotPlayable,
   whyNotReplaceable,
 } from "./assets-view.js";
-import { setChosenAsset } from "./chosen.js";
+import { chosenAsset, setChosenAsset } from "./chosen.js";
 import {
   askForFile,
   FILE_KEY,
@@ -717,6 +717,12 @@ function Assets() {
   const ordered = useMemo(() => sorted(rows, sort), [rows, sort]);
   const [query, setQuery] = useState("");
   const found = matching(ordered, query);
+  // the chosen row under another name (Replace File…) that the search doesn't find: the search goes,
+  // before the row is drawn away with the keyboard on it
+  const was = chosenAsset();
+  const now = rows.filter((r) => r.id === was?.id);
+  const renamed = now.length > 0 && now.every((r) => r.fullName !== was?.fullName);
+  if (renamed && !found.some((r) => r.id === was?.id)) setQuery("");
   const shown = unusedOnly ? found.filter((r) => r.uses === 0) : found;
   useSoundStops(shown);
   // what the import started here added: a search that hides any of it goes, then the list scrolls

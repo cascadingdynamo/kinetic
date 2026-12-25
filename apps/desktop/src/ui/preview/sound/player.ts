@@ -600,11 +600,12 @@ export class SoundPlayer {
     }
   }
 
-  /** Drops what was wrong with a sound, as its file may be well again: whoever plays it next asks anew. */
-  forget(name: string): void {
+  /** Asks anew for a sound that couldn't be had. What was wrong with it stays told until it opens. */
+  async retry(name: string): Promise<void> {
+    const { files } = this;
     this.given.delete(name);
-    this.checked.delete(name);
-    if (this.failures.delete(name)) this.report();
+    const facts = await this.factsOf(name);
+    if (facts && files === this.files && this.failures.delete(name)) this.report();
   }
 
   /** Notes what is wrong with a sound, which `tell` hears. */

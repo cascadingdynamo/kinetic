@@ -915,5 +915,10 @@ describe("an asset whose file is there (Replace File…)", () => {
   it("changes nothing with its own file", async () => {
     const own = join(dir, "assets/images/logo.png");
     expect(await replace(own, { write: never })).toEqual({ ok: true, files: [], refused: [] });
+    // picked elsewhere, also when an asset listed before it has the same bytes
+    lists({ twin: "assets/images/twin.png", logo: "assets/images/logo.png" });
+    put(join(dir, "assets/images/twin.png"), pngFile(9, 9));
+    const same = put(join(downloads, "same.png"), pngFile(9, 9));
+    expect(await replace(same, { write: never })).toEqual({ ok: true, files: [], refused: [] });
   });
 });

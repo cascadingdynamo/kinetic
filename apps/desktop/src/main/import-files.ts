@@ -441,7 +441,8 @@ class Import {
         // a file picked in the project is used where it is, also when another asset has the same
         const own = s.into && (await this.#inProject(s));
         if (own) return answer(s, this.#add(s, own), false);
-        const had = await this.#assetOf(s, this.#known);
+        // its own file first: another asset may have the same bytes
+        const had = await this.#assetOf(s, s.into ? [s.into, ...this.#known] : this.#known);
         if (had) return answer(s, had, !had.mine);
         const here = !s.into && (await this.#inProject(s));
         if (here) return answer(s, this.#add(s, here), false);
