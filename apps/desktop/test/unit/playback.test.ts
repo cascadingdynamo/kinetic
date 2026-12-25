@@ -549,6 +549,11 @@ describe("preview playback engine", () => {
     expect(asked).toEqual(["forget", "load", "forget", "load"]);
     expect(pending.map((p) => p.frame)).toEqual([1]);
     await answer();
+    // and only that one: the frames after it have it all
+    st().setFrame(2);
+    expect(pending.map((p) => p.frame)).toEqual([2]);
+    await answer();
+    expect(asked).toEqual(["forget", "load", "forget", "load"]);
   });
 
   it("loads everything after a loss without a canvas too, and nothing for a new canvas alone", async () => {

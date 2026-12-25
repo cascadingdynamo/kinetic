@@ -129,8 +129,8 @@ export function usePreviewGeometry(): PreviewGeometry | null {
  * any other frame is (one bad frame never stops playback).
  */
 let failedFrame: number | null = null;
-/** The frame that was last redrawn by itself (`redrawPreview`), until another one or a changed
-    project is drawn. */
+/** The frame that was last redrawn by itself (`redrawPreview`), until another one, a changed
+    project or a new canvas is drawn. */
 let redrawn: number | null = null;
 /** The frame that waits for a file on its way (`lacksAwaited`): the last picture stays meanwhile. */
 let waiting: { view: LoadPayload; frame: number } | null = null;
