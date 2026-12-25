@@ -146,7 +146,7 @@ describe("hot reload", () => {
   });
 });
 
-/** Draws the picture, then tells through its clip error which load of this code drew it, how many
+/** Draws the picture, then tells through its clip error how often this code was loaded, how many
     pictures the worker has decoded so far, how wide this one is and how often it was drawn. */
 const COUNTS = `import { defineComponent } from "kinetic";
 const g = globalThis as any;
@@ -186,14 +186,22 @@ const png = (width: number, height = 8) => {
 };
 
 /** Opens a project with this picture as `pic`, an empty track, the Counts clip and `above` it. */
-async function openPicture(picture: Buffer, above: Record<string, unknown>[] = []) {
+const openPicture = (picture: Buffer, above: Record<string, unknown>[] = []) =>
+  openCounting({ id: "pic", type: "image", path: "assets/pic.png" }, picture, COUNTS, above);
+
+async function openCounting(
+  asset: { id: string; type: string; path: string },
+  bytes: Buffer,
+  code: string,
+  above: Record<string, unknown>[] = [],
+) {
   const dir = mkdtempSync(join(tmpdir(), "kinetic-pictures-"));
   temps.push(dir);
-  const file = join(dir, "assets", "pic.png");
+  const file = join(dir, asset.path);
   mkdirSync(join(dir, "assets"));
   mkdirSync(join(dir, "components"));
-  writeFileSync(file, picture);
-  writeFileSync(join(dir, "components", "Counts.ts"), COUNTS);
+  writeFileSync(file, bytes);
+  writeFileSync(join(dir, "components", "Counts.ts"), code);
   const clip = { id: "c", component: "Counts", from: 0, duration: 600, props: {} };
   const doc = {
     ...timelineProject([
@@ -201,7 +209,7 @@ async function openPicture(picture: Buffer, above: Record<string, unknown>[] = [
       { id: "top", name: "Top", kind: "visual", clips: [clip] },
       ...above,
     ]),
-    assets: [{ id: "pic", type: "image", path: "assets/pic.png" }],
+    assets: [asset],
   };
   writeFileSync(join(dir, "project.json"), JSON.stringify(doc, null, 2));
   const a = await launchApp({ size: [1280, 800], folder: dir });
@@ -229,18 +237,97 @@ async function edit(a: AppHarness, n: number, from: number) {
   await a.whenSettled(edits.timeoutMs);
 }
 
-describe("pictures over edits", () => {
+/** Tells, as COUNTS does, which `version` of this code drew, how often the worker loaded any, how many
+    fonts it has registered and how wide a word is in the project's. */
+const TYPE = (version: number) => `import { defineComponent } from "kinetic";
+const g = globalThis as any;
+g.loads = (g.loads ?? 0) + 1;
+g.draws ??= 0;
+export default defineComponent({
+  name: "Counts",
+  props: {},
+  draw(ctx, _props, _time, h) {
+    ctx.font = "100px " + h.font("brand");
+    const wide = Math.round(ctx.measureText("Kinetic").width);
+    const told = { version: ${version}, load: g.loads, fonts: g.fonts.size, wide, drawn: ++g.draws };
+    throw new Error(Object.entries(told).map((t) => t.join(" ")).join(", ") + ";");
+  },
+});
+`;
+/** The test font, and one with letters twice as wide: the same with half the units to an em. */
+const FONT = readFileSync(new URL("../fixtures/fonts/Inter-Bold.ttf", import.meta.url));
+const wideFont = () => {
+  const font = Buffer.from(FONT);
+  const head = font.readUInt32BE(font.indexOf("head", 12, "latin1") + 8);
+  font.writeUInt16BE(font.readUInt16BE(head + 18) / 2, head + 18);
+  return font;
+};
+
+describe("what the Preview's worker keeps over edits", () => {
+  it("a font is registered once and code is loaded once over edits; a replaced font, new code and their undo show at once", {
+    timeout: INTEGRATION_TIMEOUT_MS + slowWritesMs(2 * EDITS + 6, slow),
+  }, async () => {
+    const asset = { id: "brand", type: "font", path: "assets/brand.ttf" };
+    const { a, dir, file } = await openCounting(asset, FONT, TYPE(1));
+    await a.waitFor(`${told("version")} === 1`, { timeoutMs: OPEN_WAIT_MS });
+    await a.whenSettled();
+    const now = async () => ({
+      version: await a.ui(told("version")),
+      load: await a.ui(told("load")),
+      fonts: await a.ui(told("fonts")),
+      wide: await a.ui(told("wide")),
+    });
+    const first = await now();
+    expect(first).toMatchObject({ load: 1, fonts: 1 });
+    const wide = first.wide as number;
+    // the fallback font's width would be another one
+    expect(wide).toBeGreaterThan(100);
+
+    const drawn = (await a.ui(told("drawn"))) as number;
+    await edit(a, EDITS, 0);
+    expect(await a.ui(told("drawn"))).toBeGreaterThan(drawn);
+    expect(await now()).toEqual(first);
+
+    // put there whole, so no half-written one is read
+    const replace = async (at: string, bytes: string | Buffer) => {
+      writeFileSync(join(dir, "next"), bytes);
+      await a.moveFolder(join(dir, "next"), at); // a file moves by the same rules
+    };
+    const code = join(dir, "components", "Counts.ts");
+    await replace(file, wideFont());
+    await a.waitFor(`Math.abs(${told("wide")} - ${2 * wide}) < 3`, {
+      ...edits,
+      label: "the new font",
+    });
+    await a.whenSettled();
+    expect(await now()).toMatchObject({ version: 1, load: 2, fonts: 1 });
+    await edit(a, 1, 300);
+    expect(await now()).toMatchObject({ version: 1, load: 2, fonts: 1 });
+    await replace(file, FONT);
+    await a.waitFor(`${told("wide")} === ${wide}`, { ...edits, label: "the first font again" });
+
+    await replace(code, TYPE(2));
+    await a.waitFor(`${told("version")} === 2`, { ...edits, label: "the new code" });
+    expect(await now()).toMatchObject({ fonts: 1, wide });
+    await replace(code, TYPE(1));
+    await a.waitFor(`${told("version")} === 1`, { ...edits, label: "the first code again" });
+    await a.whenSettled();
+    await edit(a, 1, 400);
+    expect(await now()).toMatchObject({ version: 1, fonts: 1, wide });
+  });
+
   it("a picture is decoded once over a fast series of edits, and again when its file is replaced", {
     timeout: INTEGRATION_TIMEOUT_MS + slowWritesMs(EDITS + 2, slow),
   }, async () => {
     const { a, dir, file } = await openPicture(png(64));
     await a.waitFor(`${told("wide")} === 64`, { timeoutMs: OPEN_WAIT_MS });
     await a.whenSettled();
-    const first = (await a.ui(told("load"))) as number;
+    const first = (await a.ui(told("drawn"))) as number;
     expect(await a.ui(told("decoded"))).toBe(1);
 
     await edit(a, EDITS, 0);
-    expect(await a.ui(told("load"))).toBeGreaterThan(first + 1);
+    expect(await a.ui(told("drawn"))).toBeGreaterThan(first);
+    expect(await a.ui(told("load")), "the components' code is loaded once").toBe(1);
     expect(await a.ui(told("decoded"))).toBe(1);
     expect(await a.ui(told("wide"))).toBe(64);
 
@@ -297,8 +384,10 @@ describe("pictures over edits", () => {
       expect(await a.ui(seen), "the picture in a new frame, before any edit").toBe(true);
       expect(await a.ui(told("load"))).toBe(loads);
 
+      const again = (await a.ui(told("drawn"))) as number;
       await edit(a, 1, 0);
-      expect(await a.ui(told("load"))).toBeGreaterThan(loads);
+      expect(await a.ui(told("drawn"))).toBeGreaterThan(again);
+      expect(await a.ui(told("load"))).toBe(loads);
       expect(await a.ui(told("decoded"))).toBe(1);
       await a.waitFor(seen, { label: "the picture after an edit" });
     },

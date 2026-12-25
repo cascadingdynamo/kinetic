@@ -25,6 +25,7 @@ import {
   type DiagMessage,
   disabledMessage,
   type FromWorker,
+  type LoadAsset,
   type LoadPayload,
   type ToWorker,
   watchdogMessage,
@@ -111,10 +112,20 @@ type Expect =
   | { kind: "load"; waiters: Waiter<Loaded>[]; project: unknown }
   | { kind: "frame"; req: FrameRequest };
 
+/** By what the bytes are: main sends new objects whenever it reads the files again. */
+const sameAssets = (a: readonly LoadAsset[], b: readonly LoadAsset[]) =>
+  a.length === b.length &&
+  a.every((x, i) => {
+    const y = b[i];
+    return x.id === y?.id && x.kind === y.kind && x.contentHash === y.contentHash;
+  });
+
 export class PreviewWorker {
   private readonly frameTimeoutMs: number;
   private readonly stallTimeoutMs: number;
   private worker: Worker | undefined;
+  /** What `worker` was sent last and still has: it needs that again only when it has changed. */
+  private has: Pick<LoadPayload, "componentCode" | "assets"> | undefined;
   private payload: LoadPayload | undefined;
   private activation: { id: number; accepted: boolean } | undefined;
   private readonly skip = new Set<string>();
@@ -185,6 +196,8 @@ export class PreviewWorker {
         return;
       }
       this.postLoad(p);
+      // it still draws the project before, with other code
+      if (retained) this.has = undefined;
       this.expecting.push({ kind: "load", waiters: [waiter], project: p.project });
       this.guard();
     });
@@ -234,6 +247,7 @@ export class PreviewWorker {
     // Relative to the page: kinetic-ui://app/render-worker.js, the module the render host uses.
     const worker = new Worker("render-worker.js", { type: "module" });
     this.worker = worker;
+    this.has = undefined;
     this.picture = pictureOf(null);
     this.drew = false;
     worker.onmessage = (e: MessageEvent<FromWorker>) => {
@@ -266,8 +280,15 @@ export class PreviewWorker {
     this.ensureWorker().postMessage(m);
   }
 
+  /** An edit sends the project alone: copying the code and every asset at each step of a drag is
+      memory the page has to collect, and the worker would import the code again (#211). */
   private postLoad({ project, componentCode, assets }: LoadPayload): void {
-    this.post({ type: "load", project, componentCode, assets });
+    this.ensureWorker();
+    const had = this.has;
+    this.has = { componentCode, assets };
+    if (had?.componentCode === componentCode && sameAssets(had.assets, assets))
+      this.post({ type: "project", project });
+    else this.post({ type: "load", project, componentCode, assets });
   }
 
   private send(frame: number, waiter: Waiter<PreviewFrame>): void {

@@ -26,7 +26,6 @@ import { type Project, validateProject } from "@kinetic/project";
 import { type ChangedBox, changedBox } from "../shared/picture-motion.js";
 import { componentsOf, defineComponentInBundle, loadFailed, messageOf } from "./component-load.js";
 import { type ComponentInfo, describeComponents } from "./describe-components.js";
-import { fontFamily } from "./font-family.js";
 import type {
   ClipBoundsMap,
   ClipGeometry,
@@ -99,16 +98,22 @@ interface Loaded {
   assets: RenderAssets;
   /** The decoded pictures in `assets`, by their bytes' `contentHash`: the next load uses them again. */
   pictures: Map<string, ImageBitmap>;
+  /** The registered fonts in `assets`: the same. */
+  faces: Map<string, FontFace>;
   canvas: OffscreenCanvas;
   ctx: OffscreenCanvasRenderingContext2D;
   /** Offscreen layers for clips with modifiers, kept for the whole job. */
   layers: LayerPool;
 }
 let loaded: Loaded | undefined;
+/** What the last `load` brought, for the edits after it: importing the code again would keep it twice,
+    as a worker never gives a module back. The assets' bytes: component code may close a picture. */
+let brought: { code: ReturnType<typeof loadComponents>; assets: LoadAsset[] } | undefined;
 // A failed reload keeps drawing the last valid project, whose handles cannot edit the new one.
 let current = false;
 
-async function loadComponents(code: string, problems: WorkerProblem[]) {
+async function loadComponents(code: string) {
+  const problems: WorkerProblem[] = [];
   const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
   const locateError = renderLocator(code, url);
   let mod: { default?: unknown; files?: unknown };
@@ -125,16 +130,17 @@ async function loadComponents(code: string, problems: WorkerProblem[]) {
     URL.revokeObjectURL(url);
     post({ type: "loading" });
   }
-  return { ...componentsOf(mod, problems), locateError };
+  return { ...componentsOf(mod, problems), locateError, problems };
 }
 
 async function loadAssets(
   assets: LoadAsset[],
   json: unknown,
   problems: WorkerProblem[],
-): Promise<Pick<Loaded, "assets" | "pictures">> {
+): Promise<Pick<Loaded, "assets" | "pictures" | "faces">> {
   const images = new Map<string, ImageBitmap>();
   const pictures: Loaded["pictures"] = new Map();
+  const faces: Loaded["faces"] = new Map();
   const fonts = new Map<string, string>();
   const declared = (json as { assets?: { id?: unknown }[] } | null)?.assets ?? [];
   const indexOf = (id: string) => declared.findIndex((a) => a?.id === id);
@@ -148,17 +154,23 @@ async function loadAssets(
     });
   for (const a of assets) {
     if (a.kind === "font") {
-      // Register AND await before any draw uses the family; a family drawn before it is loaded
-      // stays on the fallback font (spike finding). A failed font is never registered.
-      const face = new FontFace(fontFamily(a.id), a.bytes.slice().buffer);
-      try {
-        scope.fonts.add(face);
-        await face.load();
-        fonts.set(a.id, face.family);
-      } catch (e) {
-        scope.fonts.delete(face);
-        fail(a, "a font", e);
+      // Register AND await before any draw uses the family: the worker looks up a family once for
+      // each size and keeps what it found, the fallback font or one that was replaced since. So the
+      // family is the bytes' own, not the asset's. A failed font is never registered.
+      let face = faces.get(a.contentHash) ?? loaded?.faces.get(a.contentHash);
+      if (!face) {
+        face = new FontFace(`kinetic-font-${a.contentHash}`, a.bytes.slice().buffer);
+        try {
+          scope.fonts.add(face);
+          await face.load();
+        } catch (e) {
+          scope.fonts.delete(face);
+          fail(a, "a font", e);
+          continue;
+        }
       }
+      faces.set(a.contentHash, face);
+      fonts.set(a.id, face.family);
     } else if (a.kind === "image") {
       try {
         let picture = pictures.get(a.contentHash) ?? loaded?.pictures.get(a.contentHash);
@@ -171,13 +183,36 @@ async function loadAssets(
       }
     }
   }
-  return { assets: { images, fonts }, pictures };
+  return { assets: { images, fonts }, pictures, faces };
 }
 
-async function load(m: Extract<ToWorker, { type: "load" }>): Promise<void> {
+/** What a project of this size is drawn on: the last one's, as long as the code that drew there is the
+    same. One lost with the GPU process may come back only later. */
+function surface(
+  components: ComponentRegistry,
+  { width, height }: { width: number; height: number },
+  readsPixels = false,
+): Pick<Loaded, "canvas" | "ctx" | "layers"> {
+  if (
+    loaded?.components === components &&
+    loaded.canvas.width === width &&
+    loaded.canvas.height === height &&
+    !loaded.ctx.isContextLost()
+  )
+    return loaded;
+  const canvas = new OffscreenCanvas(width, height);
+  // only then: a canvas read often is kept in memory, drawn without the GPU
+  const ctx = canvas.getContext("2d", readsPixels ? { willReadFrequently: true } : undefined);
+  if (!ctx) throw new Error("OffscreenCanvas 2D context unavailable");
+  return { canvas, ctx, layers: createLayerPool(newLayer) };
+}
+
+async function load(m: Extract<ToWorker, { type: "load" | "project" }>): Promise<void> {
   current = false;
-  const problems: WorkerProblem[] = [];
-  const { components, locateError, sources } = await loadComponents(m.componentCode, problems);
+  if (m.type === "load") brought = { code: loadComponents(m.componentCode), assets: m.assets };
+  if (!brought) throw new Error("An edit came before the project's code and assets");
+  const { components, locateError, sources, problems: found } = await brought.code;
+  const problems = [...found];
   let v: ReturnType<typeof validateProject>;
   try {
     v = validateProject(m.project, components, BUILTIN_MODIFIERS);
@@ -187,26 +222,26 @@ async function load(m: Extract<ToWorker, { type: "load" }>): Promise<void> {
     problems.push({ form: "validation-failed", thrown: messageOf(e) });
   }
   if (v.project) {
-    const { width, height } = v.project.settings;
-    const canvas = new OffscreenCanvas(width, height);
-    // only then: a canvas read often is kept in memory, drawn without the GPU
-    const ctx = canvas.getContext("2d", m.readsPixels ? { willReadFrequently: true } : undefined);
-    if (!ctx) throw new Error("OffscreenCanvas 2D context unavailable");
-    const { assets, pictures } = await loadAssets(m.assets, m.project, problems);
-    const before = loaded?.pictures;
+    const reads = m.type === "load" && m.readsPixels;
+    const { canvas, ctx, layers } = surface(components, v.project.settings, reads);
+    const { assets, pictures, faces } = await loadAssets(brought.assets, m.project, problems);
+    const before = loaded;
     loaded = {
       project: v.project,
       locateError,
       components,
       assets,
       pictures,
+      faces,
       canvas,
       ctx,
-      layers: createLayerPool(newLayer),
+      layers,
     };
     current = true;
     // only now does nothing draw the replaced and removed ones any more
-    for (const [hash, picture] of before ?? []) if (pictures.get(hash) !== picture) picture.close();
+    for (const [hash, picture] of before?.pictures ?? [])
+      if (pictures.get(hash) !== picture) picture.close();
+    for (const [hash, face] of before?.faces ?? []) if (!faces.has(hash)) scope.fonts.delete(face);
   }
   let info: Record<string, ComponentInfo> = {};
   try {
@@ -370,7 +405,7 @@ scope.addEventListener("message", (e) => {
   const m = (e as MessageEvent<ToWorker>).data;
   queue = queue.then(async () => {
     try {
-      if (m.type === "load") await load(m);
+      if (m.type === "load" || m.type === "project") await load(m);
       else if (m.type === "render") await render(m.frame, { ids: new Set(m.skip) });
       else if (m.type === "bitmap") bitmap(m.frame, { ids: new Set(m.skip) }, m.measure);
       else if (m.type === "check")

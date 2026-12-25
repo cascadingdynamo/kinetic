@@ -754,6 +754,115 @@ describe("PreviewWorker", () => {
     expect(w.terminated).toBe(true);
     await expect(f).rejects.toThrow();
   });
+
+  describe("what a load sends", () => {
+    const asset = (id: string, contentHash: string, kind: "image" | "font" = "image") => ({
+      ...{ id, kind, contentHash, bytes: new Uint8Array(1000) },
+    });
+    const both = () => [asset("photo", "h1"), asset("brand", "h2", "font")];
+    const withAssets = (assets = both(), code = "code-1", background?: string): LoadPayload => ({
+      ...payload(code, background),
+      assets,
+    });
+    /** What the newest worker was sent last: the project alone, or everything. */
+    const lastSent = () => {
+      const sent = FakeWorker.all.at(-1)?.sent ?? [];
+      const last = sent.findLast((m) => m.type === "load" || m.type === "project");
+      return last && { type: last.type, members: Object.keys(last).slice(1) };
+    };
+    const everything = { type: "load", members: ["project", "componentCode", "assets"] };
+    const projectAlone = { type: "project", members: ["project"] };
+
+    it("only the project while the code and the files' bytes are the same, whatever object they are in", async () => {
+      const pw = new PreviewWorker();
+      const w = await loadedWorker(pw, withAssets());
+      expect(lastSent()).toEqual(everything);
+      for (const background of ["#111111", "#222222", "#333333"]) {
+        const p = withAssets(both(), ["code", "1"].join("-"), background);
+        const done = pw.load(p);
+        expect(lastSent()).toEqual(projectAlone);
+        expect(w.sent.at(-1)).toEqual({ type: "project", project: p.project });
+        w.loaded();
+        await done;
+      }
+      expect(FakeWorker.all).toHaveLength(1);
+    });
+
+    it.each([
+      ["changed code", withAssets(both(), "code-2")],
+      ["other bytes under the same id", withAssets([asset("photo", "h9"), both()[1] as never])],
+      ["the same bytes under another id", withAssets([asset("image", "h1"), both()[1] as never])],
+      ["another kind", withAssets([asset("photo", "h1", "font"), both()[1] as never])],
+      ["one more file", withAssets([...both(), asset("more", "h3")])],
+      ["one file less", withAssets(both().slice(0, 1))],
+      ["no file", withAssets([])],
+    ])("everything after %s, and again when it is undone", async (_what, changed) => {
+      const pw = new PreviewWorker();
+      const w = await loadedWorker(pw, withAssets());
+      for (const p of [changed, withAssets()]) {
+        void pw.load(p);
+        expect(lastSent()).toEqual(everything);
+        w.loaded();
+        void pw.load(p);
+        expect(lastSent()).toEqual(projectAlone);
+        w.loaded();
+      }
+    });
+
+    it.each<[string, (pw: PreviewWorker, w: FakeWorker) => void]>([
+      [
+        "the watchdog",
+        (_pw, w) => {
+          w.reply({ type: "drawing", clipId: "slow", component: "Text", frame: 1 });
+          vi.advanceTimersByTime(500);
+        },
+      ],
+      ["a stall", () => vi.advanceTimersByTime(1000)],
+      ["a crash", (_pw, w) => w.onerror?.({ message: "boom", preventDefault() {} } as ErrorEvent)],
+      ["an answer that isn't valid", (_pw, w) => w.reply({ type: "drew", frame: 9 })],
+      [
+        "changed code while work is waiting",
+        (pw) => void failure(pw.load(withAssets(both(), "code-2"))),
+      ],
+    ])("everything to the new worker after %s", async (_what, end) => {
+      const pw = new PreviewWorker({ frameTimeoutMs: 500, stallTimeoutMs: 1000, onDiag: vi.fn() });
+      const w = await loadedWorker(pw, withAssets());
+      const drawing = failure(pw.frame(1));
+      end(pw, w);
+      expect(w.terminated).toBe(true);
+      // at once with the watchdog and new code, else with the next frame
+      const next = failure(pw.frame(2));
+      expect(FakeWorker.all).toHaveLength(2);
+      expect(lastSent()).toEqual(everything);
+      expect(FakeWorker.all[1]?.sent[0]).toMatchObject({ assets: both() });
+      pw.dispose();
+      await Promise.all([drawing, next]);
+    });
+
+    it("everything after a project that can't be drawn while a clip is held", async () => {
+      const pw = new PreviewWorker({ frameTimeoutMs: 500, onDiag: vi.fn() });
+      await loadedWorker(pw, withAssets());
+      const drawing = pw.frame(1);
+      FakeWorker.all[0]?.reply({ type: "drawing", clipId: "slow", component: "Text", frame: 1 });
+      vi.advanceTimersByTime(500);
+      const w = FakeWorker.all[1] as FakeWorker;
+      w.loaded();
+      w.bitmap(1);
+      await drawing;
+      void pw.load({ ...withAssets(both(), "code-2"), project: { schemaVersion: 3 } });
+      expect(lastSent()).toEqual(everything);
+      w.loaded();
+      // the code of the project that is still drawn, not of the load before
+      void pw.load(withAssets());
+      expect(lastSent()).toEqual(everything);
+      w.loaded();
+      void pw.load({ ...withAssets(), project: { schemaVersion: 3 } });
+      w.loaded();
+      void pw.load(withAssets());
+      expect(lastSent()).toEqual(everything);
+    });
+  });
+
   describe("diagnostics", () => {
     it("by default sends worker events on the worker channel (main labels them proc worker)", async () => {
       const send = vi.fn();
