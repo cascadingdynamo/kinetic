@@ -420,7 +420,7 @@ describe("sound in the Preview", () => {
     await blocks(a, 5);
     expect(await muted()).toBe(true);
     // on no clip, and an MP3: read from its start
-    await a.ui(`${STORE}.playAsset("tone.mp3")`);
+    await a.ui(`window.heard.forget(), ${STORE}.playAsset("tone.mp3")`);
     expect(await muted()).toBe(false);
     expect(await a.ui(`${STORE}.playback.playing`)).toBe(false);
     await a.waitFor(`${STORE}.playingAsset === null`, { label: "its end", timeoutMs: 60_000 });
@@ -428,7 +428,8 @@ describe("sound in the Preview", () => {
     const own = (await a.ui(
       'window.heard.compare({ frame: 0, fps: 48000 }, [], "tone.mp3")',
     )) as Record<string, number>;
-    expect(own).toMatchObject({ ...EXACT, first: 0, missing: 0 });
+    expect(own.first, "the first sample of the asset that went to the output").toBe(0);
+    expect(own).toMatchObject({ ...EXACT, missing: 0 });
     expect(own.loud).toBeGreaterThan(10_000);
     // nothing more goes out until the next Play, which is the project's sound, muted as before
     await a.ui(`window.heard.forget(), ${STORE}.setFrame(30), 0`);
