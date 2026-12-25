@@ -92,6 +92,8 @@ async function open(
     writeFileSync(at, bytes);
   }
   const a = await openTimeline(dir, clips.length > 0, undefined, picked);
+  // openTimeline waits for a clip's lane only when there are clips
+  await a.waitFor(`!!document.querySelector('${TL} .k-tl-head[data-track="sound"]')`);
   await before?.(a, dir);
   await a.ui("window.__kineticTest.api.runCommand('window.show.assets').then(() => 0)");
   await a.waitFor(`!!document.querySelector('${PANEL}')`);
@@ -1112,21 +1114,22 @@ describe("Select Asset's Clips", () => {
     await a.waitFor(`${SELECTED} === "r"`);
     await clickOn(a, { js: `document.querySelector('${TL} [aria-label="Show Keyframe Rows"]')` });
     await a.waitFor(`document.querySelectorAll('${TL} .k-tl-rowname').length === 9`);
-    /** The clip's top and bottom in the part of the lanes that shows, and that part's height. */
+    /** The clip's top and bottom in the part of the lanes that shows, its lane's bottom (the last
+        row's: the next lane is drawn only near that part), and that part's height. */
     const place = async () =>
       (await a.ui(`(() => { const b = document.querySelector('${TL} .k-tl-body');
         const top = b.getBoundingClientRect().top;
         const c = document.querySelector('${TL} [data-clip="a"] button').getBoundingClientRect();
-        return { top: c.top - top, bottom: c.bottom - top, height: b.clientHeight }; })()`)) as {
+        const rows = document.querySelectorAll('${TL} .k-tl-rowname');
+        return { top: c.top - top, bottom: c.bottom - top, height: b.clientHeight,
+          laneBottom: rows[rows.length - 1].getBoundingClientRect().bottom - top }; })()`)) as {
         top: number;
         bottom: number;
+        laneBottom: number;
         height: number;
       };
     const before = await place();
-    // the lane under it starts below all that shows
-    expect(
-      await a.ui(`document.querySelector('${TL} .k-tl-head[data-track="sound"]').offsetTop`),
-    ).toBeGreaterThan(before.height);
+    expect(before.laneBottom).toBeGreaterThan(before.height);
     expect(before.top).toBeGreaterThanOrEqual(0);
     expect(before.bottom).toBeLessThanOrEqual(before.height);
     for (let i = 0; i < 2; i++) {
