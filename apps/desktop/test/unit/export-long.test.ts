@@ -54,7 +54,7 @@ const PARTS = [undefined, "start", "drawing", "check"] as const;
 const stretch = (part: LongStretch["part"], kind: string, gap = 19): LongStretch => ({
   ...{ round: PARTS.indexOf(part), kind, exporting: !!part, at: part === "drawing" ? 0.257 : 1 },
   ...(part ? { part } : {}),
-  ...{ gaps: Array(100).fill(gap), inputs: [], pictures: [], sound: [], painted: [] },
+  ...{ gaps: Array(100).fill(gap), inputs: [], pictures: [33], sound: [], painted: [] },
   ...{ mainLag: 7, exported: 240, load: 3 },
 });
 /** `mb`: of the page; the render host has 200 beside it while the export runs. */
@@ -93,16 +93,20 @@ it("holds an export to every limit, and says so", () => {
   expect(text).toContain("8.0 s from start to saved");
   expect(text).toContain("5.0 MB; the app reckons with 46.0 MB");
   expect(text).toContain("| type | 19.0 | 19.0 | 19.0 | 19.0 | 19.0 | 28.5 |");
-  expect(text).toContain("| Page and its worker | 500 | 500 | 500 | 0 | 500 | 500 |");
+  expect(text).toContain("| Page and its worker | 500 | 500 | 500 | 0 | 500 | 0 | 500 |");
+  // what the export added, by kind of process and without the page
+  expect(text).toContain("| Render host | 0 | 200 | 200 | 0 | 200 | 200 | 0 |");
+  expect(text).toContain("| Total without the page | 200 | 200 | 200 | 0 | 200 | 0 | 200 |");
   // how far the export was in each round
   expect(text).toContain("| 2 | drawing, 25% | 19.0 | 19.0 | 19.0 | 7.0 | 3.0 |");
 });
 
 it("compares the last quarter of the export with the first, whatever comes before and after", () => {
-  const grown = looks((i) => (i < 2 ? 100 : i > 18 ? 2000 : i >= 14 ? 601 : 500));
+  // before it, the last look counts: the page grows while it is edited
+  const grown = looks((i) => [900, 100][i] ?? (i > 18 ? 2000 : i >= 14 ? 601 : 500));
   const { text, over } = longReport(run({ looks: grown }));
   expect(over).toEqual(["memory, last quarter against the first"]);
-  expect(text).toContain("| Total | 300 | 700 | 801 | 101 | 801 | 2200 |");
+  expect(text).toContain("| Total | 300 | 700 | 801 | 101 | 801 | 501 | 2200 |");
   expect(text).toContain("Over: memory, last quarter against the first.");
 });
 
@@ -117,6 +121,14 @@ it("finds each limit that an export is over", () => {
   expect(beside(...many, stretch("check", "type", 40))).toEqual(["slow frames, type"]);
   expect(beside(stretch("drawing", "play", 101))).toContain("frames over 100 ms");
   expect(beside({ ...stretch("start", "play"), mainLag: 50 })).toEqual(["main's lag"]);
+  // an export that stood still, or a Preview that did, says nothing about the two together
+  expect(beside({ ...stretch("drawing", "type"), exported: 0 })).toEqual([
+    "frames the export drew a second",
+  ]);
+  expect(beside({ ...stretch("check", "type"), exported: 0 })).toEqual([]);
+  expect(beside({ ...stretch("drawing", "play"), pictures: [] })).toEqual([
+    "new pictures, playing and scrubbing",
+  ]);
   expect(over({ stretches: run().stretches.filter((s) => s.part !== "check") })).toEqual([
     "stretches beside start, drawing and check",
   ]);

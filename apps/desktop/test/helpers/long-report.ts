@@ -7,18 +7,20 @@
  *   export, in its first seconds and during the check at its end too; at most one frame over 100 ms
  *   a minute; main's lag (99th percentile) under 50 ms;
  * - every frame is in the file, and the beats are where export-sound.test.ts accepts them.
+ *
+ * Two more rows say that the numbers are of the two together: the export drew in every stretch
+ * before its check, and the Preview showed new pictures. What the file's pictures show isn't
+ * compared with anything.
  */
 import type { ExportState } from "../../src/shared/exports.js";
 import { type Beat, inPlace, lastsAs } from "./beats.js";
 import { COLUMNS } from "./memory-report.js";
-import { KINDS, memoryOf, peakOf, type TimedLook } from "./memory-watch.js";
+import { KINDS, type Look, memoryOf, peakOf, type TimedLook } from "./memory-watch.js";
 import { FRAME, LAG, median, p95, report, type Stretch } from "./smooth-report.js";
 
 /** MB (2^20 bytes), as the looks have them. */
 const MOST_GROWTH = 100;
 const MOST_MEMORY = 1536;
-/** How many looks just before the export count as "before". */
-const SETTLED = 20;
 
 const PARTS = ["start", "drawing", "check"] as const;
 export interface LongStretch extends Stretch {
@@ -61,6 +63,7 @@ const megabytes = (bytes: number) => `${say(bytes / 1e6)} MB`;
 const gapsOf = (some: readonly LongStretch[]) => some.flatMap((s) => s.gaps);
 const longOnes = (gaps: readonly number[]) => gaps.filter((g) => g > 100).length;
 const highest = (values: readonly number[]) => Math.max(...values.filter(Number.isFinite));
+const withoutPage = (l: Look) => memoryOf(l).total - memoryOf(l).page;
 
 /** The run as Markdown, and the limits it is over. */
 export function longReport(run: LongRun): { text: string; over: string[] } {
@@ -70,21 +73,28 @@ export function longReport(run: LongRun): { text: string; over: string[] } {
 
   // a process that ends during a look can lack its figure
   const looks = run.looks.filter((l) => Object.values(memoryOf(l)).every(Number.isFinite));
-  // once the app had settled
-  const before = looks.filter((l) => l.at < pressed).slice(-SETTLED);
+  // the last look: the page grows while it is edited, so earlier ones are too low
+  const before = looks.filter((l) => l.at < pressed).slice(-1);
   const during = looks.filter((l) => l.at >= pressed && l.at <= saved);
   const quarter = (n: number) =>
     during.filter((l) => Math.floor((4 * (l.at - pressed)) / (saved - pressed)) === n);
   // from the last look before it on: a process's own highest counts only if it rose since
-  const peak = peakOf([...before.slice(-1), ...during]);
-  const memory = ([...KINDS, "total"] as const).map((kind) => {
-    const [idle = 0, first = 0, last = 0, rest = 0] = [
-      ...[before, quarter(0), quarter(3)],
+  const peak = peakOf([...before, ...during]);
+  const top = during.filter((l) => l.totalMb === peak.total).slice(0, 1);
+  const memoryRow = (name: string, of: (l: Look) => number, most: number) => {
+    const [idle = 0, first = 0, last = 0, atTop = 0, rest = 0] = [
+      ...[before, quarter(0), quarter(3), top],
       looks.filter((l) => l.at > saved),
-    ].map((some) => median(some.map((l) => memoryOf(l)[kind])));
-    return { name: COLUMNS[kind], numbers: [idle, first, last, last - first, peak[kind], rest] };
-  });
-  const growth = memory.at(-1)?.numbers[3] ?? Number.NaN;
+    ].map((some) => median(some.map(of)));
+    return { name, numbers: [idle, first, last, last - first, most, atTop - idle, rest] };
+  };
+  const total = memoryRow(COLUMNS.total, (l) => l.totalMb, peak.total);
+  const memory = [
+    ...KINDS.map((kind) => memoryRow(COLUMNS[kind], (l) => memoryOf(l)[kind], peak[kind])),
+    total,
+    memoryRow("Total without the page", withoutPage, highest(during.map(withoutPage))),
+  ];
+  const growth = total.numbers[3] ?? Number.NaN;
   limits.push(
     [
       "memory, last quarter against the first",
@@ -115,6 +125,9 @@ export function longReport(run: LongRun): { text: string; over: string[] } {
   const gaps = gapsOf(beside);
   const minutes = gaps.reduce((n, g) => n + g, 0) / 60_000;
   const lag = highest(beside.map((s) => s.mainLag));
+  const drew = Math.min(...beside.filter((s) => s.part !== "check").map((s) => s.exported));
+  const shows = stretches.filter((s) => s.kind === "play" || s.kind === "scrub");
+  const shown = Math.min(...shows.map((s) => s.pictures.length));
   limits.push(
     [
       "frames over 100 ms",
@@ -128,6 +141,18 @@ export function longReport(run: LongRun): { text: string; over: string[] } {
       parts.map((some) => some.length).join(", "),
       "1 each",
       parts.every((some) => some.length > 0),
+    ],
+    [
+      "frames the export drew a second",
+      `${say(drew)} or more in each stretch before the check`,
+      "above 0",
+      drew > 0,
+    ],
+    [
+      "new pictures, playing and scrubbing",
+      `${say(shown, 0)} or more in each stretch`,
+      "above 0",
+      shown > 0,
     ],
   );
 
@@ -186,7 +211,10 @@ export function longReport(run: LongRun): { text: string; over: string[] } {
     ),
     "",
     ...table(
-      ["Memory (MB)", "Before", "First quarter", "Last quarter", "More", "Highest", "After"],
+      [
+        ...["Memory (MB)", "Before", "First quarter", "Last quarter", "More", "Highest"],
+        ...["Added at the highest total", "After"],
+      ],
       ...memory.map(({ name, numbers }) => [name, ...numbers.map((n) => say(n, 0))]),
     ),
     "",

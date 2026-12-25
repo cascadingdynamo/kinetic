@@ -1,7 +1,7 @@
 /**
  * What `npm run measure:export-smooth` makes of its numbers. The limits were set before the first
- * measurement. From the export design (docs/superpowers/specs/2026-12-21-m4-export-design.md, "Not
- * tested"): slow frames (95th percentile) within 20 ms or 1.5 times those without an export, at
+ * measurement. From the export design (docs/superpowers/specs/2026-12-21-m4-export-design.md, Task
+ * 1): slow frames (95th percentile) within 20 ms or 1.5 times those without an export, at
  * most one frame over 100 ms a minute, main's lag (99th percentile) under 50 ms. The design names
  * none for the two others, so they take the repository's own: the frame after an input ends within
  * 50 ms (the Timeline's frame ceiling, frame-ceiling.ts), and the Preview's next picture comes within two
