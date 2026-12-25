@@ -198,7 +198,7 @@ The 1.5 GB was set for something smaller than the app. The harness it was writte
 
 #### With the fix (measured on feff0ca8)
 
-Two runs of each length, with the test unchanged. The ranges before the fix are from the [runs further down](#before-the-fix-measured-on-fac149d7), four of 10 minutes and two of 30.
+Two runs of each length, with the test unchanged. Two things below were measured shortly before that commit: the Preview's own part of a drag step, and the first of the two runs of whole drag steps. That the worker lets go the files' bytes came after these runs, whose project has no pictures or fonts. The ranges before the fix are from the [runs further down](#before-the-fix-measured-on-fac149d7), four of 10 minutes and two of 30.
 
 | Measure | Limit | 10 min, before | 10 min | 10 min | 30 min, before | 30 min | 30 min |
 |---|---|---|---|---|---|---|---|
@@ -234,7 +234,8 @@ Two runs of each length, with the test unchanged. The ranges before the fix are 
 - **The export adds 350 to 450 MB in the app's other processes,** about as before the fix, most of it the render host. Without the page the app takes 890 to 950 MB at most, so the limit leaves the editor about 600 MB beside an export. At 10 minutes that is enough; at 30 the app is 340 and 360 MB over.
 - **Fewer painted frames while playing no longer point to the export.** Playing was over the tool's limit for frames really painted in 9 of 50 rounds beside the two exports, and in 7 of 24 without. Before the fix it was 13 of 52 and 2 of 24. At 10 minutes it was none of 18 beside and none of 24 without. All medians are within the limit. The cause wasn't looked into.
 - **A project with a font of its own** (420 KB): after 4, 8 and 12 seconds of dragging and a forced collection, the page was at 460, 679 and 815 MB before the fix, with 245, 489 and 726 fonts registered. With it, it was at 319, 334 and 330 MB, always with one.
-- **A drag step on 500 clips (#211).** The Preview's own part, from the changed project to its picture, went from 3.5 to 2.4 ms (medians; 95th percentile 4.4 to 2.8 ms). With 27 MB of pictures and a font it went from 11.7 to 2.6 ms (14.4 to 3.2). The whole step hardly changed: 21 to 25 ms before and 21 to 24 ms after (95th percentile 29 to 37 and 25 to 33 ms; load 6.6 to 6.9 and 8.9 to 9.8). No frame was over 50 ms. So the Preview's part fits a frame at 60 a second many times over, and the whole step doesn't fit one: the rest is the page's own work on a drag. The Timeline's frame ceilings cover playing and panning, not dragging.
+- **A drag step on 500 clips (#211).** The Preview's own part, from the changed project to its picture, went from 3.5 to 2.4 ms (medians; 95th percentile 4.4 to 2.8 ms). With 27 MB of pictures and a font it went from 11.7 to 2.6 ms (14.4 to 3.2). The whole step hardly changed: 21 to 25 ms before (6 drags) and 21 to 24 ms after (12 drags; 95th percentile 29 to 37 and 25 to 33 ms; load 6.6 to 6.9 and 8.9 to 9.8). No frame was over 50 ms. So the Preview's part fits a frame at 60 a second many times over, and the whole step doesn't fit one: the rest is the page's own work on a drag. The Timeline's frame ceilings cover playing and panning, not dragging.
+- **The files themselves cost nothing extra.** The worker that is kept doesn't keep their bytes. Measured with 16 pictures of 12 MB each that decode to 8 × 8 pixels: after 20 edits and a forced collection the page was at 365 MB, as before the fix (366). While the worker still kept the bytes, it was at 582 MB. In an export of 9,000 frames the render host's median over the second half was 474 and 473 MB in two runs, 473 before the fix and 688 with the bytes kept (one run each).
 
 #### Before the fix (measured on fac149d7)
 

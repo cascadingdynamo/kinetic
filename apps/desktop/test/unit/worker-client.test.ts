@@ -839,6 +839,18 @@ describe("PreviewWorker", () => {
       await Promise.all([drawing, next]);
     });
 
+    it("everything once more after `forget`", async () => {
+      const pw = new PreviewWorker();
+      const w = await loadedWorker(pw, withAssets());
+      pw.forget();
+      for (const what of [everything, projectAlone]) {
+        void pw.load(withAssets());
+        expect(lastSent()).toEqual(what);
+        w.loaded();
+      }
+      expect(FakeWorker.all).toHaveLength(1);
+    });
+
     it("everything after a project that can't be drawn while a clip is held", async () => {
       const pw = new PreviewWorker({ frameTimeoutMs: 500, onDiag: vi.fn() });
       await loadedWorker(pw, withAssets());

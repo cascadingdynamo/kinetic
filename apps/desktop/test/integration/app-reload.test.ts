@@ -147,7 +147,8 @@ describe("hot reload", () => {
 });
 
 /** Draws the picture, then tells through its clip error how often this code was loaded, how many
-    pictures the worker has decoded so far, how wide this one is and how often it was drawn. */
+    pictures the worker has decoded so far, how wide this one is, whether its own WebGL context works
+    (0 too where there is no WebGL) and how often it was drawn. */
 const COUNTS = `import { defineComponent } from "kinetic";
 const g = globalThis as any;
 g.loads = (g.loads ?? 0) + 1;
@@ -160,13 +161,17 @@ if (g.decodes === undefined) {
     return decode.apply(g, given);
   };
 }
+const canvas = new OffscreenCanvas(8, 8);
+let gl: any;
 export default defineComponent({
   name: "Counts",
   props: {},
   draw(ctx, _props, _time, h) {
+    gl ??= canvas.getContext("webgl");
+    const webgl = gl && !gl.isContextLost() ? 1 : 0;
     const picture = h.image("pic");
     ctx.drawImage(picture, 0, 0);
-    const told = { load: g.loads, decoded: g.decodes, wide: picture.width, drawn: ++g.draws };
+    const told = { load: g.loads, decoded: g.decodes, wide: picture.width, webgl, drawn: ++g.draws };
     throw new Error(Object.entries(told).map((t) => t.join(" ")).join(", ") + ";");
   },
 });
@@ -341,7 +346,8 @@ describe("what the Preview's worker keeps over edits", () => {
   });
 
   // Chromium decodes a file into ordinary memory, not the GPU's: the kept picture outlasts it. The
-  // frame on the canvas doesn't, so the Preview draws it again (gpu-back.ts).
+  // frame on the canvas doesn't, so the Preview draws it again (gpu-back.ts). Nor does a context of
+  // the component's own, so its code is loaded again too, once.
   // A modifier draws the clip on a canvas of its own, which the ended process takes along too.
   it.each([
     ["plain", []],
@@ -369,6 +375,7 @@ describe("what the Preview's worker keeps over edits", () => {
       await a.whenSettled();
       const loads = (await a.ui(told("load"))) as number;
       const draws = (await a.ui(told("drawn"))) as number;
+      const webgl = await a.ui(told("webgl"));
 
       await endGpu(a);
       // the canvas can still hold the old picture here, so the new draw is counted: its answer
@@ -382,12 +389,12 @@ describe("what the Preview's worker keeps over edits", () => {
       await a.whenSettled();
       expect(await a.ui(`${previewCanvas}.dataset.shown`)).toBe("1");
       expect(await a.ui(seen), "the picture in a new frame, before any edit").toBe(true);
-      expect(await a.ui(told("load"))).toBe(loads);
+      expect([await a.ui(told("load")), await a.ui(told("webgl"))]).toEqual([loads + 1, webgl]);
 
       const again = (await a.ui(told("drawn"))) as number;
       await edit(a, 1, 0);
       expect(await a.ui(told("drawn"))).toBeGreaterThan(again);
-      expect(await a.ui(told("load"))).toBe(loads);
+      expect([await a.ui(told("load")), await a.ui(told("webgl"))]).toEqual([loads + 1, webgl]);
       expect(await a.ui(told("decoded"))).toBe(1);
       await a.waitFor(seen, { label: "the picture after an edit" });
     },

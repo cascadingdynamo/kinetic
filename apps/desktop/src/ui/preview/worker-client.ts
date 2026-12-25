@@ -221,6 +221,12 @@ export class PreviewWorker {
     });
   }
 
+  /** The next load sends everything again. The GPU process ended, and with it what component code
+      keeps on canvases of its own (a WebGL context): only loading the code again makes them anew. */
+  forget(): void {
+    this.has = undefined;
+  }
+
   get disabled(): ReadonlySet<string> {
     return this.skip;
   }

@@ -24,6 +24,8 @@ let loadAnswer: () => Promise<unknown> = () => Promise.resolve({ problems: [], c
 /** What the page published to main: [dir, components]. */
 const published: unknown[][] = [];
 const skips: Set<string>[] = [];
+/** What the workers were told, but for frames. */
+const asked: ("load" | "forget")[] = [];
 
 vi.mock("../../src/ui/preview/worker-client.js", () => ({
   isSuperseded: (e: Error) => e.name === "SupersededError",
@@ -38,7 +40,11 @@ vi.mock("../../src/ui/preview/worker-client.js", () => ({
       return retried;
     }
     load() {
+      asked.push("load");
       return loadAnswer();
+    }
+    forget() {
+      asked.push("forget");
     }
     frame(n: number) {
       return new Promise((resolve, reject) => {
@@ -520,6 +526,31 @@ describe("preview playback engine", () => {
       redrawPreview();
       expect(pending).toEqual([]);
     }
+  });
+
+  it("loads everything again after a loss: a component's own canvases are lost as well", async () => {
+    asked.length = 0;
+    redrawPreview();
+    expect(asked).toEqual(["forget", "load"]);
+    await answer();
+    // not drawn by itself again, so the next edit has to bring everything
+    redrawPreview();
+    expect(asked).toEqual(["forget", "load", "forget"]);
+  });
+
+  it("has the load after a time without a canvas bring everything: no loss was heard then", async () => {
+    const canvas = () =>
+      ({
+        dataset: {},
+        getContext: () => ({ transferFromImageBitmap() {} }),
+      }) as unknown as HTMLCanvasElement;
+    asked.length = 0;
+    const detach = attachCanvas(canvas());
+    expect(asked).toEqual([]);
+    detach();
+    attachCanvas(canvas());
+    expect(asked).toEqual(["forget"]);
+    await answer();
   });
 
   it("redraws a frame by itself again after a move away and back", async () => {

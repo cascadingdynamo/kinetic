@@ -87,6 +87,8 @@ let retryAll: number | undefined;
 /** What the worker should draw for `loaded`: the same, or its solo view (`drawnOf`). */
 let drawn: LoadPayload | undefined;
 let canvas: { element: HTMLCanvasElement; ctx: ImageBitmapRenderingContext } | undefined;
+/** The canvas was taken back: until the next one, no loss is heard (gpu-back.ts). */
+let unheard = false;
 /** A gesture frame may still show intermediate pixels until this same gesture ends. */
 let inFlight: "gesture" | "frame" | "before-retry" | null = null;
 let loadPending = false;
@@ -165,22 +167,28 @@ function drawnOf(load: LoadPayload): LoadPayload {
 export function attachCanvas(c: HTMLCanvasElement): () => void {
   const ctx = c.getContext("bitmaprenderer");
   canvas = ctx ? { element: c, ctx } : undefined;
+  if (unheard) worker?.forget();
+  unheard = false;
   setShown(null);
   pump();
   return () => {
     if (canvas?.element !== c) return;
     canvas = undefined;
+    unheard = true;
     setShown(null);
   };
 }
 
-/** Draws the current frame again: the canvas lost it (gpu-back.ts). The grips stay meanwhile.
+/** Loads everything and draws the current frame again: the canvas lost it, and components their own
+    canvases (gpu-back.ts). The grips stay meanwhile.
     Only once for a frame, however late the next loss comes: its own drawing may be what ends the
     GPU process, and would again. */
 export function redrawPreview(): void {
+  worker?.forget();
   const { frame } = store().playback;
   if (frame === redrawn) return;
   redrawn = frame;
+  loadPending = true;
   if (inFlight) inFlight = "before-retry"; // it may have been drawn before the loss
   failedFrame = null;
   shownView = undefined;

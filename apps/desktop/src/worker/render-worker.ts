@@ -91,15 +91,20 @@ Object.defineProperty(globalThis, "__KINETIC__", {
   configurable: false,
 });
 
-interface Loaded {
-  locateError: ReturnType<typeof renderLocator>;
-  project: Project;
-  components: ComponentRegistry;
+/** What the worker made of a load's asset files. */
+interface Files {
   assets: RenderAssets;
   /** The decoded pictures in `assets`, by their bytes' `contentHash`: the next load uses them again. */
   pictures: Map<string, ImageBitmap>;
   /** The registered fonts in `assets`: the same. */
   faces: Map<string, FontFace>;
+  /** The files it couldn't read, but for their place: each project has its own. */
+  failed: Omit<Extract<WorkerProblem, { form: "asset-failed" }>, "index">[];
+}
+interface Loaded extends Files {
+  locateError: ReturnType<typeof renderLocator>;
+  project: Project;
+  components: ComponentRegistry;
   canvas: OffscreenCanvas;
   ctx: OffscreenCanvasRenderingContext2D;
   /** Offscreen layers for clips with modifiers, kept for the whole job. */
@@ -107,8 +112,8 @@ interface Loaded {
 }
 let loaded: Loaded | undefined;
 /** What the last `load` brought, for the edits after it: importing the code again would keep it twice,
-    as a worker never gives a module back. The assets' bytes: component code may close a picture. */
-let brought: { code: ReturnType<typeof loadComponents>; assets: LoadAsset[] } | undefined;
+    as a worker never gives a module back. `files`: their bytes only until they are read. */
+let brought: { code: ReturnType<typeof loadComponents>; files: LoadAsset[] | Files } | undefined;
 // A failed reload keeps drawing the last valid project, whose handles cannot edit the new one.
 let current = false;
 
@@ -133,25 +138,14 @@ async function loadComponents(code: string) {
   return { ...componentsOf(mod, problems), locateError, problems };
 }
 
-async function loadAssets(
-  assets: LoadAsset[],
-  json: unknown,
-  problems: WorkerProblem[],
-): Promise<Pick<Loaded, "assets" | "pictures" | "faces">> {
+async function loadAssets(assets: LoadAsset[]): Promise<Files> {
   const images = new Map<string, ImageBitmap>();
-  const pictures: Loaded["pictures"] = new Map();
-  const faces: Loaded["faces"] = new Map();
+  const pictures: Files["pictures"] = new Map();
+  const faces: Files["faces"] = new Map();
+  const failed: Files["failed"] = [];
   const fonts = new Map<string, string>();
-  const declared = (json as { assets?: { id?: unknown }[] } | null)?.assets ?? [];
-  const indexOf = (id: string) => declared.findIndex((a) => a?.id === id);
   const fail = (a: LoadAsset, what: "a font" | "an image", e: unknown) =>
-    problems.push({
-      form: "asset-failed",
-      id: a.id,
-      as: what,
-      thrown: messageOf(e),
-      index: indexOf(a.id),
-    });
+    failed.push({ form: "asset-failed", id: a.id, as: what, thrown: messageOf(e) });
   for (const a of assets) {
     if (a.kind === "font") {
       // Register AND await before any draw uses the family: the worker looks up a family once for
@@ -174,8 +168,11 @@ async function loadAssets(
     } else if (a.kind === "image") {
       try {
         let picture = pictures.get(a.contentHash) ?? loaded?.pictures.get(a.contentHash);
-        // component code gets the picture and may have closed it: then it has no size
-        if (!picture?.width) picture = await createImageBitmap(new Blob([a.bytes]));
+        // component code may have given the picture away: then it has no size
+        if (!picture?.width) {
+          picture = await createImageBitmap(new Blob([a.bytes]));
+          picture.close = () => {}; // for component code: every later draw needs the picture
+        }
         pictures.set(a.contentHash, picture);
         images.set(a.id, picture);
       } catch (e) {
@@ -183,7 +180,7 @@ async function loadAssets(
       }
     }
   }
-  return { assets: { images, fonts }, pictures, faces };
+  return { assets: { images, fonts }, pictures, faces, failed };
 }
 
 /** What a project of this size is drawn on: the last one's, as long as the code that drew there is the
@@ -209,7 +206,7 @@ function surface(
 
 async function load(m: Extract<ToWorker, { type: "load" | "project" }>): Promise<void> {
   current = false;
-  if (m.type === "load") brought = { code: loadComponents(m.componentCode), assets: m.assets };
+  if (m.type === "load") brought = { code: loadComponents(m.componentCode), files: m.assets };
   if (!brought) throw new Error("An edit came before the project's code and assets");
   const { components, locateError, sources, problems: found } = await brought.code;
   const problems = [...found];
@@ -224,24 +221,19 @@ async function load(m: Extract<ToWorker, { type: "load" | "project" }>): Promise
   if (v.project) {
     const reads = m.type === "load" && m.readsPixels;
     const { canvas, ctx, layers } = surface(components, v.project.settings, reads);
-    const { assets, pictures, faces } = await loadAssets(brought.assets, m.project, problems);
+    if (Array.isArray(brought.files)) brought.files = await loadAssets(brought.files);
+    const { files } = brought;
+    const declared = (m.project as { assets?: { id?: unknown }[] } | null)?.assets ?? [];
+    for (const failed of files.failed)
+      problems.push({ ...failed, index: declared.findIndex((a) => a?.id === failed.id) });
     const before = loaded;
-    loaded = {
-      project: v.project,
-      locateError,
-      components,
-      assets,
-      pictures,
-      faces,
-      canvas,
-      ctx,
-      layers,
-    };
+    loaded = { ...files, project: v.project, locateError, components, canvas, ctx, layers };
     current = true;
     // only now does nothing draw the replaced and removed ones any more
     for (const [hash, picture] of before?.pictures ?? [])
-      if (pictures.get(hash) !== picture) picture.close();
-    for (const [hash, face] of before?.faces ?? []) if (!faces.has(hash)) scope.fonts.delete(face);
+      if (files.pictures.get(hash) !== picture) ImageBitmap.prototype.close.call(picture);
+    for (const [hash, face] of before?.faces ?? [])
+      if (!files.faces.has(hash)) scope.fonts.delete(face);
   }
   let info: Record<string, ComponentInfo> = {};
   try {

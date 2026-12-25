@@ -3,6 +3,8 @@
  * components' code and the canvas, with stand-ins for all of them (node has none). The same in the
  * real window: integration/app-reload.test.ts.
  */
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { BUILTIN_COMPONENTS, type ComponentDef, defineComponent } from "@kinetic/engine";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { FromWorker, LoadAsset, ToWorker } from "../../src/worker/protocol.js";
@@ -83,6 +85,7 @@ beforeAll(async () => {
     },
   );
   vi.stubGlobal("FontFace", Face);
+  vi.stubGlobal("ImageBitmap", Picture);
   vi.spyOn(URL, "createObjectURL").mockImplementation(() => `blob:kinetic/${++imports}`);
   vi.stubGlobal("createImageBitmap", async (file: Blob) => {
     await gate;
@@ -169,7 +172,10 @@ it("a drag imports no code, loads no file, takes no canvas, and still says what 
   expect(imports).toBe(1);
   expect(drawn).toEqual(Array(20).fill("cat"));
   expect(closes()).toEqual([0]);
-  expect(faces.filter((f) => f.holds === "sans").map((f) => f.loads)).toEqual([1]);
+  expect(faces.map((f) => [f.holds, f.loads])).toEqual([
+    ["sans", 1],
+    ["damaged", 1],
+  ]);
   expect(fontsDrawn).toEqual(Array(20).fill(["sans"]));
   expect(canvases.length).toBeLessThanOrEqual(1);
   expect(problems("load-failed").map((p) => p.length)).toEqual(Array(21).fill(1));
@@ -312,18 +318,62 @@ it("closes a removed picture, and decodes it again when it comes back", async ()
   expect(closes()).toEqual([1, 0]);
 });
 
-it.each([
-  ["everything", load],
-  ["only the project", change],
-])("decodes again after a component closed the picture, sent %s", async (_what, next) => {
+it("a component that closes its picture takes it from no other draw", async () => {
   own = (p) => p.close();
   load([picture("cat")]);
   frame();
-  next([picture("cat")]);
+  frame();
+  change([picture("cat")]);
+  frame();
+  load([picture("cat")]);
+  frame();
+  await answered(3, 4);
+  expect(drawn).toEqual(Array(4).fill("cat"));
+  expect(closes()).toEqual([0]);
+  load([]);
+  await answered(4, 4);
+  expect(closes()).toEqual([1]);
+});
+
+it("decodes a picture again that a component gave away, once the files are sent again", async () => {
+  own = (p) => Picture.prototype.close.call(p);
+  load([picture("cat")]);
+  frame();
+  load([picture("cat")]);
   frame();
   await answered(2, 2);
   expect(drawn).toEqual(["cat", "cat"]);
   expect(decoded).toHaveLength(2);
+});
+
+it("holds no file's bytes once it has read them, whether it could or not", async () => {
+  setFlagsFromString("--expose-gc");
+  const collect = runInNewContext("gc") as () => void;
+  // in a function of its own, so that nothing here holds the files
+  const bytes = (() => {
+    const files = [
+      picture("cat"),
+      font("sans"),
+      font("damaged", "bad"),
+      picture("damaged", "bad2"),
+    ];
+    load(files);
+    change(files);
+    return files.map((f) => new WeakRef(f.bytes));
+  })();
+  await answered(2);
+  await vi.waitFor(() => {
+    collect();
+    expect(bytes.filter((b) => b.deref() !== undefined).length).toBe(0);
+  });
+});
+
+it("reads files that came with a project it couldn't draw once it can draw one", async () => {
+  load([picture("cat"), font("sans")], { settings: "broken" });
+  change([picture("cat"), font("sans")]);
+  frame();
+  await answered(2, 1);
+  expect([drawn, fontsDrawn]).toEqual([["cat"], [["sans"]]]);
 });
 
 it("decodes two assets with the same bytes once, and keeps it while one of them is left", async () => {
