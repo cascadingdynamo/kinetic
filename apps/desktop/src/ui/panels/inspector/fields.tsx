@@ -56,7 +56,12 @@ import { Tooltip } from "../../look/kit/Tooltip.js";
 import type { Text } from "../../look/kit/text.js";
 import { useIsCut } from "../../look/kit/use-is-cut.js";
 import { Announce, VisuallyHidden } from "../../look/kit/VisuallyHidden.js";
-import { chooseStarterFont, useStarterFonts, valueChosen } from "../../starter-fonts.js";
+import {
+  chooseStarterFont,
+  useComingFonts,
+  useStarterFonts,
+  valueChosen,
+} from "../../starter-fonts.js";
 import { useStore } from "../../store.js";
 import { FontPic } from "../assets/AssetPic.js";
 import { commitCalls, type GestureEdit, gestureEdit, type NumberEdit } from "./inspector-edit.js";
@@ -529,7 +534,8 @@ const STARTER = "starter:";
 /** An asset value's list, by file name; two with the same one are told apart by their paths, in
     the accessible names and the chosen one's tooltip. An id the list doesn't hold is still shown,
     as it is. With `onStarter` it is a font list: each font in its own letters, and after the
-    project's own the starter fonts it doesn't have yet, by the bytes of their files. */
+    project's own the starter fonts it doesn't have yet, by the bytes of their files, and the one
+    that is chosen while it is copied. */
 function AssetSelect({
   name,
   labelledBy,
@@ -559,10 +565,12 @@ function AssetSelect({
     ...(a.path === undefined ? {} : { fullName: userText(a.path) }),
     ...(fonts ? { picture: <FontPic asset={fileOf(a.id)} /> } : {}),
   }));
-  const chosen = options.find((o) => o.value === value);
-  if (!mixed && value !== "" && !chosen) options.unshift({ value, label: userText(value) });
   const has = new Set(assets.map((a) => fileOf(a.id)?.contentHash));
-  const offered = starters.filter((f) => !has.has(f.contentHash));
+  const isChosen = (f: { id: string }) => value === `${STARTER}${f.id}`;
+  const offered = starters.filter((f) => isChosen(f) || !has.has(f.contentHash));
+  const chosen = options.find((o) => o.value === value);
+  if (!mixed && value !== "" && !chosen && !offered.some(isChosen))
+    options.unshift({ value, label: userText(value) });
   offered.forEach((f, i) => {
     options.push({
       value: `${STARTER}${f.id}`,
@@ -819,6 +827,7 @@ export function ValueRows({
   );
   const edits: Edited = { ids, path: [...prop, ...member] };
   const [colorWatch, colorStale] = useStaleMark(edits, name);
+  const coming = useComingFonts(ids, edits.path);
 
   // an object's member or a list's item is never keyframed on its own: its rows, indented
   // already, give the keyframe column's room to their names
@@ -933,7 +942,7 @@ export function ValueRows({
     def,
     name,
     nameId,
-    values,
+    values.map((v, i) => (coming[i] === undefined ? v : `${STARTER}${coming[i]}`)),
     locked,
     set,
     setStarterFont,

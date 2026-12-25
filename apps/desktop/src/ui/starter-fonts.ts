@@ -5,7 +5,8 @@
  * which the next choice uses again.
  */
 import { createOperationContext, type OperationCall } from "@kinetic/project";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { create } from "zustand";
 import type { StarterFontAnswer } from "../shared/bridge.js";
 import { t } from "../shared/strings/index.js";
 import type { LoadAsset } from "../worker/protocol.js";
@@ -94,15 +95,33 @@ interface FontFor {
   callsFor(asset: string, clips: readonly SelectedClip[]): OperationCall[];
 }
 
-/** The values each choice whose font is still being copied is to set. */
-const waiting = new Set<Set<string>>();
+/** The starter font each value (by `keyOf`) is to get, while it is copied and set. */
+const useComing = create<ReadonlyMap<string, { font: string }>>(() => new Map());
 const keyOf = (id: string, path: readonly string[]) => JSON.stringify([id, path]);
+
+/** Takes `keys` out of what is to come, or with `of` those that wait for that choice. */
+function giveWay(keys: Iterable<string>, of?: { font: string }): void {
+  const left = new Map(useComing.getState());
+  for (const key of keys) if (of === undefined || left.get(key) === of) left.delete(key);
+  if (left.size < useComing.getState().size) useComing.setState(left, true);
+}
+
+/** The starter font that is on its way to the value at `path` of each clip of `ids`. Its field shows
+    it as chosen: a native list doesn't tell of choosing what it shows, so with the font before
+    shown, nobody could go back to that one. */
+export function useComingFonts(
+  ids: readonly string[],
+  path: readonly string[],
+): (string | undefined)[] {
+  const coming = useSyncExternalStore(useComing.subscribe, useComing.getState, useComing.getState);
+  return ids.map((id) => coming.get(keyOf(id, path))?.font);
+}
 
 /** The value at `path` of the clips `ids` was just chosen: a font still being copied for it gives
     way. Told at the choice: the document doesn't change when a clip has that value already, and
     shows it late behind an Undo that is still being written. */
 export function valueChosen(ids: readonly string[], path: readonly string[]): void {
-  for (const earlier of waiting) for (const id of ids) earlier.delete(keyOf(id, path));
+  giveWay(ids.map((id) => keyOf(id, path)));
 }
 
 /** Brings the starter font `font` into the project and sets it for the clips of `to` whose value is
@@ -113,23 +132,29 @@ export async function chooseStarterFont(font: string, to: FontFor): Promise<void
   const valuesNow = () =>
     new Map(clipsNow().map((c) => [keyOf(c.clip.id, to.path), to.valueOf(c)]));
   const before = valuesNow();
-  const mine = new Set(before.keys());
-  valueChosen(to.ids, to.path);
-  waiting.add(mine);
+  const choice = { font };
+  const coming = new Map(useComing.getState());
+  for (const key of before.keys()) coming.set(key, choice); // an earlier choice gives way
+  useComing.setState(coming, true);
   const stop = useStore.subscribe((now, was) => {
     if (now.project === was.project) return;
     const values = valuesNow();
-    for (const key of mine) if (values.get(key) !== before.get(key)) mine.delete(key);
+    const other = now.project?.sessionId !== was.project?.sessionId;
+    const changed = [...before.keys()].filter((k) => other || values.get(k) !== before.get(k));
+    giveWay(changed, choice);
   });
-  const path = await copyStarterFont(font).finally(() => {
+  try {
+    const path = await copyStarterFont(font);
+    if (path === undefined) return;
+    const { id, calls } = fontAsset(useStore.getState().project?.load.project, path);
+    const waits = (c: SelectedClip) =>
+      useComing.getState().get(keyOf(c.clip.id, to.path)) === choice;
+    const values = to.callsFor(id, clipsNow().filter(waits));
+    if (values.length === 0) return; // what it was for is gone, or has another font by now
+    const labelText = entryName({ by: "you", calls: values }, historyNames());
+    await applyBatch([...calls, ...values], { by: "you", labelText });
+  } finally {
     stop();
-    waiting.delete(mine);
-  });
-  if (path === undefined) return;
-  const { id, calls } = fontAsset(useStore.getState().project?.load.project, path);
-  const clips = clipsNow().filter((c) => mine.has(keyOf(c.clip.id, to.path)));
-  const values = to.callsFor(id, clips);
-  if (values.length === 0) return; // what it was for is gone, or has another font by now
-  const labelText = entryName({ by: "you", calls: values }, historyNames());
-  await applyBatch([...calls, ...values], { by: "you", labelText });
+    giveWay(before.keys(), choice);
+  }
 }

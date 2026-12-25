@@ -138,6 +138,27 @@ function row(
   return h(ValueRows, { def: def as unknown as ApiPropDef, prop: ["props", prop], ctx });
 }
 
+function FontList() {
+  fonts.useStarterFonts(true);
+  return null;
+}
+/** Has the page read the starter fonts, Anton alone, for a font's list. */
+async function readAnton() {
+  const anton = { id: "Anton", kind: "font", bytes: new Uint8Array(), contentHash: "a" };
+  Object.assign(window.kinetic.project, { starterFonts: async () => [anton] });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  // the effect that reads them runs in real React, on an empty host
+  Object.assign(window, { document: {}, HTMLIFrameElement: class {} });
+  const root = createRoot({
+    nodeType: 1,
+    tagName: "DIV",
+    ownerDocument: { addEventListener() {} },
+    addEventListener() {},
+  } as unknown as HTMLDivElement);
+  await act(async () => root.render(h(FontList)));
+  return root;
+}
+
 describe("choosing a starter font", () => {
   it("adds the asset and sets it on every clip in one change, named as any choice of a font", async () => {
     await fonts.chooseStarterFont("Anton", give("a", "b"));
@@ -256,6 +277,62 @@ describe("choosing a starter font", () => {
       });
     });
 
+    // a native list tells of a change alone: with the old font shown, going back to it is none
+    describe("is shown as the list's choice meanwhile", () => {
+      /** What the list of the clips `ids` shows as chosen. */
+      async function shown(...ids: string[]) {
+        const fields = await import("../../src/ui/panels/inspector/fields.js");
+        const clips = disk().tracks[0]?.clips.filter((c) => ids.includes(c.id)) ?? [];
+        const html = renderToStaticMarkup(row(fields, "font", clips));
+        return [...html.matchAll(/<option [^>]*selected=""[^>]*>/g)].map(
+          ([o]) => /value="([^"]*)"/.exec(o)?.[1],
+        );
+      }
+      let root: Awaited<ReturnType<typeof readAnton>>;
+      beforeEach(async () => {
+        root = await readAnton();
+        await addOwn();
+        await history.applyBatch([setFont("a", "Own"), setFont("b", "Own")], { by: "you" });
+      });
+      afterEach(() => act(async () => root.unmount()));
+
+      it("until it is set", async () => {
+        const slow = fonts.chooseStarterFont("Anton", give("a"));
+        expect(await shown("a")).toEqual(["starter:Anton"]);
+        expect(await shown("b")).toEqual(["Own"]);
+        expect(await shown("a", "b")).toEqual([""]); // mixed
+        arrives("Anton");
+        await slow;
+        expect(fontFiles()).toEqual(["Anton.ttf", "Own.ttf"]);
+        expect(await shown("a")).toEqual([fontsOf()?.[0]]);
+      });
+
+      it("until the font before is chosen again", async () => {
+        const slow = fonts.chooseStarterFont("Anton", give("a", "b"));
+        expect(await shown("a", "b")).toEqual(["starter:Anton"]);
+        fonts.valueChosen(["a", "b"], ["props", "font"]);
+        expect(await shown("a", "b")).toEqual(["Own"]);
+        arrives("Anton");
+        await slow;
+        expect(fontFiles()).toEqual(["Own.ttf", "Own.ttf"]);
+      });
+
+      it("until it can't be copied, or another project is open", async () => {
+        const failing = fonts.chooseStarterFont("Anton", give("a"));
+        expect(await shown("a")).toEqual(["starter:Anton"]);
+        answer.Anton?.({ problem: "diskFull" });
+        await failing;
+        expect(await shown("a")).toEqual(["Own"]);
+
+        const slow = fonts.chooseStarterFont("Anton", give("a"));
+        expect(await shown("a")).toEqual(["starter:Anton"]);
+        open(2);
+        expect(await shown("a")).toEqual(["Own"]);
+        arrives("Anton");
+        await slow;
+      });
+    });
+
     it("of a font the project has, also when that one is taken back again", async () => {
       await addOwn();
       const slow = fonts.chooseStarterFont("Anton", give("a", "b"));
@@ -319,25 +396,8 @@ describe("choosing a starter font", () => {
   });
 });
 
-function FontList() {
-  fonts.useStarterFonts(true);
-  return null;
-}
-
 it("offers the starter fonts in a font's list alone, also once the page has read them", async () => {
-  const anton = { id: "Anton", kind: "font", bytes: new Uint8Array(), contentHash: "a" };
-  Object.assign(window.kinetic.project, { starterFonts: async () => [anton] });
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  // the effect that reads them runs in real React, on an empty host
-  Object.assign(window, { document: {}, HTMLIFrameElement: class {} });
-  const root = createRoot({
-    nodeType: 1,
-    tagName: "DIV",
-    ownerDocument: { addEventListener() {} },
-    addEventListener() {},
-  } as unknown as HTMLDivElement);
-  await act(async () => root.render(h(FontList)));
-
+  const root = await readAnton();
   const fields = await import("../../src/ui/panels/inspector/fields.js");
   const list = (assetKind: "font" | "image") => {
     const html = renderToStaticMarkup(row(fields, "src", [{ id: "a", props: {} }], assetKind));
