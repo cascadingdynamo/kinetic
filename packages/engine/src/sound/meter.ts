@@ -16,7 +16,7 @@ export interface SoundReading {
   loudness: number | null;
   /** The highest level, also between the samples, in dBTP, and its frame. `null` for digital silence. */
   truePeak: { level: number; frame: number } | null;
-  /** The frames in which both sides are silent throughout, in stretches of half a second or more. */
+  /** The whole frames inside every silence, on both sides, of half a second or more. */
   silent: FrameStretch[];
   /** The frames in which a sample is over full level, so the mix cuts it off. */
   clipped: FrameStretch[];
@@ -44,7 +44,7 @@ const BEFORE = width - 1;
 const HALF = width / 2;
 const weight = (row: number, i: number) => taps[row * width + i] as number;
 // The third point's weights are the first one's backwards, and the middle one's are the same both
-// ways. So both ends of the samples are taken together: a third of the multiplications.
+// ways. So both ends of the samples are taken together: half the multiplications.
 const MIDDLE = Float64Array.from({ length: HALF }, (_, i) => weight(2, i));
 const EVEN = MIDDLE.map((_, i) => (weight(1, i) + weight(1, width - 1 - i)) / 2);
 const ODD = MIDDLE.map((_, i) => (weight(1, i) - weight(1, width - 1 - i)) / 2);
