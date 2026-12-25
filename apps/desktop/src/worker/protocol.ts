@@ -126,6 +126,9 @@ export type WorkerProblem = { file?: string } & (
 export type ToWorker =
   /** `readsPixels`: the job reads the canvas back on every frame (a check with `motion`). */
   | ({ type: "load"; readsPixels?: true } & LoadPayload)
+  /** An edit: the project alone, to draw with the code and assets of the `load` before, which the
+      worker keeps. */
+  | { type: "project"; project: unknown }
   | { type: "render"; frame: number; skip: string[]; frameTimeoutMs: number }
   /** Preview and export: draw the frame and send the canvas as an ImageBitmap (no PNG encoding). */
   | { type: "bitmap"; frame: number; measure?: false; skip: string[]; frameTimeoutMs: number }
@@ -145,8 +148,9 @@ export type { DrawNotice };
 // ---- worker -> host page (or the UI window's preview) ----
 export type FromWorker =
   /** `components`: every registered component's props, as plain data (inspect jobs, and main's
-      component table for operations). */
-  | { type: "loaded"; problems: WorkerProblem[]; components: Record<string, ComponentInfo> }
+      component table for operations). Told once for each `load`: the answers to the edits after it
+      leave them out, as the same code has the same props. */
+  | { type: "loaded"; problems: WorkerProblem[]; components?: Record<string, ComponentInfo> }
   /** The component file whose own code runs next; none: their code is past, also when it failed. */
   | { type: "loading"; file?: string }
   | ({ type: "drawing" } & DrawNotice)

@@ -412,14 +412,15 @@ export class SoundPlayer {
         this.plan(run);
         // a second block too, so the next can take its time
         if (!this.plans.slice(0, 2).every((p) => p.ready)) return;
+        // `hand` gives the first at once, and says where it begins
         this.base = time + SOONEST;
       } else {
         this.base = Math.round(samples(heard - elapsed));
         this.dropPlans();
         this.planned = Math.max(0, from - this.base);
         anew = true;
+        this.clock.followSound((this.base * 1000) / SOUND_RATE);
       }
-      this.clock.followSound((this.base * 1000) / SOUND_RATE);
     }
     this.plan(run);
     if (this.base === undefined) return;
@@ -447,8 +448,9 @@ export class SoundPlayer {
       const time = output.time();
       if (base + block.pos > time + AHEAD) return;
       if (!block.ready && !(onTimer && base + block.pos <= time + LATEST)) return;
+      const first = this.clock.waits;
       // the page was held up, or an edit's block took its time: it begins later, in step
-      let skip = Math.max(0, time + SOONEST - (base + block.pos));
+      let skip = first ? 0 : Math.max(0, time + SOONEST - (base + block.pos));
       if (skip < block.length) {
         if (this.end() >= time + ENOUGH && !this.turn) return;
         this.turn = false;
@@ -457,8 +459,14 @@ export class SoundPlayer {
       this.plan(run);
       if (skip >= block.length) continue;
       const mix = this.mix(block);
+      const mixed = output.time();
+      // nothing plays yet that the first block must be in step with: it begins later, whole
+      if (first) {
+        this.base = base = mixed + SOONEST;
+        this.clock.followSound((base * 1000) / SOUND_RATE);
+      }
       // the same for a mix that took long: a block given too late would play over the next
-      skip = Math.max(skip, output.time() + FADE - (base + block.pos));
+      skip = Math.max(skip, mixed + FADE - (base + block.pos));
       if (skip >= block.length) continue;
       const at = base + block.pos + skip;
       const before = this.valueAt(at - 1);

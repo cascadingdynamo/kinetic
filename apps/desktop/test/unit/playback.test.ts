@@ -24,7 +24,19 @@ let loadAnswer: () => Promise<unknown> = () => Promise.resolve({ problems: [], c
 /** What the page published to main: [dir, components]. */
 const published: unknown[][] = [];
 const skips: Set<string>[] = [];
+/** What the workers were told, but for frames. */
+const asked: ("load" | "forget")[] = [];
+/** A new GPU process has replaced one that ended, as the app's own canvas hears it. */
+let gpuBack: () => void = () => {};
 
+vi.mock("../../src/ui/panels/preview/gpu-back.js", () => ({
+  onGpuBack: (_doc: Document, back: () => void) => {
+    gpuBack = back;
+    return () => {
+      gpuBack = () => {};
+    };
+  },
+}));
 vi.mock("../../src/ui/preview/worker-client.js", () => ({
   isSuperseded: (e: Error) => e.name === "SupersededError",
   PreviewWorker: class {
@@ -38,7 +50,11 @@ vi.mock("../../src/ui/preview/worker-client.js", () => ({
       return retried;
     }
     load() {
+      asked.push("load");
       return loadAnswer();
+    }
+    forget() {
+      asked.push("forget");
     }
     frame(n: number) {
       return new Promise((resolve, reject) => {
@@ -68,7 +84,6 @@ const {
   startPlayback,
   retryPreview,
   canRetryPreview,
-  redrawPreview,
   sound,
 } = await import("../../src/ui/panels/preview/playback.js");
 
@@ -473,7 +488,7 @@ describe("preview playback engine", () => {
 
   it("redraws the frame on screen when its canvas lost it, and keeps the grips meanwhile", async () => {
     const shown = getPreviewGeometry();
-    redrawPreview();
+    gpuBack();
     expect(getPreviewGeometry()).toBe(shown);
     expect(pending.map((p) => p.frame)).toEqual([0]);
     await answer();
@@ -482,7 +497,7 @@ describe("preview playback engine", () => {
 
   it("asks again for a frame that was drawn, or failed, while the canvas was lost", async () => {
     st().setFrame(3);
-    redrawPreview();
+    gpuBack();
     pending.shift()?.resolve();
     await flush();
     expect(transfer).not.toHaveBeenCalled();
@@ -493,7 +508,7 @@ describe("preview playback engine", () => {
     pending.shift()?.reject(new Error("no canvas"));
     await flush();
     expect(pending).toEqual([]);
-    redrawPreview();
+    gpuBack();
     expect(pending.map((p) => p.frame)).toEqual([4]);
     await answer();
     expect(transfer).toHaveBeenCalledTimes(1);
@@ -501,12 +516,12 @@ describe("preview playback engine", () => {
   });
 
   it("redraws a frame by itself once: it may be what ends the GPU process", async () => {
-    redrawPreview();
+    gpuBack();
     expect(pending.map((p) => p.frame)).toEqual([0]);
-    redrawPreview(); // lost again, before the answer
+    gpuBack(); // lost again, before the answer
     await answer();
     expect(transfer).toHaveBeenCalledTimes(1);
-    redrawPreview(); // and after it
+    gpuBack(); // and after it
     expect(pending).toEqual([]);
 
     // a move draws as always, and so does the way back; each may be redrawn once more
@@ -514,28 +529,99 @@ describe("preview playback engine", () => {
       st().setFrame(frame);
       expect(pending.map((p) => p.frame)).toEqual([frame]);
       await answer();
-      redrawPreview();
+      gpuBack();
       expect(pending.map((p) => p.frame)).toEqual([frame]);
       await answer();
-      redrawPreview();
+      gpuBack();
       expect(pending).toEqual([]);
     }
   });
 
+  it("loads everything again after a loss: a component's own canvases are lost as well", async () => {
+    asked.length = 0;
+    gpuBack();
+    expect(asked).toEqual(["forget", "load"]);
+    await answer();
+    // not drawn by itself again: the next picture, of another frame, has to bring everything
+    gpuBack();
+    expect(pending).toEqual([]);
+    st().setFrame(1);
+    expect(asked).toEqual(["forget", "load", "forget", "load"]);
+    expect(pending.map((p) => p.frame)).toEqual([1]);
+    await answer();
+    // and only that one: the frames after it have it all
+    st().setFrame(2);
+    expect(pending.map((p) => p.frame)).toEqual([2]);
+    await answer();
+    expect(asked).toEqual(["forget", "load", "forget", "load"]);
+  });
+
+  it("loads everything after a loss without a canvas too, and nothing for a new canvas alone", async () => {
+    const canvas = () =>
+      ({
+        dataset: {},
+        getContext: () => ({ transferFromImageBitmap() {} }),
+      }) as unknown as HTMLCanvasElement;
+    asked.length = 0;
+    attachCanvas(canvas())();
+    const detach = attachCanvas(canvas());
+    await answer();
+    expect(asked).toEqual([]);
+
+    detach();
+    gpuBack();
+    expect(asked).toEqual(["forget", "load"]);
+    expect(pending).toEqual([]);
+    attachCanvas(canvas());
+    expect(pending.map((p) => p.frame)).toEqual([0]);
+    await answer();
+    expect(asked).toEqual(["forget", "load"]);
+
+    // opening the Preview drew it, no loss did: it is still redrawn by itself once
+    gpuBack();
+    expect(pending.map((p) => p.frame)).toEqual([0]);
+    await answer();
+    gpuBack();
+    expect(pending).toEqual([]);
+  });
+
+  it.each(["open", "closed"])(
+    "a load that ends the GPU process before it answers is not repeated (Preview %s)",
+    async (preview) => {
+      if (preview === "closed")
+        attachCanvas({
+          dataset: {},
+          getContext: () => ({ transferFromImageBitmap() {} }),
+        } as unknown as HTMLCanvasElement)();
+      const loads = () => asked.filter((a) => a === "load").length;
+      loadAnswer = async () => {
+        await Promise.resolve();
+        if (loads() < 9) gpuBack(); // 9: a repeated load must not hang the test
+        return { problems: [], components: {} };
+      };
+      asked.length = 0;
+      gpuBack();
+      await flush();
+      await answer();
+      st().setZoom("fit"); // nor does any other change of the store repeat it
+      expect(loads()).toBe(1);
+    },
+  );
+
   it("redraws a frame by itself again after a move away and back", async () => {
-    redrawPreview();
+    gpuBack();
     await answer();
     for (const frame of [1, 0]) {
       st().setFrame(frame);
       await answer();
     }
-    redrawPreview();
+    gpuBack();
     expect(pending.map((p) => p.frame)).toEqual([0]);
     await answer();
   });
 
   it("draws an edit of a frame it no longer redraws by itself", async () => {
-    redrawPreview();
+    gpuBack();
     await answer();
     const load = st().project?.load;
     if (!load) throw new Error("no project");
@@ -549,7 +635,7 @@ describe("preview playback engine", () => {
     });
     expect(pending.map((p) => p.frame)).toEqual([0]);
     await answer();
-    redrawPreview();
+    gpuBack();
     expect(pending.map((p) => p.frame)).toEqual([0]);
     await answer();
   });
@@ -1135,13 +1221,42 @@ describe("the component table the Preview publishes to main (spec §4.1)", () =>
   });
 
   it("shares good source files but disables prop edits on a partial build", async () => {
+    const page = await import("../../src/ui/page-components.js");
+    page.setPageComponents(null); // a project just opened: no table before this one either
     const problem = { severity: "error", code: "component-build", message: "x", path: [] };
     loadAnswer = () => Promise.resolve({ problems: [problem], components: box });
     await reload();
     expect(published.at(-1)).toEqual(["/p", box, false]);
-    const page = await import("../../src/ui/page-components.js");
     expect(page.pageComponents()).toBeNull();
     expect(page.pageComponentFiles()?.get("Box")).toBe("components/B.ts");
+  });
+
+  it("publishes a table once, however many edits come after it, and again after a failure", async () => {
+    const page = await import("../../src/ui/page-components.js");
+    const heard = vi.fn();
+    const off = page.subscribePageComponents(heard);
+    const loads = asked.length;
+    published.length = 0;
+    loadAnswer = () => Promise.resolve({ problems: [], components: box });
+    for (let i = 0; i < 5; i++) await reload();
+    expect(asked.length - loads).toBe(5);
+    expect(published).toEqual([["/p", box, true]]);
+    expect(heard).toHaveBeenCalledTimes(1);
+    const problem = { severity: "error", code: "component-build", message: "x", path: [] };
+    loadAnswer = () => Promise.resolve({ problems: [problem], components: box });
+    for (let i = 0; i < 5; i++) await reload();
+    expect(published.slice(1)).toEqual([["/p", box, false]]);
+    expect(heard).toHaveBeenCalledTimes(2);
+    loadAnswer = () => Promise.reject(new Error("stalled"));
+    await reload();
+    loadAnswer = () => Promise.resolve({ problems: [], components: box });
+    await reload();
+    expect(published.slice(2)).toEqual([
+      ["/p", null, false],
+      ["/p", box, true],
+    ]);
+    expect(page.pageComponents()?.has("Box")).toBe(true);
+    off();
   });
 
   it("publishes none when the load fails", async () => {

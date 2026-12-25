@@ -25,6 +25,7 @@ import {
   type DiagMessage,
   disabledMessage,
   type FromWorker,
+  type LoadAsset,
   type LoadPayload,
   type ToWorker,
   watchdogMessage,
@@ -99,7 +100,8 @@ interface FrameRequest extends Waiter<PreviewFrame> {
   code: string;
 }
 
-/** A load's answer: the worker's problems, and the props of the components it loaded. */
+/** A load's answer: the worker's problems, and the props of the components it loaded, which are the
+    same object as long as they are the same. */
 export interface Loaded {
   problems: Problem[];
   components: Record<string, ComponentInfo>;
@@ -111,10 +113,22 @@ type Expect =
   | { kind: "load"; waiters: Waiter<Loaded>[]; project: unknown }
   | { kind: "frame"; req: FrameRequest };
 
+/** By what the bytes are: main sends new objects whenever it reads the files again. */
+const sameAssets = (a: readonly LoadAsset[], b: readonly LoadAsset[]) =>
+  a.length === b.length &&
+  a.every((x, i) => {
+    const y = b[i];
+    return x.id === y?.id && x.kind === y.kind && x.contentHash === y.contentHash;
+  });
+
 export class PreviewWorker {
   private readonly frameTimeoutMs: number;
   private readonly stallTimeoutMs: number;
   private worker: Worker | undefined;
+  /** What `worker` was sent last and still has: it needs that again only when it has changed. */
+  private has: Pick<LoadPayload, "componentCode" | "assets"> | undefined;
+  /** What `worker` told of its components: the same object until it tells anew. */
+  private components: Record<string, ComponentInfo> | undefined;
   private payload: LoadPayload | undefined;
   private activation: { id: number; accepted: boolean } | undefined;
   private readonly skip = new Set<string>();
@@ -185,6 +199,8 @@ export class PreviewWorker {
         return;
       }
       this.postLoad(p);
+      // it still draws the project before, with other code
+      if (retained) this.has = undefined;
       this.expecting.push({ kind: "load", waiters: [waiter], project: p.project });
       this.guard();
     });
@@ -206,6 +222,12 @@ export class PreviewWorker {
       }
       this.send(n, waiter);
     });
+  }
+
+  /** The next load sends everything again. The GPU process ended, and with it what component code
+      keeps on canvases of its own (a WebGL context): only loading the code again makes them anew. */
+  forget(): void {
+    this.has = undefined;
   }
 
   get disabled(): ReadonlySet<string> {
@@ -234,6 +256,8 @@ export class PreviewWorker {
     // Relative to the page: kinetic-ui://app/render-worker.js, the module the render host uses.
     const worker = new Worker("render-worker.js", { type: "module" });
     this.worker = worker;
+    this.has = undefined;
+    this.components = undefined;
     this.picture = pictureOf(null);
     this.drew = false;
     worker.onmessage = (e: MessageEvent<FromWorker>) => {
@@ -266,8 +290,15 @@ export class PreviewWorker {
     this.ensureWorker().postMessage(m);
   }
 
+  /** An edit sends the project alone: copying the code and every asset at each step of a drag is
+      memory the page has to collect, and the worker would import the code again (#211). */
   private postLoad({ project, componentCode, assets }: LoadPayload): void {
-    this.post({ type: "load", project, componentCode, assets });
+    this.ensureWorker();
+    const had = this.has;
+    this.has = { componentCode, assets };
+    if (had?.componentCode === componentCode && sameAssets(had.assets, assets))
+      this.post({ type: "project", project });
+    else this.post({ type: "load", project, componentCode, assets });
   }
 
   private send(frame: number, waiter: Waiter<PreviewFrame>): void {
@@ -402,13 +433,16 @@ export class PreviewWorker {
         this.guard();
         return;
       case "loaded": {
+        this.components = m.components ?? this.components;
+        const { components } = this;
+        if (!components) throw new PreviewRenderError("The render worker sent an invalid message");
         const e = this.expecting.shift();
         if (e?.kind === "load") {
           // made here, not in the worker, whose component code could change the words
-          const { problems, projectLoaded } = checkLoad(m.problems, e.project, m.components);
+          const { problems, projectLoaded } = checkLoad(m.problems, e.project, components);
           // A failed reload keeps drawing the previous valid project, without editable handles.
           if (projectLoaded) this.picture = pictureOf(e.project);
-          for (const w of e.waiters) w.resolve({ problems, components: m.components });
+          for (const w of e.waiters) w.resolve({ problems, components });
         }
         this.guard();
         return;

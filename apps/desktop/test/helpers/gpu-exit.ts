@@ -1,7 +1,7 @@
 /**
  * An exit of a test app's GPU process that no test asked for. One kind is Electron's own fault (its
- * issue 31549): on Linux, while an off-screen window drawn in software changes size. Only test apps
- * have such windows, so a test lives through it. Every other exit fails the test.
+ * issue 31549): on Linux and Windows, while an off-screen window drawn in software changes size. Only
+ * test apps have such windows, so a test lives through it. Every other exit fails the test.
  */
 
 /** As the app's driver tells it (`tellGpuExits`, driver-start.ts). */
@@ -14,19 +14,28 @@ export interface GpuExit {
   resizedMsAgo: number | null;
 }
 
-/** The 18 that a probe on GitHub's runners saw came at most 1.8 s after the change. */
-const KNOWN_WITHIN_MS = 5000;
+/**
+ * How a failed check ends a process there, and how long after the change it may come: nearly three
+ * times the longest that probes on GitHub's runners saw. Any failed check ends with these codes, so
+ * a longer time would hide more. The Mac has no entry: Electron draws its off-screen windows
+ * another way.
+ */
+const KNOWN: Partial<Record<NodeJS.Platform, { exitCode: number; withinMs: number }>> = {
+  linux: { exitCode: 133, withinMs: 5000 }, // 18 exits, at most 1.8 s after
+  win32: { exitCode: -2147483645, withinMs: 500 }, // 0x80000003; 28 exits, 75 to 181 ms after
+};
 
 /** Whether it is Electron's own fault. Pure. */
 export function isKnownGpuExit(
   { exitCode, resizedMsAgo }: GpuExit,
   platform: NodeJS.Platform = process.platform,
 ): boolean {
+  const known = KNOWN[platform];
   return (
-    platform === "linux" &&
-    exitCode === 133 &&
+    known !== undefined &&
+    exitCode === known.exitCode &&
     resizedMsAgo !== null &&
-    resizedMsAgo <= KNOWN_WITHIN_MS
+    resizedMsAgo <= known.withinMs
   );
 }
 

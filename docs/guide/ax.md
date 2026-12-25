@@ -237,7 +237,7 @@ A component draws in a worker, the same frame always the same way. Not here, use
 | Node built-ins, `electron` | Nothing: a component draws only | `component-build` problem when the component loads |
 | Canvas features a worker's canvas lacks (`drawFocusIfNeeded`, `scrollPathIntoView`) | Plain drawing calls | `draw-threw` on a drawn frame |
 | Seconds | Whole frames (`time.fps` converts a rate) | Told, not enforced |
-| State kept between frames (a counter in a module variable) | Work it out from `time` alone | Told, not enforced until the frame-order check ([#218](https://github.com/cascadingdynamo/kinetic/issues/218)) |
+| State kept between frames or edits (a counter in a module variable) | Work it out from `time` alone | Told, not enforced until the frame-order check ([#218](https://github.com/cascadingdynamo/kinetic/issues/218)) |
 
 Told, not enforced: seconds, state between frames. This list should only shrink.
 
