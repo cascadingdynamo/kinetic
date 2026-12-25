@@ -241,6 +241,8 @@ describe("the player", () => {
   let ask: (name: string) => Promise<unknown> | undefined = () => undefined;
   let player: SoundPlayer;
   let slowMix = false;
+  /** How long the output's time goes on by at each look at it. */
+  let looking = 0;
   /** What is played later than it is rendered. */
   const LATENCY = 40;
 
@@ -272,7 +274,10 @@ describe("the player", () => {
     };
     return {
       device: async () => device,
-      time: () => Math.ceil(time() * 48),
+      time: () => {
+        now += looking;
+        return Math.ceil(time() * 48);
+      },
       heard: () => (o.resting ? null : { at: Math.max(0, time() - LATENCY), when: now }),
       play(at, left, right) {
         // too late to be heard at its sample would be wrong, and 30 ms are kept for the output,
@@ -372,6 +377,7 @@ describe("the player", () => {
     device = true;
     mixing.took = () => {};
     slowMix = false;
+    looking = 0;
     ask = () => undefined;
     player = new SoundPlayer(
       open,
@@ -1245,6 +1251,52 @@ describe("the player", () => {
       expect(b.at - b.pos).toBe(base);
       expect(b.mix).toEqual(mixOf(items, b.pos, b.mix.left.length));
     }
+  });
+
+  it.each([
+    ["Play", 60, 0],
+    ["Play whose first mix takes as long as a block", 150, 0],
+    // one buffer of 512 samples goes by between two looks at the output's time
+    ["Play as the output goes on by a buffer", 0, 512 / 48],
+  ])("%s begins with its first sample, and so does a jump, muted too", async (_, mix, look) => {
+    const { items, sources } = soundingOf(ONE);
+    player.setSound({ items, sources }, null);
+    for (const [frame, muted] of [
+      [0, false],
+      [100, false],
+      [50, true],
+    ] as const) {
+      player.setMuted(muted);
+      sent = [];
+      looking = look;
+      // the first mix alone
+      mixing.took = () => {
+        now += mix;
+        mixing.took = () => {};
+      };
+      player.anchor(from(frame));
+      while (sent.length === 0 && player.elapsed() === 0) await run(5);
+      looking = 0;
+      await run(1000);
+      expect(sent[0]?.pos).toBe(0);
+      expectSeamless(sent);
+      const start = sampleAtFrame(frame, 30);
+      for (const b of sent) expect(b.mix).toEqual(mixOf(items, start + b.pos, b.mix.left.length));
+      // the picture moved with it
+      const heard = (now - (outputs[0]?.began ?? 0) - LATENCY) * 48;
+      expect(player.elapsed()).toBeCloseTo((heard - (sent[0]?.at ?? 0)) / 48, 1);
+    }
+    // later there is something to be in step with: a block whose mix takes long is skipped into
+    const base = (sent[0]?.at ?? 0) - (sent[0]?.pos ?? 0);
+    sent = [];
+    slowMix = true;
+    mixing.took = () => {
+      now += 550;
+      mixing.took = () => {};
+    };
+    await run(1000);
+    expect(sent.some((b) => b.pos % 4800 !== 0)).toBe(true);
+    for (const b of sent) expect(b.at - b.pos).toBe(base);
   });
 
   it("whatever comes in whatever order, what is heard is what was meant", async () => {
