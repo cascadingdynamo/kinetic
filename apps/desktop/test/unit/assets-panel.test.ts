@@ -117,7 +117,7 @@ describe("a row", () => {
     return {
       press: (i: number, e: object) => call(buttons[i], "onPointerDown", e),
       menu: (i: number, e: object) => call(items[i], "onContextMenu", e),
-      enter: (i: number) => call(items[i], "onPointerEnter", {}),
+      enter: (i: number) => call(items[i], "onPointerOver", {}),
       click: (i: number, detail: number, x?: number) => click(buttons[i], detail, x),
       remove: (i: number, detail: number) => click(removes[i], detail),
       play: (i: number, detail: number) => click(plays[i], detail),

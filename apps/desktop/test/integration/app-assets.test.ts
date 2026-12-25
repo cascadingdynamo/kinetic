@@ -1336,8 +1336,6 @@ describe("a sound played in the panel", () => {
     expect(await a.ui(`${STORE}.toasts.length`)).toBe(0);
     await a.waitFor(`document.activeElement === ${button("bad")}`);
 
-    // the button under the pointer has just gone: a click on another row within that frame is ignored
-    await a.settle();
     await clickOn(a, { js: playOf("cut") });
     await a.waitFor(`${STORE}.toasts.length > 0`, { label: "its break", timeoutMs: 30_000 });
     expect(await a.ui(`${STORE}.toasts.map((x) => x.text)`)).toEqual([
@@ -1345,6 +1343,37 @@ describe("a sound played in the panel", () => {
     ]);
     expect(await a.ui(PLAYS)).toBeNull();
     expect(await name(a, "cut")).toBe("cut.wav, Sound, Not Used");
+  });
+  it("is played by a click right after the button that was under the pointer went", {
+    timeout: room(0),
+  }, async () => {
+    const bad = ["bad1", "bad2", "bad3"];
+    const a = await open(
+      [
+        ...FILES.slice(0, 2),
+        ...bad.map((id) => ({ id, type: "audio", path: `assets/audio/${id}.wav` })),
+      ],
+      [],
+      Object.fromEntries(bad.map((id) => [`audio/${id}.wav`, Buffer.from("no sound".repeat(999))])),
+    );
+    const [x, y] = await centre(a, playOf("voice"));
+    for (const id of bad) {
+      // the pointer's next event is on the other row, before the page has looked where it is now
+      const gone = a.ui(`new Promise((go) => {
+        const button = ${playOf(id)};
+        new MutationObserver((_, o) => button.isConnected || (o.disconnect(), go(0)))
+          .observe(${row(id)}, { childList: true, subtree: true });
+      })`);
+      await clickOn(a, { js: playOf(id) });
+      await gone;
+      a.input({ type: "mouseMove", x, y });
+      // raw-click: clickOn measures first, and by then the browser has said where the pointer is
+      a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+      a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+      await a.waitFor(`${PLAYS} === "voice"`, { label: `played after ${id}` });
+      press(a, "P");
+      await a.waitFor(`${PLAYS} === null`);
+    }
   });
 });
 

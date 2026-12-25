@@ -209,7 +209,7 @@ export function HistoryPanel() {
   useLayoutEffect(() => {
     if (!empty) return;
     setPointerIn(false);
-    entered.enter(null);
+    entered.leave();
   }, [empty, entered]);
 
   const root = useRef<HTMLDivElement>(null);
@@ -262,8 +262,8 @@ export function HistoryPanel() {
         data-track={row.track}
         data-done={row.done ? "true" : "false"}
         data-struck={reach ? rowStruck(row, reach) : undefined}
+        {...entered.row(key)}
         onPointerEnter={() => {
-          entered.enter(key);
           if (row.done && usable) setAim(row.id);
         }}
         onPointerLeave={() => leave(row.id)}
@@ -357,7 +357,7 @@ export function HistoryPanel() {
         onPointerEnter={() => setPointerIn(true)}
         onPointerLeave={() => {
           setPointerIn(false);
-          entered.enter(null);
+          entered.leave();
         }}
         onFocus={(e) => setKeysIn(focusedByKeyboard(e.target))}
         onBlur={(e) => {

@@ -405,7 +405,7 @@ export function AssetList({
               focused.current = null;
               setActive(false);
             }}
-            onPointerEnter={() => entered.enter(row.key)}
+            {...entered.row(row.key)}
             onContextMenu={(e) => {
               e.preventDefault();
               // Chromium's own answer to Shift+F10 or the Menu key, which opened it already
