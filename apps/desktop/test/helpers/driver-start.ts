@@ -1,4 +1,5 @@
 import { app } from "electron";
+import type { GpuExit } from "./gpu-exit.js";
 
 /** On Windows the crash handler also holds the profile open. Only its pipe names its pid. */
 export function appPids(): number[] {
@@ -16,6 +17,37 @@ export function reportDriverStart(send: (message: unknown) => void): void {
   app.once("browser-window-created", (_event, window) => {
     report("window created");
     window.webContents.once("did-finish-load", () => report("page loaded"));
+  });
+}
+
+let ownKill = false;
+
+/** The GPU process's pid. A test asks for it to end the process: the next kill is then the test's
+    own, unless it is to count as one `from` outside. */
+export function gpuPid(from?: "outside"): number | null {
+  ownKill = from !== "outside";
+  return app.getAppMetrics().find((m) => m.type === "GPU")?.pid ?? null;
+}
+
+/** Tells the harness at once of each end of the GPU process the test didn't cause (gpu-exit.ts). */
+export function tellGpuExits(send: (message: { gpuExit: GpuExit }) => void): void {
+  let resizedAt: number | undefined;
+  const resized = () => {
+    resizedAt = Date.now();
+  };
+  app.on("browser-window-created", (_event, window) => {
+    if (!window.webContents.isOffscreen()) return;
+    window.on("resize", resized);
+    window.on("enter-full-screen", resized);
+  });
+  app.on("child-process-gone", (_event, { type, reason, exitCode }) => {
+    if (type !== "GPU") return;
+    const own = ownKill && reason === "killed";
+    ownKill = false;
+    if (own) return;
+    const now = new Date();
+    const resizedMsAgo = resizedAt === undefined ? null : now.getTime() - resizedAt;
+    send({ gpuExit: { at: now.toISOString(), reason, exitCode, resizedMsAgo } });
   });
 }
 
