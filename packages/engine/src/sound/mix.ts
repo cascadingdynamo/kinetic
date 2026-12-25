@@ -32,6 +32,8 @@ export interface MixedSound {
   right: Float32Array;
   /** How many samples, over both sides, were too loud and cut off at full level. */
   cut: number;
+  /** The same samples before they were cut off, for `SoundMeter`. */
+  uncut: { left: Float64Array; right: Float64Array };
 }
 
 /** What to fetch before mixing `length` samples from sample `start`, one entry per playing clip. */
@@ -89,7 +91,12 @@ export function mixSound(
     }
   }
   const [cutLeft, cutRight] = [cutOff(left), cutOff(right)];
-  return { left: cutLeft.samples, right: cutRight.samples, cut: cutLeft.cut + cutRight.cut };
+  return {
+    left: cutLeft.samples,
+    right: cutRight.samples,
+    cut: cutLeft.cut + cutRight.cut,
+    uncut: { left, right },
+  };
 }
 
 const HALF_POWER = Math.SQRT1_2;
