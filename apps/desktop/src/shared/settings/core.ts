@@ -40,6 +40,13 @@ export const PLAY_RANGE_ID = "kinetic.preview.playRange";
 /** The soloed tracks of a project on this computer (project-local; #55, `shared/solo.ts`). */
 export const TIMELINE_SOLO_ID = "kinetic.timeline.solo";
 
+/** The order of the Assets panel's list (user; `ui/panels/assets/commands.ts`). */
+export const ASSETS_SORT_ID = "kinetic.assets.sort";
+export const ASSETS_SORTS = ["name", "kind", "newest"] as const;
+export type AssetsSort = (typeof ASSETS_SORTS)[number];
+/** Whether the Assets panel lists only what no clip uses (project-local, so that it never hides
+    files in another project). */
+export const ASSETS_UNUSED_ONLY_ID = "kinetic.assets.unusedOnly";
 /** Mute Preview Sound: the Preview's sound is off on this computer (machine). */
 export const PREVIEW_MUTED_ID = "kinetic.preview.muted";
 
@@ -337,6 +344,33 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     applies: "live",
     agent: "blocked",
     since: SINCE,
+  }),
+  defineSetting({
+    // the Assets panel's order; no row (json): its Sort and Filter menu is where it changes. Agents
+    // can't touch it, nor the next one: they are a person's view of the panel.
+    id: ASSETS_SORT_ID,
+    section: "layout",
+    scope: "user",
+    kind: { type: "json" },
+    default: "newest",
+    schema: z.enum(ASSETS_SORTS),
+    title: "settings.assets.sort.title",
+    applies: "live",
+    agent: "blocked",
+    since: "0.76.0",
+  }),
+  defineSetting({
+    // for this project on this computer; no row (json): the same menu
+    id: ASSETS_UNUSED_ONLY_ID,
+    section: "layout",
+    scope: "project-local",
+    kind: { type: "json" },
+    default: false,
+    schema: z.boolean(),
+    title: "settings.assets.unusedOnly.title",
+    applies: "live",
+    agent: "blocked",
+    since: "0.76.0",
   }),
   defineSetting({
     // the Preview's speaker button changes it too. Never in the project or an export; agents

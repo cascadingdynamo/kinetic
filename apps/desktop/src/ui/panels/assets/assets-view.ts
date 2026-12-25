@@ -6,6 +6,7 @@ import { clipsByAsset, createOperationContext, type Problem } from "@kinetic/pro
 import { assetName, textOf } from "../../../shared/clip-name.js";
 import type { ComponentTable } from "../../../shared/component-table.js";
 import { fold } from "../../../shared/fold.js";
+import type { AssetsSort } from "../../../shared/settings/core.js";
 import { t, type UiText, userText } from "../../../shared/strings/index.js";
 
 const KINDS = ["image", "audio", "font"] as const;
@@ -74,18 +75,38 @@ export function assetRows(o: AssetsInput): AssetRow[] {
   }));
 }
 
+// built once: making one takes longer than sorting with it
+const byName = new Intl.Collator(undefined, { numeric: true });
+
+/** `rows` (the project's order) in the order the person chose; the newer of two equal ones first. */
+export function sorted(rows: readonly AssetRow[], by: AssetsSort): AssetRow[] {
+  const newest = [...rows].reverse();
+  if (by === "newest") return newest;
+  return newest.sort(
+    (a, b) =>
+      (by === "kind" ? KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) : 0) ||
+      byName.compare(a.name, b.name),
+  );
+}
+
 export const matching = (rows: readonly AssetRow[], query: string): AssetRow[] => {
   const q = fold(query);
   return rows.filter((r) => fold(r.name).includes(q));
 };
 
-/** Why it can't become a clip; undefined when it can. */
-export function whyNotPlaceable(r: AssetRow): UiText<"tooltip"> | undefined {
-  if (r.kind === "font") return t("assets.place.font");
+const whyNoFile = (r: Pick<AssetRow, "file">): UiText<"description"> | undefined => {
   if (r.file === "missing") return t("assets.place.missing");
   if (r.file === "unreadable") return t("assets.place.unreadable");
   return r.file === "arriving" ? t("assets.place.arriving") : undefined;
-}
+};
+/** Why it can't become a clip; undefined when it can. */
+export const whyNotPlaceable = (r: AssetRow): UiText<"tooltip" | "description"> | undefined =>
+  r.kind === "font" ? t("assets.place.font") : whyNoFile(r);
+/** Why it can't be played by itself; undefined when it can. */
+export const whyNotPlayable = (
+  r: Pick<AssetRow, "kind" | "file">,
+): UiText<"description"> | undefined =>
+  r.kind === "audio" ? whyNoFile(r) : t("command.assets.play.notSound");
 export const placeable = (r: AssetRow): boolean => whyNotPlaceable(r) === undefined;
 
 const plainLabel = (r: AssetRow): UiText<"aria"> => {
@@ -96,11 +117,11 @@ const plainLabel = (r: AssetRow): UiText<"aria"> => {
 };
 
 /** The row in words: its accessible name and its tooltip. */
-export function assetLabel(r: AssetRow): UiText<"aria"> {
+export function assetLabel(r: AssetRow, playing = false): UiText<"aria"> {
   const row = plainLabel(r);
   if (r.file === "missing") return t("assets.row.missing", { row });
   if (r.file === "unreadable") return t("assets.row.unreadable", { row });
-  return row;
+  return playing ? t("assets.row.playing", { row }) : row;
 }
 
 /** Which rows are in view (`to` not included) of `count` rows `rowHeight` high, scrolled by `top` in a

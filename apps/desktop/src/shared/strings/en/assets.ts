@@ -13,9 +13,9 @@ export const assets = {
     note: "Accessible name of the Assets panel's list.",
   },
   "assets.list.hint": {
-    text: "Enter adds a picture or sound at the playhead. Delete removes an asset no clip uses.",
+    text: "Enter adds it at the playhead. P plays or stops a sound. Shift+Enter selects its clips. Delete removes an unused one.",
     slot: "description",
-    note: "Accessible description of each row of the Assets list: what the keys Enter and Delete do there. Read by screen readers only.",
+    note: "Accessible description of each row of the Assets list: what the keys Enter, P, Shift+Enter and Delete do there. Read by screen readers only.",
   },
   "assets.row.image": {
     text: "{name}, Picture, {count, plural, =0 {Not Used} one {Used by # Clip} other {Used by # Clips}}",
@@ -41,6 +41,31 @@ export const assets = {
     text: "{row}, File Unreadable",
     slot: "aria",
     note: "Accessible name and tooltip of an asset whose file is there but can't be opened, or is damaged. {row}: the row's name as for any other ('photo.png, Picture, Not Used').",
+  },
+  "assets.row.playing": {
+    text: "{row}, Playing",
+    slot: "aria",
+    note: "Accessible name and tooltip of a sound in the Assets list while it plays. {row}: the row's name as for any other ('voice.wav, Sound, Not Used').",
+  },
+  "assets.play": {
+    text: "Play Sound",
+    slot: "menu",
+    note: "Icon button over a sound's waveform in the Assets list, its tooltip, and an item of the row's right-click menu: plays the file by itself, once from its start.",
+  },
+  "assets.stop": {
+    text: "Stop Sound",
+    slot: "menu",
+    note: "The same button and menu item as Play Sound while that sound plays.",
+  },
+  "assets.play.brokeOff.what": {
+    text: "Couldn't play {file} to the end.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: a sound played in the Assets panel stopped in the middle, as the rest of its file can't be read. {file}: the file's name.",
+  },
+  "assets.play.brokeOff.fix": {
+    text: "Replace it with a copy that plays in full.",
+    slot: "errorFix",
+    note: "Error toast, second sentence, after 'Couldn't play voice.wav to the end.' The file is damaged or was cut short.",
   },
   "assets.remove": {
     text: "Remove Asset",
@@ -82,6 +107,136 @@ export const assets = {
     slot: "emptyTitle",
     note: "Assets panel: shown in place of the list when no asset matches the search.",
   },
+  "assets.view": {
+    text: "Sort and Filter",
+    slot: "menu",
+    note: "Icon button (a funnel) at the top of the Assets panel, its tooltip and accessible name, and the name of the menu it opens: the list's order, and Unused Only.",
+  },
+  "assets.view.narrowed": {
+    text: "Assets that clips use are hidden.",
+    slot: "description",
+    note: "Read by screen readers as the description of the Sort and Filter button while Unused Only is on; the button is tinted then.",
+  },
+  "assets.view.sortBy": {
+    text: "Sort By",
+    slot: "title",
+    note: "Heading of a group in the Assets panel's Sort and Filter menu: Name, Kind, Newest.",
+  },
+  "assets.view.name": {
+    text: "Name",
+    slot: "menu",
+    note: "Item in the Assets panel's Sort and Filter menu, under Sort By: by the files' names.",
+  },
+  "assets.view.kind": {
+    text: "Kind",
+    slot: "menu",
+    note: "Item in the Assets panel's Sort and Filter menu, under Sort By: pictures, then sounds, then fonts, each by name.",
+  },
+  "assets.view.newest": {
+    text: "Newest",
+    slot: "menu",
+    note: "Item in the Assets panel's Sort and Filter menu, under Sort By: what came into the project last is first.",
+  },
+  "assets.view.unusedOnly": {
+    text: "Unused Only",
+    slot: "menu",
+    note: "Item in the Assets panel's Sort and Filter menu, checked while only assets no clip uses are listed.",
+  },
+  "assets.unused.none": {
+    text: "No unused assets",
+    slot: "emptyTitle",
+    note: "Assets panel: shown in place of the list while Unused Only is on and clips use every asset. The button Show All Assets is under it.",
+  },
+  "assets.unused.showAll": {
+    text: "Show All Assets",
+    slot: "button",
+    note: "Button under 'No unused assets' (or 'No assets match') in the Assets panel: turns Unused Only off and empties the search.",
+  },
+  "assets.unused.found": {
+    text: "{count, plural, one {# unused asset} other {# unused assets}}",
+    slot: "status",
+    note: "Assets panel: read out by a screen reader when Unused Only is turned on. {count}: how many rows are left (1 or more).",
+  },
+  "command.assets.sortName": {
+    text: "Sort Assets by Name",
+    slot: "menu",
+    note: "Command (Ctrl+K), checked while on: orders the Assets panel's list by the files' names.",
+  },
+  "command.assets.sortName.does": {
+    text: "Lists the assets by their file's name",
+    slot: "description",
+    note: "Palette action line of Sort Assets by Name.",
+  },
+  "command.assets.sortKind": {
+    text: "Sort Assets by Kind",
+    slot: "menu",
+    note: "Command (Ctrl+K), checked while on: orders the Assets panel's list by kind.",
+  },
+  "command.assets.sortKind.does": {
+    text: "Lists pictures, then sounds, then fonts",
+    slot: "description",
+    note: "Palette action line of Sort Assets by Kind.",
+  },
+  "command.assets.sortNewest": {
+    text: "Sort Assets Newest First",
+    slot: "menu",
+    note: "Command (Ctrl+K), checked while on: orders the Assets panel's list with what came in last first.",
+  },
+  "command.assets.sortNewest.does": {
+    text: "Lists the newest assets first",
+    slot: "description",
+    note: "Palette action line of Sort Assets Newest First. Newest: what came into the project last.",
+  },
+  "command.assets.unusedOnly": {
+    text: "Show Unused Assets Only",
+    slot: "menu",
+    note: "Command (Ctrl+K), checked while on: the Assets panel lists only the assets no clip uses.",
+  },
+  "command.assets.unusedOnly.does.on": {
+    text: "Hides the assets that clips use",
+    slot: "description",
+    note: "Palette action line of Show Unused Assets Only while it is off.",
+  },
+  "command.assets.unusedOnly.does.off": {
+    text: "Lists every asset again",
+    slot: "description",
+    note: "Palette action line of Show Unused Assets Only while it is on.",
+  },
+  "command.assets.play": {
+    text: "Play/Stop Sound",
+    slot: "menu",
+    note: "Command (Ctrl+K, and P in the Assets list): plays the sound chosen in the Assets panel by itself, or stops it.",
+  },
+  "command.assets.play.does": {
+    text: "Plays the chosen sound, or stops it while it plays",
+    slot: "description",
+    note: "Palette action line of Play/Stop Sound. Chosen: in the Assets panel.",
+  },
+  "command.assets.play.notSound": {
+    text: "Only sounds can be played",
+    slot: "description",
+    note: "Why Play/Stop Sound is dimmed in the palette: a picture or font is chosen in the Assets panel.",
+  },
+  "command.assets.noneChosen": {
+    text: "No asset chosen in the Assets panel",
+    slot: "description",
+    note: "Why Play/Stop Sound and Select Asset's Clips are dimmed in the palette: no row of the Assets panel was chosen yet.",
+  },
+  "command.assets.selectClips": {
+    text: "Select Asset's Clips",
+    slot: "menu",
+    note: "Command (Ctrl+K) and item of an asset's right-click menu in the Assets panel: selects every clip that uses the asset.",
+  },
+  "command.assets.selectClips.does": {
+    text: "Selects every clip that uses the chosen asset",
+    slot: "description",
+    note: "Palette action line of Select Asset's Clips.",
+  },
+  "command.assets.selectClips.unused": {
+    text: "No clip uses this asset",
+    slot: "description",
+    note: "Why Select Asset's Clips is dimmed, in the palette and in an asset's right-click menu.",
+  },
   "assets.empty": {
     text: "No assets",
     slot: "emptyTitle",
@@ -99,18 +254,18 @@ export const assets = {
   },
   "assets.place.missing": {
     text: "Its file is missing",
-    slot: "tooltip",
-    note: "Why Add at Playhead is dimmed in the right-click menu of an asset: its file isn't in the project's folder any more.",
+    slot: "description",
+    note: "Why Add at Playhead, Play Sound or Play/Stop Sound (in the palette) is dimmed in the right-click menu of an asset: its file isn't in the project's folder any more.",
   },
   "assets.place.unreadable": {
     text: "Its file can't be read",
-    slot: "tooltip",
-    note: "Why Add at Playhead is dimmed in the right-click menu of an asset: its file is there but can't be opened, or is damaged.",
+    slot: "description",
+    note: "Why Add at Playhead, Play Sound or Play/Stop Sound (in the palette) is dimmed in the right-click menu of an asset: its file is there but can't be opened, or is damaged.",
   },
   "assets.place.arriving": {
     text: "Its file is being read",
-    slot: "tooltip",
-    note: "Why Add at Playhead is dimmed for a moment in the right-click menu of an asset that was just added.",
+    slot: "description",
+    note: "Why Add at Playhead, Play Sound or Play/Stop Sound (in the palette) is dimmed for a moment in the right-click menu of an asset that was just added.",
   },
   "assets.place.what": {
     text: "Couldn't add {file}.",

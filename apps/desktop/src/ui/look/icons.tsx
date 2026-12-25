@@ -66,6 +66,13 @@ export function PauseIcon({ size }: IconProps) {
     </Svg>
   );
 }
+export function StopIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M4 4h8v8H4z" fill="currentColor" />
+    </Svg>
+  );
+}
 export function FolderIcon({ size }: IconProps) {
   return (
     <Svg size={size}>

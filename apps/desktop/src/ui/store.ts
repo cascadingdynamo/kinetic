@@ -99,6 +99,8 @@ export interface StoreState {
   checksSettled: boolean;
   clipErrors: ClipError[];
   playback: PlaybackState;
+  /** The asset whose own sound plays, from the Assets panel; never while the Preview plays. */
+  playingAsset: string | null;
   /** The Preview's view: the zoom ("fit", or 1 = one video pixel per device pixel) and the pan,
       as the video point at the centre of the picture's box (null: the video's centre). */
   view: { zoom: "fit" | number; center: { x: number; y: number } | null; safeZones: SafeZonesView };
@@ -129,6 +131,8 @@ export interface StoreState {
   setFrame(n: number): void;
   play(): void;
   pause(): void;
+  /** Plays an asset's own sound once and pauses the Preview; null stops it. */
+  playAsset(id: string | null): void;
   togglePlay(): void;
   shuttle(dir: -1 | 0 | 1): void;
   setLoop(b: boolean): void;
@@ -318,6 +322,7 @@ export const useStore = create<StoreState>()((set, get) => ({
   checksSettled: false,
   clipErrors: [],
   playback: INITIAL_PLAYBACK,
+  playingAsset: null,
   view: { zoom: "fit", center: null, safeZones: { set: null, viewer: null, crop: true } },
   toasts: [],
   checksFilter: DEFAULT_CHECKS,
@@ -343,7 +348,7 @@ export const useStore = create<StoreState>()((set, get) => ({
           waveSources: p.waveSources,
         },
         opens: p.reason === "open" ? s.opens + 1 : s.opens,
-        ...(p.reason === "open" ? { soundProblems: [] } : {}),
+        ...(p.reason === "open" ? { soundProblems: [], playingAsset: null } : {}),
         problems: p.problems,
         workerProblems: [
           ...crashProblems(load.recovery, []),
@@ -470,6 +475,7 @@ export const useStore = create<StoreState>()((set, get) => ({
       checksSettled: false,
       clipErrors: [],
       playback: { ...INITIAL_PLAYBACK },
+      playingAsset: null,
       selection: EMPTY_SELECTION,
     });
   },
@@ -488,12 +494,23 @@ export const useStore = create<StoreState>()((set, get) => ({
         ? s
         : (() => {
             const frame = startFrameOf(s, 1);
-            return { playback: { ...s.playback, playing: true, frame, playStart: frame } };
+            return {
+              playback: { ...s.playback, playing: true, frame, playStart: frame },
+              playingAsset: null,
+            };
           })(),
     );
   },
   pause() {
-    set((s) => ({ playback: { ...s.playback, playing: false, speed: 1 } }));
+    set((s) => ({
+      playback: { ...s.playback, playing: false, speed: 1 },
+      playingAsset: null,
+    }));
+  },
+  playAsset(playingAsset) {
+    if (playingAsset === get().playingAsset) return;
+    if (playingAsset === null) set({ playingAsset });
+    else set((s) => ({ playingAsset, playback: { ...s.playback, playing: false, speed: 1 } }));
   },
   togglePlay() {
     if (get().playback.playing) get().pause();
@@ -515,6 +532,7 @@ export const useStore = create<StoreState>()((set, get) => ({
           frame,
           playStart: playing ? s.playback.playStart : frame,
         },
+        playingAsset: null,
       };
     });
   },
@@ -587,6 +605,7 @@ export const useStore = create<StoreState>()((set, get) => ({
         frame: s.playback.playStart ?? s.playback.frame,
         playStart: null,
       },
+      playingAsset: null,
     }));
   },
 }));

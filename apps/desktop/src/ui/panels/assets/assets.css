@@ -4,6 +4,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
+  container-type: inline-size; /* the narrow layouts follow the panel's width */
 }
 .k-assets-bar {
   display: flex;
@@ -16,10 +17,25 @@
 .k-assets-search {
   flex: 1;
   min-width: 0;
+  overflow: clip; /* in the narrowest panel it gives way, and never covers the buttons beside it */
+  overflow-clip-margin: var(--k-space-1); /* room for its focus ring */
 }
-.k-assets-scroll {
+/* No room for a letter: its place stays, and the keyboard passes it by. */
+@container (max-width: 100px) {
+  .k-assets-search {
+    visibility: hidden;
+  }
+}
+/* The list or what stands in for it; has the keyboard once the row that had it is gone. */
+.k-assets-box {
   flex: 1;
   min-height: 0;
+}
+.k-assets-box:focus-visible {
+  outline-offset: calc(var(--k-focus-offset) * -1); /* inside, or the panel would cut it */
+}
+.k-assets-scroll {
+  height: 100%;
   overflow: auto;
   scrollbar-gutter: stable; /* rows never narrow when the list starts to scroll */
 }
@@ -82,6 +98,25 @@
 .k-assets-row[data-dragged] .k-assets-name {
   color: var(--k-dim);
 }
+/* Play or Stop, over the waveform in the picture's place, on the same ground; seen as Remove Asset
+   is, and as long as the sound plays. Beside the button a press is the row's, as for a drag. */
+.k-assets-play {
+  position: absolute;
+  top: calc((var(--k-asset-row-h) - var(--k-asset-pic-h)) / 2);
+  left: var(--k-space-2);
+  display: grid;
+  place-items: center;
+  width: var(--k-asset-pic-w);
+  height: var(--k-asset-pic-h);
+  border-radius: var(--k-radius);
+  background: var(--k-panel-2);
+  opacity: 0;
+  pointer-events: none;
+}
+.k-assets-playbtn {
+  display: flex;
+  pointer-events: auto;
+}
 /* Remove Asset, over the count's place of a row no clip uses; seen while the row is pointed at or
    has the keyboard. */
 .k-assets-remove {
@@ -91,12 +126,14 @@
   display: flex;
   opacity: 0;
 }
-.k-assets-row:hover .k-assets-remove,
-.k-assets-row:focus-within .k-assets-remove {
+.k-assets-play[data-playing],
+.k-assets-row:hover :is(.k-assets-play, .k-assets-remove),
+.k-assets-row:focus-within :is(.k-assets-play, .k-assets-remove) {
   opacity: 1;
 }
 /* a touch screen has no pointing */
 @media (hover: none) {
+  .k-assets-play,
   .k-assets-remove {
     opacity: 1;
   }

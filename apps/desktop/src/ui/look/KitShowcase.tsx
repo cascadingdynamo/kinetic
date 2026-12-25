@@ -70,6 +70,7 @@ import {
   SpeakerOffIcon,
   StepBackIcon,
   StepForwardIcon,
+  StopIcon,
   ToEndIcon,
   ToStartIcon,
   UnsavedIcon,
@@ -1214,6 +1215,9 @@ export function KitShowcase({
           </Tile>
           <Tile name="PauseIcon">
             <PauseIcon />
+          </Tile>
+          <Tile name="StopIcon">
+            <StopIcon />
           </Tile>
           <Tile name="FolderIcon">
             <FolderIcon />

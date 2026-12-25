@@ -338,8 +338,8 @@ function sync(s: StoreState, prev: StoreState): void {
     else sound.player.stop();
     if (p.dropping) store().setDropping(false);
   }
-  // a jump, also while the last frame's sound is still heard
-  else if (!p.playing && p.frame !== q.frame) sound.player.stop();
+  // a jump, also while the last frame's sound is still heard; an asset's own sound goes on
+  else if (!p.playing && p.frame !== q.frame && s.playingAsset === null) sound.player.stop();
   pump();
 }
 

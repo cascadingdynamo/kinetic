@@ -21,7 +21,7 @@ vi.mock("../../src/main/render-host.js", () => {
 });
 const { NothingToExportError, RenderBlockedError } = await import("../../src/main/render-host.js");
 const { runCli } = await import("../../src/main/cli.js");
-const { noSpace } = await import("../../src/main/export-checks.js");
+const { noSpace, whyNotSaved } = await import("../../src/main/export-checks.js");
 
 let printed = "";
 beforeEach(() => {
@@ -143,10 +143,25 @@ it("says why an export has no room or no encoder, as every refusal", async () =>
   expect(printed).toContain("312 MB free");
   expect(printed).toContain("--out");
   expect(printed).not.toContain("out_file");
+  expect(printed.match(/Nothing was written/g)).toHaveLength(1);
   expect(await run(["--json"])).toBe(1);
   expect(JSON.parse(printed.trim())).toMatchObject({
     type: "error",
     refused: { code: "export.noSpace", field: "--out" },
+  });
+});
+
+it("says that the drive is gone, and not that nothing was written", async () => {
+  const out = join(at.dir, "gone", "a.mp4");
+  const failed = Object.assign(new Error("EIO"), { code: "EIO", syscall: "write" });
+  exportMp4.mockRejectedValue(await whyNotSaved(out, 1, failed));
+  expect(await run([])).toBe(1);
+  expect(printed).toMatch(/the folder for --out is gone.*connect the drive again/s);
+  expect(printed).not.toMatch(/out_file|Nothing was written/);
+  await run(["--json"]);
+  expect(JSON.parse(printed.trim())).toMatchObject({
+    type: "error",
+    refused: { code: "export.cannotWrite", field: "--out" },
   });
 });
 

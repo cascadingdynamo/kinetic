@@ -947,7 +947,18 @@ startWindowApp({
           "eval",
           null,
           false,
-          () => wc.executeJavaScript(c.js) as Promise<unknown>,
+          async (): Promise<unknown> => {
+            const logged = errors.length;
+            try {
+              return await wc.executeJavaScript(c.js);
+            } catch (e) {
+              // of a script that throws Electron says only that it did: the page's words are in its console
+              if (!(e instanceof Error && e.message.startsWith("Script failed to execute")))
+                throw e;
+              const why = errors.slice(logged).join("; ") || e.message;
+              throw new Error(`${why}, in the script ${c.js.slice(0, 200)}`);
+            }
+          },
           () => true,
           (e) => /^Render frame was disposed/.test(e.message),
         );
