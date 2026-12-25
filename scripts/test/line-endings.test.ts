@@ -10,10 +10,12 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const root = join(import.meta.dirname, "../..");
-/** Folders whose files keep their bytes (CRLF, BOM): the v1 to v2 text-upgrade fixtures. */
+/** Folders whose files keep their bytes (CRLF, BOM): the v1 to v2 text-upgrade fixtures, and the
+    starter fonts with their licences. */
 const KEPT_AS_WRITTEN = [
   "packages/project/test/fixtures/v1/",
   "packages/project/test/fixtures/v1-migrated/",
+  "apps/desktop/assets/fonts/",
 ];
 const env: NodeJS.ProcessEnv = { ...process.env };
 for (const k of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"]) delete env[k];
@@ -38,7 +40,7 @@ describe("line endings", () => {
     expect(crlf).toEqual([]);
   });
 
-  it("keeps only the project-file fixtures byte for byte (-text), nothing broader", () => {
+  it("keeps only those folders byte for byte (-text), nothing broader", () => {
     const lines = readFileSync(join(root, ".gitattributes"), "utf8")
       .split("\n")
       .filter((l) => /\s-text\b/.test(l));

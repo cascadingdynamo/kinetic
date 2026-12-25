@@ -10,12 +10,17 @@ import {
   type OperationCall,
   seededContext,
 } from "@kinetic/project";
+import { act, createElement as h } from "react";
+import { createRoot } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   ProjectBatchMeta,
   ProjectPayload,
   StarterFontAnswer,
 } from "../../src/shared/bridge.js";
+import type { ApiPropDef } from "../../src/ui/extension-api/index.js";
+import type { RowContext } from "../../src/ui/panels/inspector/row-context.js";
 
 const DOC = {
   schemaVersion: 3,
@@ -148,4 +153,48 @@ describe("choosing a starter font", () => {
       `Couldn't copy the font into the project. ${fix}`,
     ]);
   });
+});
+
+function FontList() {
+  fonts.useStarterFonts(true);
+  return null;
+}
+
+it("offers the starter fonts in a font's list alone, also once the page has read them", async () => {
+  const anton = { id: "Anton", kind: "font", bytes: new Uint8Array(), contentHash: "a" };
+  Object.assign(window.kinetic.project, { starterFonts: async () => [anton] });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  // the effect that reads them runs in real React, on an empty host
+  Object.assign(window, { document: {}, HTMLIFrameElement: class {} });
+  const root = createRoot({
+    nodeType: 1,
+    tagName: "DIV",
+    ownerDocument: { addEventListener() {} },
+    addEventListener() {},
+  } as unknown as HTMLDivElement);
+  await act(async () => root.render(h(FontList)));
+
+  const { ValueRows } = await import("../../src/ui/panels/inspector/fields.js");
+  const list = (assetKind: "font" | "image") => {
+    const words = { title: "Source" };
+    const def = { kind: "asset", assetKind, animatable: false, default: "", words };
+    const ctx: RowContext = {
+      clips: [{ clip: { id: "a", props: {} }, visual: true }],
+      frame: 0,
+      length: 300,
+      problems: [],
+      assets: [
+        { id: "p", type: "image", name: "photo.png" },
+        { id: "f", type: "font", name: "Own.ttf" },
+      ],
+      playhead: () => 0,
+      focus: () => {},
+      lit: () => false,
+    };
+    const row = h(ValueRows, { def: def as unknown as ApiPropDef, prop: ["props", "src"], ctx });
+    return [...renderToStaticMarkup(row).matchAll(/<option value="([^"]+)"/g)].map((m) => m[1]);
+  };
+  expect(list("font")).toEqual(["f", "starter:Anton"]);
+  expect(list("image")).toEqual(["p"]);
+  await act(async () => root.unmount());
 });

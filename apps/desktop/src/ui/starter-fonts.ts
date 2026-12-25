@@ -14,11 +14,12 @@ import { entryName } from "./history-names.js";
 import { useStore } from "./store.js";
 import { carryWindow } from "./window-scope.js";
 
-let read: readonly LoadAsset[] = [];
+const NONE: readonly LoadAsset[] = [];
+let read = NONE;
 let asked: Promise<readonly LoadAsset[]> | undefined;
 
-/** The starter fonts, each `id` its name, for a list that offers them (`wanted`); none until main
-    has read them, once for the page. */
+/** The starter fonts, each `id` its name, for a list that offers them (`wanted`), none for any
+    other; none until main has read them, once for the page. */
 export function useStarterFonts(wanted: boolean): readonly LoadAsset[] {
   const [fonts, setFonts] = useState(read);
   useEffect(() => {
@@ -38,7 +39,7 @@ export function useStarterFonts(wanted: boolean): readonly LoadAsset[] {
       gone = true;
     };
   }, [wanted]);
-  return fonts;
+  return wanted ? fonts : NONE;
 }
 
 function fontFix(problem: Extract<StarterFontAnswer, { problem: string }>["problem"]) {
