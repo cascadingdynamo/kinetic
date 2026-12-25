@@ -1032,8 +1032,12 @@ describe("Select Asset's Clips", () => {
   }, async () => {
     const a = await open(FILES, [picture("a", "photo", 0), picture("c", "broken", 250)]);
     const run = (id: string) => a.ui(`window.__kineticTest.api.runCommand('${id}').then(() => 0)`);
-    for (let i = 0; i < 6; i++) await run("timeline.zoomIn");
-    await a.settle();
+    const zoomIn = async () => {
+      await run("timeline.zoomFit");
+      for (let i = 0; i < 6; i++) await run("timeline.zoomIn");
+      await a.settle();
+    };
+    await zoomIn();
     /** Where in the lanes the clip starts and ends, as drawn, its width, and whether any shows. */
     const at = async (id: string) =>
       (await a.ui(`(() => { const c = document.querySelector('${TL} [data-clip="${id}"]')?.getBoundingClientRect();
@@ -1060,7 +1064,7 @@ describe("Select Asset's Clips", () => {
     const first = await select("photo", "a");
     expect(first.seen).toBe(true);
     // the same zoom
-    expect(first.w).toBeCloseTo(later.w, 0);
+    expect(first.w, JSON.stringify({ first, later })).toBeCloseTo(later.w, 0);
     // a sliver at the edge is not in view
     await a.ui(`(() => { const el = document.querySelector('${TL} .k-tl-lanes');
       const r = el.getBoundingClientRect();
@@ -1070,6 +1074,15 @@ describe("Select Asset's Clips", () => {
     await a.settle();
     expect((await at("a")).right).toBeCloseTo(2, 0);
     expect((await select("photo", "a")).x).toBeGreaterThanOrEqual(0);
+    // asked for twice in one frame, so before the lanes are drawn again: it goes there once
+    await zoomIn();
+    await a.ui(`(${button("broken")}.focus(), 0)`);
+    await a.ui(`Promise.all([1, 2].map(() =>
+      window.__kineticTest.api.runCommand('assets.selectClips'))).then(() => 0)`);
+    await a.waitFor(`document.activeElement?.closest("[data-clip]")?.dataset.clip === "c"`);
+    await a.settle();
+    expect((await at("c")).x).toBeCloseTo(later.x, 0);
+    await select("photo", "a");
 
     // words get the keyboard in the Inspector, and their clip shows all the same
     await a.ui(`(${STORE}.setFrame(290), 0)`);
@@ -1078,6 +1091,52 @@ describe("Select Asset's Clips", () => {
     await a.settle();
     expect((await at((await a.ui(SELECTED)) as string)).seen).toBe(true);
     await a.whenSettled();
+  });
+
+  it("keeps a clip in view when its lane is taller than the Timeline, however often it is asked", {
+    timeout: room(0),
+  }, async () => {
+    const key = (id: string) => ({ keyframes: [{ id, frame: 5, value: 1 }] });
+    const keys = (names: string[]) => Object.fromEntries(names.map((n) => [n, key(n)]));
+    const a = await open(FILES, [
+      {
+        id: "r",
+        component: "Rect",
+        from: 0,
+        duration: 30,
+        props: keys(["w", "h", "radius"]),
+        transform: keys(["x", "y", "scale", "rotation", "opacity", "anchorX"]),
+      },
+      picture("a", "photo", 60),
+    ]);
+    await clickOn(a, { js: `document.querySelector('${TL} [data-clip="r"] button')` });
+    await a.waitFor(`${SELECTED} === "r"`);
+    await clickOn(a, { js: `document.querySelector('${TL} [aria-label="Show Keyframe Rows"]')` });
+    await a.waitFor(`document.querySelectorAll('${TL} .k-tl-rowname').length === 9`);
+    /** The clip's top and bottom in the part of the lanes that shows, and that part's height. */
+    const place = async () =>
+      (await a.ui(`(() => { const b = document.querySelector('${TL} .k-tl-body');
+        const top = b.getBoundingClientRect().top;
+        const c = document.querySelector('${TL} [data-clip="a"] button').getBoundingClientRect();
+        return { top: c.top - top, bottom: c.bottom - top, height: b.clientHeight }; })()`)) as {
+        top: number;
+        bottom: number;
+        height: number;
+      };
+    const before = await place();
+    // the lane under it starts below all that shows
+    expect(
+      await a.ui(`document.querySelector('${TL} .k-tl-head[data-track="sound"]').offsetTop`),
+    ).toBeGreaterThan(before.height);
+    expect(before.top).toBeGreaterThanOrEqual(0);
+    expect(before.bottom).toBeLessThanOrEqual(before.height);
+    for (let i = 0; i < 2; i++) {
+      await a.ui(`(${button("photo")}.focus(), 0)`);
+      press(a, "Enter", ["shift"]);
+      await a.waitFor(`document.activeElement?.closest("[data-clip]")?.dataset.clip === "a"`);
+      await a.settle();
+      expect(await place()).toEqual(before);
+    }
   });
 });
 
