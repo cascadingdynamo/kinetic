@@ -571,7 +571,37 @@ describe("preview playback engine", () => {
     expect(pending.map((p) => p.frame)).toEqual([0]);
     await answer();
     expect(asked).toEqual(["forget", "load"]);
+
+    // opening the Preview drew it, no loss did: it is still redrawn by itself once
+    gpuBack();
+    expect(pending.map((p) => p.frame)).toEqual([0]);
+    await answer();
+    gpuBack();
+    expect(pending).toEqual([]);
   });
+
+  it.each(["open", "closed"])(
+    "a load that ends the GPU process before it answers is not repeated (Preview %s)",
+    async (preview) => {
+      if (preview === "closed")
+        attachCanvas({
+          dataset: {},
+          getContext: () => ({ transferFromImageBitmap() {} }),
+        } as unknown as HTMLCanvasElement)();
+      const loads = () => asked.filter((a) => a === "load").length;
+      loadAnswer = async () => {
+        await Promise.resolve();
+        if (loads() < 9) gpuBack(); // 9: a repeated load must not hang the test
+        return { problems: [], components: {} };
+      };
+      asked.length = 0;
+      gpuBack();
+      await flush();
+      await answer();
+      st().setZoom("fit"); // nor does any other change of the store repeat it
+      expect(loads()).toBe(1);
+    },
+  );
 
   it("redraws a frame by itself again after a move away and back", async () => {
     gpuBack();

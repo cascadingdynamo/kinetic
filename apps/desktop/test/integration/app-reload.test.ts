@@ -253,6 +253,20 @@ async function edit(a: AppHarness, n: number, from: number) {
   await a.whenSettled(edits.timeoutMs);
 }
 
+/** Ends the GPU process and waits until a canvas like the app's own (gpu-back.ts) heard of the next
+    one, and for what the app asked its worker for then. At most twice in one app: after the third
+    end Chromium gives no WebGL any more, or ends the app (app-harness.test.ts). */
+async function loseGpu(a: AppHarness) {
+  await a.ui(`(() => {
+    const c = (window.__hears = document.createElement("canvas"));
+    c.getContext("2d").fillRect(0, 0, 1, 1);
+    c.addEventListener("contextrestored", () => { window.__hears = null; });
+  })(), 0`);
+  await endGpu(a);
+  await a.waitFor("window.__hears === null", { label: "the page heard of the loss" });
+  await a.whenSettled();
+}
+
 /** Tells, as COUNTS does, which `version` of this code drew, how often the worker loaded any, how many
     fonts it has registered and how wide a word is in the project's. */
 const TYPE = (version: number) => `import { defineComponent } from "kinetic";
@@ -383,17 +397,23 @@ describe("what the Preview's worker keeps over edits", () => {
         label: "the frame drawn again, with nothing asked for",
       });
       await a.waitFor(PHOTO_SEEN, { label: "the picture back on screen" });
+      expect([await a.ui(told("load")), await a.ui(told("webgl"))]).toEqual([loads + 1, webgl]);
+
+      // lost once more on this frame: its load or drawing may be why, so it isn't drawn by itself
+      const drawn = await a.ui(told("drawn"));
+      await loseGpu(a);
+      expect(await a.ui(told("drawn"))).toBe(drawn);
 
       await a.ui(`${STORE}.setFrame(1)`);
       await a.whenSettled();
       expect(await a.ui(`${previewCanvas}.dataset.shown`)).toBe("1");
       expect(await a.ui(PHOTO_SEEN), "the picture in a new frame, before any edit").toBe(true);
-      expect([await a.ui(told("load")), await a.ui(told("webgl"))]).toEqual([loads + 1, webgl]);
+      expect([await a.ui(told("load")), await a.ui(told("webgl"))]).toEqual([loads + 2, webgl]);
 
       const again = (await a.ui(told("drawn"))) as number;
       await edit(a, 1, 0);
       expect(await a.ui(told("drawn"))).toBeGreaterThan(again);
-      expect([await a.ui(told("load")), await a.ui(told("webgl"))]).toEqual([loads + 1, webgl]);
+      expect([await a.ui(told("load")), await a.ui(told("webgl"))]).toEqual([loads + 2, webgl]);
       expect(await a.ui(told("decoded"))).toBe(1);
       await a.waitFor(PHOTO_SEEN, { label: "the picture after an edit" });
     },
@@ -419,7 +439,7 @@ describe("what the Preview's worker keeps over edits", () => {
     expect(loads).toEqual([1, 1, 1]);
   });
 
-  it("a GPU process lost while the Preview is closed, and again on the same frame: the next picture is right before any edit", {
+  it("a GPU process lost while the Preview is closed, and again on the same frame: the picture is right both times without an edit", {
     timeout: INTEGRATION_TIMEOUT_MS + slowWritesMs(1, slow),
   }, async () => {
     const { a } = await openPicture(png(400, 400), [photo()]);
@@ -432,34 +452,18 @@ describe("what the Preview's worker keeps over edits", () => {
     });
     const first = await now();
     expect(first).toMatchObject({ seen: true, load: 1 });
-    /** Ends the GPU process and waits until a canvas like the app's own (gpu-back.ts) heard of the
-        next one, and for what the app asked its worker for then. */
-    const loseGpu = async () => {
-      await a.ui(`(() => {
-        const c = (window.__hears = document.createElement("canvas"));
-        c.getContext("2d").fillRect(0, 0, 1, 1);
-        c.addEventListener("contextrestored", () => { window.__hears = null; });
-      })(), 0`);
-      await endGpu(a);
-      await a.waitFor("window.__hears === null", { label: "the page heard of the loss" });
-      await a.whenSettled();
-    };
 
     await a.ui('(window.__kineticLayout.closePanel("preview"), 0)');
     await a.waitFor(`!${previewCanvas}`, { label: "the Preview closed" });
-    await loseGpu();
+    await loseGpu(a);
     await a.ui('(window.__kineticLayout.showPanel("preview"), 0)');
     await a.waitFor(`${previewCanvas}?.dataset.shown === "0"`, { label: "the Preview open again" });
     await a.whenSettled();
     expect(await now()).toEqual({ ...first, load: 2 });
 
-    // the frame was drawn by itself once since the last edit, so it isn't again
-    const drawn = await a.ui(told("drawn"));
-    await loseGpu();
-    expect(await a.ui(told("drawn"))).toBe(drawn);
-    await a.ui(`${STORE}.setFrame(1)`);
-    await a.waitFor(`${previewCanvas}.dataset.shown === "1"`, { label: "another frame" });
-    await a.whenSettled();
+    // opening the Preview drew the frame, no loss did: so it is still drawn by itself once
+    await loseGpu(a);
+    await a.waitFor(`${told("load")} === 3`, { label: "the frame drawn again by itself" });
     expect(await now()).toEqual({ ...first, load: 3 });
   });
 });

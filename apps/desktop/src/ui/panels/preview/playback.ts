@@ -92,6 +92,8 @@ let canvas: { element: HTMLCanvasElement; ctx: ImageBitmapRenderingContext } | u
 /** A gesture frame may still show intermediate pixels until this same gesture ends. */
 let inFlight: "gesture" | "frame" | "before-retry" | null = null;
 let loadPending = false;
+/** A loss `redrawPreview` leaves alone: the next frame asked for needs a load first. */
+let lost = false;
 /** The frame on the canvas, or null when the canvas needs drawing (new canvas or new project). */
 let shown: PreviewGeometry | null = null;
 // Keep equivalent grips hittable while the worker redraws the reloaded view (#364).
@@ -167,6 +169,7 @@ function drawnOf(load: LoadPayload): LoadPayload {
 export function attachCanvas(c: HTMLCanvasElement): () => void {
   const ctx = c.getContext("bitmaprenderer");
   canvas = ctx ? { element: c, ctx } : undefined;
+  redrawn = null; // drawn now because it is asked for, not by itself
   setShown(null);
   pump();
   return () => {
@@ -178,13 +181,14 @@ export function attachCanvas(c: HTMLCanvasElement): () => void {
 
 /** Loads everything and draws the current frame again: the canvas lost it, and components their own
     canvases (gpu-back.ts). The grips stay meanwhile. With the Preview closed it only loads.
-    Only once for a frame, however late the next loss comes: its own drawing may be what ends the
-    GPU process, and would again. */
+    Only once for a frame, however late the next loss comes: the load or the drawing may be what
+    ends the GPU process, and would again. */
 function redrawPreview(): void {
   worker?.forget();
-  loadPending = true; // before the guard: the next picture, whatever asks for it, needs the load
   const { frame } = store().playback;
-  if (frame === redrawn) return;
+  lost = frame === redrawn;
+  if (lost) return;
+  loadPending = true;
   redrawn = frame;
   if (inFlight) inFlight = "before-retry"; // it may have been drawn before the loss
   failedFrame = null;
@@ -223,6 +227,7 @@ export function startPlayback(): () => void {
     retryAll = undefined;
     drawn = undefined;
     loadPending = false;
+    lost = false;
     inFlight = null;
     setShown(null);
     clockFrame = null;
@@ -411,6 +416,7 @@ function tick(): void {
 }
 
 function loadWorker(w: PreviewWorker, load: LoadPayload, view: LoadPayload): void {
+  lost = false;
   const dir = store().project?.dir ?? "";
   w.load(view).then(
     // Schema, props and asset-decoding problems are found only here: into Live Checks.
@@ -518,6 +524,7 @@ function pump(): void {
   if (waiting?.view === drawn && waiting.frame === want && awaitedAssets().length > 0) return;
   waiting = null;
   if (want !== redrawn) redrawn = null;
+  if (lost) loadWorker(w, loaded, drawn);
   inFlight = gestureInProgress() ? "gesture" : "frame";
   const asked = { view: drawn, gen: anchor.gen, raw: clockRaw(), awaited: awaitedAssets() };
   w.frame(want).then(
