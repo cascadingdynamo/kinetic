@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Diagnostics } from "../../src/diagnostics/index.js";
 import { listDrafts } from "../../src/main/agent-drafts.js";
 import { WORK_MODE_ID } from "../../src/main/agent-work-mode.js";
+import { REAL_IO, TargetChanged } from "../../src/main/atomic-file.js";
 import { pngFile, wavFile } from "../helpers/media-files.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
@@ -313,6 +314,26 @@ describe("Kinetic's own fonts (--starter-fonts)", () => {
       expect(err).toContain("import.disk");
       expect(fonts()).toEqual([]);
       expect(assets()).toEqual([]);
+    });
+
+    it.each([
+      ["the disk is full", "import.diskFull", Object.assign(new Error(), { code: "ENOSPC" })],
+      ["another program changes the copy", "import.disk", new TargetChanged()],
+    ])("when %s at a license, and says %s", async (_, code, error) => {
+      const { link } = REAL_IO;
+      const fails = vi
+        .spyOn(REAL_IO, "link")
+        .mockImplementation((from, to) =>
+          to.endsWith("Anton-OFL.txt") ? Promise.reject(error) : link(from, to),
+        );
+      try {
+        expect(await run("--starter-fonts", "Inter Bold,Anton")).toBe(1);
+        expect(err).toContain(`(${code})`);
+        expect(fonts()).toEqual([]);
+        expect(assets()).toEqual([]);
+      } finally {
+        fails.mockRestore();
+      }
     });
 
     it("when it is stopped once they are copied", async () => {

@@ -167,6 +167,8 @@ export async function bringIn(o: {
           try {
             takeBack.push(await placeLicence(folder, font, o.folderOf, REAL_IO));
           } catch (e) {
+            // the disk's own errors are told as for a file's copy: a full one is import.diskFull
+            if ((e as NodeJS.ErrnoException).code !== undefined) throw e;
             const message = say`Couldn't copy into the project folder: ${reasonOf(e)}.`;
             return { code: "import.disk", message };
           }
