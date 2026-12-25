@@ -4,6 +4,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
+  container-type: inline-size; /* the narrow layouts follow the panel's width */
 }
 .k-assets-bar {
   display: flex;
@@ -16,10 +17,25 @@
 .k-assets-search {
   flex: 1;
   min-width: 0;
+  overflow: clip; /* in the narrowest panel it gives way, and never covers the buttons beside it */
+  overflow-clip-margin: var(--k-space-1); /* room for its focus ring */
 }
-.k-assets-scroll {
+/* No room for a letter: its place stays, and the keyboard passes it by. */
+@container (max-width: 100px) {
+  .k-assets-search {
+    visibility: hidden;
+  }
+}
+/* The list or what stands in for it; has the keyboard once the row that had it is gone. */
+.k-assets-box {
   flex: 1;
   min-height: 0;
+}
+.k-assets-box:focus-visible {
+  outline-offset: calc(var(--k-focus-offset) * -1); /* inside, or the panel would cut it */
+}
+.k-assets-scroll {
+  height: 100%;
   overflow: auto;
   scrollbar-gutter: stable; /* rows never narrow when the list starts to scroll */
 }

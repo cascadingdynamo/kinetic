@@ -18,8 +18,9 @@ export interface TimelineViewport {
   keyMenu?(): void;
   /** Opens the Add menu under the +. */
   addMenu?(): void;
-  /** Scrolls a track into view once it is drawn, and puts the keyboard on `clip` when given. */
-  reveal?(track: string, clip?: string): void;
+  /** Brings a track into view once it is drawn, and `clip` when given, at the zoom there is; what
+      shows already stays where it is. The clip gets the keyboard, unless `focus` is false. */
+  reveal?(track: string, clip?: string, focus?: boolean): void;
   /** Where files dragged over the panel would go, shown there while they are: a place on the lanes,
       "refused" on a lane that can't take any of them, null when they aren't over the lanes. A null
       `at` ends the drag. */

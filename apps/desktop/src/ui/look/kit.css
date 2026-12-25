@@ -3204,6 +3204,16 @@ button.k-status-item--bad:hover {
     min-height: var(--k-control-h-sm);
     white-space: normal;
   }
+  .k-empty {
+    padding-inline: 0;
+    overflow-wrap: anywhere; /* some systems' letters are wider: a word that doesn't fit breaks */
+  }
+  .k-empty .k-btn {
+    height: auto;
+    min-height: var(--k-control-h);
+    padding: var(--k-space-1);
+    white-space: normal;
+  }
 }
 
 /* ---------- Narrow containers (InlineNumber, ColorField) ---------- */

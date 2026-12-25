@@ -321,6 +321,8 @@ describe("the core settings", () => {
           "kinetic.updates.automatic": "0.55.0",
           "kinetic.startup.startWith": "0.55.0",
           "kinetic.agents.workMode": "0.55.0",
+          "kinetic.assets.sort": "0.76.0",
+          "kinetic.assets.unusedOnly": "0.76.0",
         }[s.id] ?? "0.7.0",
       );
     const rows = CORE_SETTINGS.map((s) => [
@@ -348,6 +350,8 @@ describe("the core settings", () => {
       ["kinetic.preview.safeZones.lastSet", "project-local", "json", null, "live", "allowed"],
       ["kinetic.preview.playRange", "project-local", "json", null, "live", "allowed"],
       ["kinetic.timeline.solo", "project-local", "json", [], "live", "blocked"],
+      ["kinetic.assets.sort", "user", "json", "newest", "live", "blocked"],
+      ["kinetic.assets.unusedOnly", "project-local", "json", false, "live", "blocked"],
       ["kinetic.preview.muted", "machine", "boolean", false, "live", "blocked"],
       ["kinetic.project.snapshotsKept", "project-local", "number", 30, "live", "ask"],
       ["kinetic.preview.scrubBar.show", "user", "boolean", false, "live", "allowed"],
@@ -391,6 +395,8 @@ describe("the core settings", () => {
       "kinetic.preview.safeZones.showOptional": ["safe zones", "hatching", "overlay"],
       "kinetic.preview.safeZones.lastSet": undefined,
       "kinetic.timeline.solo": undefined,
+      "kinetic.assets.sort": undefined,
+      "kinetic.assets.unusedOnly": undefined,
       "kinetic.preview.muted": ["unmute", "audio", "volume"],
       "kinetic.project.snapshotsKept": ["backup", "history", "restore"],
       "kinetic.preview.scrubBar.show": ["scrub bar", "time ruler", "timeline", "playhead"],

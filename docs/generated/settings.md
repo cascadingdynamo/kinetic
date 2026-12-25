@@ -38,6 +38,8 @@ Applies: `live` takes effect at once, `restart` from the next launch. Row reset:
 | Setting | Id | Scope | Type | Default | Applies | Row reset | Agent |
 |---|---|---|---|---|---|---|---|
 | Layout Presets | `kinetic.layout.presets` | user | JSON (no control in the dialog) | `[]` | live |  | ask |
+| Assets Order | `kinetic.assets.sort` | user | JSON (no control in the dialog) | `"newest"` | live |  | blocked |
+| Unused Assets Only | `kinetic.assets.unusedOnly` | project-local | JSON (no control in the dialog) | `false` | live |  | blocked |
 
 ## Preview (App tab)
 

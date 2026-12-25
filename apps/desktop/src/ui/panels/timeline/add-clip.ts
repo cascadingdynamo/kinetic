@@ -246,7 +246,7 @@ export async function addComponent(component: string, place?: PointerPlace): Pro
   if (words !== undefined && isOnScreen("inspector"))
     askTextFocus(id, ["props", words], () => timelineViewport()?.focusClip?.(id) ?? false);
   setProjectSelection(replaceSelection({ clips: [id] }));
-  timelineViewport()?.reveal?.(track, words === undefined ? id : undefined);
+  timelineViewport()?.reveal?.(track, id, words === undefined);
   if (await written) sayClipAdded(box.name, after.tracks[box.track]?.name ?? track);
 }
 

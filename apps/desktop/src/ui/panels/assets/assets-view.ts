@@ -6,6 +6,7 @@ import { clipsByAsset, createOperationContext, type Problem } from "@kinetic/pro
 import { assetName, textOf } from "../../../shared/clip-name.js";
 import type { ComponentTable } from "../../../shared/component-table.js";
 import { fold } from "../../../shared/fold.js";
+import type { AssetsSort } from "../../../shared/settings/core.js";
 import { t, type UiText, userText } from "../../../shared/strings/index.js";
 
 const KINDS = ["image", "audio", "font"] as const;
@@ -72,6 +73,20 @@ export function assetRows(o: AssetsInput): AssetRow[] {
     ...row,
     fullName: (names.get(row.name) ?? 0) > 1 ? (path ?? row.name) : row.name,
   }));
+}
+
+// built once: making one takes longer than sorting with it
+const byName = new Intl.Collator(undefined, { numeric: true });
+
+/** `rows` (the project's order) in the order the person chose; the newer of two equal ones first. */
+export function sorted(rows: readonly AssetRow[], by: AssetsSort): AssetRow[] {
+  const newest = [...rows].reverse();
+  if (by === "newest") return newest;
+  return newest.sort(
+    (a, b) =>
+      (by === "kind" ? KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) : 0) ||
+      byName.compare(a.name, b.name),
+  );
 }
 
 export const matching = (rows: readonly AssetRow[], query: string): AssetRow[] => {

@@ -13,9 +13,9 @@ export const assets = {
     note: "Accessible name of the Assets panel's list.",
   },
   "assets.list.hint": {
-    text: "Enter adds a picture or sound at the playhead. Delete removes an asset no clip uses.",
+    text: "Enter adds a picture or sound at the playhead. Shift+Enter selects its clips. Delete removes an asset no clip uses.",
     slot: "description",
-    note: "Accessible description of each row of the Assets list: what the keys Enter and Delete do there. Read by screen readers only.",
+    note: "Accessible description of each row of the Assets list: what the keys Enter, Shift+Enter and Delete do there. Read by screen readers only.",
   },
   "assets.row.image": {
     text: "{name}, Picture, {count, plural, =0 {Not Used} one {Used by # Clip} other {Used by # Clips}}",
@@ -81,6 +81,121 @@ export const assets = {
     text: "No assets match",
     slot: "emptyTitle",
     note: "Assets panel: shown in place of the list when no asset matches the search.",
+  },
+  "assets.view": {
+    text: "Sort and Filter",
+    slot: "menu",
+    note: "Icon button (a funnel) at the top of the Assets panel, its tooltip and accessible name, and the name of the menu it opens: the list's order, and Unused Only.",
+  },
+  "assets.view.narrowed": {
+    text: "Assets that clips use are hidden.",
+    slot: "description",
+    note: "Read by screen readers as the description of the Sort and Filter button while Unused Only is on; the button is tinted then.",
+  },
+  "assets.view.sortBy": {
+    text: "Sort By",
+    slot: "title",
+    note: "Heading of a group in the Assets panel's Sort and Filter menu: Name, Kind, Newest.",
+  },
+  "assets.view.name": {
+    text: "Name",
+    slot: "menu",
+    note: "Item in the Assets panel's Sort and Filter menu, under Sort By: by the files' names.",
+  },
+  "assets.view.kind": {
+    text: "Kind",
+    slot: "menu",
+    note: "Item in the Assets panel's Sort and Filter menu, under Sort By: pictures, then sounds, then fonts, each by name.",
+  },
+  "assets.view.newest": {
+    text: "Newest",
+    slot: "menu",
+    note: "Item in the Assets panel's Sort and Filter menu, under Sort By: what came into the project last is first.",
+  },
+  "assets.view.unusedOnly": {
+    text: "Unused Only",
+    slot: "menu",
+    note: "Item in the Assets panel's Sort and Filter menu, checked while only assets no clip uses are listed.",
+  },
+  "assets.unused.none": {
+    text: "No unused assets",
+    slot: "emptyTitle",
+    note: "Assets panel: shown in place of the list while Unused Only is on and clips use every asset. The button Show All Assets is under it.",
+  },
+  "assets.unused.showAll": {
+    text: "Show All Assets",
+    slot: "button",
+    note: "Button under 'No unused assets' (or 'No assets match') in the Assets panel: turns Unused Only off and empties the search.",
+  },
+  "assets.unused.found": {
+    text: "{count, plural, one {# unused asset} other {# unused assets}}",
+    slot: "status",
+    note: "Assets panel: read out by a screen reader when Unused Only is turned on. {count}: how many rows are left (1 or more).",
+  },
+  "command.assets.sortName": {
+    text: "Sort Assets by Name",
+    slot: "menu",
+    note: "Command (Ctrl+K), checked while on: orders the Assets panel's list by the files' names.",
+  },
+  "command.assets.sortName.does": {
+    text: "Lists the assets by their file's name",
+    slot: "description",
+    note: "Palette action line of Sort Assets by Name.",
+  },
+  "command.assets.sortKind": {
+    text: "Sort Assets by Kind",
+    slot: "menu",
+    note: "Command (Ctrl+K), checked while on: orders the Assets panel's list by kind.",
+  },
+  "command.assets.sortKind.does": {
+    text: "Lists pictures, then sounds, then fonts",
+    slot: "description",
+    note: "Palette action line of Sort Assets by Kind.",
+  },
+  "command.assets.sortNewest": {
+    text: "Sort Assets Newest First",
+    slot: "menu",
+    note: "Command (Ctrl+K), checked while on: orders the Assets panel's list with what came in last first.",
+  },
+  "command.assets.sortNewest.does": {
+    text: "Lists the newest assets first",
+    slot: "description",
+    note: "Palette action line of Sort Assets Newest First. Newest: what came into the project last.",
+  },
+  "command.assets.unusedOnly": {
+    text: "Show Unused Assets Only",
+    slot: "menu",
+    note: "Command (Ctrl+K), checked while on: the Assets panel lists only the assets no clip uses.",
+  },
+  "command.assets.unusedOnly.does.on": {
+    text: "Hides the assets that clips use",
+    slot: "description",
+    note: "Palette action line of Show Unused Assets Only while it is off.",
+  },
+  "command.assets.unusedOnly.does.off": {
+    text: "Lists every asset again",
+    slot: "description",
+    note: "Palette action line of Show Unused Assets Only while it is on.",
+  },
+  "command.assets.selectClips": {
+    text: "Select Asset's Clips",
+    slot: "menu",
+    note: "Command (Ctrl+K) and item of an asset's right-click menu in the Assets panel: selects every clip that uses the asset.",
+  },
+  "command.assets.selectClips.does": {
+    text: "Selects every clip that uses the chosen asset",
+    slot: "description",
+    note: "Palette action line of Select Asset's Clips.",
+  },
+  "command.assets.selectClips.none": {
+    text: "No asset chosen in the Assets panel",
+    slot: "description",
+    note: "Why Select Asset's Clips is dimmed in the palette: no row of the Assets panel was chosen yet.",
+  },
+  "command.assets.selectClips.unused": {
+    text: "No clip uses this asset",
+    slot: "description",
+    note: "Why Select Asset's Clips is dimmed, in the palette and in an asset's right-click menu.",
   },
   "assets.empty": {
     text: "No assets",

@@ -8,6 +8,7 @@ import {
   placeable,
   rowForKey,
   rowsInView,
+  sorted,
   whyNotPlaceable,
 } from "../../src/ui/panels/assets/assets-view.js";
 
@@ -124,6 +125,47 @@ describe("the Assets panel's rows", () => {
     // a Mac writes é as two characters
     const assets = [{ id: "e", type: "image", path: "assets/images/Cafe\u0301.png" }];
     expect(matching(rows({ doc: { ...doc, assets } }), "café")).toHaveLength(1);
+  });
+});
+
+describe("the order", () => {
+  const list = (...files: [type: string, name: string][]) =>
+    rows({
+      doc: {
+        assets: files.map(([type, name]) => ({ id: name, type, path: `assets/x/${name}` })),
+        tracks: [],
+      },
+    });
+  const some = list(
+    ["audio", "b.wav"],
+    ["image", "p10.png"],
+    ["font", "a.ttf"],
+    ["image", "P9.png"],
+  );
+  const names = (by: Parameters<typeof sorted>[1]) => sorted(some, by).map((r) => r.name);
+
+  it("is what came in last first, or by name as a person counts, or by kind and then name", () => {
+    expect(names("newest")).toEqual(["P9.png", "a.ttf", "p10.png", "b.wav"]);
+    expect(names("name")).toEqual(["a.ttf", "b.wav", "P9.png", "p10.png"]);
+    expect(names("kind")).toEqual(["P9.png", "p10.png", "b.wav", "a.ttf"]);
+    // the project's own list stays as it is
+    expect(some.map((r) => r.name)).toEqual(["b.wav", "p10.png", "a.ttf", "P9.png"]);
+  });
+
+  it("of two files with one name puts the newer first", () => {
+    const twins = rows().filter((r) => r.name === "Photo.png");
+    expect(sorted(twins, "name").map((r) => r.id)).toEqual(["copy", "pic"]);
+  });
+
+  it("of 1,000 assets with a clip each is whole", () => {
+    const ids = Array.from({ length: 1000 }, (_, n) => `photo-${(n * 7919) % 1000}`);
+    const many = {
+      ...doc,
+      assets: ids.map((id) => ({ id, type: "image", path: `assets/images/${id}.png` })),
+      tracks: [{ id: "v", name: "V", kind: "visual", clips: ids.map((id) => picture(id, id)) }],
+    };
+    const names = sorted(rows({ doc: many }), "kind").map((r) => r.id);
+    expect([names[0], names[2], names[999]]).toEqual(["photo-0", "photo-2", "photo-999"]);
   });
 });
 
