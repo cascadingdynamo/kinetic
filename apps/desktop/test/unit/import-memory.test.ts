@@ -174,6 +174,8 @@ describe("the memory", () => {
       totalMb: mb,
     }));
     expect(peakOf(looks)).toMatchObject({ renderHost: 300, total: 300 });
+    // seen only then, it has no peak: not a small one
+    expect(peakOf(looks.slice(2)).renderHost).toBeNaN();
   });
 
   it("reads what the computer has left", () => {
@@ -322,6 +324,9 @@ describe("the report", () => {
     expect(notExported(done, seen)).toBeUndefined();
     expect(notExported({ ...done, failedClips: 2 }, seen)).toMatch(/2 clips/);
     expect(notExported(done, [look(1), look(1)])).toMatch(/never seen/);
+    // seen only in the look during which it ended, without a figure
+    const ended = readFootprint('{"processes":[{"pid":6}]}', [{ pid: 6, kind: "renderHost" }]);
+    expect(notExported(done, [look(1), ended, look(1)])).toMatch(/never seen/);
     // one that was there before belongs to something else
     expect(notExported(done, [look(1, 6), look(1, 6)])).toMatch(/never seen/);
     expect(notExported(null, seen)).toMatch(/no export was saved/);

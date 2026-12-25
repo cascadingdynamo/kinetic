@@ -48,8 +48,9 @@ export function notExported(end: ExportState | null, looks: readonly Look[]): st
   if (end?.state !== "done") return `no export was saved: ${JSON.stringify(end)}`;
   if (end.failedClips) return `${end.failedClips} clips are not in the video`;
   const before = new Set(looks[0]?.processes.map((p) => p.pid));
+  // a look in which it ended has no figure for it
   const own = looks.some((l) =>
-    l.processes.some((p) => p.kind === "renderHost" && !before.has(p.pid)),
+    l.processes.some((p) => p.kind === "renderHost" && Number.isFinite(p.mb) && !before.has(p.pid)),
   );
   return own ? undefined : "the export's process was never seen";
 }

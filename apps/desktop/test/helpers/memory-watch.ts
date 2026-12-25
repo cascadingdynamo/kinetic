@@ -122,8 +122,8 @@ export function peakOf(looks: readonly Look[]): Memory {
   const before = new Map(looks[0]?.processes.map((p) => [p.pid, p.mostMb]));
   const most = new Map<number, { kind: Kind; mb: number }>();
   for (const p of looks.flatMap((l) => l.processes)) {
-    // it ended during that look; the others have its figure
-    if (!Number.isFinite(p.mb)) continue;
+    // it ended during that look; the others have its figure, and without others there is none
+    if (!Number.isFinite(p.mb) && most.has(p.pid)) continue;
     const record = p.mostMb > (before.get(p.pid) ?? 0) ? p.mostMb : 0;
     most.set(p.pid, { kind: p.kind, mb: Math.max(most.get(p.pid)?.mb ?? 0, p.mb, record) });
   }
