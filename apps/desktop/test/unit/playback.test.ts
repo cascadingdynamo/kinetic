@@ -1243,8 +1243,9 @@ describe("the component table the Preview publishes to main (spec §4.1)", () =>
     expect(heard).toHaveBeenCalledTimes(1);
     const problem = { severity: "error", code: "component-build", message: "x", path: [] };
     loadAnswer = () => Promise.resolve({ problems: [problem], components: box });
-    await reload();
-    expect(published.at(-1)).toEqual(["/p", box, false]);
+    for (let i = 0; i < 5; i++) await reload();
+    expect(published.slice(1)).toEqual([["/p", box, false]]);
+    expect(heard).toHaveBeenCalledTimes(2);
     loadAnswer = () => Promise.reject(new Error("stalled"));
     await reload();
     loadAnswer = () => Promise.resolve({ problems: [], components: box });

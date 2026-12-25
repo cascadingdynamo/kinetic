@@ -234,8 +234,9 @@ Two runs of each length, with the test unchanged, on the same Mac. "Before" are 
 | A step of scrubbing | 0.17 → 0.18 | 0.24 → 0.23 | 0.53 → 0.53 | 0.66 → 0.67 |
 | A frame of playing | 0.18 → 0.19 | | 0.36 → 0.37 | |
 
+  The first drag after a light project was opened makes more than the median, 3.7 MB a step in the users' build (4.6 before). Why wasn't looked into.
 - **Why 30 minutes still misses.** In the first run the page stayed under 700 MB. In the second it did so for three of the four minutes and then rose to 942. So the page's peak doesn't simply follow what it makes: at 10 minutes it is as high as before, with half the garbage. When the browser engine collects is its own choice, and why it waited there isn't known. Everything but the page takes 945 to 968 MB at most, which leaves the page 570 to 590.
-- **The test runs React's development build,** which checks more and makes two to three times as much in a light project. One extra run of 30 minutes in the users' build: highest **1,572** MB, the last quarter 52 MB lower than the first, the page at most 656 MB. So the app that ships is closer, and still over by 36 MB.
+- **The test runs React's development build,** which checks more and makes two to three times as much in a light project. One extra run of 30 minutes in the users' build: highest **1,572** MB, the last quarter 52 MB lower than the first, the page at most 656 MB, at a load of 9.9 to 23.5. So the app that ships is closer, and still over by 36 MB.
 - **A drag step on 500 clips (#211) fits a frame now, but not every frame is on time.** Measured the same evening, before and after, 6 and 12 drags in each build at a load of 8.5 to 10:
 
 | Medians (95th percentile), ms | Test's build, before | Test's build | Users' build, before | Users' build |

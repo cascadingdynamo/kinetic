@@ -15,7 +15,7 @@ import { type TimelineModel, updateTimeline } from "./model/model.js";
 let last: { doc: unknown; replaced: string; model: TimelineModel } | null = null;
 
 /** Kinetic's components the project has its own of: they decide the names clips show. The table
-    itself is a new one after every edit, so it can't be what the model is kept by. */
+    itself is a new one at each load of the code, also when these names stay the same. */
 const replacedNames = (): string =>
   [...BUILTIN_COMPONENTS.keys()].filter((n) => isProjectComponent(pageComponents(), n)).join();
 

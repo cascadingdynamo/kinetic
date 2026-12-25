@@ -22,7 +22,8 @@ class FakeWorker {
   }
   postMessage(m: ToWorker) {
     this.got.push(m);
-    if (m.type === "load") this.say({ type: "loaded", problems: [], components: {} });
+    if (m.type === "load")
+      this.say({ type: "loaded", problems: [], ...(undescribed ? {} : { components: {} }) });
   }
   say(data: FromWorker) {
     this.onmessage?.({ data });
@@ -34,6 +35,8 @@ class FakeWorker {
   }
 }
 let workers: FakeWorker[] = [];
+/** The worker's answer to its load leaves the components' description out. */
+let undescribed = false;
 let replies: HostReply[] = [];
 let give: (job: HostJob) => void = () => {};
 
@@ -41,6 +44,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ now: 1000 });
   vi.resetModules();
   workers = [];
+  undescribed = false;
   replies = [];
   vi.stubGlobal("Worker", FakeWorker);
   vi.stubGlobal("window", {
@@ -119,12 +123,12 @@ const words = (
 });
 
 it("stops at a load's answer without the components' description", () => {
+  undescribed = true;
   start({ first: 4, last: 6 });
-  worker().say({ type: "loaded", problems: [] });
-  expect(replies.at(-1)).toMatchObject({
-    type: "fatal",
-    message: "The render worker sent an invalid message",
-  });
+  expect(replies).toMatchObject([
+    { type: "ready" },
+    { type: "fatal", message: "The render worker sent an invalid message" },
+  ]);
 });
 
 it("draws the whole range in one worker, and tells each frame's errors", () => {

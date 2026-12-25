@@ -142,10 +142,19 @@ function buildTable(info: Record<string, ComponentInfo>): ComponentTable {
   return out;
 }
 
-/** Loaded entry files are still useful when an edit cannot reconstruct a prop definition. */
+const filesOf = new WeakMap<object, ReadonlyMap<string, string>>();
+
+/** Loaded entry files are still useful when an edit cannot reconstruct a prop definition. One
+    description has one map of them, as it has one table. */
 export function componentFiles(info: unknown): ReadonlyMap<string, string> {
+  if (!isObj(info)) return new Map();
+  const files = filesOf.get(info) ?? listFiles(info);
+  filesOf.set(info, files);
+  return files;
+}
+
+function listFiles(info: object): ReadonlyMap<string, string> {
   const out = new Map<string, string>();
-  if (!isObj(info)) return out;
   for (const [name, c] of Object.entries(info)) {
     if (!isObj(c) || c.source !== "project") continue;
     const file = c.file;
