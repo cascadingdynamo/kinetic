@@ -583,9 +583,9 @@ export class SoundPlayer {
     const slow = setTimeout(tell, SLOW_MS);
     try {
       const got = await work;
-      // it is there after all; a broken place stays
-      if (current() && this.failures.get(name)?.at === undefined && this.failures.delete(name))
-        this.report();
+      // it is there after all; a broken place stays, and what was given up since this was asked
+      const over = !this.given.has(name) && this.failures.get(name)?.at === undefined;
+      if (current() && over && this.failures.delete(name)) this.report();
       return got;
     } catch (e) {
       if (current() && e instanceof SoundError) {

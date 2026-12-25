@@ -1017,6 +1017,22 @@ describe("the player", () => {
     expect(asked).toBeLessThanOrEqual(3);
   });
 
+  it("one that is gone stays told, though an answer from before comes after that", async () => {
+    player.setFiles({
+      ...FILES,
+      samples: async (name, a, b) => {
+        // the second block's answer is that the file is gone, and comes before the first one's
+        await new Promise((go) => setTimeout(go, a < 4000 ? 60 : 20));
+        if (a >= 4000) throw new SoundError("missing", name);
+        return FILES.samples(name, a, b);
+      },
+    });
+    player.setSound(soundingOf(ONE), null);
+    player.anchor(from(0));
+    await run(500);
+    expect(reports.at(-1)).toEqual(new Map([["file-a", { problem: "missing" }]]));
+  });
+
   it("a page held up for 2 seconds: silence, then in step again", async () => {
     const { items, sources } = soundingOf(ONE);
     player.setSound({ items, sources }, null);
