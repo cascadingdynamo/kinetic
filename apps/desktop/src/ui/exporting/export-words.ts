@@ -65,6 +65,10 @@ export function failureWords(code: string): NoticeError & { fix: UiText<"errorFi
   switch (code) {
     case "export.noSpace":
       return { what: t("export.failed.space"), fix: t("export.failed.space.fix") };
+    case "export.noFolder":
+      return { what: t("export.failed.gone"), fix: t("export.failed.gone.fix") };
+    case "export.videoOpen":
+      return { what: t("export.failed.open"), fix: t("export.failed.open.fix") };
     case "export.cannotWrite":
       return { what: t("export.failed.write"), fix: t("export.failed.write.fix") };
     case "export.nameTaken":
