@@ -3,15 +3,7 @@
  * cell is the frame `kinetic render-frame` writes, and a component that hangs stops neither this
  * look nor the next one. Which frames and what is said with them: test/unit/mcp-look.test.ts.
  */
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PNG } from "pngjs";
@@ -20,7 +12,6 @@ import { loadEvalTask } from "../../../../evals/mcp/load-task.js";
 import { writeFailingClip } from "../../../../evals/mcp/tasks/check-a-failing-clip.js";
 import { layoutOf } from "../../src/main/frame-strip.js";
 import { blankProjectText } from "../../src/main/templates/make-generated.js";
-import { DEV_RESOURCE_PATHS } from "../../src/main/templates/resource-dir.js";
 import { runCli } from "./electron-harness.js";
 import { CROSS_MACHINE, compareFrame, EXACT } from "./golden-compare.js";
 import { type Peer, Place } from "./mcp-peer.js";
@@ -679,37 +670,16 @@ it("a Blank project gets a component and text from what learn says alone", async
   const face = await change(await calls("guide:components", { track: "main" }));
   expect(face.warnings).toEqual([]);
 
-  // the font is where the guide says, in the installed app: outside the project
-  const guide = await read("guide:fonts");
-  const named = (what: RegExp) => what.exec(guide)?.[1] ?? "";
-  const template = fileURLToPath(
-    // an entry of DEV_RESOURCE_PATHS is what the installers ship
-    new URL(`../../../../${DEV_RESOURCE_PATHS[named(/under `([^`]+)`/)]}/`, import.meta.url),
-  );
-  const font = join(template, named(/`([^`]+\.ttf)`/));
-  const license = join(dirname(font), named(/license, `([^`]+)`, beside it/));
-  expect(readFileSync(license, "utf8")).toContain("SIL Open Font License");
-  // the user's yes to a file from there
-  place.settings({ "kinetic.agents.outsideFiles": "readAndSave" });
-  const [bring = ""] = await blocks("guide:import", "json");
-  const { result } = await server.call("import", {
-    ...JSON.parse(bring),
-    files: [font],
-    request_id: "first",
-  });
+  // a font of Kinetic's own, with what the guide shows
+  const [bring, ...write] = await calls("guide:fonts", { track: "words" });
+  const { result } = await server.call("import", { ...bring, request_id: "first" });
   expect(result?.isError, result?.content?.[0]?.text).toBeUndefined();
-  const brought = result?.structuredContent as { assets: { id: string; path: string }[] };
-  const copied = named(/copy it to `([^`]+)`/);
-  expect(dirname(copied)).toBe(dirname(brought.assets[0]?.path ?? ""));
-  copyFileSync(license, at(copied));
+  const brought = result?.structuredContent as { assets: { id: string }[] };
+  const font = brought.assets[0]?.id ?? "";
   await change([
     { type: "addTrack", payload: { track: { id: "words", name: "Words", kind: "visual" } } },
-    ...(await calls("guide:fonts", { track: "words", asset: brought.assets[0]?.id })),
+    ...JSON.parse(JSON.stringify(write).replace("<asset id>", font)),
   ]);
-
-  expect(readFileSync(at("assets", "fonts", "Inter-LICENSE.txt"), "utf8")).toBe(
-    readFileSync(license, "utf8"),
-  );
 
   // the text ends at 89, the component starts at 100
   const checked = await server.call("check", { from_frame: 85, to_frame: 145 });
