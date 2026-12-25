@@ -124,6 +124,7 @@ export {
   resolveFrame,
 } from "./resolve.js";
 export { ImpureCallError, withSandbox } from "./sandbox.js";
+export { type FrameStretch, SoundMeter, type SoundReading } from "./sound/meter.js";
 export {
   type MixedSound,
   mixSound,
