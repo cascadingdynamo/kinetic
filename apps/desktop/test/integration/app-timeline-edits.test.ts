@@ -203,6 +203,31 @@ describe("Timeline edits", () => {
     expect(ghost).toBe(false);
   });
 
+  it("a step of a drag draws the dragged clip again and no other", async () => {
+    const a = await open();
+    const d = await box(a, `${TL} [data-clip="d"]`);
+    const k = await ppf(a);
+    const y = d.y + d.h / 2;
+    const to = d.x + d.w / 2 + 10 * k;
+    // React gives an element it draws again a new props object
+    const props = `[...document.querySelectorAll('${TL} [data-clip]')].map((el) =>
+      [el.dataset.clip, el[Object.keys(el).find((key) => key.startsWith("__reactProps"))]])`;
+    await drag(a, [d.x + d.w / 2, y], [to, y], async () => {
+      await a.ui(`(window.__drawnProps = new Map(${props}), 0)`);
+      const from = (await clipOf(a, 1, 0)).from;
+      a.moveHeld([to + 5 * k, y]);
+      await a.waitFor(`${DOC}.tracks[1].clips[0].from !== ${from}`);
+      await a.settle();
+      expect(
+        await a.ui(`${props}.map(([id, p]) => [id, !!p && p === window.__drawnProps.get(id)])`),
+      ).toEqual([
+        ["a", true],
+        ["b", true],
+        ["d", false],
+      ]);
+    });
+  });
+
   it("Esc mid-drag cancels it: nothing written, the clip back, the release does nothing", async () => {
     const a = await open();
     const d = await box(a, `${TL} [data-clip="d"]`);

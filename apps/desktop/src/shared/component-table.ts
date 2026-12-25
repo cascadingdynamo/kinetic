@@ -105,10 +105,19 @@ function words(i: PropInfo, kind: PropDef["kind"]): PropMeta {
   });
 }
 
-/** The table from the worker's description; components it can't read are left out. */
+const tables = new WeakMap<object, ComponentTable>();
+
+/** The table from the worker's description; components it can't read are left out. One description
+    has one table: whoever keeps something made from a table sees by its identity that it holds. */
 export function componentTable(info: Record<string, ComponentInfo>): ComponentTable {
+  if (!isObj(info)) return new Map();
+  const table = tables.get(info) ?? buildTable(info);
+  tables.set(info, table);
+  return table;
+}
+
+function buildTable(info: Record<string, ComponentInfo>): ComponentTable {
   const out = new Map<string, { props: Record<string, PropDef> }>();
-  if (!isObj(info)) return out;
   for (const [name, c] of Object.entries(info)) {
     if (!isObj(c) || !isObj(c.props)) continue;
     // a built-in keeps the engine's own definition: validation knows its assets by identity and
@@ -133,10 +142,19 @@ export function componentTable(info: Record<string, ComponentInfo>): ComponentTa
   return out;
 }
 
-/** Loaded entry files are still useful when an edit cannot reconstruct a prop definition. */
+const filesOf = new WeakMap<object, ReadonlyMap<string, string>>();
+
+/** Loaded entry files are still useful when an edit cannot reconstruct a prop definition. One
+    description has one map of them, as it has one table. */
 export function componentFiles(info: unknown): ReadonlyMap<string, string> {
+  if (!isObj(info)) return new Map();
+  const files = filesOf.get(info) ?? listFiles(info);
+  filesOf.set(info, files);
+  return files;
+}
+
+function listFiles(info: object): ReadonlyMap<string, string> {
   const out = new Map<string, string>();
-  if (!isObj(info)) return out;
   for (const [name, c] of Object.entries(info)) {
     if (!isObj(c) || c.source !== "project") continue;
     const file = c.file;

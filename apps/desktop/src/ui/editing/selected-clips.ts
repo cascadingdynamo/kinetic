@@ -13,11 +13,12 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 /** The clips `ids` names, in the selection's order; ids not in the document are left out. */
 export function selectedClips(doc: unknown, ids: readonly string[]): SelectedClip[] {
   if (!isRecord(doc) || !Array.isArray(doc.tracks)) return [];
+  const wanted = new Set(ids);
   const found = new Map<string, SelectedClip>();
   for (const t of doc.tracks) {
     if (!isRecord(t) || !Array.isArray(t.clips)) continue;
     for (const c of t.clips)
-      if (isRecord(c) && typeof c.id === "string" && !found.has(c.id))
+      if (isRecord(c) && typeof c.id === "string" && wanted.delete(c.id))
         found.set(c.id, {
           clip: c as SelectedClip["clip"],
           visual: t.kind === "visual",

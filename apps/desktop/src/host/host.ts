@@ -257,6 +257,10 @@ class Run {
         return;
       case "loaded": {
         this.phase = "busy";
+        if (!m.components) {
+          this.fatal("The render worker sent an invalid message");
+          return;
+        }
         const { projectLoaded, problems } = checkLoad(
           m.problems,
           this.job.load.project,
