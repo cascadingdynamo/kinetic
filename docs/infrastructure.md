@@ -93,13 +93,13 @@ The homes are the owner's provisional placement (2026-12-16): where each step be
 | The app is killed | Says so at the next launch, and doesn't reopen the project by itself |
 | A panel crashes | Stays inside its panel, with Try Again |
 | An extension fails to start | Its registrations are undone, with a notice |
-| An export stops | The partial file is removed; a later export clears what a hard kill left |
+| An export stops | The partial file is removed; a later export clears what a hard kill or a pulled drive left. A full drive, a drive that is gone and a video open in another program each have their own message |
 | A project save fails | The change is kept and can be retried |
 | Two programs write at once | One lock, and a stale one is recognised |
 
 Details: [rendering](guide/rendering.md), [diagnostics](guide/diagnostics.md).
 
-**Planned.** Naming the extension behind an error, switching off one that keeps failing, safe mode after two crashes, and later a worker for each extension (#16). Storage errors and hardware limits (#17). Checks before an export (#442).
+**Planned.** Naming the extension behind an error, switching off one that keeps failing, safe mode after two crashes, and later a worker for each extension (#16). Storage errors and hardware limits (#17).
 
 **Missing.** No general memory limit: a component that allocates without end is stopped only if it also hangs or crashes the worker. Single cases are handled: waveforms have size and length limits, [sounds are decoded in short stretches](guide/rendering.md#sound-files), each file in a worker with a time limit, and long exports will go to disk as they are made (#441). Video decoders don't exist yet and will need the same treatment as `draw`.
 
@@ -108,11 +108,9 @@ Details: [rendering](guide/rendering.md), [diagnostics](guide/diagnostics.md).
 **Verdict.** Finish #16. A supervisor for everything is unnecessary: each row above has an owner that knows how to recover.
 
 ### 5. Fault injection
-**Today.** The settings stores, the project writer and the snapshots reach the disk through one replaceable set of steps, `FileIo` in `apps/desktop/src/main/atomic-file.ts`. Tests use it to fail, hold or delay single steps. `KINETIC_SLOW_IO` delays every step, and four CI jobs run the app that way. Other tests kill pages, hang components, pretend the disk is full and race two processes.
+**Today.** The settings stores, the project writer and the snapshots reach the disk through one replaceable set of steps, `FileIo` in `apps/desktop/src/main/atomic-file.ts`. Tests use it to fail, hold or delay single steps. `KINETIC_SLOW_IO` delays every step, and four CI jobs run the app that way. Other tests kill pages, hang components, pretend the disk is full, pull an export's folder away and race two processes.
 
 The app-wide "try to break it" review ran on 2026-12-17. [Its page](research/2026-12-21-break-it-review.md) lists the fixes, the seeded tests that stay and what wasn't covered.
-
-**Planned.** Clear stops for a full disk, a drive pulled out or a file in use during an export (#442).
 
 **Missing.** Exports write outside that seam (with some replaceable steps of their own for tests), while imports (`apps/desktop/src/main/import-files.ts`) go through it. There is no list of which failures are covered.
 

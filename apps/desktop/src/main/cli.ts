@@ -742,7 +742,7 @@ class Cli {
           { type: "error" },
           e.sounds ? SOUNDS_STOPPED : undefined,
         );
-      if (e instanceof ExportRefusedError) return this.refusedByTool(e.refusal, o);
+      if (e instanceof ExportRefusedError) return this.refusedByTool(e.refusal, o, true);
       if (e instanceof NothingToExportError || e instanceof CannotWriteError)
         throw new CommandError(e.said);
       throw e;
@@ -1132,11 +1132,15 @@ class Cli {
   }
 
   /** Says why a tool refused, in the command line's words. */
-  private async refusedByTool(refused: Refusal & { fix?: Sentence }, o: Options): Promise<number> {
+  private async refusedByTool(
+    refused: Refusal & { fix?: Sentence },
+    o: Options,
+    saysAll?: boolean,
+  ): Promise<number> {
     const refusal = sheetRefusal(refused);
     await (o.json
       ? outJson(refusedLine(refusal))
-      : err(say`error: ${formatRefusal({ ...refusal, ...NO_CALL }, 0)}`));
+      : err(say`error: ${formatRefusal({ ...refusal, ...NO_CALL }, 0, saysAll)}`));
     return EXIT.problems;
   }
 

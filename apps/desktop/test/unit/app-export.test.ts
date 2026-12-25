@@ -6,11 +6,14 @@
  * project's files are real; only Electron and the host's page are stand-ins, and the video's
  * packets are made up.
  */
+import { execFileSync } from "node:child_process";
 import {
   chmodSync,
+  closeSync,
   existsSync,
   linkSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   readlinkSync,
@@ -19,6 +22,7 @@ import {
   statSync,
   symlinkSync,
   unlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -30,6 +34,8 @@ import { realTempDir } from "../helpers/real-temp-dir.js";
 const disk = vi.hoisted(() => ({
   before: async (_step: string, _path: string): Promise<void> => {},
   free: undefined as number | undefined,
+  /** The device a folder is on, where it isn't its own. */
+  dev: (_path: string): number | undefined => undefined,
   /** Runs before a file of the project is read whole. */
   reading: async (_path: string): Promise<void> => {},
   /** Runs before a second name of an unfinished file is dropped. */
@@ -69,6 +75,11 @@ vi.mock("node:fs/promises", async (original) => {
     async rename(from: string, to: string) {
       if (ours(from)) await (to.endsWith(".stale") ? disk.aside() : disk.before("rename", from));
       return real.rename(from, to);
+    },
+    async stat(path: string, ...o: []) {
+      const its = await real.stat(path, ...o);
+      const dev = disk.dev(path);
+      return dev === undefined ? its : Object.assign(its, { dev });
     },
     statfs: async (path: string) =>
       disk.free === undefined ? real.statfs(path) : { bavail: disk.free, bsize: 1, blocks: 1e12 },
@@ -190,7 +201,8 @@ const ended = () =>
   vi.waitFor(() => {
     expect(now()?.state).not.toBe("running");
     return now() as ExportState;
-  });
+    // the folder of a drive that fails is looked for during a second
+  }, 3000);
 /** Exports, and gives how that ended. */
 async function exported(o: Partial<ExportAsk> = {}): Promise<ExportState> {
   expect(await start(o)).toMatchObject({ ok: true });
@@ -263,6 +275,7 @@ beforeEach(() => {
   disk.before = async () => {};
   disk.reading = disk.aside = async () => {};
   disk.free = undefined;
+  disk.dev = () => undefined;
   host.loads = async () => {};
   showOpenDialog.mockReset();
   show.mockClear();
@@ -695,10 +708,17 @@ it("never takes a name made since, down to the last moment", async () => {
 
 /** Each step of the disk, in order. The last is "link" for a new video. */
 const STEPS = ["open", "mark", "write", "sync", "truncate", "rename"];
-const error = (code: string) => Object.assign(new Error(code), { code, syscall: "write" });
-const failAt = (at: string, code: string) => {
+/** As the system gives it: a failed rename also says what it was to replace. */
+const error = (code: string, step = "write") =>
+  Object.assign(new Error(code), {
+    ...{ code, syscall: step },
+    ...(step === "rename" ? { dest: out() } : {}),
+  });
+const failAt = (at: string, code: string, then = () => {}) => {
   disk.before = async (step) => {
-    if (step === at) throw error(code);
+    if (step !== at) return;
+    then();
+    throw error(code, step);
   };
 };
 
@@ -728,7 +748,7 @@ describe("a failure", () => {
   it.each(
     STEPS.flatMap((step) => [
       [step, "ENOSPC", "export.noSpace"],
-      [step, "EIO", "export.cannotWrite"],
+      [step, "EROFS", "export.cannotWrite"],
     ]),
   )("at %s (%s) leaves the old video and nothing else", async (step, code, says) => {
     failAt(step as string, code as string);
@@ -745,13 +765,117 @@ describe("a failure", () => {
     expect(await exported({ replace: true })).toMatchObject({ state: "done" });
   });
 
-  it("because the video is in use when it is replaced", async () => {
-    failAt("rename", "EBUSY");
+  const failed = async (code: string, message: unknown = expect.any(String)) => {
     expect(await exported({ replace: true })).toMatchObject({
-      ...{ state: "failed", problem: { code: "export.cannotWrite" } },
+      ...{ state: "failed", problem: { code, message } },
     });
+  };
+
+  it.each(["EBUSY", "EPERM", "EACCES"])(
+    "because the video is in use when it is replaced (%s), and only then",
+    async (code) => {
+      failAt("rename", code);
+      const said = `The export stopped: another program has the video open, or it is locked (${code}). It is unchanged, and the new video was not kept.`;
+      await failed("export.videoOpen", said);
+      kept();
+      // the same error at another step says nothing about that video
+      failAt("sync", code);
+      await start();
+      await failed("export.cannotWrite");
+      kept();
+    },
+  );
+
+  // a Mac's lock and Windows' sharing; Linux has neither without root
+  it.skipIf(process.platform === "linux")("because the video is really in use", async () => {
+    const mac = process.platform === "darwin";
+    /** Windows: opened without sharing, as some players do (libuv's UV_FS_O_EXLOCK). */
+    const player = mac ? undefined : openSync(out(), 0x10000000);
+    if (mac) execFileSync("chflags", ["uchg", out()]);
+    try {
+      await start();
+      await failed("export.videoOpen");
+    } finally {
+      if (mac) execFileSync("chflags", ["nouchg", out()]);
+      if (player !== undefined) closeSync(player);
+    }
     kept();
   });
+
+  // Windows moves no folder with an open file in it
+  describe.skipIf(process.platform === "win32")("because the folder is gone", () => {
+    const away = () => renameSync(dir, `${dir} away`);
+    const back = () => renameSync(`${dir} away`, dir);
+    const GONE = expect.stringMatching(
+      /^The export stopped: the folder for the video is gone\. Its drive was disconnected, or /,
+    );
+
+    it.each(STEPS.flatMap((step) => ["EIO", "ENOENT"].map((code) => [step, code])))(
+      "at %s (%s): what was there stays, and the next export cleans up",
+      async (step, code) => {
+        failAt(step as string, code as string, away);
+        await failed("export.noFolder", GONE);
+        const { message } = (now() as Extract<ExportState, { state: "failed" }>).problem;
+        expect(message).not.toMatch(/out_file|My Film/);
+        // the unfinished file is noted for the next start too
+        expect(noted()).toHaveLength(1);
+        back();
+        expect(video().toString()).toBe("old video");
+        expect(files().sort()).toEqual([
+          "teaser.mp4",
+          ...(step === "open" ? [] : ["teaser.mp4.partial"]),
+        ]);
+        disk.before = async () => {};
+        const partial = `${out()}.partial`;
+        // an empty one counts as another export's for its first 10 seconds
+        if (step === "mark") utimesSync(partial, 0, 0);
+        await start();
+        const next = await exported({ replace: true });
+        if (step === "rename") {
+          // its mark was off already, so nothing tells it from a file of the user's
+          expect(next).toMatchObject({ problem: { code: "export.nameTaken" } });
+          rmSync(partial);
+        } else expect(next).toMatchObject({ state: "done" });
+        expect(files()).toEqual(["teaser.mp4"]);
+        expect(noted()).toEqual([]);
+      },
+    );
+
+    it("a moment after its drive failed", async () => {
+      failAt("write", "EIO", () => void setTimeout(away, 150));
+      await failed("export.noFolder", GONE);
+      back();
+    });
+
+    it("and an empty one is in its place, as where a drive was", async () => {
+      failAt("write", "EIO", () => {
+        disk.dev = (path) => (path === dir ? -1 : undefined);
+      });
+      await failed("export.noFolder", GONE);
+    });
+  });
+
+  it("because the drive fails, but its folder stays", async () => {
+    failAt("write", "EIO");
+    await failed("export.cannotWrite", expect.stringContaining("EIO"));
+    kept();
+  });
+
+  // chmod doesn't stop root, and Windows has no such modes
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "because its folder became read-only: that video isn't in use",
+    async () => {
+      disk.before = async (step) => {
+        if (step === "rename") chmodSync(dir, 0o500);
+      };
+      try {
+        await failed("export.cannotWrite");
+      } finally {
+        chmodSync(dir, 0o700);
+      }
+      expect(video().toString()).toBe("old video");
+    },
+  );
 
   it("because the disk filled up while it was written", async () => {
     drawing = () => {

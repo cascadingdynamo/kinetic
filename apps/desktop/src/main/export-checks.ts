@@ -1,16 +1,18 @@
 /**
- * What stops an export before it starts, or for want of room while it writes (#442), and the words
- * for it. `RenderHost.checkExport` asks both checks; `exportMp4` asks them too. Electron-free.
+ * What stops an export before it starts, or while it writes its file (#442), and the words for it.
+ * `RenderHost.checkExport` asks the checks before it starts, and `exportMp4` again. Electron-free.
  */
-import { lstat } from "node:fs/promises";
+import { access, constants, lstat, stat } from "node:fs/promises";
 import { dirname } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 import { named, projectLength, quoted, resolveSound, type Sentence, say } from "@kinetic/engine";
 import type { Refusal } from "@kinetic/project";
 import { SOUND_BITRATE, soundIn } from "../shared/export-sound.js";
 import { heardWarnings, soundNotRead, soundUnchecked } from "../shared/sound-words.js";
 import type { BrokenSound, ExportSound, VideoSpec } from "../worker/protocol.js";
-import { partialState } from "./export-partial.js";
-import { freeBytes, RESERVE } from "./free-space.js";
+import { CannotWriteError, partialState } from "./export-partial.js";
+import { freeBytes, isFull, RESERVE } from "./free-space.js";
+import { isAbsent } from "./output-guard.js";
 
 /** Milliseconds that a phase of an export, or a disk it reads from, may give nothing. */
 export const STALL_MS = 30_000;
@@ -19,7 +21,11 @@ type Refused = Refusal & { fix: Sentence };
 
 /** An export that can't start or go on, for a reason that is nobody's mistake. */
 export class ExportRefusedError extends Error {
-  constructor(readonly refusal: Refused) {
+  constructor(
+    readonly refusal: Refused,
+    /** The app's own code for it, where the refusal's says less. */
+    readonly inApp: string = refusal.code,
+  ) {
     super(refusal.message);
     this.name = "ExportRefusedError";
   }
@@ -129,6 +135,70 @@ export function noSpace(left: number | string, when: "before" | "writing"): Expo
     field: "out_file",
     fix: say`Give \`out_file\` on another drive, or ask the user to free space on this one. Then export again.`,
   });
+}
+
+/** What a drive gives that fails or was just pulled out. */
+const DRIVE_FAILS = ["EIO", "ENXIO", "ENODEV"];
+/** How often, and how long apart, its folder is looked for after such an error: the system can take
+    a moment to notice that the drive is gone. */
+const [LOOKS, LOOK_EVERY_MS] = [10, 100];
+
+/** Whether `folder` isn't on its drive `dev` any more. An empty folder can stay where a drive was. */
+const isGone = (folder: string, dev: number) =>
+  stat(folder).then(
+    (now) => now.dev !== dev,
+    (e: NodeJS.ErrnoException) => isAbsent(e) || DRIVE_FAILS.includes(e.code ?? ""),
+  );
+const works = (look: Promise<unknown>) =>
+  look.then(
+    () => true,
+    () => false,
+  );
+
+const folderGone = () =>
+  new ExportRefusedError(
+    {
+      code: "export.cannotWrite",
+      message: say`The export stopped: the folder for \`out_file\` is gone. Its drive was disconnected, or the folder was moved or deleted. The export didn't touch the project, and only a finished video ever replaces one that is there. An unfinished video may still be in that folder: the next export to the same file removes it.`,
+      field: "out_file",
+      fix: say`Ask the user to connect the drive again, or give \`out_file\` in another folder. Then export again.`,
+    },
+    "export.noFolder",
+  );
+const videoOpen = (code: string) =>
+  new ExportRefusedError(
+    {
+      code: "export.cannotWrite",
+      message: say`The export stopped: another program has \`out_file\` open, or it is locked (${named(code)}). It is unchanged, and the new video was not kept.`,
+      field: "out_file",
+      fix: say`Give \`out_file\` another name, or ask the user to close or unlock the video that is there. Then export again.`,
+    },
+    "export.videoOpen",
+  );
+
+/** What stopped the export to `out`, whose folder was on the drive `dev`, when `error` is a failed
+    write and a look at the disk tells: no room, the folder gone, or the video that is there open
+    elsewhere or locked. Undefined for the rest: the error then speaks for itself. */
+export async function whyNotSaved(
+  out: string,
+  dev: number,
+  error: unknown,
+): Promise<ExportRefusedError | undefined> {
+  const { code = "", syscall, dest } = error as NodeJS.ErrnoException & { dest?: string };
+  if (isFull(error)) return noSpace(code, "writing");
+  // a cancel, a refusal, or a page that stopped
+  if (syscall === undefined && !(error instanceof CannotWriteError)) return undefined;
+  const folder = dirname(out);
+  for (let looks = DRIVE_FAILS.includes(code) ? LOOKS : 0; ; looks--) {
+    if (await isGone(folder, dev)) return folderGone();
+    if (looks === 0) break;
+    await pause(LOOK_EVERY_MS);
+  }
+  const refused =
+    syscall === "rename" && dest === out && ["EBUSY", "EPERM", "EACCES"].includes(code);
+  return refused && (await works(lstat(out))) && (await works(access(folder, constants.W_OK)))
+    ? videoOpen(code)
+    : undefined;
 }
 
 /** Refuses an export to `out` that has no room, and says when room may run short. The file already

@@ -68,9 +68,12 @@ it("has its own words for an export that had started, and points at Output for t
     const { what, fix } = failureWords(`export.${code}`);
     return `${what} ${fix}`;
   };
-  const all = ["noSpace", "cannotWrite", "nameTaken", "noEncoder", "noSoundEncoder"];
-  expect([...all, "badSounds", "blocked", "new"].map(said)).toEqual([
+  const saving = ["noSpace", "noFolder", "videoOpen", "cannotWrite", "nameTaken"];
+  const making = ["noEncoder", "noSoundEncoder", "badSounds", "blocked", "new"];
+  expect([...saving, ...making].map(said)).toEqual([
     "The drive has too little space. Free up space, then export again.",
+    "The drive or folder is missing. Connect the drive again, or try another folder.",
+    "The video being replaced is open in another app or locked. Close it if it's open, or try another name.",
     "Kinetic couldn't save the video. Close it if it's open, or try another folder.",
     "Another file is in the way. Try another name.",
     "The video can't be made at this size. Try a smaller size in even numbers.",
