@@ -1,7 +1,7 @@
-// Measures how much memory large pictures cost in the real app: import, idle editing, Preview and
-// export, each on its own. Mac only (what is counted, and what isn't: apps/desktop/test/helpers/
-// memory-watch.ts). Never part of a check: the window test skips itself without this script's
-// variable. It opens hidden windows and can run for over an hour.
+// Measures how much memory large pictures cost in the real app: import, idle editing, Preview, and
+// export from the app and with it closed, each on its own. Mac only (what is counted, and what
+// isn't: apps/desktop/test/helpers/memory-watch.ts). Never part of a check: the window test skips
+// itself without this script's variable. It opens hidden windows and can run for over an hour.
 // Usage: npm run measure:import-memory [-- --sizes 12,24,48,max] [--formats jpeg,png]
 //   [--counts 1,10] [--repeat 3] [--min-free-gb 2] [--out <folder outside the repository>]
 import { spawnSync } from "node:child_process";

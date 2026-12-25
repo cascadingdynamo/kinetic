@@ -23,7 +23,7 @@ import { timelineProject } from "./timeline-project.js";
 import { STORE, TL, type timelineWindows } from "./timeline-window.js";
 
 export const EXPORTS = "window.kinetic.exports";
-const SESSION = `${STORE}.project.sessionId`;
+export const SESSION = `${STORE}.project.sessionId`;
 /** Frames a moving shape takes to one side. */
 const LEG = 600;
 /** How far the playhead is dragged to each side of the ruler's middle, as a part of its width. The

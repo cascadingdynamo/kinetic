@@ -251,26 +251,31 @@ So a stream costs nothing over `copyFile`, which gives neither progress nor canc
 
 These are requirements, not optional follow-ups (owner, 2026-12-21). Where each stands (2026-12-24):
 
-- **Memory with realistic large images,** measured in task 4 with 10, 20 and 40 photos of 12 and 48 MP. Report four numbers separately: during import, while editing idle, in the Preview and during export. The results decide whether an improvement is needed at once or deeper optimization belongs in M6. **Measured, except an export from the app, and 40 photos of 48 MP** ([below](#memory-with-large-photos)).
+- **Memory with realistic large images,** measured in task 4 with 10, 20 and 40 photos of 12 and 48 MP. Report four numbers separately: during import, while editing idle, in the Preview and during export. The results decide whether an improvement is needed at once or deeper optimization belongs in M6. **Measured, but for 40 photos of 48 MP, and for 10 and 20 of them in an export from the app, which are estimated** ([below](#memory-with-large-photos)). That export needs the most by far, so the owner decides whether it can wait for M6.
 - **Photos from a real iPhone,** with their HDR layer and wide color. **Open:** it needs a person with such photos ([the list for M4](2026-12-16-m4-scope.md#what-needs-a-person)).
 - **Windows and Linux:** import run there, and the HEIC explanation seen there. **Met by the window tests:** on every pull request that changes the app they run it on Windows and Linux, bring files in with the menu and by dropping them, and read the explanation for a dropped HEIC photo from the window. Not covered: the system's own file dialog and a drag from its file manager, as the tests stand in for both. They are on [the list for M4](2026-12-16-m4-scope.md#what-needs-a-person).
 
 ### Memory with large photos
 
-The highest memory seen, in MB, as Activity Monitor counts it: of the whole app, and under Export of `kinetic export` with the app closed. Where there were three runs, their median. The pictures are JPEGs that the test makes, with the grain of a photo (2.6 MB a file for 12 MP, 10.4 MB for 48 MP), on one Mac with 24 GB: `npm run measure:import-memory`.
+The highest memory seen, in MB, as Activity Monitor counts it: of the whole app, and in the last column of `kinetic export` with the app closed. With more than one run, their median. Both exports draw a second of each photo. The pictures are JPEGs that the test makes, with the grain of a photo (2.6 MB a file for 12 MP, 10.4 MB for 48 MP), on one Mac with 24 GB: `npm run measure:import-memory`.
 
-| Photos | Import | Idle editing | Preview | Export, app closed | Runs |
-|---|---|---|---|---|---|
-| 10 of 12 MP | 1,174 | 1,274 | 1,412 | 1,316 | 3, on 2026-12-22 |
-| 20 of 12 MP | 1,702 | 1,795 | 2,094 | 1,959 | 3, on 2026-12-22 |
-| 40 of 12 MP | 2,864 | 3,306 | 3,209 | 3,108 | 3, on 2026-12-22 |
-| 10 of 48 MP | 2,866 | 3,176 | 3,262 | 3,102 | 3, on 2026-12-24 |
-| 20 of 48 MP | 5,126 | 5,956 | 5,421 | 5,601 | 1, on 2026-12-24 |
+| Photos | Import | Idle editing | Preview | Export from the app | Export, app closed | Runs |
+|---|---|---|---|---|---|---|
+| 10 of 12 MP | 1,174 | 1,235 | 1,481 | 2,214 | 1,292 | 3 |
+| 20 of 12 MP | 1,753 | 1,837 | 2,214 | 3,384 | 2,000 | 3 |
+| 40 of 12 MP | 2,897 | 3,064 | 3,397 | 5,535 | 3,144 | 1, and 1 stopped in the export from the app |
+| 5 of 48 MP | 1,778 | 1,782 | 1,911 | 3,205 | 1,858 | 3 |
+| 10 of 48 MP | 2,867 | 3,152 | 3,225 | stopped, about 5,300 to 5,450 | not reached | 1 |
+| 20 of 48 MP, older code | 5,126 | 5,956 | 5,421 | not run, about 9,400 to 10,000 | 5,601 | 1 |
 
-- **An export from the app wasn't measured.** It draws in a process of its own, which holds the pictures a second time ([export design](2026-12-21-m4-export-design.md)). With 20 photos of 48 MP that would be about 10 GB.
-- **40 photos of 48 MP weren't run.** Going on from the last two rows they would need about 9.5 to 11.5 GB, close to half of that Mac's memory, so the owner is asked first.
-- **What was needed at once is in** ([#764](https://github.com/cascadingdynamo/kinetic/pull/764)): before it, each edit decoded every picture again. The numbers above are from after it.
-- **What is left is for M6, unless the two missing measurements say otherwise:** every picture is decoded at its full size and stays decoded, so memory grows with each photo, by 52 to 76 MB for 12 MP and 216 to 278 MB for 48 MP. On this Mac 20 photos of 48 MP worked, with 6 GB at the most. By the estimate above, forty wouldn't fit on a computer with 8 GB, and hardly on one with 16. Decoding at the size that is needed touches exact rendering.
+All columns are from the same runs, on 2026-12-24 at `41d3aff1`, which has the Preview's memory fix ([#788](https://github.com/cascadingdynamo/kinetic/pull/788)). Only the last row is from before that fix, on the same day. Code from before it had come within 8% of the numbers here for 10, 20 and 40 of 12 MP and 10 of 48 MP, and its three exports of 10 photos of 48 MP with the app closed took 3,102.
+
+- **An export from the app needs about 1.8 times what editing needs,** and 1.5 to 1.7 times what the Preview needs. It draws in a process of its own, which holds every photo a second time ([export design](2026-12-21-m4-export-design.md)): 750 MB for 10 photos of 12 MP and 1,580 MB for 5 of 48 MP. That memory is given back once the file is saved.
+- **Two sizes were stopped,** by a limit of 6 GB for test runs on that Mac. It adds up what each program has in memory, the test's own included and shared parts more than once, so it is reached before the figures here are. Of 40 photos of 12 MP one whole run came through. 10 of 48 MP got as far as the export from the app.
+- **The two estimates** are what one more photo adds in the rows above, and the open app's memory plus that of an export with the app closed. 40 photos of 48 MP would need 17 to 19 GB in the same way, and 9.5 to 11.5 GB without an export from the app. That export with 20 of them, and anything with 40, wasn't run: the owner is asked first.
+- **What was needed at once for editing is in** ([#764](https://github.com/cascadingdynamo/kinetic/pull/764)): before it, each edit decoded every picture again.
+- **Memory grows with each photo,** as every picture is decoded at its full size and stays decoded: by 57 to 64 MB for 12 MP and 216 to 280 MB for 48 MP, and in an export from the app by about 110 and 410 MB.
+- **Open, for the owner: whether less memory in an export from the app can wait for M6.** By these numbers a computer can edit projects whose export takes more than all its memory: with 8 GB from about 17 photos of 48 MP or 64 of 12 MP on, with 16 GB from about 37 of 48 MP on. Editing those takes about 5 and 10.5 GB. The system and other programs need room too, so it gets tight earlier. Whether such an export only becomes slow or fails wasn't tried, nor was a computer with 8 or 16 GB. With the app closed, `kinetic export` needs about as much as editing. Decoding at the size that is needed touches exact rendering.
 
 ## Not tested
 
