@@ -8,8 +8,8 @@
  *
  * Chromium drives an output without a device by a timer, and drops each buffer whose turn it missed
  * (`FakeAudioWorker`), so on a starved machine the output itself runs slower than real time. The
- * clock is therefore held against the output's own time, and against the computer's when the output
- * kept pace with it.
+ * clock is therefore held against what is heard, that against the output's own time, and the clock
+ * against the computer's too when the output kept pace with it.
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -98,7 +98,9 @@ window.heard = {
     let back = 0;
     for (let i = 1; i < times.length; i++) if (times[i][1] < times[i - 1][1]) back++;
     // from where the sound leads on: \`base\` is the place in the output that belongs to time 0
-    const moving = times.slice(times.findIndex((row) => row[1] > 0 && Number.isFinite(row[5])));
+    const start = times.findIndex((row) => row[1] > 0 && Number.isFinite(row[5]));
+    if (start < 0) throw new Error("the clock never ran with the sound");
+    const moving = times.slice(start);
     const [first, last] = [moving[0], moving.at(-1)];
     // the first look falls anywhere between two buffers, so the clock may be ahead by then
     const lead = first[1] - (first[4] - first[5]);
@@ -106,12 +108,16 @@ window.heard = {
     // of its own time). While it stands still for LOST_MS or more the computer's clock leads:
     // \`alone\` is that time, never too short
     let [given, own, alone, since, outputs, behind, ahead] = [0, 0, 0, first[0], 1, 0, 0];
+    // how far what is heard strays from the output's own time: the clock goes by what is heard, so
+    // the two could be wrong together
+    let apart = 0;
     for (let i = 1; i < moving.length; i++) {
       const [before, row] = [moving[i - 1], moving[i]];
       let still = row[0] - since;
       if (still < LOST_MS) still = 0;
       if (row[2] === before[2]) own += row[3] - before[3];
       else outputs++;
+      apart = Math.max(apart, Math.abs(row[3] - row[4] - (first[3] - first[4])));
       if (row[2] === before[2] && row[4] !== before[4]) {
         given += row[4] - before[4];
         alone += still;
@@ -123,7 +129,7 @@ window.heard = {
       ahead = Math.max(ahead, played - given - alone - still);
     }
     const wall = last[0] - first[0];
-    return { back, drift: last[1] - first[1] - wall, output: own - wall, outputs, behind, ahead };
+    return { back, drift: last[1] - first[1] - wall, output: own - wall, outputs, behind, ahead, apart };
   },
   // with an asset: that one played by itself, whole
   compare: async (played, solo = [], asset) => {
@@ -277,13 +283,13 @@ describe("sound in the Preview", () => {
       // a hang bound: an output at a fifth of its speed needs 100 s for these 20
       await blocks(a, PLAY_MS / 100, PLAY_MS + 160_000);
       const times = (await a.ui("window.heard.times()")) as Record<
-        "back" | "drift" | "output" | "outputs" | "behind" | "ahead",
+        "back" | "drift" | "output" | "outputs" | "behind" | "ahead" | "apart",
         number
       >;
       await a.ui(`${STORE}.pause()`);
       const r = await compare(a, { frame: 0, lo: 0, hi: 719, loop: MINUTES > 0 });
       console.info(
-        `${r.blocks} blocks, late: ${r.late}, held up: ${r.held}, drift against the computer's clock: ${times.drift} ms, the output's own: ${times.output} ms (${times.outputs} opened); against the output, at most ${times.behind} ms behind and ${times.ahead} ms ahead`,
+        `${r.blocks} blocks, late: ${r.late}, held up: ${r.held}, drift against the computer's clock: ${times.drift} ms, the output's own: ${times.output} ms (${times.outputs} opened); against the output, at most ${times.behind} ms behind and ${times.ahead} ms ahead; what is heard, at most ${times.apart} ms from the output's own time`,
       );
       expect(r).toMatchObject(EXACT);
       expect(r.loud).toBeGreaterThan(48_000);
@@ -292,6 +298,8 @@ describe("sound in the Preview", () => {
       expect(times.back).toBe(0);
       // the computer's clock leads until a slow start has its sound, so the two may differ a little
       const near = 150 + MINUTES * 60;
+      // both are read from the output, which goes on by a whole buffer (21 ms) at once
+      expect(times.apart).toBeLessThan(100);
       // whatever the output's speed, the clock goes with it: between two buffers it goes on by
       // itself for LOST_MS (250) at most, and never faster than the computer's. It is never behind
       // what is heard, but by a buffer (21 ms) where page and output both stood still that long
