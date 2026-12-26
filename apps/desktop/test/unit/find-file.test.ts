@@ -19,13 +19,15 @@ import { basename, dirname, join, sep } from "node:path";
 import { say } from "@kinetic/engine";
 import type { OperationCall, Refusal } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type FileIo, type FileStamp, REAL_IO } from "../../src/main/atomic-file.js";
+import { type FileIo, type FileStamp, REAL_IO, slowIo } from "../../src/main/atomic-file.js";
 import { type ImportOptions, importFiles } from "../../src/main/import-files.js";
 import { movedAlong } from "../../src/main/moved-files.js";
 import { applyProjectBatch } from "../../src/main/project-write.js";
 import { agentWordProblems } from "../agent-words.js";
 import { ftyp, pngFile, wavFile } from "../helpers/media-files.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
+import { slowRelinkMs, slowWritesMs } from "../helpers/test-timeouts.js";
+import { fakeTimeIo } from "./helpers/fake-time-io.js";
 
 let home: string;
 let dir: string;
@@ -138,6 +140,59 @@ function watched() {
   ) as unknown as FileIo;
   return { seen, io, at: (place: string) => seen.filter((s) => s.includes(place)) };
 }
+
+it.each([
+  { missing: true, listed: 60 },
+  { missing: true, listed: 7 },
+  { missing: true, listed: 4 },
+  { missing: false, listed: 4 },
+  { missing: false, listed: 2 },
+])(
+  "fits the Assets window's disk budget with $listed assets (missing: $missing)",
+  async ({ missing, listed }) => {
+    const logo = { id: "logo", type: "image", path: "assets/images/logo.png" } as const;
+    const rest = Array.from({ length: listed - 1 }, (_, i) => [`p${i}`, `assets/images/${i}.png`]);
+    lists({ logo: logo.path, ...Object.fromEntries(rest) });
+    if (!missing) put(join(dir, logo.path), pngFile(30, 20, { fill: 90 }));
+    const pick = put(join(downloads, "new.png"), pngFile(20, 30, { fill: 200 }));
+    const slow = 400;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      const ft = fakeTimeIo();
+      const io = slowIo(ft.io, slow);
+      const budget =
+        slowRelinkMs(listed, missing ? "find" : "replace", slow) + slowWritesMs(1, slow);
+      const work = find(
+        pick,
+        {
+          io,
+          write: async (batch, _files, choice) => {
+            if (!choice) throw new Error("missing file choice");
+            const relink = { files: [logo], choice, sessionId: 1 };
+            const r = await applyProjectBatch(
+              dir,
+              batch,
+              io,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              { relink },
+            );
+            if ("problem" in r) throw new Error(r.reason);
+            return null;
+          },
+        },
+        logo.id,
+        missing,
+      );
+      expect(await ft.run(work, budget)).toMatchObject({ ok: true, files: [{ asset: logo.id }] });
+      expect(paths().logo).toBe("assets/images/new.png");
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 describe("a project.json written by somebody else", () => {
   /** Finds the logo, picked as `picked`, and gives what became of the asset `spy`. */
