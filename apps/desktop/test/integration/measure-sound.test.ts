@@ -4,6 +4,7 @@
  */
 import {
   appendFileSync,
+  chmodSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
@@ -116,6 +117,33 @@ it("names a damaged sound even when another file is missing", async () => {
     ],
   });
 });
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "names a sound it can stat but can't open, and measures once access returns",
+  async () => {
+    const made = projectOf([{ asset: "beat", from: 0, duration: 30 }], 30);
+    const file = made.file("beat");
+    writeFileSync(file, beats(1, SOUND_RATE).file);
+    chmodSync(file, 0o000);
+    try {
+      const got = await measure(made.dir);
+      expect(got.check).toBeUndefined();
+      expect(got).toMatchObject({
+        error: { name: "RenderBlockedError" },
+        problems: [
+          {
+            code: "unreadable-asset-file",
+            message: expect.stringMatching(/beat\.wav.*permission denied.*measure again/i),
+          },
+        ],
+      });
+      expect(JSON.stringify(got)).not.toContain(made.dir);
+    } finally {
+      chmodSync(file, 0o600);
+    }
+    expect((await measure(made.dir)).check?.sound?.clips).toBe(1);
+  },
+);
 
 it("tells how far it is where no clip plays, stops at once, and then measures again", async () => {
   const made = projectOf([{ asset: "beat", from: 0, duration: 30 }], 3600 * FPS);

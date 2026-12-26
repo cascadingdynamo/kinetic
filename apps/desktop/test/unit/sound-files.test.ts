@@ -12,7 +12,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { type FileHandle, open } from "node:fs/promises";
+import { type FileHandle, open, readlink } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LoadedProject } from "../../src/main/project-folder.js";
@@ -34,14 +34,15 @@ vi.mock("node:fs/promises", async (original) => {
   };
   return {
     ...fs,
+    readlink: vi.fn(fs.readlink),
     stat: async (path: string, how: { bigint: true }) => coarse(await fs.stat(path, how)),
-    open: async (path: string, flags?: number) => {
+    open: vi.fn(async (path: string, flags?: number) => {
       const handle = await fs.open(path, flags);
       const stat = handle.stat.bind(handle);
       return Object.assign(handle, {
         stat: async (how: { bigint: true }) => coarse(await stat(how)),
       });
-    },
+    }),
   };
 });
 
@@ -64,6 +65,7 @@ beforeEach(() => {
   files = new WaveformFiles();
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   clock.step = 0n;
   rmSync(home, { recursive: true, force: true });
 });
@@ -270,14 +272,36 @@ describe("a file that isn't the same one any more", () => {
     spy.mockRestore();
   });
 
-  it("a disk error while it is checked isn't remembered as the file's own", async () => {
+  it.each([
+    ["EIO", "read"],
+    ["EACCES", "denied"],
+    ["EPERM", "denied"],
+  ])("%s while it is checked isn't remembered as the file's own fault", async (code, reason) => {
     const token = await tokenOf();
-    const spy = await nextRead(() =>
-      Promise.reject(Object.assign(new Error("a bad moment"), { code: "EIO" })),
-    );
-    expect(await ask(token, 0, 10)).toEqual({ reason: "read" });
+    const spy = await nextRead(() => Promise.reject(Object.assign(new Error(file), { code })));
+    expect(await ask(token, 0, 10)).toEqual({ reason });
     spy.mockRestore();
     expect(await ask(token, 0, 10)).toMatchObject({ size: 5000 });
+  });
+
+  it("reports denied access opening a file after a successful stat", async () => {
+    const token = await tokenOf();
+    vi.mocked(open).mockRejectedValueOnce(Object.assign(new Error(file), { code: "EACCES" }));
+    expect(await ask(token, 0, 0)).toEqual({ reason: "denied" });
+  });
+
+  it("reports denied access while checking a link without sending its path", async () => {
+    const token = await tokenOf();
+    expect(await ask(token, 0, 0)).toMatchObject({ size: 5000 });
+    vi.mocked(readlink).mockRejectedValueOnce(Object.assign(new Error(file), { code: "EPERM" }));
+    expect(await ask(token, 44, 2)).toEqual({ reason: "denied" });
+  });
+
+  it("keeps a permission failure on the samples after a successful header check", async () => {
+    const token = await tokenOf();
+    expect(await ask(token, 0, 0)).toMatchObject({ size: 5000 });
+    await nextRead(() => Promise.reject(Object.assign(new Error(file), { code: "EACCES" })));
+    expect(await ask(token, 44, 2)).toEqual({ reason: "denied" });
   });
 
   it("gone: missing", async () => {

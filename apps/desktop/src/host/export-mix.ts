@@ -157,9 +157,9 @@ export class ExportMix {
         return await this.files.samples(asset, from, end);
       } catch (e) {
         if (!(e instanceof SoundError)) throw e;
-        if (e.problem === "slow") throw new BadSoundsError(new Map([[asset, "slow"]]));
-        if (e.problem === "missing" || e.problem === "changed")
-          throw new BadSoundsError(new Map([[asset, "changed"]]));
+        const problem = e.problem === "missing" ? "changed" : e.problem;
+        if (problem !== "broken" && problem !== "unreadable")
+          throw new BadSoundsError(new Map([[asset, problem]]));
         this.broken.set(asset, Math.min(end - 1, e.at ?? from));
       }
     }

@@ -10,7 +10,13 @@
  * be made to keep the library that opens it busy. One that takes too long loses its worker, gets one
  * more, and is `unreadable` or `broken` after that; the page and the other files never wait for it.
  */
-import type { FromSoundWorker, SoundPiece, Stretch, ToSoundWorker } from "./sound-piece.js";
+import type {
+  FromSoundWorker,
+  PieceFailure,
+  SoundPiece,
+  Stretch,
+  ToSoundWorker,
+} from "./sound-piece.js";
 import { takeTurns } from "./take-turns.js";
 
 /** Decoded sound kept, over all files: about 170 stretches of 48 kHz stereo. */
@@ -30,12 +36,11 @@ const MOST_TICKS = 50;
 /** Ticks (10 s) that a file may wait for one piece while others need its place: its disk may be gone. */
 const STUCK_TICKS = 100;
 
-/**
- * `missing`: no file there. `changed`: not the file the project was read with. `unreadable`: it
- * can't be opened as a sound. `broken`: it opened, but can't be read from sample `at` on. `slow`: its
- * disk gives nothing any more (main says so to an export only).
- */
-export type SoundProblem = "missing" | "changed" | "unreadable" | "broken" | "slow";
+/** What main's `reason` for giving no bytes says of the sound. */
+export const problemOf = (reason: PieceFailure) => (reason === "read" ? "unreadable" : reason);
+
+/** `broken`: the decoder could open the sound, but can't read it from sample `at` on. */
+export type SoundProblem = ReturnType<typeof problemOf> | "broken";
 
 export class SoundError extends Error {
   constructor(
@@ -84,10 +89,6 @@ export interface SoundWorker {
 }
 /** Relative to the page: both pages' schemes serve it. */
 const startWorker = (): SoundWorker => new Worker("sound-worker.js", { type: "module" });
-
-/** What main's `reason` for giving no bytes says of the sound. */
-export const problemOf = (reason: "missing" | "changed" | "read" | "slow") =>
-  reason === "read" ? "unreadable" : reason;
 
 /** Why main gave no bytes. */
 class NoPiece extends Error {
@@ -314,7 +315,7 @@ export class SoundFiles {
     private readonly seconds = Number.POSITIVE_INFINITY,
   ) {}
 
-  /** Opens a sound and decodes its first packet: `missing`, `changed` or `unreadable` otherwise. */
+  /** Opens a sound and decodes its first packet, or rejects with a `SoundError`. */
   facts(sound: string, signal?: AbortSignal): Promise<SoundFacts> {
     return this.use(sound, signal, async (file) => {
       const { rate, channels } = await file.opened;

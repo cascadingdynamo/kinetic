@@ -319,8 +319,8 @@ it("stops opening sounds once it is closed", async () => {
   expect(asked.length).toBeLessThan(2);
 });
 
-it("stops when a sound changes or goes while the video is made", async () => {
-  for (const reason of ["changed", "missing", "slow"] as const) {
+it("stops when a sound changes or becomes unavailable while the video is made", async () => {
+  for (const reason of ["changed", "missing", "slow", "denied"] as const) {
     let gone = false;
     const { sounds } = filesOf({}, async (_, at, n) =>
       gone ? { reason } : pieceOf(FILES.a, at, n),
@@ -335,7 +335,7 @@ it("stops when a sound changes or goes while the video is made", async () => {
     })();
     const error = await rest.catch((e: unknown) => e);
     expect.assert(error instanceof BadSoundsError);
-    expect([...error.sounds]).toEqual([["a", reason === "slow" ? "slow" : "changed"]]);
+    expect([...error.sounds]).toEqual([["a", reason === "missing" ? "changed" : reason]]);
   }
 });
 

@@ -16,6 +16,8 @@ function why({ problem, at = 0, rate = 1, seconds = 5 }: SoundFailure): Sentence
   switch (problem) {
     case "missing":
       return say`its file is gone`;
+    case "denied":
+      return say`permission denied`;
     case "changed":
       return say`its file changed after the project was read`;
     case "slow":
@@ -40,11 +42,12 @@ export function soundProblems(
   return assets.flatMap((asset, index): Problem[] => {
     const failure = failures.get(sources[asset.id] ?? "");
     if (!failure || known.some((p) => p.asset === asset.id)) return [];
-    const lost = failure.problem === "missing" || failure.problem === "unreadable";
+    const { problem } = failure;
+    const lost = problem === "missing" || problem === "unreadable" || problem === "denied";
     return [
       {
         severity: lost ? "error" : "warning",
-        code: failure.problem === "missing" ? "missing-asset-file" : "unreadable-asset-file",
+        code: problem === "missing" ? "missing-asset-file" : "unreadable-asset-file",
         message: say`The Preview can't play ${quoted(asset.path)}: ${why(failure)} (asset ${quoted(asset.id)})`,
         path: ["assets", index, "path"],
         asset: asset.id,
@@ -63,6 +66,8 @@ const helps = (problem: SoundProblem, again: Sentence): Sentence => {
       return again;
     case "missing":
       return say`put it back or import it anew`;
+    case "denied":
+      return say`restore read access and ${again}`;
     case "unreadable":
     case "broken":
       return say`replace it with one that plays`;

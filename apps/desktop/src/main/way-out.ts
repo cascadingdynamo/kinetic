@@ -17,6 +17,8 @@ interface LinkOptions {
 const codeOf = (e: unknown) => (e as NodeJS.ErrnoException | null)?.code;
 /** The disk says that nothing is at a path. Any other error leaves open what is there. */
 export const isAbsent = (e: unknown) => codeOf(e) === "ENOENT" || codeOf(e) === "ENOTDIR";
+/** The system refused read access to an asset, at load time or later. */
+export const readDenied = (code: string | undefined) => code === "EACCES" || code === "EPERM";
 
 /** The disk didn't say whether `item` is a link, or where it leads. Keep the errno on the cause so
     a busy check isn't mistaken for a busy unlink and retried as one. */

@@ -15,6 +15,7 @@ import { newerProjectHeader, upgradeForReading } from "./project-upgrade.js";
 import {
   AsarPathError,
   LinkReadError,
+  readDenied,
   readlinkOnce,
   refuseAsarFile,
   traceLinks,
@@ -61,7 +62,7 @@ export function assetEntries(json: unknown): Asset[] {
 
 /** Why the file of an asset can't be read, from the system's error code. */
 export function unreadableAsset(a: Asset, code: string | undefined): Problem {
-  const reason = code === "EACCES" || code === "EPERM" ? "permission denied" : "file unavailable";
+  const reason = readDenied(code) ? "permission denied" : "file unavailable";
   return {
     severity: "error",
     code: "unreadable-asset-file",
