@@ -953,18 +953,31 @@ class Import {
       const source = await this.#reopen(s);
       try {
         const [a, b] = [Buffer.alloc(PIECE), Buffer.alloc(PIECE)];
+        const size = Number(s.stamp.size);
         let from = 0;
-        while (from < Number(s.stamp.size)) {
+        let unreadable = false;
+        while (from < size) {
           this.o.signal?.throwIfAborted();
+          const expected = Math.min(PIECE, size - from);
           const n = await ofSource(source.read(a, from));
-          const m = await other.read(b, from).catch(() => -1);
-          if (!n || n !== m || !a.subarray(0, n).equals(b.subarray(0, n))) break;
+          const m = await other.read(b, from).catch(() => null);
+          if (n !== expected || m !== expected) {
+            // Only a possible duplicate can be skipped, never the pick or the asset it may replace.
+            unreadable = n !== expected || at === s.into?.file?.at;
+            break;
+          }
+          if (!a.subarray(0, n).equals(b.subarray(0, n))) break;
           from += n;
         }
         // A false mismatch can turn a no-op into a replacement.
         await checkSource(source, s.stamp);
         await checkSource(other, stamp);
-        return from === Number(s.stamp.size);
+        if (unreadable)
+          throw new Refused({
+            code: "import.unreadable",
+            why: say`Kinetic couldn't finish comparing the files. Check that both can be read and try again.`,
+          });
+        return from === size;
       } finally {
         await source.close().catch(() => {});
       }

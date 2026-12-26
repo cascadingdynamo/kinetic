@@ -1096,6 +1096,65 @@ describe("an asset whose file is there (Replace File…)", () => {
     },
   );
 
+  it.each([
+    ["original", "EIO"],
+    ["original", "EOF"],
+    ["original", "short read"],
+    ["pick", "EIO"],
+    ["pick", "EOF"],
+    ["pick", "short read"],
+  ])("leaves the asset alone when comparing the %s fails with %s", async (which, failure) => {
+    const same = Buffer.concat([PNG, Buffer.alloc(1024 * 1024)]);
+    const original = put(join(dir, "assets/images/logo.png"), same);
+    const picked = put(join(downloads, "same.png"), same);
+    if (failure === "EIO") {
+      lists({ logo: "assets/images/logo.png", twin: "assets/images/twin.png" });
+      put(join(dir, "assets/images/twin.png"), same);
+    }
+    const before = paths();
+    const had = copies();
+    const broken = which === "pick" ? picked : original;
+    let opens = 0;
+    const open: FileIo["open"] = async (path, how) => {
+      const file = await REAL_IO.open(path, how);
+      // Fail only this comparison, after the header was read.
+      if (path !== broken || ++opens !== (broken === picked ? 2 : 1)) return file;
+      return {
+        ...file,
+        async read(into, at) {
+          if (at + into.length < same.length) return file.read(into, at);
+          if (failure === "EIO") throw fault("EIO");
+          return failure === "EOF" ? 0 : file.read(into.subarray(0, same.length - at - 1), at);
+        },
+      };
+    };
+    const r = await replace(picked, { io: { open } });
+    expect(paths()).toEqual(before);
+    expect(copies()).toEqual(had);
+    expect(calls).toEqual([]);
+    expect(r).toMatchObject({ ok: false, refusal: { code: "import.unreadable" } });
+  });
+
+  it.each(["cannot open", "different bytes"])(
+    "replaces an equal-sized original (%s)",
+    async (why) => {
+      const original = put(join(dir, "assets/images/logo.png"), Buffer.concat([PNG, Buffer.of(0)]));
+      const bytes =
+        why === "cannot open" ? readFileSync(original) : Buffer.concat([PNG, Buffer.of(1)]);
+      const picked = put(join(downloads, "new.png"), bytes);
+      const open: FileIo["open"] = (path, how) =>
+        path === original && why === "cannot open"
+          ? Promise.reject(fault("EACCES"))
+          : REAL_IO.open(path, how);
+      expect(await replace(picked, { io: { open } })).toMatchObject({
+        ok: true,
+        files: [{ asset: "logo" }],
+      });
+      expect(paths().logo).toBe("assets/images/new.png");
+      expect(copies()).toEqual(["logo.png", "new.png"]);
+    },
+  );
+
   it("uses the identical twin itself when picked inside the project", async () => {
     lists({ twin: "assets/images/twin.png", logo: "assets/images/logo.png" });
     const twin = put(join(dir, "assets/images/twin.png"), pngFile(9, 9));

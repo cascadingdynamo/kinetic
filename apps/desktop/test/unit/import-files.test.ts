@@ -171,6 +171,29 @@ describe("importing files", () => {
     expect(names()).toEqual([]);
   });
 
+  it("skips unreadable duplicates among listed assets and spare copies", async () => {
+    const listed = put("pics/old.png", PNG);
+    const spare = put("assets/images/new.png", PNG);
+    writeProject([{ id: "old", type: "image", path: "pics/old.png" }]);
+    const seen: string[] = [];
+    const io = opened(
+      (path) => path === listed || path === spare,
+      (_, path) => ({
+        async read() {
+          seen.push(path);
+          if (path === listed) throw fault("EIO");
+          return 0;
+        },
+      }),
+    );
+    expect(await bring([source("new.png")], { io })).toMatchObject({
+      ok: true,
+      files: [{ path: "assets/images/new-2.png", already: false }],
+      refused: [],
+    });
+    expect(seen).toEqual([listed, spare]);
+  });
+
   it("compares on drives that give neither open file a stable id", async () => {
     put("pics/old.png", PNG);
     writeProject([{ id: "old", type: "image", path: "pics/old.png" }]);
