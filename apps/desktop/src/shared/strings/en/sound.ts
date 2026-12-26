@@ -157,6 +157,21 @@ export const sound = {
     slot: "aria",
     note: "Button for a damaged clip. {name} is the clip name and {frame} the first missing frame.",
   },
+  "sound.broken.numbered": {
+    text: "Clip {index} ({name})",
+    slot: "label",
+    note: "When clips cut off together, {index} is the position in the Cut Short list and {name} is the clip name.",
+  },
+  "sound.measured": {
+    text: "{kind} at Original Frame {at}, {fps} fps, {info}",
+    slot: "aria",
+    note: "An old reading. {kind} names the result, {at} and {fps} are the original frame and rate, and {info} is the length, clip name or peak level.",
+  },
+  "sound.jumpMeasured": {
+    text: "Go to Frame {frame}, {finding}",
+    slot: "aria",
+    note: "When several old frames can lead to the same jump. {frame} is the destination today and {finding} includes the original position.",
+  },
   "sound.frames": {
     text: "{count, plural, one {# frame} other {# frames}}",
     slot: "status",

@@ -176,6 +176,10 @@ it("measures on request, visits frames, marks stale and names a sound that goes 
   })()`);
   expect(await reachable(silent)).toBe(true);
   if (shotDir) writeFileSync(join(shotDir, "sound-short.png"), await a.capture());
+  await run("window.show.sound");
+  await a.waitFor(`document.activeElement === ${start}`);
+  expect(await reachable(start)).toBe(true);
+  if (shotDir) writeFileSync(join(shotDir, "sound-return.png"), await a.capture());
 
   // Control completion so we can tab into the previous reading while the new one runs.
   const answer = (await a.ui(`${STORE}.sound.answer`)) as Extract<SoundAnswer, { key: string }>;
@@ -219,6 +223,37 @@ it("measures on request, visits frames, marks stale and names a sound that goes 
     if (target !== elsewhere) expect(await reachable(start)).toBe(true);
   }
   await a.ui(`(document.querySelector('${panel}').style.cssText = "", 0)`);
+  // A former, longer mix. Both clipped stretches and both cuts now jump to frame 89.
+  await job("done", {
+    key: "longer",
+    check: {
+      ...answer.check,
+      frames: 150,
+      sound: {
+        ...answer.check.sound,
+        clips: 2,
+        clipped: {
+          count: 2,
+          frames: 2,
+          stretches: [120, 140].map((from_frame) => ({ from_frame, to_frame: from_frame })),
+        },
+        broken: [
+          { clip_id: "one", clip_name: "Old", from_frame: 145 },
+          { clip_id: "gone", clip_name: "check.wav", from_frame: 145 },
+        ],
+      },
+    },
+  });
+  await a.waitFor(`!!${q('[data-sound-list="broken"] button')}`);
+  const { names, problems } = await a.axNames();
+  expect(problems).toEqual([]);
+  expect(names.filter((name) => name.includes("Go to Frame 89,"))).toHaveLength(4);
+  expect(
+    names.filter((name) => name.includes("check.wav") && name.includes("Original Frame")),
+  ).toHaveLength(2);
+  expect(await a.ui(`(${second}.click(), ${frame})`)).toBe(89);
+  if (shotDir) writeFileSync(join(shotDir, "sound-remapped.png"), await a.capture());
+
   await run("layout.reset");
   await a.waitFor(`!document.querySelector('${panel}')`);
   rmSync(wav);
