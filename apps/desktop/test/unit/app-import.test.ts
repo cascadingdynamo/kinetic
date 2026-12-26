@@ -253,7 +253,8 @@ describe("Find File…: the chosen file is for an asset whose own is missing", (
     (JSON.parse(readFileSync(join(dir, "project.json"), "utf8")).assets as { path: string }[]).map(
       (a) => a.path,
     );
-  const find = async (filePath: string, relink: unknown = { asset: "logo", missing: true }) => {
+  const logo = { asset: "logo", type: "image", path: "assets/images/logo.png", missing: true };
+  const find = async (filePath: string, relink: unknown = logo) => {
     showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [filePath] });
     return [await call("imports:choose", TITLE, relink), await start1("dialog")] as const;
   };
@@ -264,10 +265,68 @@ describe("Find File…: the chosen file is for an asset whose own is missing", (
     lists("logo", "a");
   });
 
+  it.each(["changed", "new"])(
+    "refuses an unsaved %s asset before comparing or copying",
+    async (which) => {
+      const open = vi.fn(REAL_IO.open);
+      start({ io: { ...REAL_IO, open } });
+      mkdirSync(join(dir, "assets/images"), { recursive: true });
+      const old = join(dir, logo.path);
+      writeFileSync(old, pngFile(9, 9));
+      const shown = { ...logo, missing: false, path: "unsaved.png" };
+      if (which === "new") shown.asset = "new";
+      const [, result] = await find(old, shown);
+      expect(result).toMatchObject({ ok: false, problem: { code: "conflict.changedSince" } });
+      expect(open).not.toHaveBeenCalled();
+      expect(copies()).toEqual(["logo.png"]);
+      expect(paths()).toEqual([logo.path, "assets/images/a.png"]);
+    },
+  );
+
+  it.each([
+    "original back",
+    "sibling back",
+    "destination gone",
+    "destination changed",
+    "sibling changed",
+  ])("stops the whole Find on Retry Save when the project text is unchanged (%s)", async (why) => {
+    start();
+    file("a.png", pngFile(3, 3));
+    let kept!: ImportWrite;
+    onWrite = (w) => {
+      kept = w;
+      call("imports:written", w.id, true);
+    };
+    const before = paths();
+    await find(file("logo.png"));
+    const files = ["logo", "a"].map((id) => ({
+      id,
+      type: "image" as const,
+      path: `assets/images/${id}.png`,
+    }));
+    const { choice } = kept;
+    if (!choice) throw new Error("Missing check of the imported files");
+    const retry = () =>
+      applyProjectBatch(dir, kept.calls, {}, undefined, undefined, undefined, undefined, {
+        relink: { files, choice, sessionId: SESSION },
+        flip: true,
+      });
+    const picked = join(dir, "assets/images/logo-2.png");
+    if (why === "original back") writeFileSync(join(dir, logo.path), pngFile(8, 8));
+    if (why === "sibling back") writeFileSync(join(dir, "assets/images/a.png"), pngFile(4, 4));
+    if (why === "destination gone") rmSync(picked);
+    if (why === "destination changed") writeFileSync(picked, "changed");
+    if (why === "sibling changed") writeFileSync(join(dir, "assets/images/a-2.png"), "changed");
+    expect(await retry()).toMatchObject({
+      problem: { key: "project.write.changedOutside", relink: "retry" },
+    });
+    expect(paths()).toEqual(before);
+  });
+
   it("asks for one file and says for which; a Mac shows only the message", async () => {
     start();
     showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
-    expect(await call("imports:choose", TITLE, { asset: "logo", missing: true })).toBe(0);
+    expect(await call("imports:choose", TITLE, logo)).toBe(0);
     expect(showOpenDialog).toHaveBeenCalledWith({
       title: TITLE,
       message: TITLE,
@@ -326,7 +385,16 @@ describe("Find File…: the chosen file is for an asset whose own is missing", (
 
   it("takes no other shape", async () => {
     start();
-    for (const relink of [null, "logo", {}, { asset: 1, missing: true }, { asset: "logo" }])
+    for (const relink of [
+      null,
+      "logo",
+      {},
+      { ...logo, asset: 1 },
+      { ...logo, type: "movie" },
+      { ...logo, path: null },
+      { ...logo, missing: "yes" },
+      { asset: "logo", missing: true },
+    ])
       await expect(call("imports:choose", TITLE, relink)).rejects.toThrow("an asset");
     expect(showOpenDialog).not.toHaveBeenCalled();
   });

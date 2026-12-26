@@ -556,7 +556,8 @@ describe("kept changes and the history (Task 20 review, fix round 1)", () => {
 
 describe("the asset a file was chosen for", () => {
   const logo = { id: "logo", type: "image", path: "old.png" } as const;
-  const options = { by: "you", relink: [logo] } as const;
+  const choice = { missing: false, version: "checked", seal: "proof" };
+  const options = { by: "you", relink: { files: [logo], choice } } as const;
   const change = [{ type: "setAssetPath", payload: { asset: "logo", path: "picked.png" } }];
   function reload(path: string, type = "image") {
     file = JSON.stringify({ ...DOC, assets: [{ ...logo, path, type }] });
@@ -591,7 +592,7 @@ describe("the asset a file was chosen for", () => {
     reload(logo.path);
     failing = { key: "project.write.diskFull", code: "ENOSPC" };
     await h.applyBatch(change, options);
-    expect(lastMeta()?.relink).toEqual([logo]);
+    expect(lastMeta()?.relink).toEqual(options.relink);
     reload("unreviewed.png");
     await h.undo();
     await h.redo();
@@ -600,7 +601,7 @@ describe("the asset a file was chosen for", () => {
       problem: { key: "project.write.changedOutside", relink: "retry" },
     });
     expect(await h.retrySave()).toBe(false);
-    expect(lastMeta()).toMatchObject({ retry: true, relink: [logo] });
+    expect(lastMeta()).toMatchObject({ retry: true, relink: options.relink });
     expect(h.unsavedCount()).toBe(1);
     expect(toasts().at(-1)?.text).toContain("Choose “Retry Save” or undo the unsaved change.");
     expect(JSON.parse(file).assets[0].path).toBe("unreviewed.png");
@@ -618,12 +619,12 @@ describe("the asset a file was chosen for", () => {
       return true;
     });
     expect(await h.retrySave()).toBe(false);
-    expect(lastMeta()?.relink).toEqual([{ ...logo, path: "reviewed.png" }]);
+    expect(lastMeta()?.relink).toEqual({ files: [{ ...logo, path: "reviewed.png" }], choice });
     expect(h.unsavedCount()).toBe(1);
     h.setConflictChooser(async () => true);
     failing = undefined;
     expect(await h.retrySave()).toBe(true);
-    expect(lastMeta()?.relink).toEqual([{ ...logo, path: "later.png" }]);
+    expect(lastMeta()?.relink).toEqual({ files: [{ ...logo, path: "later.png" }], choice });
     await h.undo();
     expect(lastMeta()?.relink).toBeUndefined();
     expect(JSON.parse(file).assets[0].path).toBe("later.png");
@@ -636,7 +637,7 @@ describe("the asset a file was chosen for", () => {
     outside("other.wav", "audio");
     h.setConflictChooser(async () => true);
     expect(await h.retrySave()).toBe(false);
-    expect(lastMeta()?.relink).toEqual([logo]);
+    expect(lastMeta()?.relink).toEqual(options.relink);
     expect(h.unsavedCount()).toBe(1);
   });
 
@@ -650,7 +651,7 @@ describe("the asset a file was chosen for", () => {
     h.setConflictChooser(replace);
     expect(await h.retrySave()).toBe(true);
     expect(replace).toHaveBeenCalledOnce();
-    expect(lastMeta()?.relink).toEqual([{ ...logo, path: "picked.png" }]);
+    expect(lastMeta()?.relink).toEqual({ files: [{ ...logo, path: "picked.png" }], choice });
     expect(h.historyEntries().filter((e) => e.by === "you")).toHaveLength(0);
   });
 });

@@ -25,7 +25,7 @@ import { busyElsewhere, type Whereabouts, whereabouts } from "./busy-elsewhere.j
 import { type MissingFile, missingFiles } from "./checks/missing-file.js";
 import { reportFailure } from "./command-errors.js";
 import type { Command } from "./commands/registry.js";
-import { applyBatch } from "./history.js";
+import { applyBatch, unsavedCount } from "./history.js";
 import { notifyAll } from "./listeners.js";
 import { keepFocusAcross } from "./look/kit/focus-modality.js";
 import { appendOutput } from "./output/log.js";
@@ -44,7 +44,7 @@ import { whenQuiet } from "./when-quiet.js";
 
 /** The asset a picked file is for, named as its old file: `missing` when that is to be found again,
     else it is replaced. */
-type Into = MissingFile & Relink;
+type Into = MissingFile & Pick<Relink, "missing">;
 
 const currentFiles = () => assetFiles(useStore.getState().project?.load.project);
 
@@ -117,11 +117,16 @@ export async function chooseAndImport(place?: PointerPlace): Promise<string[]> {
 async function relink(target: Into): Promise<string | undefined> {
   const into: Relinking = { ...target, before: currentFiles() };
   const { asset, missing } = into;
+  const shown = into.before.get(asset);
+  if (!shown || shown.type !== into.type) {
+    failed(1, undefined, t("import.assetChanged.fix"));
+    return;
+  }
   const line = oneLine(into.name, Number.POSITIVE_INFINITY);
   // cut at its start: files of one name differ in the last folders
   const file = userText(line.length <= 64 ? line : `…${line.slice(-63)}`);
   const title = missing ? t("import.find.title", { file }) : t("import.replace.title", { file });
-  const count = await choose(title, { asset, missing });
+  const count = await choose(title, { asset, missing, path: shown.path, type: shown.type });
   if (!count || !stillFor(into, [{ asset, kind: into.type }])) return;
   if (!(await start(count, "dialog", { into }))) return;
   return into.after ?? into.before.get(asset)?.path;
@@ -221,11 +226,16 @@ async function addImported(
   sessionId: number,
   calls: ImportWrite["calls"],
   files: ImportWrite["files"],
+  choice?: ImportWrite["choice"],
 ): Promise<boolean> {
   await whenQuiet();
   const project = useStore.getState().project;
   if (!project || project.sessionId !== sessionId) return false;
-  const relink = run?.into && stillFor(run.into, files);
+  const targets = run?.into && stillFor(run.into, files);
+  const relink =
+    targets && choice && choice.missing === run?.into?.missing
+      ? { files: targets, choice }
+      : undefined;
   if (!relink && calls.some((c) => c.type === "setAssetPath")) return false;
   const model = currentTimelineModel();
   const made = run?.place
@@ -284,6 +294,8 @@ function fixFor(code: string, into?: Into): UiText<"errorFix"> {
       return t("import.unreadable.fix");
     case "import.changed":
       return t("import.changed.fix");
+    case "conflict.changedSince":
+      return unsavedCount() ? t("import.assetChanged.retry") : t("import.assetChanged.fix");
     case "import.tooLarge":
       return t("import.tooLarge.fix");
     case "import.empty":
@@ -427,7 +439,7 @@ export function connectImports(): () => void {
   const { imports } = window.kinetic;
   const offWrite = imports.onWrite((w) => {
     const run = runs.get(w.run);
-    void addImported(run, w.sessionId, w.calls, w.files).then(
+    void addImported(run, w.sessionId, w.calls, w.files, w.choice).then(
       (made) => imports.written(w.id, made),
       (e: unknown) => {
         imports.written(w.id, false);

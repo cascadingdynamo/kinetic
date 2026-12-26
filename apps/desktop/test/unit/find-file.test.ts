@@ -56,7 +56,7 @@ function put(at: string, bytes: Buffer | string = PNG): string {
   writeFileSync(at, bytes);
   return at;
 }
-type Asset = { id: string; type: string; path: string };
+type Asset = { id: string; type: "image" | "audio" | "font"; path: string };
 /** The project's assets: ids and paths, all pictures unless the ending says a sound or a font. */
 function lists(paths: Record<string, string>): void {
   const typeOf = (p: string) => (/wav$/.test(p) ? "audio" : /ttf$/.test(p) ? "font" : "image");
@@ -93,8 +93,18 @@ const write = async (batch: OperationCall[]): Promise<Refusal | null> => {
 const never = () => Promise.reject(new Error("nothing to write"));
 const fault = (code: string) => Object.assign(new Error(code), { code });
 /** Finds `picked` for the asset, `logo` unless named. */
-const find = (picked: string, o: Partial<ImportOptions> = {}, asset = "logo") =>
-  importFiles({ dir, files: [picked], relink: { asset, missing: true }, write, ...o });
+function find(picked: string, o: Partial<ImportOptions> = {}, asset = "logo", missing = true) {
+  const assets = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")).assets as Asset[];
+  const shown = assets.find((a) => a.id === asset);
+  const relink = {
+    asset,
+    sessionId: 1,
+    type: shown?.type ?? "image",
+    path: shown?.path ?? "assets/images/logo.png",
+    missing,
+  };
+  return importFiles({ dir, files: [picked], relink, write, ...o });
+}
 
 /** The disk, with the folders of `other` on disks of their own. */
 function drives(...other: string[]): Partial<FileIo> {
@@ -645,13 +655,37 @@ describe("an asset that needs no file any more", () => {
   });
   const nothing = { ok: true, files: [], refused: [] };
 
-  it("is left alone, and so are the others: its file is back, or the asset is gone", async () => {
+  it("is left alone, and so are the others, when its file is back", async () => {
     put(own(), pngFile(9, 9));
     for (const file of [picked, own()]) expect(await find(file, { write: never })).toEqual(nothing);
     expect(copies()).toEqual(["logo.png"]);
+  });
+
+  it("reports the saved asset when the one on screen differs, without naming its folder in Output", async () => {
+    const relink = {
+      asset: "logo",
+      type: "image",
+      path: "unsaved.png",
+      missing: true,
+      sessionId: 1,
+    } as const;
+    const r = await find(picked, { relink, write: never });
+    if (r.ok) throw new Error("A stale choice passed");
+    expect(r.refusal.code).toBe("conflict.changedSince");
+    expect(r.refusal.conflicts).toEqual([
+      { path: ["assets", "logo"], now: { id: "logo", type: "image", path: listed.logo } },
+    ]);
+    expect(r.refusal.message).not.toContain("assets/images");
+    expect(copies()).toEqual([]);
+  });
+
+  it("reports a missing asset without a current value", async () => {
     lists({ a: listed.a });
-    expect(await find(picked, { write: never })).toEqual(nothing);
-    expect(copies()).toEqual(["logo.png"]);
+    const r = await find(picked, { write: never });
+    if (r.ok) throw new Error("A missing asset passed");
+    expect(r.refusal.code).toBe("conflict.changedSince");
+    expect(r.refusal.conflicts).toStrictEqual([{ path: ["assets", "logo"] }]);
+    expect(copies()).toEqual([]);
   });
 
   it.each([
@@ -896,7 +930,7 @@ describe("when something goes wrong", () => {
 
 describe("an asset whose file is there (Replace File…)", () => {
   const replace = (picked: string, o: Partial<ImportOptions> = {}) =>
-    find(picked, { relink: { asset: "logo", missing: false }, ...o });
+    find(picked, o, "logo", false);
   beforeEach(() => {
     lists({ logo: "assets/images/logo.png", lost: "assets/images/lost.png" });
     put(join(dir, "assets/images/logo.png"), pngFile(9, 9));

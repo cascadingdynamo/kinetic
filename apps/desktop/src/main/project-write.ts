@@ -41,12 +41,11 @@
  * call opens a file only if it is still the one checked.)
  */
 
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { BUILTIN_MODIFIERS, pathText, quoted, type Sentence, say } from "@kinetic/engine";
 import {
   type ApplyBatchOptions,
-  type Asset,
   applyBatchToText,
   CURRENT_SCHEMA_VERSION,
   createOperationContext,
@@ -70,8 +69,10 @@ import {
   valueUndoCall,
   versionProblem,
 } from "@kinetic/project";
+import type { RelinkFiles } from "../shared/imports.js";
 import type { ProjectWriteProblem } from "../shared/project-write.js";
 import { assetFiles } from "../shared/relink.js";
+import { stillChosen } from "./asset-choice.js";
 import { type ReplaceStep, replaceIfUnchanged } from "./atomic-file.js";
 import { type FileIo, ioOf, numberedName, reasonOf, writeNewFile } from "./keyed-file.js";
 import { LOCAL_DIR } from "./project-local.js";
@@ -572,7 +573,7 @@ export type BeforeWrite = (w: { bytes: Buffer; next: Buffer; upgrade: boolean })
 
 interface WriteHooks extends Pick<ApplyBatchOptions, "step"> {
   /** Only change the files the user chose to replace, including any found together. */
-  relink?: readonly Asset[];
+  relink?: RelinkFiles & { sessionId: number };
   /** A tracked request must prepare successfully before the write. Settle each attempt
       under the same lock, before any retry. A failed settlement cannot undo a saved edit. */
   trackWrite?: (next: Buffer) => Promise<AfterAttempt>;
@@ -925,16 +926,18 @@ async function applyNow(
     // Only the locked check can lead to a write. Bytes with no document are refused
     // by the change itself (`changeOf`).
     let batch = calls;
-    const doc = guard || hooks.relink ? writeDocumentOf(bytes) : null;
-    if (doc && hooks.relink) {
+    const { relink } = hooks;
+    const changedAsset = () =>
+      refuse(
+        { key: "project.write.changedOutside", relink: flip ? "retry" : "initial" },
+        say`An asset changed since the file was chosen. Nothing was written.`,
+      );
+    const doc = guard || relink ? writeDocumentOf(bytes) : null;
+    if (doc && relink) {
       const files = assetFiles(doc);
-      for (const { id, type, path } of hooks.relink) {
+      for (const { id, type, path } of relink.files) {
         const now = files.get(id);
-        if (now?.type !== type || now.path !== path)
-          return refuse(
-            { key: "project.write.changedOutside", relink: flip ? "retry" : "initial" },
-            say`An asset changed since the file was chosen. Nothing was written.`,
-          );
+        if (now?.type !== type || now.path !== path) return changedAsset();
       }
     }
     const g =
@@ -997,7 +1000,11 @@ async function applyNow(
       await hooks.beforeWrite?.({ bytes, next, upgrade: base.upgrade }).catch(() => {});
       return null;
     };
-    const written = await replaceIfUnchanged(file, bytes, next, io, replaceFailed, first);
+    const recheck = relink
+      ? async () =>
+          (await stillChosen(dirname(named), io, relink, r.before, r.after)) ? null : changedAsset()
+      : undefined;
+    const written = await replaceIfUnchanged(file, bytes, next, io, replaceFailed, first, recheck);
     await after?.(written === "written").catch(() => {});
     if (written === "written")
       return {

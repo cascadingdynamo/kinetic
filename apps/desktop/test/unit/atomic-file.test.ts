@@ -26,6 +26,7 @@ import {
   placeAtFree,
   REAL_IO,
   readStoreSync,
+  replaceIfUnchanged,
   slowIo,
   TargetChanged,
   unlinkWithRetry,
@@ -339,6 +340,53 @@ describe("copyToFreeSync", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+describe("replaceIfUnchanged", () => {
+  it.each(["first", "busy"])(
+    "checks the other files before the last read on a %s try",
+    async (attempt) => {
+      const dir = mkdtempSync(join(tmpdir(), "kinetic-recheck-"));
+      const path = join(dir, "project.json");
+      const steps: string[] = [];
+      const io = ioOf({
+        readFile: async (file) => {
+          steps.push("read");
+          return REAL_IO.readFile(file);
+        },
+        rename: async (from, to) => {
+          steps.push("rename");
+          if (attempt === "busy" && steps.filter((s) => s === "rename").length === 1)
+            throw Object.assign(new Error("busy"), { code: "EBUSY" });
+          await REAL_IO.rename(from, to);
+        },
+      });
+      try {
+        writeFileSync(path, "old");
+        const result = await replaceIfUnchanged(
+          path,
+          Buffer.from("old"),
+          Buffer.from("new"),
+          io,
+          () => "failed",
+          undefined,
+          async () => {
+            steps.push("check");
+            if (attempt === "first" || steps.includes("rename")) writeFileSync(path, "other");
+            return null;
+          },
+        );
+        expect(result).toBe("changed");
+        expect(readFileSync(path, "utf8")).toBe("other");
+        expect(steps).toEqual(
+          attempt === "first" ? ["check", "read"] : ["check", "read", "rename", "check", "read"],
+        );
+        expect(readdirSync(dir)).toEqual(["project.json"]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });
 
 describe("numberedName", () => {

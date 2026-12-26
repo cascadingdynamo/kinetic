@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { BUILTIN_MODIFIERS, fileNamed, type Sentence, say } from "@kinetic/engine";
 import {
+  type Asset,
   assetPathProblem,
   createOperationContext,
   type OperationCall,
@@ -31,7 +32,9 @@ import {
 import { asarItem } from "../shared/asar-name.js";
 import { roomToFree } from "../shared/disk-room.js";
 import { copyName, nameKey } from "../shared/file-name.js";
-import type { Relink } from "../shared/imports.js";
+import type { FileChoice, Relink } from "../shared/imports.js";
+import { assetFiles } from "../shared/relink.js";
+import { type AssetFile, assetPlaces, fileChoice } from "./asset-choice.js";
 import {
   type FileIo,
   type FileStamp,
@@ -51,7 +54,7 @@ import { heicFacts, type MediaFacts, mediaFacts } from "./media-header.js";
 import { movedAlong } from "./moved-files.js";
 import { LOCAL_DIR } from "./project-local.js";
 import { planWrite, writeDocumentOf } from "./project-write.js";
-import { AsarPathError, isAbsent, LinkReadError, refuseAsarFile, traceLinks } from "./way-out.js";
+import { AsarPathError, LinkReadError, refuseAsarFile } from "./way-out.js";
 
 type AssetType = MediaFacts["kind"];
 const FOLDERS = {
@@ -104,7 +107,7 @@ export interface ImportOptions {
       asset's own file is missing, and other assets whose files are missing get theirs where they
       moved along with it (`movedAlong`). Of those, one that can't be used stays missing, untold.
       The answer has the files of the assets that changed: none when there was nothing to change. */
-  relink?: Relink;
+  relink?: Relink & { sessionId: number };
   /** The assets of the draft that `write` adds to, read again at each call: they count in place of
       the project's own. Undefined while there is no draft yet, null when that can't be told. */
   drafted?(): Promise<readonly unknown[] | null | undefined>;
@@ -114,7 +117,11 @@ export interface ImportOptions {
    * why it was refused. It settles only when the write is decided: the copies are removed after a
    * refusal or an error.
    */
-  write(calls: OperationCall[], files: readonly ImportedFile[]): Promise<Refusal | null>;
+  write(
+    calls: OperationCall[],
+    files: readonly ImportedFile[],
+    choice?: FileChoice,
+  ): Promise<Refusal | null>;
   /** Puts what belongs beside `files` there, once all of them are in the project's folder and before
       `write`, also when no asset is new; not asked with `relink`. Null, or why the import must
       stop. */
@@ -246,7 +253,7 @@ interface Known {
   type: unknown;
   path: string;
   /** Where its file is; null when it is missing or not in the project. */
-  file: { at: string; stamp: FileStamp } | null;
+  file: AssetFile | null;
   mine: boolean;
 }
 /** A copy this import gave its name. */
@@ -307,8 +314,9 @@ export async function importFiles(o: ImportOptions): Promise<ImportResult> {
   const run = new Import(o, io, copies, refuse);
   try {
     let files = await run.bringIn();
+    let choice: FileChoice | undefined;
     if (o.relink) {
-      files = await run.stillWanted(files);
+      ({ files, choice } = await run.stillWanted(files, o.relink));
       await run.removeCopies(files);
     } else {
       if (files.length === 0) return { ok: false, refusal: noneOf(refused), refused };
@@ -328,7 +336,7 @@ export async function importFiles(o: ImportOptions): Promise<ImportResult> {
       );
       o.signal?.throwIfAborted();
       saving = true;
-      const refusal = await o.write(calls, files);
+      const refusal = await o.write(calls, files, choice);
       if (refusal) throw new Stopped(refusal);
     }
     return { ok: true, files, refused };
@@ -372,6 +380,7 @@ async function removeOurs({ at, stamp }: Pick<Copy, "at" | "stamp">, io: FileIo)
 
 class Import {
   #root = "";
+  #placesIn!: ReturnType<typeof assetPlaces>;
   #known: Known[] = [];
   #ids = new Set<string>();
   readonly #context = createOperationContext(null, BUILTIN_MODIFIERS);
@@ -531,24 +540,30 @@ class Import {
   /** For `relink`, right before the write: the files whose assets still need them. An asset may be
       gone by now, have another path or its own file back, and another program may have changed the
       new file. Without the file picked, nothing changes. */
-  async stillWanted(files: readonly ImportedFile[]): Promise<ImportedFile[]> {
+  async stillWanted(
+    files: readonly ImportedFile[],
+    { sessionId, missing }: NonNullable<ImportOptions["relink"]>,
+  ) {
     if (files.length > 0 && !(await this.#listedNow())) throw projectUnread();
     const wanted: ImportedFile[] = [];
+    const checked: (Asset & AssetFile)[] = [];
     for (const f of files) {
       const old = this.#given[f.index]?.into?.path;
       const needed =
         old !== undefined &&
         old !== f.path &&
         this.#pathsNow.get(f.asset) === old &&
-        (!this.o.relink?.missing || (await this.#isMissing(old)));
+        (!missing || (await this.#placesIn.missing(old)));
       const file = this.#became.get(f.index)?.file;
       const now = file && (await this.io.stamp(file.at).catch(() => null));
-      if (needed && now && sameVersion(file.stamp, now)) wanted.push(f);
-      else if (f.index > 0) continue;
+      if (needed && now && sameVersion(file.stamp, now)) {
+        wanted.push(f);
+        checked.push({ id: f.asset, path: f.path, type: f.kind, ...file });
+      } else if (f.index > 0) continue;
       else if (needed) throw changedInProject(f.path);
-      else return [];
+      else return { files: [], choice: undefined };
     }
-    return wanted;
+    return { files: wanted, choice: fileChoice(this.#root, sessionId, missing, checked) };
   }
 
   /** The places of every asset path project.json and the draft list now, by `nameKey`: a missing
@@ -569,7 +584,7 @@ class Import {
       let place = this.#places.get(path);
       if (place === undefined) {
         // a path that can't be followed counts as written
-        const traced = await this.#trace(path).catch(() => null);
+        const traced = await this.#placesIn.trace(path).catch(() => null);
         place = nameKey(traced?.path ?? resolve(this.#root, path));
         this.#places.set(path, place);
       }
@@ -606,6 +621,7 @@ class Import {
     try {
       refuseAsarFile(o.dir);
       this.#root = await io.realpath(resolve(o.dir));
+      this.#placesIn = assetPlaces(this.#root, o.dir, io);
       bytes = await io.readFile(join(this.#root, "project.json"));
     } catch (e) {
       throw cannot(say`Kinetic can't read project.json: ${reasonOf(e)}.`);
@@ -613,6 +629,15 @@ class Import {
     const trial = { asset: { type: "image", path: "assets/images/a.png" } };
     const plan = planWrite(bytes, [{ type: "addAsset", payload: trial }], this.#context);
     if ("problem" in plan) throw plan.refusal ? new Stopped(plan.refusal) : cannot(plan.reason);
+    if (o.relink) {
+      const saved = assetFiles(plan.docs.before).get(o.relink.asset);
+      if (!saved || saved.path !== o.relink.path || saved.type !== o.relink.type)
+        throw new Stopped({
+          code: "conflict.changedSince",
+          message: say`The asset on screen differs from the saved project. Check the asset and choose again.`,
+          conflicts: [{ path: ["assets", o.relink.asset], ...(saved ? { now: saved } : {}) }],
+        });
+    }
     const drafted = await o.drafted?.();
     if (drafted === null) throw cannot(say`Kinetic can't read this request's draft.`);
     this.#listed = (await this.#listedNow()) ?? new Set();
@@ -625,7 +650,7 @@ class Import {
       if (typeof a.path !== "string") continue;
       // one written by hand may break the rule, and its asset still be given a file
       if (a.id !== o.relink?.asset && assetPathProblem(a.path) !== null) continue;
-      const file = await this.#fileIn(a.path);
+      const file = await this.#placesIn.file(a.path);
       this.#known.push({ id: a.id, type: a.type, path: a.path, file, mine: false });
     }
   }
@@ -636,7 +661,7 @@ class Import {
     const [picked] = this.#given;
     const into = this.#known.find((k) => k.id === asset);
     this.#given = [];
-    if (!picked || !into || (missing && !(await this.#isMissing(into.path)))) return;
+    if (!picked || !into || (missing && !(await this.#placesIn.missing(into.path)))) return;
     this.#given.push({ ...picked, into });
     // a path that breaks the rule doesn't say where the others were
     if (!missing || assetPathProblem(into.path) !== null) return;
@@ -649,39 +674,9 @@ class Import {
       // the very same missing file; its kind is looked at as any other's
       if (k.path === into.path) this.#given.push({ ...picked, index: this.#given.length, into: k });
       const place = places.get(k.path);
-      if (place !== undefined && (await this.#isMissing(k.path)))
+      if (place !== undefined && (await this.#placesIn.missing(k.path)))
         this.#given.push({ index: this.#given.length, file: place, place, into: k });
     }
-  }
-
-  /** Whether the disk says that a path of the project has no file. Not when it can't tell, nor when
-      the path leads out of the project: that is another fault. */
-  async #isMissing(path: string): Promise<boolean> {
-    try {
-      const { path: at, outside } = await this.#trace(path);
-      // links without an end give the path itself
-      if (outside) return at === resolve(this.#root, path) && isInside(this.#root, at);
-      return !(await this.io.stamp(at)).plain;
-    } catch (e) {
-      return isAbsent(e);
-    }
-  }
-
-  /** The plain file at a path of the project, unless it leads out of it. */
-  async #fileIn(path: string): Promise<Known["file"]> {
-    try {
-      const { path: at, outside } = await this.#trace(path);
-      if (outside) return null;
-      const stamp = await this.io.stamp(at);
-      return stamp.plain ? { at, stamp } : null;
-    } catch {
-      return null; // missing, or can't be told: nothing to compare with
-    }
-  }
-
-  #trace(path: string) {
-    const readlink = (p: string) => this.io.readlink(p);
-    return traceLinks(this.#root, path, { readlink, also: resolve(this.o.dir) });
   }
 
   async #look(g: Given): Promise<Source> {
@@ -690,7 +685,7 @@ class Import {
     let real: string;
     try {
       // told by the links inside the project alone, so nothing outside it is looked at
-      if (place === null && (await this.#trace(resolve(given))).outside) throw leadsOut();
+      if (place === null && (await this.#placesIn.trace(resolve(given))).outside) throw leadsOut();
       refuseAsarFile(given);
       real = await ofSource(io.realpath(resolve(given)));
       if (place === null && !isInside(this.#root, real)) throw leadsOut();
@@ -976,7 +971,7 @@ class Import {
     const cannot = (why: Sentence) =>
       new Stopped({ code: "import.folderOutside", message: say`Can't copy into ${name}: ${why}` });
     try {
-      const { path, outside } = await this.#trace(name);
+      const { path, outside } = await this.#placesIn.trace(name);
       if (!outside) return path;
     } catch (e) {
       if (e instanceof AsarPathError || e instanceof LinkReadError) throw cannot(e.why);

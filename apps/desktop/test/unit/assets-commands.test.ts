@@ -136,7 +136,10 @@ describe("Replace File…", () => {
     await runCommand("assets.replace");
     await vi.waitFor(() =>
       expect(choose.mock.calls).toEqual([
-        ["Replace “intro/a.png”", { asset: "a", missing: false }],
+        [
+          "Replace “intro/a.png”",
+          { asset: "a", missing: false, type: "image", path: "assets/a.png" },
+        ],
       ]),
     );
     vi.unstubAllGlobals();

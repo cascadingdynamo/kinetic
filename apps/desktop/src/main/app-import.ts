@@ -1,7 +1,7 @@
 /**
  * Importing in the app (`imports:*`): the files the user picked or dropped, through the one import
  * (import-files.ts), as a job that can be canceled and that the app's ending waits for. The page
- * never names a file: main keeps what its own dialog gave and what the preload heard dropped
+ * never chooses a path to read. Main keeps what its own dialog gave and what the preload heard dropped
  * (ui/preload.ts), each only until it is used, replaced or its project or page is gone. The page
  * writes the change itself (`imports:write`), so an import is one entry of its history like any
  * other edit, with the clips it adds. A project that closes, or a page that goes, ends its
@@ -26,6 +26,7 @@ import type {
   Relink,
   ShownJob,
 } from "../shared/imports.js";
+import { isAssetFile } from "../shared/relink.js";
 import type { FileIo } from "./atomic-file.js";
 import { type ImportedFile, importFiles } from "./import-files.js";
 import type { createJobs, Job } from "./jobs.js";
@@ -91,10 +92,11 @@ const isFullPath = (f: unknown): f is string =>
 /** What the page asks a file for; undefined for a plain import. */
 function relinkOf(given: unknown): Relink | undefined {
   if (given === undefined) return undefined;
-  const { asset, missing } = (given ?? {}) as Partial<Relink>;
-  if (typeof asset !== "string" || typeof missing !== "boolean")
-    throw new Error("imports:choose expects an asset's id and whether its file is missing");
-  return { asset, missing };
+  const { asset, type, path, missing } = (given ?? {}) as Partial<Relink>;
+  const shown = { id: asset, type, path };
+  if (!isAssetFile(shown) || typeof missing !== "boolean")
+    throw new Error("imports:choose expects an asset and whether its file is missing");
+  return { asset: shown.id, type: shown.type, path: shown.path, missing };
 }
 
 const shownFile = (f: ImportedFile): ImportedAsset => {
@@ -181,8 +183,8 @@ export function registerAppImport(h: AppImportHost): {
         progress,
         converting: (before, total) => progress(before, total, "converting"),
         ...(h.io ? { io: h.io } : {}),
-        ...(relink ? { relink } : {}),
-        write: (calls, came) => {
+        ...(relink ? { relink: { ...relink, sessionId: sessionId as number } } : {}),
+        write: (calls, came, choice) => {
           // a closing project takes no change, though `end` comes only after its last saves
           if (left.aborted || page.isDestroyed() || h.folderOf(sessionId) === undefined)
             return Promise.resolve(CLOSED);
@@ -195,6 +197,7 @@ export function registerAppImport(h: AppImportHost): {
               sessionId: sessionId as number,
               calls,
               files: came.map(shownFile),
+              ...(choice ? { choice } : {}),
             };
             page.send("imports:write", write);
           });

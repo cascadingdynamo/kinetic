@@ -1180,7 +1180,7 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
     }
     let relink = u.o.relink;
     // Replay can show no difference when another editor picked the very same file.
-    const mineTouched = relink?.map(relinkPath) ?? undoFootprint(keptTouched(u), u.calls);
+    const mineTouched = relink?.files.map(relinkPath) ?? undoFootprint(keptTouched(u), u.calls);
     const theirs = entries.filter(
       (e) =>
         e.saved === true &&
@@ -1196,19 +1196,20 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
         // Pin the files this question names before a reload can replay the change again.
         // Replace covers only overlapping paths, never a different kind of file.
         const files = assetFiles(u.shown.before);
-        relink = relink.map((original) => {
+        const reviewed = relink.files.map((original) => {
           const current = files.get(original.id);
           return current?.type === original.type && touchesOverlap([relinkPath(original)], values)
             ? current
             : original;
         });
+        relink = { ...relink, files: reviewed };
       }
       const answer = await askedIn(() =>
         chooser({
           kind: "retry",
           track: trackOfBatch(u.o),
           others: theirs,
-          chosen: [relink ? { ...chosen, before: { assets: relink } } : chosen],
+          chosen: [relink ? { ...chosen, before: { assets: relink.files } } : chosen],
           values,
         }),
       );

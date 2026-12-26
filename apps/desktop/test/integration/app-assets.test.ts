@@ -6,7 +6,7 @@
  * clips selected from its row, a sound played there (its samples: app-preview-sound.test.ts), another file for an asset (#62), the rows' pictures: what is drawn for each kind, and how much is decoded for them, and a placed picture
  * exchanged for one of another shape (#438).
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1464,6 +1464,51 @@ describe("another file for an asset (#62)", () => {
   const item = (name: string) =>
     `[...document.querySelectorAll('[role="menu"] [role="menuitem"]')].find((x) => x.textContent.startsWith("${name}"))`;
   const findOf = (id: string) => `${row(id)}.querySelector(".k-assets-find button")`;
+
+  it.skipIf(process.platform === "win32")(
+    "keeps a failed choice visible, refuses a second one and checks a recovered file on Retry Save",
+    { timeout: room(6) + slowImportMs(3, slow) },
+    async () => {
+      const a = await open(FILES, [], { "images/new.png": pngFile(9, 9) });
+      const dir = (await a.ui(DIR)) as string;
+      const json = join(dir, "project.json");
+      const saved = () => readFileSync(json, "utf8");
+      const initial = saved();
+      const pending = "window.__kineticTest.history.unsavedCount()";
+      const choose = async (id: string, file: string) => {
+        await a.pickFiles([join(dir, "assets/images", file)]);
+        await a.ui(`(${button(id)}.focus(), 0)`);
+        press(a, "R");
+      };
+      chmodSync(json, 0o444);
+      try {
+        await choose("photo", "new.png");
+        await a.waitFor(`${pending} === 1`, given);
+        await a.waitFor(toasted("“photo.png” replaced"), given);
+        expect(await paths(a)).toMatchObject({ photo: "assets/images/new.png" });
+        await choose("photo", "photo.png");
+        await a.waitFor(
+          `window.__kineticTest.toasts().some(t => t.includes("Retry Save") && t.includes("undo"))`,
+          given,
+        );
+        expect(await a.ui(pending)).toBe(1);
+        expect(saved()).toBe(initial);
+        await run(a, "app.undo");
+        await a.waitFor(`${pending} === 0`, wait);
+        await choose("gone", "new.png");
+        await a.waitFor(`${pending} === 1`, given);
+      } finally {
+        chmodSync(json, 0o644);
+      }
+      writeFileSync(join(dir, "assets/images/gone.png"), pngFile(8, 8));
+      await run(a, "project.retrySave");
+      expect(await a.ui(pending)).toBe(1);
+      expect(saved()).toBe(initial);
+      await run(a, "app.undo");
+      await a.waitFor(`${pending} === 0`, wait);
+      expect(await paths(a)).toMatchObject({ gone: "assets/images/gone.png" });
+    },
+  );
 
   it("keeps Find and Play apart from Remove on unused rows even beside a scrollbar", {
     timeout: room(3) + slowImportMs(1, slow),

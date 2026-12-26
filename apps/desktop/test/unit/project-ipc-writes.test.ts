@@ -1207,14 +1207,18 @@ describe("main hands out the undo calls (#205)", () => {
     expect(await call("project:open", project)).toEqual({ ok: true });
     const old = { id: "a", type: "image", path: "./a.png" };
     const change = { type: "setAssetPath", payload: { asset: "a", path: "new.png" } };
-    const meta = { by: "you", relink: [old] };
+    const choice = { missing: false, version: "a".repeat(64), seal: "b".repeat(64) };
+    const meta = { by: "you", relink: { files: [old], choice } };
+    const payload = sent.filter((m) => m.channel === "project:payload").at(-1)
+      ?.data as ProjectPayload;
+    const expected = { ...meta.relink, sessionId: payload.sessionId };
     await write([change], meta);
-    expect(options.at(-1)).toMatchObject({ relink: [old], flip: false });
+    expect(options.at(-1)).toMatchObject({ relink: expected, flip: false });
     await write([change], { ...meta, retry: true });
-    expect(options.at(-1)).toMatchObject({ relink: [old], flip: true });
+    expect(options.at(-1)).toMatchObject({ relink: expected, flip: true });
     // Bad metadata is refused before queuing any write, even with no project open.
     await call("project:close");
-    for (const relink of [
+    for (const files of [
       null,
       {},
       [],
@@ -1225,11 +1229,19 @@ describe("main hands out the undo calls (#205)", () => {
       [{ ...old, id: "b" }],
       [old, old],
     ]) {
+      const relink = { files, choice };
+      await expect(call("project:applyBatch", [change], { by: "you", relink })).rejects.toThrow();
+    }
+    for (const bad of [null, {}, { ...choice, seal: "" }, { ...choice, missing: "true" }]) {
+      const relink = { files: [old], choice: bad };
       await expect(call("project:applyBatch", [change], { by: "you", relink })).rejects.toThrow();
     }
     await expect(call("project:applyBatch", [set(1)], meta)).rejects.toThrow();
     await expect(
-      call("project:applyBatch", [change, change], { ...meta, relink: [old, old] }),
+      call("project:applyBatch", [change, change], {
+        ...meta,
+        relink: { files: [old, old], choice },
+      }),
     ).rejects.toThrow();
     expect(writes).toHaveLength(2);
   });

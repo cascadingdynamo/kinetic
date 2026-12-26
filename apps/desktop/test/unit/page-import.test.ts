@@ -5,25 +5,26 @@
  * same import for an asset whose file is missing.
  */
 import { quoted, say } from "@kinetic/engine";
-import type { Asset, OperationCall, Problem } from "@kinetic/project";
+import type { OperationCall, Problem } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ProjectBatchMeta } from "../../src/shared/bridge.js";
 
 let dragging = false;
 let made = true;
+let unsaved = 0;
 const gestures = new Set<() => void>();
-const batches: { calls: OperationCall[]; label?: string; relink?: readonly Asset[] }[] = [];
+type Batch = Pick<ProjectBatchMeta, "relink"> & { label?: string };
+const batches: (Batch & { calls: OperationCall[] })[] = [];
 vi.mock("../../src/ui/history.js", async (original) => ({
   ...(await original<typeof import("../../src/ui/history.js")>()),
   gestureInProgress: () => dragging,
+  unsavedCount: () => unsaved,
   subscribeGesture: (fn: () => void) => {
     gestures.add(fn);
     return () => gestures.delete(fn);
   },
   endGestureFirst: () => {},
-  applyBatch: async (
-    calls: OperationCall[],
-    { label, relink }: { label?: string; relink?: readonly Asset[] },
-  ) => {
+  applyBatch: async (calls: OperationCall[], { label, relink }: Batch) => {
     batches.push({ calls, ...(label ? { label } : {}), ...(relink ? { relink } : {}) });
     if (!made) return false;
     const { project } = useStore.getState();
@@ -99,6 +100,7 @@ let askPage: (w: ImportWrite) => void;
 let tellJobs: (jobs: ShownJob[]) => void;
 let answers: Map<number, (made: boolean) => void>;
 const choose = vi.fn();
+const checked = (missing: boolean) => ({ missing, version: "v", seal: "s" });
 /** Main's part: copies `files` and has the page add them (`calls`), then answers `more`. */
 let main: (run: number, sessionId: number) => Promise<ImportAnswer>;
 const imports = (
@@ -112,7 +114,14 @@ const imports = (
     const ok = await new Promise<boolean>((settle) => {
       if (fresh.length === 0) return settle(true);
       answers.set(1, settle);
-      askPage({ id: 1, run, sessionId, calls: calls(fresh), files });
+      askPage({
+        id: 1,
+        run,
+        sessionId,
+        calls: calls(fresh),
+        files,
+        ...(calls === gives ? { choice: checked(choose.mock.calls.at(-1)?.[1].missing) } : {}),
+      });
     });
     return ok
       ? { ok: true, files, refused: no }
@@ -135,6 +144,7 @@ let typing: unknown = null;
 beforeEach(() => {
   dragging = false;
   made = true;
+  unsaved = 0;
   typing = null;
   batches.length = 0;
   answers = new Map();
@@ -433,11 +443,13 @@ describe("Find File…", () => {
     );
     const found = findFile(missing("logo"));
     await vi.waitFor(() => expect(toasts()).toEqual(["2 files found"]));
-    expect(choose.mock.calls).toEqual([["Find “logo.png”", { asset: "logo", missing: true }]]);
+    expect(choose.mock.calls).toEqual([
+      ["Find “logo.png”", { asset: "logo", missing: true, type: "image", path: "images/logo.png" }],
+    ]);
     expect(batches.map((b) => [b.label, b.calls.map((c) => c.type)])).toEqual([
       ["command.file.find", ["setAssetPath", "setAssetPath"]],
     ]);
-    expect(batches[0]?.relink).toEqual(listed.slice(0, 2));
+    expect(batches[0]?.relink).toEqual({ files: listed.slice(0, 2), choice: checked(true) });
     // true once Live Checks has the row no more: the keyboard waits for that
     const settled = vi.fn();
     void found.then(settled);
@@ -620,7 +632,9 @@ describe("Find File…", () => {
     readAgain("song");
     choose.mockResolvedValue(0);
     await command.run();
-    expect(choose.mock.calls).toEqual([["Find “song.wav”", { asset: "song", missing: true }]]);
+    expect(choose.mock.calls).toEqual([
+      ["Find “song.wav”", { asset: "song", missing: true, type: "audio", path: "music/song.wav" }],
+    ]);
     readAgain();
     expect(command.when?.()).toBe(false);
     await command.run();
@@ -662,12 +676,40 @@ describe("Replace File…", () => {
   it("asks for this asset's file alone, and says which was replaced, as one entry", async () => {
     imports([picture(0, { asset: "logo", name: "brand.png" })], [], gives);
     await replaceFile(file);
-    expect(choose.mock.calls).toEqual([["Replace “logo.png”", { asset: "logo", missing: false }]]);
+    expect(choose.mock.calls).toEqual([
+      [
+        "Replace “logo.png”",
+        { asset: "logo", missing: false, type: "image", path: "images/logo.png" },
+      ],
+    ]);
     expect(batches.map((b) => [b.label, b.calls.map((c) => c.type)])).toEqual([
       ["command.assets.replace", ["setAssetPath"]],
     ]);
     expect(toasts()).toEqual(["“logo.png” replaced"]);
-    expect(batches[0]?.relink).toEqual([{ id: "logo", type: "image", path: "images/logo.png" }]);
+    expect(batches[0]?.relink).toEqual({
+      files: [{ id: "logo", type: "image", path: "images/logo.png" }],
+      choice: checked(false),
+    });
+  });
+
+  it("explains how to finish an unsaved replacement before choosing again", async () => {
+    unsaved = 1;
+    refuses({
+      problem: { code: "conflict.changedSince", message: "The file on disk differs." },
+      refused: [],
+    });
+    await replaceFile(file);
+    expect(batches).toEqual([]);
+    expect(toasts()).toEqual([expect.stringMatching(/Retry Save.*undo/)]);
+  });
+
+  it("doesn't suggest Retry Save when the file changed outside with nothing unsaved", async () => {
+    refuses({
+      problem: { code: "conflict.changedSince", message: "The file on disk differs." },
+      refused: [],
+    });
+    await replaceFile(file);
+    expect(toasts()).toEqual([expect.stringMatching(/Choose the file again/)]);
   });
 
   it.each([

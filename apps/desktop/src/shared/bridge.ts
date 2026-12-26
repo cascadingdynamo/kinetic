@@ -5,7 +5,6 @@
  */
 
 import type {
-  Asset,
   HeldBack,
   OperationCall,
   Problem,
@@ -27,7 +26,14 @@ import type {
   ExportState,
 } from "./exports.js";
 import type { FrameAnswer, FrameAsk, FrameCopied } from "./frames.js";
-import type { ImportAnswer, ImportSource, ImportWrite, Relink, ShownJob } from "./imports.js";
+import type {
+  ImportAnswer,
+  ImportSource,
+  ImportWrite,
+  Relink,
+  RelinkFiles,
+  ShownJob,
+} from "./imports.js";
 import type { MachineFacts } from "./machine-facts.js";
 import type { Notice } from "./notices.js";
 import type { OutputEntry } from "./output-entry.js";
@@ -76,7 +82,7 @@ export interface ProjectBatchMeta {
       hadn't heard of, so the page hears it first and asks. */
   retry?: boolean;
   /** Find File and Replace File change these assets only while they are still as chosen. */
-  relink?: readonly Asset[];
+  relink?: RelinkFiles;
   /** From an earlier answer: undo byte for byte while project.json is as that write left it. */
   exact?: ProjectWriteExact;
   /** The ids the page made running the batch on its own copy, in order: main's write makes the
