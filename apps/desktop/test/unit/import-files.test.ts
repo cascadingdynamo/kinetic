@@ -171,6 +171,25 @@ describe("importing files", () => {
     expect(names()).toEqual([]);
   });
 
+  it("compares on drives that give neither open file a stable id", async () => {
+    put("pics/old.png", PNG);
+    writeProject([{ id: "old", type: "image", path: "pics/old.png" }]);
+    let n = 0n;
+    for (const id of [() => 0n, () => ++n]) {
+      const io = {
+        ...opened(
+          () => true,
+          (file) => ({ stamp: async () => ({ ...(await file.stamp()), ino: id() }) }),
+        ),
+        stamp: async (path: string) => ({ ...(await REAL_IO.stamp(path)), ino: id() }),
+      };
+      expect(await bring([source("new.png")], { io })).toMatchObject({
+        ok: true,
+        files: [{ asset: "old", already: true }],
+      });
+    }
+  });
+
   it("doesn't copy a file that is in the project folder, also through a link", async () => {
     const inside = put("pics/a.png", PNG);
     symlinkSync(inside, join(from, "link.png"));
@@ -571,6 +590,29 @@ describe("publishing", () => {
   /** Drives without hard links: FAT, exFAT, some network drives. */
   const noLinks = (code: string): Partial<FileIo> => ({ link: () => Promise.reject(fault(code)) });
 
+  it.each(["none", "changing"])("keeps an unidentifiable temporary file (id %s)", async (id) => {
+    let n = 0n;
+    let attempts = 0;
+    const identify = (s: FileStamp) => ({ ...s, ino: id === "none" ? 0n : ++n });
+    const io: Partial<FileIo> = {
+      ...opened(
+        (p) => isTemp(p),
+        (file) => ({ stamp: async () => identify(await file.stamp()) }),
+      ),
+      stamp: async (p) => (isTemp(p) ? identify(await REAL_IO.stamp(p)) : REAL_IO.stamp(p)),
+      async link() {
+        attempts++;
+        throw fault("ENOTSUP");
+      },
+    };
+    const r = await bring([source("a.png")], { io });
+    expect(r).toMatchObject({ ok: false, refusal: { code: "import.changed" } });
+    expect(attempts).toBe(0);
+    expect(names()).toHaveLength(1);
+    expect(names().every(isTemp)).toBe(true);
+    expect(assets()).toEqual([]);
+  });
+
   it.each(["ENOTSUP", "EPERM", "EISDIR"])("works without hard links (%s)", async (code) => {
     put("assets/images/a.png", "theirs");
     expect(await bring([source("a.png")], { io: noLinks(code) })).toMatchObject({
@@ -593,9 +635,9 @@ describe("publishing", () => {
           race(b);
           await REAL_IO.link(a, b);
         },
-        writeNew: async (path, data) => {
-          race(path);
-          await REAL_IO.writeNew(path, data);
+        open: async (path, how) => {
+          if (how === "new") race(path);
+          return REAL_IO.open(path, how);
         },
       };
       const bytes = pngFile(5, 5, { fill: links ? 1 : 2 });
@@ -604,6 +646,58 @@ describe("publishing", () => {
       expect(readFileSync(join(dir, "assets/images", name), "utf8")).toBe("theirs");
     }
   });
+
+  it("doesn't take a replacement for the claim it just wrote, even with the same text", async () => {
+    const at = join(dir, "assets/images/a.png");
+    let other: FileStamp | undefined;
+    const io: Partial<FileIo> = {
+      ...noLinks("ENOTSUP"),
+      open(path, how) {
+        if (how === "new" && path !== at && !isTemp(path))
+          throw new Error("tried to claim a second name after losing the first");
+        return REAL_IO.open(path, how);
+      },
+      async stamp(path) {
+        if (path === at && !other && existsSync(at)) {
+          writeFileSync(at + ".new", readFileSync(at));
+          renameSync(at + ".new", at);
+          other = await REAL_IO.stamp(at);
+        }
+        return REAL_IO.stamp(path);
+      },
+    };
+    const r = await bring([source("a.png")], { io });
+    expect(await REAL_IO.stamp(at)).toEqual(other);
+    expect(r).toMatchObject({ ok: false, refusal: { code: "import.changed" } });
+    expect(names()).toEqual(["a.png"]);
+    expect(assets()).toEqual([]);
+  });
+
+  it.each(["append", "sync", "close"] as const)(
+    "takes back only its own claim when %s fails",
+    async (step) => {
+      const at = join(dir, "assets/images/a.png");
+      const io = {
+        ...noLinks("ENOTSUP"),
+        ...opened(
+          (p, how) => p === at && how === "new",
+          (file) => ({
+            [step]: async () => {
+              if (step === "append") await file.append(Buffer.from("Kinetic"));
+              else await file[step]();
+              throw fault("ENOSPC");
+            },
+          }),
+        ),
+      };
+      expect(await bring([source("a.png")], { io })).toMatchObject({
+        ok: false,
+        refusal: { code: "import.diskFull" },
+      });
+      expect(names()).toEqual([]);
+      expect(assets()).toEqual([]);
+    },
+  );
 
   it("without links, never moves over a file that took the claimed name's place", async () => {
     const at = join(dir, "assets/images/a.png");
@@ -618,10 +712,99 @@ describe("publishing", () => {
         throw fault("EBUSY");
       },
     };
-    const r = await bring([source("a.png")], { io }).catch(() => null);
-    expect(r?.ok ?? false).toBe(false);
+    const r = await bring([source("a.png")], { io });
+    expect(r).toMatchObject({ ok: false, refusal: { code: "import.changed" } });
     expect(tries).toBe(1);
     expect(readFileSync(at, "utf8")).toBe("theirs");
+    expect(names()).toEqual(["a.png"]);
+  });
+
+  it.each(["claim", "copy"])("rechecks the %s on a busy rename", async (which) => {
+    let tries = 0;
+    let changed = "";
+    let other = Buffer.alloc(0);
+    const io: Partial<FileIo> = {
+      ...noLinks("ENOTSUP"),
+      async rename(temp, at) {
+        if (++tries > 1) return REAL_IO.rename(temp, at);
+        changed = which === "claim" ? at : temp;
+        other = Buffer.alloc(readFileSync(changed).length, 7);
+        if (which === "claim") writeFileSync(at, other);
+        else {
+          writeFileSync(temp + ".new", other);
+          renameSync(temp + ".new", temp);
+        }
+        throw fault("EBUSY");
+      },
+      // A coarse clock cannot distinguish the two writes.
+      stamp: async (p) => ({ ...(await REAL_IO.stamp(p)), mtimeNs: 1n }),
+      ...opened(
+        () => true,
+        (file) => ({ stamp: async () => ({ ...(await file.stamp()), mtimeNs: 1n }) }),
+      ),
+    };
+    const r = await bring([source("a.png")], { io });
+    expect(r).toMatchObject({ ok: false, refusal: { code: "import.changed" } });
+    expect(tries).toBe(1);
+    expect(readFileSync(changed)).toEqual(other);
+    expect(names()).toEqual([basename(changed)]);
+    expect(assets()).toEqual([]);
+  });
+
+  it.each(["size", "identity", "ambiguous"])(
+    "keeps another file after the fallback rename (%s)",
+    async (change) => {
+      const at = join(dir, "assets/images/a.png");
+      const other = Buffer.alloc(change === "size" ? 7 : PNG.length, 7);
+      const io: Partial<FileIo> = {
+        ...noLinks("ENOTSUP"),
+        ...opened(
+          (p, how) => isTemp(p) && how === "new",
+          (file, path) => ({
+            async sync() {
+              await file.sync();
+              utimesSync(path, 100, 100);
+            },
+          }),
+        ),
+        async rename(temp, path) {
+          await REAL_IO.rename(temp, path);
+          writeFileSync(path + ".new", other);
+          utimesSync(path + ".new", 100, 100);
+          renameSync(path + ".new", path);
+          if (change === "ambiguous") throw fault("EIO");
+        },
+      };
+      const r = await bring([source("a.png")], { io });
+      expect(readFileSync(at)).toEqual(other);
+      expect(r).toMatchObject({
+        ok: false,
+        refusal: { code: change === "ambiguous" ? "import.disk" : "import.changed" },
+      });
+      expect(names()).toEqual(["a.png"]);
+      expect(assets()).toEqual([]);
+    },
+  );
+
+  it("follows a changed id on the same open file across a FAT rename", async () => {
+    const at = join(dir, "assets/images/a.png");
+    let moved = false;
+    const after = (s: FileStamp) => (moved ? { ...s, ino: s.ino + 1n } : s);
+    const io: Partial<FileIo> = {
+      ...noLinks("EPERM"),
+      async rename(temp, path) {
+        await REAL_IO.rename(temp, path);
+        moved = true;
+      },
+      stamp: async (p) => (p === at ? after(await REAL_IO.stamp(p)) : REAL_IO.stamp(p)),
+      ...opened(
+        (p) => isTemp(p),
+        (file) => ({ stamp: async () => after(await file.stamp()) }),
+      ),
+    };
+    expect(await bring([source("a.png")], { io })).toMatchObject({ ok: true });
+    expect(moved).toBe(true);
+    expect(readFileSync(at)).toEqual(PNG);
     expect(names()).toEqual(["a.png"]);
   });
 
@@ -664,6 +847,26 @@ describe("after a kill", () => {
     // an empty file of someone else's stays
     expect(names()).toEqual(["a.png", "other.png"]);
     expect(readFileSync(join(dir, "assets/images/a.png"))).toEqual(BIG);
+  });
+
+  it("keeps a file that replaces a stale claim while it is read", async () => {
+    const mark = temp(999);
+    put("assets/images/" + mark, "half");
+    const at = put("assets/images/old.png", "Kinetic import in progress: " + mark + "\n");
+    const io = opened(
+      (path) => path === at,
+      (file) => ({
+        async read(into, pos) {
+          const n = await file.read(into, pos);
+          writeFileSync(at + ".new", "theirs");
+          renameSync(at + ".new", at);
+          return n;
+        },
+      }),
+    );
+    expect(await bring([source("a.png")], { alive, io })).toMatchObject({ ok: true });
+    expect(readFileSync(at, "utf8")).toBe("theirs");
+    expect(names()).toEqual(["a.png", "old.png"]);
   });
 
   /** The disk stops answering at one step, as after a kill: nothing later happens. */

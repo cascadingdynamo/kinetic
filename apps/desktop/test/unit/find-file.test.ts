@@ -704,6 +704,80 @@ describe("when files change during the import", () => {
     expect(copies()).toEqual(["logo-2.png"]);
   });
 
+  it.each(["pick", "own", "sibling"])(
+    "checks the %s again after comparing bytes",
+    async (which) => {
+      const along = which === "sibling";
+      const source = along ? sibling : picked;
+      const other = put(along ? join(dir, "assets/images/a-2.png") : own(), readFileSync(source));
+      const changed = which === "own" ? other : source;
+      const before = copies();
+      let opens = 0;
+      const open: FileIo["open"] = async (path, how) => {
+        const file = await REAL_IO.open(path, how);
+        if (path !== changed || ++opens !== (changed === source ? 2 : 1)) return file;
+        return {
+          ...file,
+          async read(into, at) {
+            // An in-place edit can give a false mismatch as well as a false match.
+            if (which === "own") writeFileSync(path, Buffer.alloc(PNG.length, 7));
+            const n = await file.read(into, at);
+            if (which !== "own") writeFileSync(path, "changed");
+            utimesSync(path, 100, 100);
+            return n;
+          },
+        };
+      };
+      const r = await find(picked, { io: { open } }, "logo", along);
+      if (along) {
+        expect(r).toMatchObject({ ok: true, files: [{ asset: "logo" }], refused: [] });
+        expect(paths()).toEqual({ ...listed, logo: "assets/images/logo-2.png" });
+      } else {
+        expect(r).toMatchObject({ ok: false, refusal: { code: "import.changed" } });
+        expect(paths()).toEqual(listed);
+        expect(calls).toEqual([]);
+        expect(copies()).toEqual(before);
+      }
+    },
+  );
+
+  it.each(["own", "listed", "spare"] as const)(
+    "refuses a temporary swap while opening the %s file for comparison",
+    async (which) => {
+      const name = { own: listed.logo, listed: listed.a, spare: "assets/images/logo-2.png" };
+      const different = Buffer.alloc(PNG.length, 7);
+      const other = put(join(dir, name[which]), which === "own" ? PNG : different);
+      const substitute = put(join(downloads, "other"), which === "own" ? different : PNG);
+      for (const path of [other, substitute]) utimesSync(path, 100, 100);
+      const before = copies();
+      let reads = 0;
+      const open: FileIo["open"] = async (path, how) => {
+        if (path !== other) return REAL_IO.open(path, how);
+        renameSync(path, path + ".aside");
+        renameSync(substitute, path);
+        try {
+          const file = await REAL_IO.open(path, how);
+          return {
+            ...file,
+            read(into, at) {
+              reads++;
+              return file.read(into, at);
+            },
+          };
+        } finally {
+          renameSync(path, substitute);
+          renameSync(path + ".aside", path);
+        }
+      };
+      const r = await find(picked, { io: { open } }, "logo", false);
+      expect(r).toMatchObject({ ok: false, refusal: { code: "import.changed" } });
+      expect(reads).toBe(0);
+      expect(calls).toEqual([]);
+      expect(paths()).toEqual(listed);
+      expect(copies()).toEqual(before);
+    },
+  );
+
   const nothing = { ok: true, files: [], refused: [] };
 
   it("is left alone, and so are the others, when its file is back", async () => {
