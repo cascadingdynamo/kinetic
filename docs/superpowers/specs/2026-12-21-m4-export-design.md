@@ -1,6 +1,6 @@
 # M4: export from the app
 
-**Status:** approved (owner, 2026-12-21), see [Decisions](#decisions-owner-2026-12-21). Tasks 2 to 7 are built; Task 1 is [measured](#task-1-measure-long-exports-441): the build that ships held every limit in one export of 10 minutes and three of 30, with little memory to spare at 30, and an earlier one of 30 was over. That is in the test's off-screen window, with the test's own main program; an installed app's total wasn't measured. Covers #440, #441, #442, #65, #308 and #47. #64 waits for a signed Mac app.
+**Status** (approved 2026-12-21, see [Decisions](#decisions-owner-2026-12-21)). Tasks 2 to 7 are built. [Task 1](#task-1-measure-long-exports-441) remains open. The latest 30-minute export exceeded the memory limit by 24 MiB. Covers #440, #441, #442, #65, #308 and #47. #64 waits for a signed Mac app.
 
 ## In short
 
@@ -15,7 +15,7 @@ After this:
 - When it is done, one click shows the file in its folder or plays it. When it fails, the app says what happened and what to do.
 - A half-written video never has the final name, and an existing file is replaced only after a clear yes.
 
-Most of the hard part exists. The command line and agents already export to disk piece by piece and check the result. The app has never used that code. **#441 is mostly done** (PR #600): at 10 and 30 minutes every frame is in the file, the sound is in place and editing stays within this design's limits. The build that ships also held the app's memory limits, in one run of 10 minutes and in three new ones of 30. At 30 minutes little was left: 1,493 to 1,520 MB of 1,536, and one earlier run took 1,572. All of this was measured in the test's off-screen window, with the test's own main program; an installed app's total wasn't measured. The test's build, with React's development code, was over in both of its last runs of 30 minutes, with 1,620 and 1,820 MB. An export adds about 0.4 GB to what editing takes ([Task 1](#task-1-measure-long-exports-441)).
+**Long exports (#441)** have streamed to disk since v0.48.0 (PR #600). On one Mac the [10- and 30-minute tests](#task-1-measure-long-exports-441) found every frame, both beats in place and editing within the limits. With the production renderer, two of five 30-minute runs exceeded the 1,536 MiB peak. The off-screen test uses its own main program. Memory use in an installed app remains unknown.
 
 ## What exists
 
@@ -200,9 +200,46 @@ Pass: memory grows under 100 MB between the first and last quarter and peaks und
 
 The 1.5 GB was set for something smaller than the app. The harness it was written for, never run, had a stand-in window that only painted a canvas, not the editor. It added up the resident memory of that window, the main process, the GPU process and the render host, and allowed 1,500 MB of 10^6 bytes. The measurement below reads the physical footprint of the real editor, in MB of 2^20 bytes, and holds it to 1,536 of them (the harness's 1,500 are 1,431). The limit stays until the owner decides whether it is the right one for the real editor.
 
-**Result (2026-12-25): [the build that ships](#in-the-build-that-ships-measured-on-c073fcaf) held every limit in all four new runs, one of 10 minutes and three of 30.** At 30 minutes the highest total was 16 to 43 MB under its limit. With the one run made before these, it held the limit on the highest total in three of four runs of 30 minutes, and the limit on growth in all four. All were measured in the test's off-screen window, with the test's own main program. An installed app's total wasn't measured, and [the difference could be more than what was left](#in-the-build-that-ships-measured-on-c073fcaf).
+**Earlier result (2026-12-25). [The build that ships](#in-the-build-that-ships-measured-on-c073fcaf) held every limit in all four new runs, one of 10 minutes and three of 30.** At 30 minutes the highest total was 16 to 43 MB under its limit. With the one run made before these, it held the limit on the highest total in three of four runs of 30 minutes, and the limit on growth in all four. All were measured in the test's off-screen window, with the test's own main program. An installed app's total wasn't measured, and [the difference could be more than what was left](#in-the-build-that-ships-measured-on-c073fcaf).
 
 The older runs are of the test's build, which has React's development code. There the app's memory held both of its limits at 10 minutes; at 30 it was over the highest total in both runs, and over the growth in one. That was with [less work at each edit](#with-less-work-at-each-edit-measured-on-36af2844) and, before it, the [Preview's fix](#with-the-previews-fix-measured-on-feff0ca8) (#211). Before both, memory was over both limits at both lengths.
+
+#### Long exports on e047d377 (2026-12-26)
+
+Each length ran once in a fresh app on a 15-core Mac, with the same generated project and limits as [the previous runs](#in-the-build-that-ships-measured-on-c073fcaf). Both used the production renderer, its workers and render host with the test's main program. The window was off-screen at 60 Hz, with no audio device. The project was 1080 × 1920 at 30 fps, with moving shapes and a stereo beat every second.
+
+| Measure | 10 min | 30 min |
+|---|---|---|
+| File size in decimal MB (space estimate) | 20.1 (472.7) | 60.5 (1,418.0) |
+| Seconds from Export to saved (including final check) | 75.3 (1.6 checking) | 223.1 (5.1 checking) |
+| Frames decoded at distinct times | 18,000 of 18,000 | 54,000 of 54,000 |
+| Picture and sound duration (s) | 600.000 and 600.020 | 1,800.000 and 1,800.020 |
+| First and last beat offsets, both channels (samples) | 0 and 0 | 0 and 0 |
+| App memory just before Export → highest (MiB) | 952 → 1,395 | 1,061 → **1,560** |
+| First → last quarter median (MiB) | 1,287 → 1,323 (+36) | 1,372 → 1,470 (+98) |
+| Playing, p95 ms (limit) | 17.9 (26.4) | 18.0 (26.7) |
+| Scrubbing, p95 ms (limit) | 17.5 (26.3) | 17.8 (26.4) |
+| Dragging, p95 ms (limit) | 17.8 (26.7) | 18.4 (26.6) |
+| Typing, p95 ms (limit) | 17.5 (26.3) | 17.8 (26.4) |
+| Frames over 100 ms during editing | 0 in 1.2 min | 0 in 3.6 min |
+| Main process lag, worst p99 (ms) | 8.7 | 9.3 |
+| Load during export, median (range) | 3.5 (3.0 to 5.1) | 4.1 (3.2 to 5.4) |
+
+The editing rows use the highest p95 across the start, drawing, file check and whole export. Only playback fit into the 10-minute file's final check. The 30-minute check also included scrubbing and dragging. Neither run lost a clip or reported a difference from the mix. The sound's extra 20 ms in both files falls within the two-packet allowance. Frame contents were not compared.
+
+Memory in MiB. Each row has its own peak. The last column shows the change since the reading just before Export, at the moment the **whole app** peaked. Each quarter has its own median, rounded after calculating the change. Shared memory counts once in the total.
+
+| Process | 10 min, first → last | 10 min peak | 30 min, first → last (change) | 30 min peak | Added at app peak, 10 / 30 min |
+|---|---|---|---|---|---|
+| Main | 151 → 131 | 166 | 140 → 137 (−3) | 171 | 29 / 20 |
+| Page and worker | 451 → 475 | 484 | 518 → 598 (+80) | 622 | 39 / 72 |
+| Render host | 240 → 243 | 296 | 242 → 270 (+27) | 332 | 283 / 309 |
+| GPU | 342 → 348 | 395 | 349 → 351 (+2) | 404 | 96 / 101 |
+| Other | 124 → 122 | 126 | 122 → 122 (0) | 125 | 0 / 1 |
+| Total without the page | 841 → 849 | 916 | 855 → 879 (+24) | 946 | 404 / 427 |
+| Whole app | 1,287 → 1,323 | 1,395 | 1,372 → 1,470 (+98) | **1,560** | 443 / 499 |
+
+**Only the 30-minute peak missed.** It was 24 MiB over the limit. The printed report gives no time for that peak. All five 30-minute runs with the production renderer stayed under 100 MiB of growth. Three stayed under 1,536 MiB at peak. The [open decision and real-project check](2026-12-16-m4-scope.md#what-needs-a-person) remain.
 
 #### In the build that ships (measured on c073fcaf)
 
