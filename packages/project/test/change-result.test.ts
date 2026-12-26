@@ -201,6 +201,34 @@ describe("changeResult", () => {
     expect(r.created).toEqual([{ id: "a_new1", name: "images/b.png" }]);
   });
 
+  it("an asset's new file: the frames of the clips that show it, a locked one's too", () => {
+    const relink = (asset: string, path: string) => ({
+      type: "setAssetPath",
+      payload: { asset, path },
+    });
+    const r = resultOf([relink("logo", "images/logo-2.png")]);
+    // the asset changed, no clip did
+    expect(r.changed).toEqual([{ id: "logo", name: "images/logo-2.png" }]);
+    expect(r.verify).toEqual({ kind: "frames", ranges: [{ from: 0, to: 299 }] });
+    expect(resultOf([relink("heading", "fonts/b.ttf")]).verify).toEqual({
+      kind: "frames",
+      ranges: [{ from: 0, to: 89 }],
+    });
+    // a sound draws no frame, and nothing uses this font
+    for (const asset of ["music", "inter"])
+      expect(resultOf([relink(asset, "a.bin")]).verify, asset).toEqual({ kind: "read" });
+  });
+
+  it("an asset's new file among more changes than are told one by one: the frames all the same", () => {
+    const add = (_: unknown, i: number) => ({
+      type: "addAsset",
+      payload: { asset: { type: "image", path: `images/${i}.png` } },
+    });
+    const relink = { type: "setAssetPath", payload: { asset: "heading", path: "fonts/b.ttf" } };
+    const r = resultOf([relink, ...Array.from({ length: 300 }, add)]);
+    expect(r.verify).toEqual({ kind: "frames", ranges: [{ from: 0, to: 89 }] });
+  });
+
   it("a removed clip is named in changed, as it was", () => {
     expect(resultOf([{ type: "removeClip", payload: { clip: "box" } }])).toMatchObject({
       changed: [{ id: "box", name: "box" }],

@@ -166,7 +166,7 @@ const bridge: KineticBridge = {
     writeText: (text) => ipcRenderer.invoke("clipboard:writeText", text),
   },
   imports: {
-    choose: (title) => ipcRenderer.invoke("imports:choose", title),
+    choose: (title, relink) => ipcRenderer.invoke("imports:choose", title, relink),
     run: (run, sessionId, from) => ipcRenderer.invoke("imports:run", run, sessionId, from),
     cancel: (job) => ipcRenderer.invoke("imports:cancel", job),
     onWrite(cb) {

@@ -22,7 +22,7 @@ import { audioClipSchema, visualClipSchema } from "../schema.js";
 import { validateProject } from "../validate.js";
 import { cachedCheck } from "./check-cache.js";
 import type { OperationContext } from "./context.js";
-import { closest, type Reason, type Refusal, schemaRefusal } from "./refusal.js";
+import { closest, notFound, type Reason, type Refusal, schemaRefusal } from "./refusal.js";
 import type { ProjectDoc } from "./types.js";
 
 export type Obj = Record<string, unknown>;
@@ -65,6 +65,9 @@ export function tracksOf(doc: ProjectDoc): Track[] {
       Array.isArray(t.clips),
   );
 }
+
+export const assetsIn = (doc: ProjectDoc): unknown[] =>
+  Array.isArray(doc.assets) ? doc.assets : [];
 
 export function findTrack(doc: ProjectDoc, id: string): { track: Track; ti: number } | undefined {
   const ts = Array.isArray(doc.tracks) ? (doc.tracks as unknown[]) : [];
@@ -145,6 +148,12 @@ export function noTrack(doc: ProjectDoc, id: string, field = "track"): Refusal {
     field,
     accepted: shown.map((t) => t.id),
   };
+}
+
+/** The refusal for an asset id `doc` doesn't hold: it names the assets there are. */
+export function noAsset(doc: ProjectDoc, id: string): Refusal {
+  const ids = assetsIn(doc).flatMap((a) => (isObj(a) && typeof a.id === "string" ? [a.id] : []));
+  return notFound("asset.notFound", say`asset`, id, ids, { field: "asset" });
 }
 
 /**

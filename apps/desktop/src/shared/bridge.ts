@@ -26,7 +26,7 @@ import type {
   ExportState,
 } from "./exports.js";
 import type { FrameAnswer, FrameAsk, FrameCopied } from "./frames.js";
-import type { ImportAnswer, ImportSource, ImportWrite, ShownJob } from "./imports.js";
+import type { ImportAnswer, ImportSource, ImportWrite, Relink, ShownJob } from "./imports.js";
 import type { MachineFacts } from "./machine-facts.js";
 import type { Notice } from "./notices.js";
 import type { OutputEntry } from "./output-entry.js";
@@ -537,8 +537,9 @@ export interface KineticBridge {
   };
   /** Importing files into the open project (main/app-import.ts). */
   imports: {
-    /** The system's file dialog: how many files were chosen, 0 when it is canceled. */
-    choose(title: string): Promise<number>;
+    /** The system's file dialog: how many files were chosen, 0 when it is canceled. With `relink`
+        it takes one, and `run` gives that asset the file: the answer has each asset that changed. */
+    choose(title: string, relink?: Relink): Promise<number>;
     /** Copies the files last chosen, or those of the drop whose event is being handled, into the
         project open as `sessionId` and has the page add them (`onWrite`). Each choice and each drop
         is good for one call. `run`: the caller's own number, which `onWrite` gets. */

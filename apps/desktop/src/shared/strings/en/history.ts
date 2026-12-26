@@ -246,6 +246,11 @@ export const history = {
     slot: "label",
     note: "History row: a keyframed value became one fixed value again. {value}: the value's name ('Opacity', a component's prop by its title, 'Offset Y', or an effect's, 'Blur of Shadow').",
   },
+  "history.op.setAssetPath": {
+    text: "Change Asset File",
+    slot: "label",
+    note: "History row: an asset (a picture, sound or font of the project) was given another file, so every clip that uses it shows or plays the new one.",
+  },
   "history.op.setClipGroup": {
     text: "Change Group",
     slot: "label",

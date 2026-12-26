@@ -27,8 +27,11 @@ import { randomCall as anyCall, clipOf, ridesClip, seeded } from "./random-edits
 
 const main = await mainProject();
 
-/** A random call without markers: main has none to compare with. */
-const randomCall = (d: ProjectDoc, rnd: () => number, n: number) => anyCall(d, rnd, n, false);
+/** A random call without markers or an asset's new file: main has neither to compare with. */
+const randomCall = (d: ProjectDoc, rnd: () => number, n: number) => {
+  const call = anyCall(d, rnd, n, false);
+  return call?.type === "setAssetPath" ? null : call;
+};
 
 const SEEDS = 4000 * Number(env.KINETIC_FUZZ_SEEDS ?? 1);
 
@@ -124,6 +127,24 @@ function removedNeighbour(
   });
 }
 
+/** Whether main made another document only because it rounded a clip's offset and content length
+    each on its own at a new frame rate (before 1dcd91a2), which is a frame at most: then its undo
+    is another one too. */
+const roundedOtherwise = (batch: OperationCall[], theirs: ProjectDoc, mine: ProjectDoc) => {
+  const frames = (doc: ProjectDoc) =>
+    clipsOf(doc).flatMap((c) => [Number(c.offset ?? 0), Number(c.contentLength ?? 0)]);
+  const rest = (doc: ProjectDoc) =>
+    JSON.stringify(doc, (k, v) => (k === "offset" || k === "contentLength" ? undefined : v));
+  const ours = frames(mine);
+  return (
+    batch.some((c) => c.type === "updateSettings" && "fps" in (c.payload as object)) &&
+    rest(theirs) === rest(mine) &&
+    frames(theirs).every((f, i) => Math.abs(f - (ours[i] ?? Number.NaN)) <= 1)
+  );
+};
+const clipsOf = (doc: ProjectDoc) =>
+  (doc.tracks as { clips: Record<string, unknown>[] }[]).flatMap((t) => t.clips);
+
 /** The later change: half the time one that adds or takes out an item next to others, which a
     put-back's place depends on. */
 const NEXT_TO = new Set(["removeClip", "removeModifier", "addModifier", "removeTrack", "addTrack"]);
@@ -195,7 +216,8 @@ describe("a batch's undo is never worse than main's", () => {
         if (tA.length === 0) continue;
         const M = main.applyBatch(d, mainBatch, testContext());
         if ("problem" in M || firstDifference(M.doc, A.doc) !== null) {
-          bad.push({ seed, batch, at: "apply" });
+          if ("problem" in M || !roundedOtherwise(batch, M.doc, A.doc))
+            bad.push({ seed, batch, at: "apply" });
           continue;
         }
         const mainUndo = M.inverse;

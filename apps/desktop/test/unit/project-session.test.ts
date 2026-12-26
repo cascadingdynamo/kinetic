@@ -569,6 +569,20 @@ describe("ProjectSession watching", () => {
     expect(reloads(got)[0]?.changed).toEqual(["project.json"]);
   });
 
+  it("looks again when asked: a folder that comes back whole is only named itself", async () => {
+    const { dir, got, s } = await openCopy();
+    changed(dir, "images");
+    expect(await idle()).toBe(true);
+    expect(reloads(got)).toEqual([]);
+    s.lookAgain();
+    await until("the reload", () => reloads(got).length === 1);
+    // nothing was written
+    expect(reloads(got)[0]?.writes).toBe(0);
+    s.close();
+    s.lookAgain();
+    expect(await idle()).toBe(true);
+  });
+
   it.skipIf(process.platform === "win32").each(["before reload", "on EBUSY", "on ELOOP"])(
     "checks project.json again when it changes %s",
     async (when) => {

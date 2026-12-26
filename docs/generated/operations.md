@@ -764,6 +764,31 @@ Refused, for example, when:
 - a clip uses the asset: `{"asset":"music"}` gives `Asset "music" is used by clip "song". Change or remove that clip first.`
 - there is no such asset: `{"asset":"nope"}` gives `There is no asset "nope". Assets: "logo", "music", "inter", "heading".`
 
+## setAssetPath
+
+Changes which file an asset stands for: every clip that uses the asset shows or plays the new file. No file is moved or copied. Undo puts the old path back.
+
+When to use it: To give an asset its file back when it is missing, moved or renamed, or to replace the file for every clip at once. The new file must be in the project folder already (`guide:import` says how to bring one in). To change the asset of one clip use setProp or setAudioClip.
+
+To check the result (verify `frames`): Render the frames of the clips that use the asset. A sound isn't in the frames: call check, which says when its file is missing.
+
+| Field | Type | Required | Meaning |
+|---|---|---|---|
+| `asset` | text | yes | The id of the asset. |
+| `path` | text | yes | Its new file, relative to the project folder with "/" between folders. A file of the asset's own type (image, font or audio). |
+
+Example:
+
+```json
+{"type":"setAssetPath","payload":{"asset":"logo","path":"images/logo-2.png"}}
+```
+
+Refused, for example, when:
+
+- there is no such asset: `{"asset":"nope","path":"images/logo-2.png"}` gives `There is no asset "nope". Assets: "logo", "music", "inter", "heading".`
+- the path is not relative to the project folder: `{"asset":"logo","path":"/home/me/logo-2.png"}` gives `The asset path "/home/me/logo-2.png" must be relative to the project folder, like "images/logo.png"`
+- two assets have the id (here a second "logo"): `{"asset":"logo","path":"images/logo-2.png"}` gives `2 assets have the id "logo". Give each its own id in project.json first.`
+
 ## addMarker
 
 Adds a marker: a frame of the video with a name, such as the moment of a goal. Without an id it gets a new one. Undo removes it.

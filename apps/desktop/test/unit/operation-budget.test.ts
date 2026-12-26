@@ -95,6 +95,7 @@ const CALLS: Record<string, OperationCall["payload"]> = {
   removeTrack: { track: "t5" },
   reorderTracks: { order: ["t6", "t5", "t4", "t3", "t2", "t1", "t0"] },
   setAnimated: { clip: "c2_50", path: ["props", "w"], animated: true, frame: 1001 },
+  setAssetPath: { asset: "a0", path: "b.png" },
   setClipGroup: { clips: ["c2_50", "c2_51"], group: "g" },
   setClipMeta: { clip: "c2_50", name: "Hi" },
   setAudioClip: { clip: "s0", volume: 0.5 },

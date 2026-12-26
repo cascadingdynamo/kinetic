@@ -105,13 +105,14 @@ export interface Powers extends Record<Exclude<AgentAccessCategory, "outsideFile
   /** Brings files into the project in `dir` as one change by this client's agent, or into the
       request's draft; a tool gets it by `power`. A file outside the project's folder needs that
       category too, and nobody looks at one before the user's yes. Files that can't come in are
-      `refused`; a refusal when none did. */
+      `refused`; a refusal when none did. `fonts`: starter fonts of Kinetic's to add too, by name. */
   importing(
     dir: string,
     files: readonly string[],
     /** `request`, `mode`: as `editing` takes them. */
     o: {
       request: string;
+      fonts?: readonly string[];
       mode?: WorkMode;
       onProgress?: (done: number, total: number) => void;
     },

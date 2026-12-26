@@ -334,6 +334,11 @@ function anyCall(r: Random, doc: Any): Call {
     () => call("setMarkerName", { marker: marker(), name: r.of([null, `n${r.int(4)}`]) }),
     () => call("removeMarker", { marker: marker() }),
     () => call("removeAsset", { asset: r.of(doc.assets as { id: string }[])?.id ?? "none" }),
+    () =>
+      call("setAssetPath", {
+        asset: r.of(doc.assets as { id: string }[])?.id ?? "none",
+        path: `p${r.int(4)}.png`,
+      }),
   ])();
 }
 

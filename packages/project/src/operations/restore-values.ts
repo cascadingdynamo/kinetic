@@ -91,6 +91,7 @@ function valueAt(doc: ProjectDoc, v: TimingValue): unknown {
 export const restoreValues: Operation<RestoreValuesPayload> = {
   type: "restoreValues",
   internal: true,
+  putsBackAssets: true,
   schema: z.object({
     values: z.array(
       z.object({

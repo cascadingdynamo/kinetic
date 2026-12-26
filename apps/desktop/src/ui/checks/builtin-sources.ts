@@ -17,6 +17,7 @@ import { pageComponents, subscribePageComponents } from "../page-components.js";
 import { allProblems, useStore } from "../store.js";
 import { projectCheckTitle } from "./check-titles.js";
 import { bindCodeLocation } from "./code-location.js";
+import { bindMissingFile, missingFiles } from "./missing-file.js";
 
 export { ipcMessage };
 
@@ -169,7 +170,11 @@ function fromClip(c: ClipError): ApiCheck {
 export function registerBuiltInCheckSources(api: KineticApi): Unregister {
   const offProject = api.registerCheckSource({
     id: "checks.project",
-    get: () => allProblems(useStore.getState()).map(fromProject),
+    get: () => {
+      const s = useStore.getState();
+      const missing = missingFiles(s);
+      return allProblems(s).map((p) => bindMissingFile(fromProject(p), missing.get(p)));
+    },
     // each check's name (Mute and Unmute say it, never the code)
     titleOf: projectCheckTitle,
     subscribe: (onChange) => {

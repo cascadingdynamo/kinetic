@@ -460,6 +460,7 @@ export function KitShowcase({
   const fieldsBox = useRef<HTMLDivElement>(null);
   const scrubbersBox = useRef<HTMLDivElement>(null);
   const [safe, setSafe] = useState<Safe>("tiktok");
+  const [source, setSource] = useState<"photo" | "sound" | "font">("photo");
   const [snap, setSnap] = useState(true);
   const [size, setSize] = useState(100);
   const [withLog, setWithLog] = useState(true);
@@ -588,6 +589,17 @@ export function KitShowcase({
             error={u("Add {file} so the editor knows which file to open")}
           />
           <TextField label={u("Text")} multiline value={words} onChange={setWords} />
+          <Select
+            label={u("Source")}
+            value={source}
+            onChange={setSource}
+            pictures
+            options={[
+              { value: "photo", label: u("Beach photo"), picture: <ImageIcon /> },
+              { value: "sound", label: u("Sound of waves"), picture: <SoundIcon /> },
+              { value: "font", label: u("Inter Bold"), picture: <FontIcon />, separated: true },
+            ]}
+          />
         </div>
         <div className="k-kit-row">
           {/* The palette's ask stage: a bare Dialog (no header) holding a TextField with the

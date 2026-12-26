@@ -95,7 +95,7 @@ export const draftChanges = {
   "drafts.change.setting": {
     text: "Change {value} to {to}",
     slot: "label",
-    note: "A change in the draft review. {value}: a video setting, such as Width. {to}: what it becomes.",
+    note: "A change in the draft review. {value}: a video setting, such as Width, or the file of an asset, such as images/logo.png. {to}: what it becomes.",
   },
   "drafts.change.reset": {
     text: "Reset {setting}",

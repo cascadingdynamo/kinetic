@@ -553,7 +553,7 @@ describe("with a range", () => {
   it.each([
     ["unknown-component", /find lists/],
     ["draw-threw", /code, or the props/],
-    ["missing-asset", /asset/],
+    ["missing-asset", /setAssetPath/],
     ["impure-call", /time\.random/],
     ["timed-out", /less work/],
     ["crashed", /ask the user.*Live Checks/],

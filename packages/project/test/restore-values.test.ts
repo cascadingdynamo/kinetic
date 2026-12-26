@@ -95,4 +95,28 @@ describe("valueUndoCall", () => {
     );
     expect(undoOf([{ type: "removeClip", payload: { clip: "c1" } }])).toBe("replaceDocument");
   });
+
+  it.each(["/media/p.png", "./pics/p.png", "pics//p.png"])(
+    "a hand-written asset path (%s) comes back beside a later change (#206)",
+    (path) => {
+      const before = editingDoc();
+      (before.assets as { id: string; path: string }[]).push({
+        ...{ id: "mine", type: "image" },
+        path,
+      });
+      const relink = { type: "setAssetPath", payload: { asset: "mine", path: "new.png" } };
+      const later = { type: "setClipMeta", payload: { clip: "c1", name: "Later" } };
+      for (const calls of [
+        [relink],
+        [{ type: "removeAsset", payload: { asset: "mine" } }],
+        [relink, { type: "updateSettings", payload: { fps: 60 } }],
+      ]) {
+        const after = run(before, calls);
+        const undo = valueUndoCall(before, after);
+        const r = applyBatch(run(after, [later]), [undo], testContext(), { judgedBy: before });
+        if ("problem" in r) throw new Error(`${undo.type}: ${r.problem}`);
+        expect(r.doc).toEqual(run(before, [later]));
+      }
+    },
+  );
 });

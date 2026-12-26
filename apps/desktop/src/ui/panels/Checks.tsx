@@ -13,10 +13,11 @@
  * entry no check reports now (idle: a crossed-out bell, no severity), is listed only when the
  * filter asks, dimmed, with its reason and an Unmute button. Buttons name the check by its
  * source's title, never its code. A new finding on a clip being edited is counted but waits to be
- * listed (`checks/grace.ts`). Rows reserve the button's room whether they have one or not, so
- * nothing moves when one comes or goes. When a row leaves after its Mute or Unmute, the keyboard
- * goes to the row now in its place (else the filter button), never to the page; but only while
- * the focus is still the panel's (`checks/refocus.ts`), never from where the user went meanwhile.
+ * listed (`checks/grace.ts`). A missing file's row has Find File… there. Rows reserve the button's
+ * room whether they have one or not, so nothing moves when one comes or goes. When a row leaves
+ * after its Mute, Unmute or Find, the keyboard goes to the row now in its place (else the filter
+ * button), never to the page; but only while the focus is still the panel's (`checks/refocus.ts`),
+ * never from where the user went meanwhile.
  */
 import "./panel.css";
 import "./checks.css";
@@ -36,9 +37,11 @@ import { componentName } from "../../shared/clip-name.js";
 import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { ALL_CHECKS, type ChecksFilter, narrows, shownChecks, toggled } from "../checks/filter.js";
 import { graceVersion, heldBack, subscribeGrace } from "../checks/grace.js";
+import { type MissingFile, missingFileOf } from "../checks/missing-file.js";
 import { focusStillHere } from "../checks/refocus.js";
 import { type CheckEntry, checkCounts, listChecks, subscribeChecks } from "../checks/registry.js";
 import { applyBatch } from "../history.js";
+import { findFile } from "../import-files.js";
 import {
   AlertIcon,
   BellIcon,
@@ -47,6 +50,7 @@ import {
   FilterIcon,
   InfoIcon,
   RestartIcon,
+  SearchIcon,
 } from "../look/icons.js";
 import { Badge, type BadgeTone } from "../look/kit/Badge.js";
 import { BadgeGroup } from "../look/kit/BadgeGroup.js";
@@ -139,6 +143,7 @@ function Row({
   onUnmute,
   retrying,
   onRetry,
+  onFind,
 }: {
   p: CheckEntry;
   rowKey: string;
@@ -146,8 +151,10 @@ function Row({
   onUnmute: (p: CheckEntry) => void;
   retrying: boolean;
   onRetry: (clip: string) => void;
+  onFind: (file: MissingFile) => void;
 }) {
   const clip = disabledClip(p);
+  const missing = missingFileOf(p);
   const crashed = useStore((s) =>
     p.code === "crashed" && clip !== undefined
       ? s.clipErrors.find((e) => e.kind === "crashed" && e.clipId === clip)?.component
@@ -217,6 +224,17 @@ function Row({
             {...(retrying ? { disabledReason: t("checks.row.retrying") } : {})}
             data-retry
             onClick={() => onRetry(clip)}
+          />
+        </span>
+      )}
+      {missing && (
+        <span className="k-check-act">
+          <IconButton
+            size="row"
+            icon={<SearchIcon />}
+            label={t("checks.row.find", { file: userText(missing.name) })}
+            data-find
+            onClick={() => onFind(missing)}
           />
         </span>
       )}
@@ -398,9 +416,9 @@ function rowAt(panel: HTMLElement, at: number, leaving?: string) {
 }
 
 /**
- * After Mute, Unmute or Retry takes a row out of the list, the keyboard goes to the row now at its
- * place (its button, else the row), the one above when it was last, else the filter button; only
- * while the focus is still the panel's or the page's (`focusStillHere`).
+ * After Mute, Unmute, Find or Retry takes a row out of the list, the keyboard goes to the row now
+ * at its place (its button, else the row), the one above when it was last, else the filter button;
+ * only while the focus is still the panel's or the page's (`focusStillHere`).
  */
 export function useRefocus(
   root: RefObject<HTMLDivElement | null>,
@@ -480,7 +498,7 @@ export function useRefocus(
     }
     const row = rowAt(el, at);
     const to =
-      row?.querySelector<HTMLElement>("[data-mute], [data-unmute], [data-retry]") ??
+      row?.querySelector<HTMLElement>("[data-mute], [data-unmute], [data-retry], [data-find]") ??
       row?.querySelector<HTMLElement>("button") ??
       el.querySelector<HTMLElement>("[data-checks-filter]");
     to?.focus();
@@ -561,6 +579,7 @@ function ChecksBody() {
       onRetry={(clip) => {
         if (retryDisabled(clip)) afterRetry(keyOf(p), clip);
       }}
+      onFind={(file) => refocus(keyOf(p), findFile(file))}
     />
   );
   return (

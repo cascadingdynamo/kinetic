@@ -1,10 +1,8 @@
 import { joined, quoted, say } from "@kinetic/engine";
 import { z } from "zod";
-import { assetsIn } from "./add-asset.js";
-import { idField, isObj } from "./clips.js";
+import { assetsIn, idField, isObj, noAsset } from "./clips.js";
 import { clipsByAsset } from "./clips-by-asset.js";
 import { neighboursAt } from "./neighbours.js";
-import { notFound } from "./refusal.js";
 import { outsideClipsResultProblem } from "./rules.js";
 import type { Operation } from "./types.js";
 
@@ -39,14 +37,7 @@ export const removeAsset: Operation<RemoveAssetPayload> = {
   schema: z.object({ asset: idField }) as z.ZodType<RemoveAssetPayload>,
 
   validate(doc, p, ctx) {
-    if (!assetsIn(doc).some((a) => isObj(a) && a.id === p.asset))
-      return notFound(
-        "asset.notFound",
-        say`asset`,
-        p.asset,
-        assetsIn(doc).flatMap((a) => (isObj(a) && typeof a.id === "string" ? [a.id] : [])),
-        { field: "asset" },
-      );
+    if (!assetsIn(doc).some((a) => isObj(a) && a.id === p.asset)) return noAsset(doc, p.asset);
     const users = clipsByAsset(doc, ctx).get(p.asset) ?? [];
     if (users.length === 0) return null;
     if (users.length === 1)

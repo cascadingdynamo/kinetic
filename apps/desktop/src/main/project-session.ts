@@ -661,11 +661,16 @@ export class ProjectSession {
    */
   noteWrite(): number {
     this.ownWrites = ++this.writes;
-    if (!this.closed && !this.gone) {
-      this.changed.add("project.json");
-      this.schedule();
-    }
+    this.lookAgain();
     return this.writes;
+  }
+
+  /** Reads the project again soon, whatever the watch says: it names only the folder when one
+      comes back with an asset's file in it. */
+  lookAgain(): void {
+    if (this.closed || this.gone) return;
+    this.changed.add("project.json");
+    this.schedule();
   }
 
   private readonly closing = new AbortController();

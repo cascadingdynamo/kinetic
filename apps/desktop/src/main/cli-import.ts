@@ -17,10 +17,11 @@ import {
   type StoredSettings,
 } from "../shared/agent-access.js";
 import { DraftError, draftRefusal, readDraft } from "./agent-drafts.js";
-import { type BroughtIn, bringIn, namedFiles } from "./agent-import.js";
+import { type BroughtIn, bringIn, namedFiles, starterFonts } from "./agent-import.js";
 import { NO_REQUEST, workModeOf } from "./agent-work-mode.js";
 import { type ApplyResult, applyCalls, type SeenCheck } from "./cli-apply.js";
 import { assetOf } from "./mcp/tools/import.js";
+import type { ResourceFolder } from "./starter-font.js";
 
 type Done = BroughtIn & { snapshot?: Snapshot };
 type Failed = Extract<BroughtIn, { ok: false }>;
@@ -44,6 +45,9 @@ export async function runImport(
   o: {
     agent: string;
     request?: string;
+    /** Starter fonts to add too, by name, and where their files are. */
+    fonts: readonly string[];
+    folderOf: ResourceFolder;
     draft: boolean;
     stored(): Promise<StoredSettings>;
     signal: AbortSignal;
@@ -96,7 +100,9 @@ export async function runImport(
     () => (may.access === "allowed" ? null : may.refusal),
     given,
   );
-  if (ready.length === 0) return { ...none(noneOf(refused)), refused, whole: false };
+  const fonts = starterFonts(o.fonts);
+  if (ready.length === 0 && fonts.length === 0)
+    return { ...none(noneOf(refused)), refused, whole: false };
   const needs: AgentAccessCategory[] = ready.some((f) => f.place !== null)
     ? ["editing", "outsideFiles"]
     : ["editing"];
@@ -107,6 +113,8 @@ export async function runImport(
   const r = await bringIn({
     project: dir,
     given: ready,
+    fonts,
+    folderOf: o.folderOf,
     signal,
     progress,
     still,

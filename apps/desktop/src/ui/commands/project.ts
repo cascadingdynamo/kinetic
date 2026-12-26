@@ -1,6 +1,6 @@
 /**
- * The project commands: new, open, open recent, close, show the folder, retry a failed save. The
- * palette draws the recent ones through the recent projects provider (it claims
+ * The project commands: new, open, open recent, close, show the folder, find a missing file, retry
+ * a failed save. The palette draws the recent ones through the recent projects provider (it claims
  * `file.openRecent.*`), registered and removed with them.
  */
 
@@ -9,6 +9,7 @@ import { t, userText } from "../../shared/strings/index.js";
 import { exportCommand } from "../exporting/export-command.js";
 import { copyFrameCommand, saveFrameCommand } from "../exporting/save-frame.js";
 import { retrySave, unsavedCount } from "../history.js";
+import { findFileCommand } from "../import-files.js";
 import { registerCommandFamily } from "../palette/commands-provider.js";
 import {
   chooseAndOpenProject,
@@ -71,6 +72,7 @@ export function registerProjectCommands(): () => void {
     exportCommand(),
     saveFrameCommand(),
     copyFrameCommand(),
+    findFileCommand(),
     {
       id: "file.close",
       get title() {

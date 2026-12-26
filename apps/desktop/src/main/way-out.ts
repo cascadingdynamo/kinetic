@@ -74,10 +74,10 @@ async function isExact(link: string, text: string): Promise<boolean> {
 }
 
 /** `readlink` that asks the disk once for each path: for many files in the same folders. */
-export function readlinkOnce(): Readlink {
+export function readlinkOnce(read: Readlink = readlink): Readlink {
   const asked = new Map<string, Promise<string>>();
   return (p) => {
-    const answer = asked.get(p) ?? readlink(p);
+    const answer = asked.get(p) ?? read(p);
     asked.set(p, answer);
     return answer;
   };
