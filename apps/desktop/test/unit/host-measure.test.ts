@@ -9,10 +9,10 @@ import {
   sampleAtFrame,
 } from "@kinetic/engine";
 import type { Project } from "@kinetic/project";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { packReading, soundCheck } from "../../src/shared/sound-check.js";
 import { MAX_REPLY_BYTES } from "../../src/shared/worker-messages.js";
-import type { HostJob, HostReply } from "../../src/worker/protocol.js";
+import { HEARTBEAT_INTERVAL_MS, type HostJob, type HostReply } from "../../src/worker/protocol.js";
 import { pieceOf, soundWorker, wavFile, wavSample } from "../helpers/sound-bytes.js";
 
 const FPS = 30;
@@ -43,13 +43,14 @@ const soundOf = (clips: Clip[], durationFrames: number) => {
 type Sound = ReturnType<typeof soundOf>;
 
 let replies: HostReply[] = [];
+let firstProgress: PromiseWithResolvers<void>;
 let give: (job: HostJob) => void;
 let started = 0;
 let ended = 0;
 let hangs = false;
 const measure = (sound: Sound, stallTimeoutMs = 5000) =>
   give({ type: "measure", jobId: 1, sound, fps: FPS, assets, stallTimeoutMs });
-const last = () => replies.filter((r) => r.type !== "heartbeat").at(-1);
+const last = () => replies.at(-1);
 const answer = async (sound: Sound, stallTimeoutMs?: number) => {
   measure(sound, stallTimeoutMs);
   await vi.waitFor(() => expect(last()?.type).toMatch(/measured|fatal/), 5000);
@@ -60,8 +61,11 @@ const answer = async (sound: Sound, stallTimeoutMs?: number) => {
   return last();
 };
 beforeEach(async () => {
+  // Each import starts a heartbeat that would otherwise keep running in the next test.
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   vi.resetModules();
   replies = [];
+  firstProgress = Promise.withResolvers<void>();
   started = 0;
   ended = 0;
   hangs = false;
@@ -88,7 +92,10 @@ beforeEach(async () => {
       onJob: (cb: typeof give) => {
         give = cb;
       },
-      reply: (m: HostReply) => replies.push(m),
+      reply: (m: HostReply) => {
+        if (m.type !== "heartbeat") replies.push(m);
+        if (m.type === "measuring") firstProgress.resolve();
+      },
       sound: async (_: number, asset: string, at: number, length: number) => {
         await new Promise((go) => setImmediate(go));
         const file = files[asset];
@@ -100,6 +107,7 @@ beforeEach(async () => {
   await import("../../src/host/host.js");
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -200,11 +208,12 @@ const mostlyEmpty = () => {
 };
 
 it("lets the page breathe where no clip plays, and tells how far it is", async () => {
+  vi.useRealTimers();
   const sound = mostlyEmpty();
   let turns = 0;
   const turn = setInterval(() => turns++, 0);
+  onTestFinished(() => clearInterval(turn));
   await answer(sound);
-  clearInterval(turn);
   const told = replies.flatMap((r) => (r.type === "measuring" ? [r] : []));
   expect(told.length).toBeGreaterThan(10);
   expect(turns).toBeGreaterThan(10);
@@ -215,13 +224,13 @@ it("lets the page breathe where no clip plays, and tells how far it is", async (
 });
 
 it("hears a cancel where no clip plays, and says nothing more", async () => {
+  const job = vi.spyOn(await import("../../src/host/measure.js"), "measureSound");
   measure(mostlyEmpty());
-  await vi.waitFor(() => expect(last()).toMatchObject({ type: "measuring" }));
+  await firstProgress.promise;
   give({ type: "cancel", jobId: 1 });
-  const told = replies.length;
-  await new Promise((done) => setTimeout(done, 50));
-  expect(replies).toHaveLength(told);
-  expect(last()?.type).toBe("measuring");
+  vi.advanceTimersByTime(HEARTBEAT_INTERVAL_MS);
+  await expect(job.mock.results[0]?.value).rejects.toMatchObject({ name: "AbortError" });
+  expect(replies.map((r) => r.type)).toEqual(["ready", "measuring"]);
   expect(ended).toBe(started);
 });
 
