@@ -118,6 +118,29 @@ it("names a damaged sound even when another file is missing", async () => {
   });
 });
 
+function withOutside(...ids: string[]) {
+  const clips = ["outside", ...ids].map((asset) => ({ asset, from: 0, duration: 1 }));
+  const made = projectOf(clips, 1);
+  const assets = made.json.assets.map((a) =>
+    a.id === "outside" ? { ...a, path: "../outside.wav" } : a,
+  );
+  writeFileSync(join(made.dir, "project.json"), JSON.stringify({ ...made.json, assets }));
+  return made;
+}
+
+it("keeps the path refusal and lists the other unusable sounds just once", async () => {
+  const made = withOutside("bad", "gone");
+  writeFileSync(made.file("bad"), "not a sound");
+  const got = await measure(made.dir);
+  expect(got.check).toBeUndefined();
+  expect(got.problems).toMatchObject([
+    { code: "schema", message: expect.stringMatching(/inside.*outside\.wav/) },
+    { code: "missing-asset-file", message: expect.stringContaining("gone.wav") },
+    { code: "unreadable-asset-file", message: expect.stringContaining("bad.wav") },
+  ]);
+  expect(JSON.stringify(got)).not.toContain(made.dir);
+});
+
 it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   "names a sound it can stat but can't open, and measures once access returns",
   async () => {
@@ -138,6 +161,15 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
         ],
       });
       expect(JSON.stringify(got)).not.toContain(made.dir);
+      const mixed = withOutside("beat");
+      linkSync(file, mixed.file("beat"));
+      expect((await measure(mixed.dir)).problems).toMatchObject([
+        { code: "schema", message: expect.stringMatching(/inside.*outside\.wav/) },
+        {
+          code: "unreadable-asset-file",
+          message: expect.stringMatching(/beat\.wav.*permission denied/i),
+        },
+      ]);
     } finally {
       chmodSync(file, 0o600);
     }

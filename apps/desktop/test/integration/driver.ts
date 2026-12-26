@@ -19,6 +19,7 @@ import {
   reportDriverStart,
   tellGpuExits,
 } from "../helpers/driver-start.js";
+import { peakMemory } from "../helpers/sample-memory.js";
 
 type Cmd =
   | { id: number; cmd: "test-video"; page: string }
@@ -50,7 +51,7 @@ type Cmd =
       dir: string;
       /** Stops it at the first progress. */
       abort?: boolean;
-      /** Looks at the page's memory all the time. */
+      /** Samples the page's memory at most 20 times a second. */
       memory?: boolean;
     }
   | { id: number; cmd: "during-export"; dir: string; out: string; script: string }
@@ -300,7 +301,6 @@ app.whenReady().then(async () => {
         const ac = new AbortController();
         const page = () => memoryInUse(["Tab"]);
         const initial = c.memory ? await page() : 0;
-        let peak = initial;
         const started = Date.now();
         const measuring = host
           .measureSound(await loadProjectFolder(c.dir), {
@@ -318,11 +318,7 @@ app.whenReady().then(async () => {
               ms: Date.now() - started,
             }),
           );
-        let over = !c.memory;
-        void measuring.then(() => {
-          over = true;
-        });
-        while (!over) peak = Math.max(peak, await page());
+        const peak = c.memory ? await peakMemory(measuring, initial, page) : 0;
         return { ...(await measuring), progress, initial, peak };
       }
       case "during-export": {

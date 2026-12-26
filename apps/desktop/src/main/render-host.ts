@@ -50,7 +50,6 @@ import {
   withCrashes,
 } from "../shared/render-recovery.js";
 import { type SoundCheck, soundCheck, soundKey } from "../shared/sound-check.js";
-import { exportSoundProblems } from "../shared/sound-words.js";
 import { MAX_REPLY_BYTES, pictureOf, validPng } from "../shared/worker-messages.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
 import type {
@@ -103,6 +102,7 @@ import { freeBytes, RESERVE } from "./free-space.js";
 import { HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { HeartbeatMonitor, ReopenTimer, RestartPolicy } from "./liveness.js";
 import { buildLoadPayload } from "./load-payload.js";
+import { measureChecks } from "./measure-checks.js";
 import { checkMp4, sampleReader } from "./mp4-check.js";
 import { whyNotThrough, whyNotWrite } from "./output-guard.js";
 import type { LoadedProject } from "./project-folder.js";
@@ -1371,23 +1371,9 @@ export class RenderHost {
       );
     const sound = soundOf(project);
     if (!sound) return { check: soundCheck(project, null), key: soundKey(project, {}) };
-    const heard = new Set(sound.items.map((item) => item.clipId));
-    const used = new Set(sound.items.map((item) => item.asset));
-    const wrong = [
-      ...problems.filter(
-        ({ code, clipId = "" }) =>
-          (code === "unknown-asset" || code === "asset-kind-mismatch") && heard.has(clipId),
-      ),
-      ...loadErrors.filter(({ asset }) => asset !== undefined && used.has(asset)),
-    ];
     const { stallTimeoutMs } = this.limits;
-    // The page can name missing files alongside damaged ones. Only the loader knows why access failed.
-    if (wrong.some(({ code }) => code !== "missing-asset-file")) {
-      const stalled = new Map<string, "slow">();
-      for (const id of p.silentSounds ?? []) if (used.has(id)) stalled.set(id, "slow");
-      wrong.push(...exportSoundProblems(project.assets, stalled, stallTimeoutMs / 1000, "measure"));
-      throw refused(wrong, true);
-    }
+    const { known, inspect } = measureChecks(p, project, sound, problems, stallTimeoutMs / 1000);
+    if (known.length && !inspect.size) throw refused(known, true);
     // a disk that is gone can keep this for good
     const sounds = await unlessStopped(exportSounds(p, stallTimeoutMs), signal);
     const key = soundKey(project, sounds.tokens);
@@ -1408,11 +1394,18 @@ export class RenderHost {
         signal,
         { sounds, onProgress },
       );
-      const r = await result;
+      const r = await result.catch((e: unknown) => {
+        if (!(e instanceof RenderBlockedError)) throw e;
+        // A refused path has no file to open. Keep the loader's reason instead of "missing".
+        const extra = e.problems.filter(
+          ({ path: [, index] }) =>
+            !known.length || (typeof index === "number" && inspect.has(index)),
+        );
+        throw refused([...known, ...extra], true);
+      });
+      if (known.length) throw refused(known, true);
       if (r.type !== "measured") throw new Error("render host sent an unexpected reply");
       return { check: soundCheck(project, r), key };
-    } catch (e) {
-      throw e instanceof RenderBlockedError ? refused(e.problems, true) : e;
     } finally {
       sounds.close();
     }

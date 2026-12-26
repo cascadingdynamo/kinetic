@@ -157,9 +157,13 @@ export class ExportMix {
         return await this.files.samples(asset, from, end);
       } catch (e) {
         if (!(e instanceof SoundError)) throw e;
-        const problem = e.problem === "missing" ? "changed" : e.problem;
-        if (problem !== "broken" && problem !== "unreadable")
+        // Only the decoder can confirm a damaged tail. A later disk failure loses the mix.
+        if (e.problem !== "broken") {
+          let problem: SoundProblem = e.problem;
+          if (problem === "missing") problem = "changed";
+          if (problem === "unreadable") problem = "unavailable";
           throw new BadSoundsError(new Map([[asset, problem]]));
+        }
         this.broken.set(asset, Math.min(end - 1, e.at ?? from));
       }
     }

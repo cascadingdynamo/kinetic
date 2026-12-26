@@ -2173,6 +2173,62 @@ it("says of a project.json that is only null what is wrong with it", async () =>
   expect(problems.map((x) => x.message)).toEqual(["Project must be a JSON object"]);
 });
 
+it.each(["missing", "s"])(
+  "refuses a heard clip's duplicate id, ignoring the muted clip's asset %s",
+  async (asset) => {
+    const jobs = measuringPage();
+    const other = { id: "c", name: "Unheard", asset, from: 0, duration: 1 };
+    const muted = { id: "m", name: "M", kind: "audio", muted: true, clips: [other] };
+    const p = changed((json) => ({ ...json, tracks: [muted, ...json.tracks] }));
+    expect((await refusal(p)).problems).toMatchObject([
+      { code: "duplicate-id", message: expect.stringContaining('"c"') },
+    ]);
+    expect(jobs).toEqual([]);
+  },
+);
+
+it("refuses duplicate heard assets, ignoring unrelated image duplicates", async () => {
+  const jobs = measuringPage();
+  const image = { id: "i", type: "image", path: "i.png" };
+  const p = changed((json) => ({
+    ...json,
+    assets: [image, image, ...json.assets, { id: "s", type: "audio", path: "other.wav" }],
+  }));
+  expect((await refusal(p)).problems).toMatchObject([
+    { code: "duplicate-id", message: expect.stringContaining('"s"') },
+  ]);
+  expect(jobs).toEqual([]);
+});
+
+it("asks the page about remaining sounds and keeps the loader's reason for an unsafe path", async () => {
+  const json = sounding({ durationFrames: 2 }).json as Doc;
+  const assets = ["../outside.wav", "bad.wav"].map((path, i) => ({
+    id: `s${i}`,
+    type: "audio",
+    path,
+  }));
+  const clips = assets.map(({ id: asset }, from) => ({ id: `c${from}`, asset, from, duration: 1 }));
+  const tracks = [{ ...json.tracks[0], clips }];
+  const dir = join(page.profile, "project");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "bad.wav"), "not a sound");
+  const p = await loadedFrom({ ...json, assets, tracks });
+  const seen: unknown[] = [];
+  page.run = async (jobId, job) => {
+    if (job.type !== "measure") throw new Error("unexpected job");
+    seen.push(await page.sound(jobId, "s0", 0, 0), await page.sound(jobId, "s1", 0, 0));
+    const bad = new Map([["s1", "unreadable"]] as const);
+    const problems = exportSoundProblems(job.assets, bad, 30, "measure");
+    page.says({ type: "fatal", jobId, message: "no", blocked: true, sounds: true, problems });
+  };
+  const { problems } = await refusal(p);
+  expect(problems).toMatchObject([
+    { code: "schema", message: expect.stringContaining("../outside.wav") },
+    { code: "unreadable-asset-file", message: expect.stringContaining("bad.wav") },
+  ]);
+  expect(seen).toEqual([{ reason: "missing" }, { reason: "read" }]);
+});
+
 it("says that a heard sound is outside the project folder, and no more", async () => {
   const jobs = measuringPage();
   const { json } = sounding();

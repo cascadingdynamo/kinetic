@@ -18,6 +18,8 @@ function why({ problem, at = 0, rate = 1, seconds = 5 }: SoundFailure): Sentence
       return say`its file is gone`;
     case "denied":
       return say`permission denied`;
+    case "unavailable":
+      return say`the file could no longer be read`;
     case "changed":
       return say`its file changed after the project was read`;
     case "slow":
@@ -43,7 +45,11 @@ export function soundProblems(
     const failure = failures.get(sources[asset.id] ?? "");
     if (!failure || known.some((p) => p.asset === asset.id)) return [];
     const { problem } = failure;
-    const lost = problem === "missing" || problem === "unreadable" || problem === "denied";
+    const lost =
+      problem === "missing" ||
+      problem === "unreadable" ||
+      problem === "denied" ||
+      problem === "unavailable";
     return [
       {
         severity: lost ? "error" : "warning",
@@ -68,6 +74,8 @@ const helps = (problem: SoundProblem, again: Sentence): Sentence => {
       return say`put it back or import it anew`;
     case "denied":
       return say`restore read access and ${again}`;
+    case "unavailable":
+      return say`check that the file is available in the project folder and ${again}`;
     case "unreadable":
     case "broken":
       return say`replace it with one that plays`;
