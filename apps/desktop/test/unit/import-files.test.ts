@@ -73,6 +73,14 @@ function put(path: string, bytes: Buffer | string): string {
   writeFileSync(full, bytes);
   return full;
 }
+const displaced = () => join(root, "displaced");
+/** Windows can move an open file aside but refuses a rename over it. */
+function replaceOpen(path: string, bytes: Buffer | string) {
+  const replacement = join(root, "replacement");
+  writeFileSync(replacement, bytes);
+  renameSync(path, displaced());
+  renameSync(replacement, path);
+}
 const names = (folder = "assets/images") =>
   existsSync(join(dir, folder)) ? readdirSync(join(dir, folder)).sort() : [];
 const fault = (code: string) => Object.assign(new Error(code), { code });
@@ -753,10 +761,7 @@ describe("publishing", () => {
         changed = which === "claim" ? at : temp;
         other = Buffer.alloc(readFileSync(changed).length, 7);
         if (which === "claim") writeFileSync(at, other);
-        else {
-          writeFileSync(temp + ".new", other);
-          renameSync(temp + ".new", temp);
-        }
+        else replaceOpen(temp, other);
         throw fault("EBUSY");
       },
       // A coarse clock cannot distinguish the two writes.
@@ -767,6 +772,7 @@ describe("publishing", () => {
       ),
     };
     const r = await bring([source("a.png")], { io });
+    if (which === "copy") expect(readFileSync(displaced())).toEqual(PNG);
     expect(r).toMatchObject({ ok: false, refusal: { code: "import.changed" } });
     expect(tries).toBe(1);
     expect(readFileSync(changed)).toEqual(other);
@@ -792,13 +798,13 @@ describe("publishing", () => {
         ),
         async rename(temp, path) {
           await REAL_IO.rename(temp, path);
-          writeFileSync(path + ".new", other);
-          utimesSync(path + ".new", 100, 100);
-          renameSync(path + ".new", path);
+          replaceOpen(path, other);
+          utimesSync(path, 100, 100);
           if (change === "ambiguous") throw fault("EIO");
         },
       };
       const r = await bring([source("a.png")], { io });
+      expect(readFileSync(displaced())).toEqual(PNG);
       expect(readFileSync(at)).toEqual(other);
       expect(r).toMatchObject({
         ok: false,
@@ -875,19 +881,20 @@ describe("after a kill", () => {
   it("keeps a file that replaces a stale claim while it is read", async () => {
     const mark = temp(999);
     put("assets/images/" + mark, "half");
-    const at = put("assets/images/old.png", "Kinetic import in progress: " + mark + "\n");
+    const claim = `Kinetic import in progress: ${mark}\n`;
+    const at = put("assets/images/old.png", claim);
     const io = opened(
       (path) => path === at,
       (file) => ({
         async read(into, pos) {
           const n = await file.read(into, pos);
-          writeFileSync(at + ".new", "theirs");
-          renameSync(at + ".new", at);
+          replaceOpen(at, "theirs");
           return n;
         },
       }),
     );
     expect(await bring([source("a.png")], { alive, io })).toMatchObject({ ok: true });
+    expect(readFileSync(displaced(), "utf8")).toBe(claim);
     expect(readFileSync(at, "utf8")).toBe("theirs");
     expect(names()).toEqual(["a.png", "old.png"]);
   });
