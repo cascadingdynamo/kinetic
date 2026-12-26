@@ -104,6 +104,19 @@ it("reads what the engine's meter does, with a picture missing, and names a soun
   });
 });
 
+it("names a damaged sound even when another file is missing", async () => {
+  const clips = ["gone", "bad"].map((asset) => ({ asset, from: 0, duration: 1 }));
+  const made = projectOf(clips, 1);
+  writeFileSync(made.file("bad"), "not a sound");
+  expect(await measure(made.dir)).toMatchObject({
+    error: { name: "RenderBlockedError" },
+    problems: [
+      { code: "missing-asset-file", path: ["assets", 0, "path"] },
+      { code: "unreadable-asset-file", path: ["assets", 1, "path"] },
+    ],
+  });
+});
+
 it("tells how far it is where no clip plays, stops at once, and then measures again", async () => {
   const made = projectOf([{ asset: "beat", from: 0, duration: 30 }], 3600 * FPS);
   writeFileSync(made.file("beat"), beats(1, SOUND_RATE).file);

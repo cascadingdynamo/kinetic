@@ -32,7 +32,11 @@ import { failureOf } from "../../src/main/mcp/export-file.js";
 import { refusalText } from "../../src/main/mcp/run-tool.js";
 import { exportTool } from "../../src/main/mcp/tools/export.js";
 import * as mp4 from "../../src/main/mp4-check.js";
-import { type LoadedProject, loadProjectFolder } from "../../src/main/project-folder.js";
+import {
+  type LoadedProject,
+  loadProjectFolder,
+  unreadableAsset,
+} from "../../src/main/project-folder.js";
 import { RenderHost } from "../../src/main/render-host.js";
 import { PreviewRecovery, RenderRecovery, recoveryFile } from "../../src/main/render-recovery.js";
 import * as waves from "../../src/main/waveform-files.js";
@@ -2179,6 +2183,49 @@ it("says that a heard sound is outside the project folder, and no more", async (
   expect(sounds).toBe(true);
   expect(problems.map((x) => x.message)).toEqual([
     'asset path must stay inside the project folder: "../s.wav" (asset "s")',
+  ]);
+  expect(jobs).toEqual([]);
+});
+
+it("names a missing sound alongside one outside the folder, leaving out unheard files", async () => {
+  const jobs = measuringPage();
+  const json = sounding({ durationFrames: 2 }).json as Doc;
+  const assets = ["../outside.wav", "gone.wav", "unused.wav"].map((path, i) => ({
+    id: `s${i}`,
+    type: "audio",
+    path,
+  }));
+  const clips = [0, 1].map((from) => ({ id: `c${from}`, asset: `s${from}`, from, duration: 1 }));
+  const tracks = [{ ...json.tracks[0], clips }];
+  const { problems } = await refusal(await loadedFrom({ ...json, assets, tracks }));
+  expect(problems).toMatchObject([
+    { code: "schema", asset: "s0", message: expect.stringContaining("../outside.wav") },
+    { code: "missing-asset-file", asset: "s1", message: expect.stringContaining("gone.wav") },
+  ]);
+  expect(jobs).toEqual([]);
+});
+
+it("keeps the loader's permission error and names only the stalled sounds that are heard", async () => {
+  const jobs = measuringPage();
+  const denied = unreadableAsset({ index: 0, id: "s", path: "s.wav" }, "EACCES");
+  const p = sounding();
+  const json = p.json as Doc;
+  const silentSounds = new Set(["late", "unused"]);
+  const assets = [
+    ...json.assets,
+    ...[...silentSounds].map((id) => ({ id, type: "audio", path: `${id}.wav` })),
+  ];
+  const clips = [{ id: "voice", asset: "late", from: 0, duration: 1 }];
+  const tracks = [...json.tracks, { id: "b", name: "B", kind: "audio", clips }];
+  const { problems } = await refusal({
+    ...p,
+    json: { ...json, assets, tracks },
+    problems: [denied],
+    silentSounds,
+  });
+  expect(problems).toMatchObject([
+    denied,
+    { code: "unreadable-asset-file", message: expect.stringMatching(/late\.wav.*measure again/) },
   ]);
   expect(jobs).toEqual([]);
 });

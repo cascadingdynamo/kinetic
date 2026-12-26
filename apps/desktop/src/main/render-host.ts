@@ -50,6 +50,7 @@ import {
   withCrashes,
 } from "../shared/render-recovery.js";
 import { type SoundCheck, soundCheck, soundKey } from "../shared/sound-check.js";
+import { exportSoundProblems } from "../shared/sound-words.js";
 import { MAX_REPLY_BYTES, pictureOf, validPng } from "../shared/worker-messages.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
 import type {
@@ -1377,14 +1378,16 @@ export class RenderHost {
         ({ code, clipId = "" }) =>
           (code === "unknown-asset" || code === "asset-kind-mismatch") && heard.has(clipId),
       ),
-      // the page finds a file that is gone or can't be read itself, but not that its path is refused
-      ...loadErrors.filter(
-        ({ code, asset = "" }) =>
-          code !== "missing-asset-file" && code !== "unreadable-asset-file" && used.has(asset),
-      ),
+      ...loadErrors.filter(({ asset }) => asset !== undefined && used.has(asset)),
     ];
-    if (wrong.length > 0) throw refused(wrong, true);
     const { stallTimeoutMs } = this.limits;
+    // The page can name missing files alongside damaged ones. Only the loader knows why access failed.
+    if (wrong.some(({ code }) => code !== "missing-asset-file")) {
+      const stalled = new Map<string, "slow">();
+      for (const id of p.silentSounds ?? []) if (used.has(id)) stalled.set(id, "slow");
+      wrong.push(...exportSoundProblems(project.assets, stalled, stallTimeoutMs / 1000, "measure"));
+      throw refused(wrong, true);
+    }
     // a disk that is gone can keep this for good
     const sounds = await unlessStopped(exportSounds(p, stallTimeoutMs), signal);
     const key = soundKey(project, sounds.tokens);
