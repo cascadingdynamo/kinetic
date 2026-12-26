@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { mixSound, resolveSound, SOUND_RATE, SoundMeter, sampleAtFrame } from "@kinetic/engine";
 import type { Project } from "@kinetic/project";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { type SoundCheck, soundCheck } from "../../src/shared/sound-check.js";
+import { packReading, type SoundCheck, soundCheck } from "../../src/shared/sound-check.js";
 import { beats } from "../helpers/beats.js";
 import { type Driver, removeTestDir, startDriver } from "./electron-harness.js";
 
@@ -92,7 +92,7 @@ it("reads what the engine's meter does, with a picture missing, and names a soun
   );
   const meter = new SoundMeter(FPS);
   meter.add(uncut.left, uncut.right);
-  const want = soundCheck(made.json, { reading: meter.finish(), broken: [] });
+  const want = soundCheck(made.json, { reading: packReading(meter.finish()), broken: [] });
   expect(want.sound?.clipped.count).toBeGreaterThan(0);
   expect(want.sound?.silent.stretches).toEqual([{ from_frame: 60, to_frame: 89 }]);
   const got = await measure(made.dir);

@@ -39,8 +39,8 @@ const STUCK_TICKS = 100;
 /** What main's `reason` for giving no bytes says of the sound. */
 export const problemOf = (reason: PieceFailure) => (reason === "read" ? "unreadable" : reason);
 
-/** `broken`: the decoder found damage at sample `at`. `unavailable`: a mix lost access after opening. */
-export type SoundProblem = ReturnType<typeof problemOf> | "broken" | "unavailable";
+/** `broken`: the decoder could go no further from sample `at`. */
+export type SoundProblem = ReturnType<typeof problemOf> | "broken";
 
 export class SoundError extends Error {
   constructor(

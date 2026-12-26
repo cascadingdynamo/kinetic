@@ -171,6 +171,6 @@ export async function readSoundPiece(
   } catch (e) {
     const error = e instanceof LinkReadError ? e.cause : e;
     if (readDenied((error as NodeJS.ErrnoException | null)?.code)) return { reason: "denied" };
-    return { reason: isAbsent(e) ? "missing" : "read" };
+    return { reason: isAbsent(error) ? "missing" : "unavailable" };
   }
 }

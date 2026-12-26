@@ -19,7 +19,7 @@ function why({ problem, at = 0, rate = 1, seconds = 5 }: SoundFailure): Sentence
     case "denied":
       return say`permission denied`;
     case "unavailable":
-      return say`the file could no longer be read`;
+      return say`its file couldn't be read`;
     case "changed":
       return say`its file changed after the project was read`;
     case "slow":

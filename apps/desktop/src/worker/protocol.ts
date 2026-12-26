@@ -207,6 +207,12 @@ export interface BrokenSound {
   frame: number;
 }
 
+/** Each stretch is two consecutive numbers, its first frame and the first frame after it. */
+export type PackedReading = Omit<SoundReading, "silent" | "clipped"> & {
+  silent: number[];
+  clipped: number[];
+};
+
 /** The most cells in one labelled strip, counting both sides of a comparison. */
 export const MAX_CELLS = 16;
 
@@ -421,7 +427,7 @@ export type HostReply =
   | { type: "heard"; jobId: number; silent: boolean; unlike: number[] }
   /** Seconds of the sound, at most ten times a second. */
   | { type: "measuring"; jobId: number; done: number; total: number }
-  | { type: "measured"; jobId: number; reading: SoundReading; broken: BrokenSound[] }
+  | { type: "measured"; jobId: number; reading: PackedReading; broken: BrokenSound[] }
   /** `png` is null only for a compare job without pairs; `prints` only from a compare job. */
   | { type: "strip"; jobId: number; png: Uint8Array | null; prints?: Uint8Array }
   /** One frame of `pairs` at its own size: as drawn from an export job, as decoded from a compare

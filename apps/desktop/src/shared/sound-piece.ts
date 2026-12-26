@@ -3,7 +3,7 @@ import type { ReadableSound } from "./readable-sounds.js";
 /** The most bytes of a sound file one ask may name. */
 export const MAX_SOUND_PIECE = 1_048_576;
 
-export type PieceFailure = "missing" | "changed" | "read" | "denied" | "slow";
+export type PieceFailure = "missing" | "changed" | "read" | "denied" | "unavailable" | "slow";
 
 /**
  * Main's answer to a page that asks for `length` bytes of a sound from `position` (0 bytes: only
@@ -12,7 +12,8 @@ export type PieceFailure = "missing" | "changed" | "read" | "denied" | "slow";
  * also says which kind of sound it is, which of its sound tracks to play (from 0), and whether an
  * edit list says where in it the sound starts (`edited`). `noted`: the seconds it took off for
  * Apple's note of the lead-in, if it could read one.
- * `denied`: the system refused read access. `read`: Kinetic can't read this sound or part of it.
+ * `denied`: the system refused read access. `unavailable`: a disk operation failed.
+ * `read`: Kinetic can't read this sound or part of it.
  * `slow`, for an export or measurement: its disk gives nothing any more. Null: the project was
  * closed or the job has ended.
  */

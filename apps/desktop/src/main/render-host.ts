@@ -1359,9 +1359,13 @@ export class RenderHost {
     const refused = (problems: Problem[], sounds: boolean) =>
       new RenderBlockedError(problems, p.json, sounds, "The sound can't be measured");
     if (signal?.aborted) throw abortError();
-    const loadErrors = p.problems.filter((x) => x.severity === "error");
-    // a file that is only `null` was read, and validating says what is wrong with it
-    if (p.json === null && loadErrors.length > 0) throw refused(p.problems, false);
+    // A literal null reaches the component build. Only a read or parse error replaces validation.
+    if (p.json === null) {
+      const errors = p.problems.filter(
+        (x) => x.severity === "error" && x.code !== "component-build",
+      );
+      if (errors.length) throw refused(errors, false);
+    }
     const { project, problems } = validateProject(p.json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
     // which components there are only the worker knows
     if (!project)

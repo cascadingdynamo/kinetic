@@ -1,7 +1,12 @@
 import type { SoundReading } from "@kinetic/engine";
 import type { Project } from "@kinetic/project";
 import { expect, it } from "vitest";
-import { soundCheck, soundCheckSchema, soundKey } from "../../src/shared/sound-check.js";
+import {
+  packReading,
+  soundCheck,
+  soundCheckSchema,
+  soundKey,
+} from "../../src/shared/sound-check.js";
 
 const clip = { id: "c", asset: "s", from: 0, duration: 60, volume: 0.5 };
 const project = (o: { clip?: object; track?: object; settings?: object; tracks?: object[] } = {}) =>
@@ -24,15 +29,19 @@ const project = (o: { clip?: object; track?: object; settings?: object; tracks?:
       ...(o.tracks ?? []),
     ],
   }) as unknown as Project;
-const reading = (o: Partial<SoundReading> = {}): SoundReading => ({
-  loudness: -15.849,
-  truePeak: { level: -0.35001, frame: 12 },
-  silent: [],
-  clipped: [],
-  ...o,
-});
-const answer = (o?: Partial<SoundReading>) => {
-  const check = soundCheck(project(), { reading: reading(o), broken: [] });
+const reading = (o: Partial<SoundReading> = {}) =>
+  packReading({
+    loudness: -15.849,
+    truePeak: { level: -0.35001, frame: 12 },
+    silent: [],
+    clipped: [],
+    ...o,
+  });
+const answer = (o?: Partial<SoundReading>, durationFrames = 90) => {
+  const check = soundCheck(project({ settings: { durationFrames } }), {
+    reading: reading(o),
+    broken: [],
+  });
   expect(soundCheckSchema.parse(check)).toEqual(check);
   return check;
 };
@@ -54,11 +63,11 @@ it("rounds to one decimal, and never to -0", () => {
 
 it("gives every stretch in time order, each with its last frame", () => {
   const many = Array.from({ length: 50 }, (_, i) => ({ start: 3 * i, end: 3 * i + 2 }));
-  const { sound } = answer({ silent: [{ start: 4, end: 5 }], clipped: many });
+  const { sound } = answer({ silent: [{ start: 5, end: 6 }], clipped: many }, 150);
   expect(sound?.silent).toEqual({
     count: 1,
     frames: 1,
-    stretches: [{ from_frame: 4, to_frame: 4 }],
+    stretches: [{ from_frame: 5, to_frame: 5 }],
   });
   expect(sound?.clipped).toMatchObject({ count: 50, frames: 100 });
   expect(sound?.clipped.stretches).toEqual(
@@ -76,6 +85,17 @@ it("tells no sound from digital silence", () => {
     true_peak: null,
     silent: { count: 1, frames: 90 },
   });
+});
+
+it("keeps exact frame numbers for sparse readings past 32 bits", () => {
+  const start = 2 ** 33 + 1;
+  const measured = {
+    reading: reading({ silent: [{ start: 0, end: start }], clipped: [{ start, end: start + 4 }] }),
+    broken: [],
+  };
+  const { sound } = soundCheck(project({ settings: { durationFrames: start + 4 } }), measured);
+  expect(sound?.silent.stretches).toEqual([{ from_frame: 0, to_frame: start - 1 }]);
+  expect(sound?.clipped.stretches).toEqual([{ from_frame: start, to_frame: start + 3 }]);
 });
 
 it("names a clip whose sound broke off, by its own name or its file's", () => {

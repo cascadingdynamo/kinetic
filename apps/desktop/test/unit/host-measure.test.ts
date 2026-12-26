@@ -1,7 +1,17 @@
 /** The render page's `measure` job: its real mix and meter over sounds made here. Main's side:
     render-failures.test.ts. In the app: integration/measure-sound.test.ts. */
-import { mixSound, resolveSound, SOUND_RATE, SoundMeter, sampleAtFrame } from "@kinetic/engine";
+import {
+  jsonBytes,
+  mixSound,
+  resolveSound,
+  SOUND_RATE,
+  SoundMeter,
+  sampleAtFrame,
+} from "@kinetic/engine";
+import type { Project } from "@kinetic/project";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { packReading, soundCheck } from "../../src/shared/sound-check.js";
+import { MAX_REPLY_BYTES } from "../../src/shared/worker-messages.js";
 import type { HostJob, HostReply } from "../../src/worker/protocol.js";
 import { pieceOf, soundWorker, wavFile, wavSample } from "../helpers/sound-bytes.js";
 
@@ -113,14 +123,48 @@ it("reads what the meter does of the whole mix at once, before it is cut off", a
   const reading = meter.finish();
   expect(reading.clipped.length).toBeGreaterThan(0);
   expect(reading.silent).toHaveLength(1);
-  expect(await answer(sound)).toEqual({ type: "measured", jobId: 1, reading, broken: [] });
+  expect(await answer(sound)).toEqual({
+    type: "measured",
+    jobId: 1,
+    reading: packReading(reading),
+    broken: [],
+  });
 });
 
 it("reads digital silence", async () => {
   files.quiet = wavFile(RATE, { rate: RATE }).fill(0, 44);
   expect(await answer(soundOf([{ asset: "quiet", from: 0, duration: 30 }], 45))).toMatchObject({
-    reading: { loudness: null, truePeak: null, silent: [{ start: 0, end: 45 }], clipped: [] },
+    reading: { loudness: null, truePeak: null, silent: [0, 45], clipped: [] },
   });
+});
+
+it("fits three hours of alternate clipped frames at 240 fps in one reply", async () => {
+  const durationFrames = 3 * 3600 * 240;
+  const count = durationFrames / 2;
+  // Run the real job and reply with a long reading, without mixing hours of audio.
+  const { SoundMeter } = await import("@kinetic/engine");
+  vi.spyOn(SoundMeter.prototype, "finish").mockReturnValue({
+    loudness: null,
+    truePeak: { level: 1, frame: 0 },
+    silent: [],
+    clipped: Array.from({ length: count }, (_, i) => ({ start: i * 2, end: i * 2 + 1 })),
+  });
+  const clip = { asset: "a", from: 0, duration: 1 };
+  const reply = await answer(soundOf([clip], 1));
+  expect.assert(reply?.type === "measured");
+  expect(jsonBytes(reply, MAX_REPLY_BYTES)).toBeLessThanOrEqual(MAX_REPLY_BYTES);
+  const project = {
+    settings: { fps: 240, durationFrames },
+    tracks: [{ kind: "audio", clips: [{ ...clip, id: "c0" }] }],
+  } as Project;
+  const found = soundCheck(project, reply).sound?.clipped;
+  expect(found?.count).toBe(count);
+  expect(found?.frames).toBe(count);
+  expect(
+    found?.stretches.every(
+      ({ from_frame, to_frame }, i) => from_frame === i * 2 && to_frame === i * 2,
+    ),
+  ).toBe(true);
 });
 
 it("names every sound that can't be used, and gives no numbers", async () => {
@@ -139,7 +183,7 @@ it("measures a sound that breaks off as an export plays it, and says where", asy
   expect(await answer(soundOf([{ asset: "cut", from: 0, duration: 90 }], 90))).toMatchObject({
     type: "measured",
     // its last sample is heard a little into frame 30, as every sound that is mixed from 44,100 Hz
-    reading: { silent: [{ start: 31, end: 90 }] },
+    reading: { silent: [31, 90] },
     broken: [{ clipId: "c0", asset: "cut", frame: 30 }],
   });
 });

@@ -276,7 +276,7 @@ describe("a file that isn't the same one any more", () => {
   });
 
   it.each([
-    ["EIO", "read"],
+    ["EIO", "unavailable"],
     ["EACCES", "denied"],
     ["EPERM", "denied"],
   ])("%s while it is checked isn't remembered as the file's own fault", async (code, reason) => {
@@ -307,8 +307,8 @@ describe("a file that isn't the same one any more", () => {
     expect(await ask(token, 44, 2)).toEqual({ reason: "denied" });
   });
 
-  it.each(["disk error", "link outside"])(
-    "stops the mix after a later read fails (%s), without calling the recording damaged",
+  it.each(["open", "header", "later read", "link outside"])(
+    "stops the mix and advises retry after losing access (%s)",
     async (failure) => {
       writeFileSync(file, wavFile(4 * 48_000, { rate: 48_000, channels: 2 }));
       const token = await tokenOf();
@@ -324,15 +324,18 @@ describe("a file that isn't the same one any more", () => {
       };
       const mix = new ExportMix({ items: [item], start: 0, length }, source);
       try {
-        await mix.open();
-        expect(await mix.next(length)).not.toBeNull();
-        if (failure === "disk error")
-          await nextRead(() => Promise.reject(Object.assign(new Error(file), { code: "EIO" })));
-        else vi.mocked(readlink).mockResolvedValueOnce(join(home, "outside"));
-        const rest = async () => {
+        const diskError = Object.assign(new Error(file), { code: "EIO" });
+        const read = async () => {
+          if (failure === "open") vi.mocked(open).mockRejectedValueOnce(diskError);
+          if (failure === "header") await nextRead(() => Promise.reject(diskError));
+          await mix.open();
+          expect(await mix.next(length)).not.toBeNull();
+          if (failure === "later read") await nextRead(() => Promise.reject(diskError));
+          if (failure === "link outside")
+            vi.mocked(readlink).mockResolvedValueOnce(join(home, "outside"));
           while (await mix.next(length));
         };
-        const error = await rest().catch((e: unknown) => e);
+        const error = await read().catch((e: unknown) => e);
         expect.assert(error instanceof BadSoundsError);
         for (const job of ["export", "measure"] as const) {
           const assets = [{ id: "tone", path: "audio/tone.wav" }];
@@ -342,6 +345,7 @@ describe("a file that isn't the same one any more", () => {
           expect(problem?.message).not.toContain(home);
           expect(problem?.message).not.toMatch(/replace/i);
         }
+        if (failure === "open" || failure === "header") await mix.open();
       } finally {
         mix.close();
       }

@@ -1,5 +1,6 @@
 /** Measures a project's sound: the mix an export would make, fed to the engine's meter. */
 import { SOUND_RATE, SoundMeter } from "@kinetic/engine";
+import { packReading } from "../shared/sound-check.js";
 import { release } from "../shared/sound-reader.js";
 import type { HostJob, HostReply } from "../worker/protocol.js";
 import { breather } from "./breathe.js";
@@ -35,7 +36,7 @@ export async function measureSound(
       if (await breathe()) onProgress(done / SOUND_RATE, sound.length / SOUND_RATE);
     }
     signal.throwIfAborted();
-    return { reading: meter.finish(), broken: mix.brokenOff(fps) };
+    return { reading: packReading(meter.finish()), broken: mix.brokenOff(fps) };
   } finally {
     signal.removeEventListener("abort", stop);
     limit.disarm();

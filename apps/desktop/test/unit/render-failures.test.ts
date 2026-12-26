@@ -1979,7 +1979,7 @@ const READING = {
   loudness: -20.04,
   truePeak: { level: -3.21, frame: 1 },
   silent: [],
-  clipped: [{ start: 1, end: 3 }],
+  clipped: [1, 3],
 };
 /** A page that measures, and the jobs it got. */
 const measuringPage = () => {
@@ -2171,6 +2171,42 @@ const loadedFrom = (json: unknown) => {
 it("says of a project.json that is only null what is wrong with it", async () => {
   const { problems } = await refusal(await loadedFrom(null));
   expect(problems.map((x) => x.message)).toEqual(["Project must be a JSON object"]);
+});
+
+it("reports a literal null even when a component also fails to build", async () => {
+  const p = await loadProjectFolder(page.profile, {
+    bytes: Buffer.from("null"),
+    bundle: async () => ({
+      code: null,
+      files: [],
+      problems: [{ severity: "error", code: "component-build", message: say`bad build`, path: [] }],
+    }),
+  });
+  expect((await refusal(p)).problems.map((x) => x.message)).toEqual([
+    "Project must be a JSON object",
+  ]);
+});
+
+it("keeps the parser's own error when project.json is invalid", async () => {
+  const p = await loadProjectFolder(page.profile, { bytes: Buffer.from("{") });
+  expect((await refusal(p)).problems).toMatchObject([{ code: "json-syntax" }]);
+});
+
+it.each([[0], [0, 0], [-1, 1], [1, 0], [0, 1.5], [0, 4], [1, 2, 0, 3]].map((clipped) => [clipped]))(
+  "rejects malformed frame pairs before using a measurement (%j)",
+  async (clipped) => {
+    page.run = (jobId) =>
+      page.says({ type: "measured", jobId, reading: { ...READING, clipped }, broken: [] });
+    await expect(host.measureSound(changed(same))).rejects.toThrow(/invalid.*stretch/i);
+  },
+);
+
+it("still caps the entire measurement before reading the stretches", async () => {
+  const { value, reads } = countedShared(SHARED_LEVELS);
+  page.run = (jobId) =>
+    page.says({ type: "measured", jobId, reading: { ...READING, clipped: value }, broken: [] });
+  await expect(host.measureSound(changed(same))).rejects.toThrow(/reply too large/);
+  expect(reads()).toBeLessThan(1000);
 });
 
 it.each(["missing", "s"])(
