@@ -4,10 +4,11 @@
  * keyboard alone. Choosing one copies its file with its licence and draws the words in it; one
  * Undo takes it back, Redo and choosing it again use the file that is there. Its keys are no
  * shortcuts while the list is open, and in a narrow Inspector both field and list stay inside.
+ * While a slow disk copies one, the field shows it, and the font before can be chosen again.
  */
 import { copyFileSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { INTEGRATION_TIMEOUT_MS, slowWritesMs } from "../helpers/test-timeouts.js";
 import { type AppHarness, clickOn, INPUT_WAIT_MS, press, tabInto } from "./app-harness.js";
 import { previewCanvas } from "./preview-pixel.js";
@@ -17,6 +18,8 @@ import { STORE, TL, timelineWindows } from "./timeline-window.js";
 const slow = Number(process.env.KINETIC_SLOW_IO || 0);
 /** A font's copy (36 file steps) and the change that follows it, on the slow disk. */
 const copied = { timeoutMs: INPUT_WAIT_MS + slowWritesMs(3, slow) };
+/** Each file step of a copy that is still under way while another font is chosen: about 7 s. */
+const COPY_SLOW = 200;
 const { project, openTimeline } = timelineWindows();
 const DOC = `${STORE}.project.load.project`;
 const CONTENT = '[data-panel-body="inspector"] [data-inspector-section="inspector.content"]';
@@ -131,6 +134,47 @@ describe("the starter fonts in the Inspector", () => {
       ANTON,
     ]);
     expect(await a.ui(`${STORE}.clipErrors.length`)).toBe(0);
+  });
+
+  it("shows one still being copied as chosen, and the font before can be chosen again", {
+    timeout: INTEGRATION_TIMEOUT_MS + slowWritesMs(10, Math.max(slow, COPY_SLOW)),
+  }, async () => {
+    const text = { id: "c", component: "Text", from: 0, duration: 60 };
+    const doc = timelineProject([
+      {
+        id: "main",
+        name: "Main",
+        kind: "visual",
+        clips: [{ ...text, props: { text: "Hi", font: "f" } }],
+      },
+    ]);
+    const dir = project({
+      ...doc,
+      assets: [{ id: "f", type: "font", path: "assets/fonts/Inter-Bold.ttf" }],
+    });
+    vi.stubEnv("KINETIC_SLOW_IO", String(Math.max(slow, COPY_SLOW)));
+    const a = await openTimeline(dir).finally(() => vi.unstubAllEnvs());
+    await run(a, "window.show.inspector");
+    await a.ui(`window.__kineticTest.selection.set({ clips: ["c"], keyframes: [] })`);
+    await a.waitFor(`!!${S} && ${LABELS}.includes("Anton")`);
+    const shown = `${S}.selectedOptions[0].textContent`;
+
+    await clickOn(a, FIELD);
+    await a.waitFor(OPEN);
+    await clickOn(a, option("Anton"));
+    await a.waitFor(`!${OPEN} && ${shown} === "Anton"`);
+    expect(await a.ui(FONT)).toBe("assets/fonts/Inter-Bold.ttf");
+    await clickOn(a, FIELD);
+    await a.waitFor(OPEN);
+    await clickOn(a, option("Inter-Bold.ttf"));
+    await a.waitFor(`!${OPEN} && ${shown} === "Inter-Bold.ttf"`);
+
+    // the copy ends, and the clip and the History stay as they were
+    await a.whenSettled(INPUT_WAIT_MS + slowWritesMs(3, Math.max(slow, COPY_SLOW)));
+    expect(files(dir)).toContain("Anton-Regular.ttf");
+    expect(await a.ui(`${DOC}.assets.length`)).toBe(1);
+    expect(await a.ui(shown)).toBe("Inter-Bold.ttf");
+    expect(await a.ui("window.__kineticTest.history.entries().length")).toBe(0);
   });
 
   it("by the keyboard alone, its keys no shortcuts while the list is open", {

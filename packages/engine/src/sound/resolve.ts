@@ -12,6 +12,12 @@ export function sampleAtFrame(frame: number, fps: number): number {
   return Math.round((frame * SOUND_RATE) / fps);
 }
 
+/** The frame a sample of the mix falls in. */
+export function frameAtSample(sample: number, fps: number): number {
+  const frame = Math.ceil((sample * fps) / SOUND_RATE);
+  return sampleAtFrame(frame, fps) > sample ? frame - 1 : frame;
+}
+
 /** One audio clip as the mix plays it. Every position is a sample of the mix. */
 export interface SoundItem {
   clipId: string;

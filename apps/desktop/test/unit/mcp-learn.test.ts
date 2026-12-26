@@ -41,6 +41,8 @@ import { learn, lessonOf } from "../../src/main/mcp/tools/learn.js";
 import { KINETIC_TOPICS } from "../../src/main/mcp/topics.js";
 import { MAX_FILES, MAX_TECHNIQUES } from "../../src/main/techniques.js";
 import { blankProjectText } from "../../src/main/templates/make-generated.js";
+import { STARTER_FONTS } from "../../src/shared/starter-fonts.js";
+import { EXAMPLE_SOURCE } from "../helpers/example.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
 
 let project: string;
@@ -354,7 +356,9 @@ describe("the guides for a first project", () => {
       type: "addAsset",
       payload: { asset: { id: "asset", type, path } },
     });
-    const text = run(blank, [asset("font", "assets/fonts/a.ttf"), ...callsOf(guides[1])]);
+    const [bringFont, ...write] = callsOf(guides[1]);
+    expect(importTool.input.safeParse(bringFont).success).toBe(true);
+    const text = run(blank, [asset("font", "assets/fonts/a.ttf"), ...write]);
     expect(text.tracks[0]?.clips[0]).toMatchObject({ props: { font: "asset" } });
     const [bring, ...place] = callsOf(guides[3]);
     expect(importTool.input.safeParse(bring).success).toBe(true);
@@ -420,6 +424,16 @@ describe("the guides for a first project", () => {
     expect(await body("guide:components")).toMatch(/Kinetic neither gives nor limits that access/);
     expect(await body("guide:components")).toMatch(/Kinetic's tools don't write/);
     expect(await body("guide:fonts")).toContain("guide:import");
+  });
+
+  it("fonts names every starter font, and what it says of the templates is so", async () => {
+    const text = await body("guide:fonts");
+    expect(text).toContain(`Kinetic comes with ${STARTER_FONTS.map((f) => f.name).join(", ")}:`);
+    expect(text).toContain("Example template has Inter Bold. A Blank project has none");
+    const example = readFileSync(join(EXAMPLE_SOURCE, "project.json"), "utf8");
+    expect(JSON.parse(example).assets).toContainEqual(
+      expect.objectContaining({ type: "font", path: "assets/fonts/Inter-Bold.ttf" }),
+    );
   });
 
   it("the loop's code meets its start, in steps that are all alike", async () => {

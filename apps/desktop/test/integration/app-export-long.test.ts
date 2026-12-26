@@ -2,7 +2,9 @@
  * A long export in the real app (#441): its memory, editing beside it from the start to the saved
  * file, and that file. A measurement, not a check: it runs only through
  * `npm run measure:export-long` (scripts/export-long.mjs), on a Mac, and a limit it is over is a
- * result, not a failure. The limits: ../helpers/long-report.ts.
+ * result, not a failure. The limits: ../helpers/long-report.ts. The script has the build that ships
+ * made for it; started without the script, with its variable, it measures the test's build. The
+ * result says which it was.
  *
  * Each length has an app of its own, since one that has exported before uses that memory again. Its
  * memory is looked at about once a second, and it is edited all the time (./export-editing.ts):
@@ -15,8 +17,13 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { cpus } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { SOUND_RATE } from "@kinetic/engine";
 import { expect, it } from "vitest";
+// @ts-expect-error plain .mjs script
+import { stageBuildEnv } from "../../../../scripts/package/stage.mjs";
+// @ts-expect-error plain .mjs script
+import { builtInMode } from "../../bin/stale.mjs";
 import { estimatedBytes } from "../../src/main/export-checks.js";
 import { around, beats, findBeats } from "../helpers/beats.js";
 import { type LongRun, type LongStretch, longReport } from "../helpers/long-report.js";
@@ -34,6 +41,7 @@ const FPS = 30;
     for a while when it is edited, and that isn't the export's. */
 const [BEFORE, AFTER] = [8, 4];
 const SILENT = ["--mute-audio"];
+const DESKTOP = fileURLToPath(new URL("../..", import.meta.url));
 
 const { project, openTimeline } = timelineWindows();
 const results: object[] = [];
@@ -147,9 +155,13 @@ it.skipIf(!asked).each(run.minutes)(
       },
     };
     const { text, over } = longReport(result);
-    const title = `A video of ${minutes} min, ${width} × ${height} at ${FPS} fps, ${cpus()[0]?.model}, ${cpus().length} cores`;
+    // from what the build itself noted, not from what was asked for
+    const build = builtInMode(DESKTOP, stageBuildEnv())
+      ? "the build that ships"
+      : "the test's build";
+    const title = `A video of ${minutes} min, ${width} × ${height} at ${FPS} fps, ${build}, with the test's main program, ${cpus()[0]?.model}, ${cpus().length} cores`;
     console.log(`## ${title}\n\n${text}`);
-    results.push({ title, over, ...result });
+    results.push({ title, build, over, ...result });
     if (run.out) writeFileSync(run.out, JSON.stringify(results));
   },
 );

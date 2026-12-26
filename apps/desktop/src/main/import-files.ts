@@ -115,6 +115,10 @@ export interface ImportOptions {
    * refusal or an error.
    */
   write(calls: OperationCall[], files: readonly ImportedFile[]): Promise<Refusal | null>;
+  /** Puts what belongs beside `files` there, once all of them are in the project's folder and before
+      `write`, also when no asset is new; not asked with `relink`. Null, or why the import must
+      stop. */
+  beside?(files: readonly ImportedFile[]): Promise<Refusal | null>;
   io?: Partial<FileIo>;
   /** Cancels until the write starts. */
   signal?: AbortSignal;
@@ -309,6 +313,9 @@ export async function importFiles(o: ImportOptions): Promise<ImportResult> {
     } else {
       if (files.length === 0) return { ok: false, refusal: noneOf(refused), refused };
       await run.stillThere();
+      o.signal?.throwIfAborted();
+      const no = await o.beside?.(files);
+      if (no) throw new Stopped(no);
     }
     // by asset: the same file given twice is one
     const fresh = new Map(files.filter((f) => !f.already).map((f) => [f.asset, f]));

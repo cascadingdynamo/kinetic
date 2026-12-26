@@ -5,7 +5,7 @@
  * bytes are used as they are, another file's name is passed over (`Inter-Bold-2.ttf`), compared
  * without case so a project works on every system.
  */
-import { basename, join, parse } from "node:path";
+import { basename, extname, join, parse } from "node:path";
 import type { StarterFontAnswer } from "../shared/bridge.js";
 import { STARTER_FONTS, type StarterFont } from "../shared/starter-fonts.js";
 import type { LoadAsset } from "../worker/protocol.js";
@@ -52,14 +52,15 @@ async function holds(io: FileIo, path: string, bytes: Buffer): Promise<boolean> 
   }
 }
 
-/** Puts `bytes` in `folder` under `name` or the next free one; the name it has there. */
+/** Puts `bytes` in `folder` under `name` or the next free one: the name it has there, and whether
+    this `made` the file. */
 async function place(
   io: FileIo,
   folder: string,
   name: string,
   bytes: Buffer,
-  recheck: () => Promise<void>,
-): Promise<string> {
+  recheck?: () => Promise<void>,
+): Promise<{ name: string; made: boolean }> {
   const there = new Map((await io.readdir(folder)).map((n) => [n.toLowerCase(), n]));
   const { name: stem, ext } = parse(name);
   for (let n = 1; ; n++) {
@@ -68,15 +69,43 @@ async function place(
     if (taken === undefined) {
       try {
         await createStagedFile(join(folder, wanted), bytes, io, recheck);
-        return wanted;
+        return { name: wanted, made: true };
       } catch (e) {
-        if (e instanceof PublishedWithTemporaryLink) return wanted; // in place all the same
+        // in place all the same
+        if (e instanceof PublishedWithTemporaryLink) return { name: wanted, made: true };
         if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
         taken = wanted; // saved there since the folder was read
       }
     }
-    if (await holds(io, join(folder, taken), bytes)) return taken;
+    if (await holds(io, join(folder, taken), bytes)) return { name: taken, made: false };
   }
+}
+
+/** Puts `starter`'s licence in `folder` under the font's own name (Inter-LICENSE.txt), unless it is
+    there under its own, as in the Example. What takes it away again, if this made it: not while a
+    font of that name is there, which needs it too. */
+export async function placeLicence(
+  folder: string,
+  starter: StarterFont,
+  folderOf: ResourceFolder,
+  io: FileIo,
+  recheck?: () => Promise<void>,
+): Promise<() => Promise<void>> {
+  const bytes = await io.readFile(join(folderOf(starter.resource), starter.licence));
+  if (await holds(io, join(folder, basename(starter.licence)), bytes)) return async () => {};
+  const family = `${basename(starter.font).split("-")[0]}-`;
+  const { name, made } = await place(
+    io,
+    folder,
+    family + basename(starter.licence),
+    bytes,
+    recheck,
+  );
+  return async () => {
+    if (!made || !(await holds(io, join(folder, name), bytes))) return;
+    const ofFamily = (n: string) => n.startsWith(family) && n.endsWith(extname(starter.font));
+    if (!(await io.readdir(folder)).some(ofFamily)) await io.unlink(join(folder, name));
+  };
 }
 
 /** Copies `starter` and its licence into the project at `dir` while `stillOpen`. */
@@ -91,18 +120,15 @@ export async function copyStarterFont(
     if (!stillOpen()) throw new ProjectClosed();
   };
   try {
-    const source = folderOf(starter.resource);
-    const font = await io.readFile(join(source, starter.font));
-    const licence = await io.readFile(join(source, starter.licence));
+    const font = await io.readFile(join(folderOf(starter.resource), starter.font));
     await recheck();
     const folder = join(dir, "assets", "fonts");
     await ensurePlainFolder(io, join(dir, "assets"));
     await ensurePlainFolder(io, folder);
-    const file = basename(starter.font);
-    // the licence first, under the font's name (Inter-LICENSE.txt): the font is never without it
-    const licenceFile = `${file.split("-")[0]}-${basename(starter.licence)}`;
-    await place(io, folder, licenceFile, licence, recheck);
-    return { path: `assets/fonts/${await place(io, folder, file, font, recheck)}` };
+    // the licence first: the font is never without it
+    await placeLicence(folder, starter, folderOf, io, recheck);
+    const { name } = await place(io, folder, basename(starter.font), font, recheck);
+    return { path: `assets/fonts/${name}` };
   } catch (e) {
     if (e instanceof ProjectClosed) return { problem: "closed" };
     if (e instanceof NotAFolderError) return { problem: "notFolder" };

@@ -89,7 +89,7 @@ const run = (c: CliCommand, ...extra: string[]) =>
     [
       c.name,
       ...c.positionals
-        .filter((p) => !p.optional)
+        .filter((p) => !p.optional || p.repeated)
         .map((p) => p.choices?.[0] ?? join(at.dir, "project")),
       ...c.options
         .filter((o) => o.required)

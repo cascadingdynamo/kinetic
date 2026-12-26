@@ -174,12 +174,16 @@ A new clip can have its keys from the start, in `addClip`, without ids: `"transf
 
 How to get a font into a project, which all text needs.
 
-The built-in Text and Caption need a font that is an asset of the project: without one the clip fails to draw. A Blank project has none, and Kinetic doesn't offer the computer's fonts, since another computer may not have them.
+The built-in Text and Caption need a font that is an asset of the project: without one the clip fails to draw. A project made from Kinetic's Example template has Inter Bold. A Blank project has none, and Kinetic doesn't offer the computer's fonts, since another computer may not have them.
 
-1. Bring the font's file in with the import tool, which gives the asset's id (`guide:import`). Where to get one:
-   - The user has a font they want, and the right to use it. Ask them.
-   <!-- docs-check: ignore-next-line -->
-   - Inter Bold comes with Kinetic's Example template, free to use, as `assets/fonts/Inter-Bold.ttf` with its license, `LICENSE.txt`, beside it. Every project made from Example has both, so import it from one, or ask the user to create one. They are also in the installed app: in its resources folder (on a Mac `Contents/Resources` in the app), under `templates/example`. The license must go along, but import takes no text files: copy it to `assets/fonts/Inter-LICENSE.txt` in the project, where Kinetic's Add Text puts it too, or ask the user to.
+1. Bring one in with the import tool, which gives the asset's id. Kinetic comes with Inter Bold, Inter Regular, Anton, DM Serif Display, Pacifico, Space Mono: free to use, and each brings its license along.
+
+```json
+{"starter_fonts":["Inter Bold"],"request_id":"add-text"}
+```
+
+For a font of the user's own, ask them for its file, and whether they have the right to use it (`guide:import`).
+
 2. Use its id, with edit:
 
 ```json

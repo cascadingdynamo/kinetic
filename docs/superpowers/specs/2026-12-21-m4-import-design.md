@@ -1,6 +1,6 @@
 # M4 group 2: bring files in and place them
 
-**Status:** approved (owner, 2026-12-21), with the conditions under [Decisions](#decisions-owner-2026-12-21). Tasks 1 to 7 are built and released, except `starter_fonts` for agents and the checks that are [still open](#required-before-import-is-called-complete); 8 (a missing file) and 10 (the rest of the Assets panel) are built and come with the next release, and 9 (more starter fonts) is built for the app. Covers #436, #437, #438, #439 and #62 of the [approved scope](2026-12-16-m4-scope.md). Code facts were read at `e2caffc1`, before any of it was built.
+**Status:** approved (owner, 2026-12-21), with the conditions under [Decisions](#decisions-owner-2026-12-21). Tasks 1 to 7 and 9 (more starter fonts and `starter_fonts` for agents) have shipped. Find File… in Live Checks shipped in v0.80.0. Find File… and Replace File… in the Assets panel complete tasks 8 and 10 for the next release. Some [import checks](#required-before-import-is-called-complete) remain open. Covers #436, #437, #438, #439 and #62 of the [approved scope](2026-12-16-m4-scope.md). Code facts were read at `e2caffc1`, before any of it was built.
 
 ## In short
 

@@ -26,6 +26,7 @@ import {
   runAbout,
   VIDEO_FORMATS,
 } from "@kinetic/project";
+import { STARTER_FONTS } from "../../shared/starter-fonts.js";
 
 export interface Topic {
   /** What it is asked for by: `operation:moveClip`. */
@@ -307,18 +308,20 @@ const importLines = (): string[] => [
   "```\n",
   "`w` and `h` are the box that the picture fills. With `fit` left out it covers the box and is cropped; `contain` shows all of it.\n",
   "For a sound, a track of kind `audio` and a clip with the asset beside its times, not in `props`. Its `duration` is at most `seconds` times the frame rate, rounded down.\n",
-  "For a font, `guide:fonts` has the clip, and the license that must go along.\n",
+  "For a font, `guide:fonts` has the clip, and the fonts that come with Kinetic.\n",
   "3. Call check, then look.\n",
   "To give an asset another file, because its own is missing or should be replaced: import the new file, then call `setAssetPath` with the old asset's id and the `path` that import gave. In the same edit, `removeAsset` takes out the asset that import made, unless it was `already_there`. Every clip that uses the old asset shows or plays the new file.\n",
   'To take an asset out again: `find` with `kind` "asset" says how many clips use each (`used_by`), and `removeAsset` takes one that none uses. The copied file stays in the folder.',
 ];
 
-/** How a project without a font gets one (until Kinetic ships some, #439). */
+/** How a project without a font gets one. */
 const fontLines = (): string[] => [
-  "The built-in Text and Caption need a font that is an asset of the project: without one the clip fails to draw. A Blank project has none, and Kinetic doesn't offer the computer's fonts, since another computer may not have them.\n",
-  "1. Bring the font's file in with the import tool, which gives the asset's id (`guide:import`). Where to get one:",
-  "   - The user has a font they want, and the right to use it. Ask them.",
-  "   - Inter Bold comes with Kinetic's Example template, free to use, as `assets/fonts/Inter-Bold.ttf` with its license, `LICENSE.txt`, beside it. Every project made from Example has both, so import it from one, or ask the user to create one. They are also in the installed app: in its resources folder (on a Mac `Contents/Resources` in the app), under `templates/example`. The license must go along, but import takes no text files: copy it to `assets/fonts/Inter-LICENSE.txt` in the project, where Kinetic's Add Text puts it too, or ask the user to.",
+  "The built-in Text and Caption need a font that is an asset of the project: without one the clip fails to draw. A project made from Kinetic's Example template has Inter Bold. A Blank project has none, and Kinetic doesn't offer the computer's fonts, since another computer may not have them.\n",
+  `1. Bring one in with the import tool, which gives the asset's id. Kinetic comes with ${STARTER_FONTS.map((f) => f.name).join(", ")}: free to use, and each brings its license along.\n`,
+  "```json",
+  JSON.stringify({ starter_fonts: [STARTER_FONTS[0].name], request_id: "add-text" }),
+  "```\n",
+  "For a font of the user's own, ask them for its file, and whether they have the right to use it (`guide:import`).\n",
   "2. Use its id, with edit:\n",
   "```json",
   '{"type":"addClip","payload":{"track":"<track id>","clip":{"component":"Text","from":0,"duration":90,"props":{"text":"Hello","font":"<asset id>","size":160}}}}',
