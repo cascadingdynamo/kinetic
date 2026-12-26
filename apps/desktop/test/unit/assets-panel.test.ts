@@ -1,7 +1,7 @@
 /**
  * What the Assets panel's rows do with a click, a key and a drag. There is no DOM here: the list
  * is rendered to a string while the handlers its rows were given are kept, then called; the drag's
- * hook runs in real React on an empty host. The real window: test/integration/app-assets.test.ts.
+ * hook runs in real React on an empty host. The real window: test/integration/app-assets*.test.ts.
  */
 import { act, createElement, createRef, type Ref, useImperativeHandle } from "react";
 import { createRoot } from "react-dom/client";
