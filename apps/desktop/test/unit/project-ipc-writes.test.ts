@@ -195,6 +195,7 @@ let restartSave: (open: {
   writesDone: (phase: "prepare" | "settle") => Promise<void>;
 }) => Promise<void> = async () => {};
 const mainFrame = {};
+const measureSound = vi.fn();
 /** What main sent the page, in order. */
 const sent: { channel: string; data: unknown }[] = [];
 const wc = {
@@ -219,6 +220,7 @@ const turn = async () => {
 
 beforeEach(async () => {
   handlers.clear();
+  measureSound.mockReset();
   openingLoad = undefined;
   listeners.clear();
   tables.length = 0;
@@ -249,6 +251,12 @@ beforeEach(async () => {
     recovery: new RenderRecovery(home),
     lastSession: { crashed: true, lastProject: project },
     settings: service,
+    exportHost: async () => ({
+      measureSound,
+      close: async () => {},
+      exportMp4: vi.fn(),
+      renderFrame: vi.fn(),
+    }),
     get snapshotWaitMs() {
       return stalled ? 0 : (closeWaitMs ?? FLUSH_WAIT_MS);
     },
@@ -853,6 +861,33 @@ it("gives pieces of a sound only to the app's page, and only of the project it h
   expect(await call("project:soundPiece", "tone", 2, 3, b)).toEqual(piece);
 });
 
+describe("a sound measurement belongs to one page and project", () => {
+  it.each(["close", "switch", "reload", "gone"])("ends on %s", async (how) => {
+    await call("project:open", project);
+    const p = sent.find((m) => m.channel === "project:payload")?.data as ProjectPayload;
+    const started = Promise.withResolvers<AbortSignal>();
+    measureSound.mockImplementationOnce((_p, { signal }) => {
+      started.resolve(signal);
+      return new Promise(() => {});
+    });
+    const done = call("sound:measure", p.sessionId, 1);
+    const signal = await started.promise;
+    if (how === "close") await call("project:close");
+    if (how === "switch") await call("project:open", project);
+    if (how === "reload") listeners.get("project:listening")?.(ui);
+    if (how === "gone") await rendererGone(false);
+    expect(signal.aborted).toBe(true);
+    expect(await done).toBeNull();
+  });
+
+  it.each(["sound:measure", "sound:cancel"])("refuses %s from a subframe", async (channel) => {
+    const subframe = { sender: wc, senderFrame: {} };
+    await expect(
+      Promise.resolve().then(() => handlers.get(channel)?.(subframe, 1, 1)),
+    ).rejects.toThrow(/window/);
+  });
+});
+
 describe("project:copyStarterFont and the open project", () => {
   async function open() {
     expect(await call("project:open", project)).toEqual({ ok: true });
@@ -973,6 +1008,7 @@ describe("app:restart and the writes around it", () => {
       "Kinetic is restarting",
     );
     await expect(call("frames:replace", true)).rejects.toThrow("Kinetic is restarting");
+    await expect(call("sound:measure", 1, 1)).rejects.toThrow("Kinetic is restarting");
     saved();
     await turn();
     // the exit waits for that write

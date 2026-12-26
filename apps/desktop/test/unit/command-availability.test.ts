@@ -168,6 +168,8 @@ const TABLE: Readonly<Record<string, Row>> = {
   "assets.unusedOnly": { project: "needs", panel: "assets" },
   "assets.play": { project: "needs", panel: "assets" },
   "assets.selectClips": { project: "needs", panel: "assets" },
+  "sound.measure": dock, // opens Sound even when it isn't in the current layout
+  "sound.cancel": dock,
   "preview.nudgeLeft": { project: "needs", panel: "preview" },
   "preview.nudgeRight": { project: "needs", panel: "preview" },
   "preview.nudgeUp": { project: "needs", panel: "preview" },

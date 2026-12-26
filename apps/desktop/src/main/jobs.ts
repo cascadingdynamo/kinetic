@@ -1,5 +1,5 @@
 /**
- * The work that outlives a click (an import, later an export): one list with a name, how far it
+ * Imports, exports, frames and sound measurements: one list with a name, how far each job
  * is and a way to cancel it. The app's ending cancels every job and waits for its clean-up
  * (`EndRunSteps.stopJobs`).
  */
@@ -57,8 +57,9 @@ export function createJobs(changed: (jobs: Job[]) => void = () => {}) {
         tell();
       }
     },
-    cancel(id: number): void {
-      running.get(id)?.cancel.abort();
+    cancel(name: string, id: number): void {
+      const work = running.get(id);
+      if (work?.job.name === name) work.cancel.abort();
     },
     /** The app ends: cancels every job, and waits at most `boundMs` for their clean-up. */
     async stop(boundMs: number): Promise<void> {

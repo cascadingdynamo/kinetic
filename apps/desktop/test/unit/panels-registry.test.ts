@@ -33,7 +33,15 @@ describe("panel registry", () => {
       ["history", "History", "right"],
       ["output", "Output", "bottom"],
       ["code", "Code", "right"],
+      ["sound", "Sound", "right"],
     ]);
+    for (const preset of BUILT_IN_PRESETS) {
+      const tree = presetTree(
+        preset,
+        getPanels().map((p) => p.id),
+      );
+      expect(tree && leavesOf(tree).flatMap((leaf) => leaf.tabs)).not.toContain("sound");
+    }
   });
 
   it("refuses a second panel with the same id", () => {

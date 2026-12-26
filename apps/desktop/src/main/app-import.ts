@@ -228,7 +228,7 @@ export function registerAppImport(h: AppImportHost): {
 
   h.handle("imports:cancel", (e, id) => {
     h.requireUi(e, "imports:cancel");
-    if (typeof id === "number") h.jobs.cancel(id);
+    if (typeof id === "number") h.jobs.cancel("import", id);
   });
 
   return {

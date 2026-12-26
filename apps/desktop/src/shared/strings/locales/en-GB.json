@@ -1,6 +1,7 @@
 {
   "import.canceled": "Import cancelled",
   "export.canceled": "Export cancelled",
+  "sound.canceled": "Measurement cancelled",
   "clip.color.gray": "Grey",
   "command.clip.colorNone": "Remove Clip Colour Labels",
   "command.clip.colorNone.does": "Takes the colour label off the selected clips",

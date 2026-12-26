@@ -55,10 +55,11 @@ it("cancels one job and leaves the others", async () => {
     "b",
     untilCanceled(() => {}),
   );
-  jobs.cancel(1);
+  jobs.cancel("b", 1);
+  jobs.cancel("a", 1);
   expect(await a).toBe("canceled");
   expect(jobs.list()).toMatchObject([{ name: "b" }]);
-  jobs.cancel(2);
+  jobs.cancel("b", 2);
   await b;
 });
 

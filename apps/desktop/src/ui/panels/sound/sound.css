@@ -1,0 +1,112 @@
+/* The action, progress and stale mark keep their places throughout a measurement. */
+.sound-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  container-type: inline-size;
+}
+.sound-bar,
+.sound-heading,
+.sound-jump {
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-2);
+  padding: 0 var(--k-space-2);
+}
+.sound-bar {
+  flex: none;
+  height: var(--k-bar-h);
+  border-bottom: var(--k-line-w) solid var(--k-line);
+}
+.sound-action {
+  width: 14ch;
+}
+.sound-progress {
+  flex: 1;
+  min-width: 0;
+}
+.sound-level {
+  flex: none;
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 10ch) minmax(0, auto) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--k-space-1);
+  height: var(--k-control-h);
+  padding: 0 var(--k-space-2);
+}
+.sound-level,
+.sound-jump {
+  font-variant-numeric: tabular-nums;
+}
+.sound-time,
+.sound-label,
+.sound-value,
+.sound-length {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sound-label,
+.sound-length {
+  color: var(--k-dim);
+}
+.sound-time {
+  text-align: end;
+}
+.sound-empty {
+  display: inline-block;
+  width: 1ch;
+  vertical-align: middle;
+  border-top: var(--k-line-w) solid var(--k-dim);
+}
+/* Make room for the full timecode below the peak even before there is a reading. */
+@container (max-width: 36ch) {
+  .sound-level {
+    grid-template-columns: minmax(0, 10ch) minmax(0, 1fr);
+  }
+  .sound-value {
+    text-align: end;
+  }
+  .sound-peak {
+    height: calc(2 * var(--k-status-h));
+    grid-template-rows: 1fr 1fr;
+    row-gap: 0;
+  }
+  .sound-time {
+    grid-column: 1 / -1;
+  }
+}
+.sound-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  border-top: var(--k-line-w) solid var(--k-line);
+}
+.sound-heading {
+  height: var(--k-control-h);
+  margin: 0;
+  font-size: var(--k-text-sm);
+  font-weight: var(--k-weight-strong);
+}
+.sound-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.sound-jump {
+  justify-content: space-between;
+  padding-left: var(--k-space-4);
+  height: var(--k-control-h);
+}
+.sound-jump .sound-time {
+  flex: none;
+}
+.sound-error {
+  padding: var(--k-space-2);
+  overflow-wrap: anywhere;
+}
+.sound-detail {
+  padding-top: var(--k-space-2);
+}

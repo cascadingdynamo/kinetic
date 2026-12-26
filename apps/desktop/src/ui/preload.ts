@@ -181,6 +181,15 @@ const bridge: KineticBridge = {
       return () => ipcRenderer.off("imports:jobs", on);
     },
   },
+  sound: {
+    measure: (sessionId, run) => ipcRenderer.invoke("sound:measure", sessionId, run),
+    cancel: (sessionId, run) => ipcRenderer.invoke("sound:cancel", sessionId, run),
+    onProgress(cb) {
+      const on = (_e: unknown, run: number, done: number, total: number) => cb(run, done, total);
+      ipcRenderer.on("sound:progress", on);
+      return () => ipcRenderer.off("sound:progress", on);
+    },
+  },
   exports: {
     place: (sessionId) => ipcRenderer.invoke("exports:place", sessionId),
     chooseFolder: (sessionId, title) =>

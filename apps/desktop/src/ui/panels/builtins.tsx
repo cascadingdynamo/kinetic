@@ -1,7 +1,7 @@
 /**
  * The built-in panels. Preview is the viewer, Live Checks lists what is wrong, Assets the files
  * the project has, the Timeline shows the tracks and clips, the Inspector the selected clips' values, Code the selected clip's
- * component code (read only).
+ * component code (read only). Sound measures the saved mix on request.
  */
 import { t } from "../../shared/strings/index.js";
 import { OutputPanel } from "../output/OutputPanel.js";
@@ -12,6 +12,7 @@ import { HistoryPanel } from "./history/HistoryPanel.js";
 import { InspectorPanel } from "./inspector/InspectorPanel.js";
 import { PreviewPanel } from "./preview/PreviewPanel.js";
 import { getPanel, registerPanel } from "./registry.js";
+import { SoundPanel } from "./sound/SoundPanel.js";
 import { TimelinePanel } from "./timeline/TimelinePanel.js";
 
 /** Registers the built-in panels once (safe to call again). */
@@ -81,5 +82,14 @@ export function registerBuiltInPanels(): void {
     },
     component: CodeViewerPanel,
     defaultPlacement: "right",
+  });
+  registerPanel({
+    id: "sound",
+    get title() {
+      return t("panel.sound.title");
+    },
+    component: SoundPanel,
+    defaultPlacement: "right",
+    minSize: { width: 200 },
   });
 }

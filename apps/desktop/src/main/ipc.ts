@@ -74,6 +74,7 @@ import {
 import { type AppExportHost, type ExportRenderer, registerAppExport } from "./app-export.js";
 import { registerFrameSave } from "./app-frame.js";
 import { registerAppImport } from "./app-import.js";
+import { registerAppSound, type SoundRenderer } from "./app-sound.js";
 import { type FileIo, REAL_IO } from "./atomic-file.js";
 import { setCloseHeld } from "./close-hold.js";
 import { applyCodeChange, listCodeFiles, readCodeFile } from "./code-files.js";
@@ -179,10 +180,10 @@ export interface BridgeServices {
   /** The safe-zone library folder. Without it the library is empty and editing is unavailable. */
   safeZonesDir?: string | undefined;
   safeZoneFiles?: JsonFileDialogs | undefined;
-  /** The app's job list (imports, exports); a list of its own when left out. */
+  /** The app's job list. Uses a list of its own when left out. */
   jobs?: ReturnType<typeof createJobs> | undefined;
-  /** Starts the render host of one export; without it no export starts. */
-  exportHost?: (() => Promise<ExportRenderer>) | undefined;
+  /** Starts a render host for one export, frame or sound measurement. */
+  exportHost?: (() => Promise<ExportRenderer & SoundRenderer>) | undefined;
   /** Keeps the computer from sleeping until the answer is called. */
   keepAwake?: (() => () => void) | undefined;
   /** Shows an exported video in the file manager, or plays it (default Electron's `shell`; tests
@@ -955,7 +956,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     payload = { ...payload, changed: [], reason: "open" };
     opened = true;
     session?.close();
-    const importsEnded = imports.end();
+    const importsEnded = endPageJobs();
     forgetProjectBytes(); // the page's history starts empty for this project
     issued.clear(); // and no undo handed out before belongs to it
     outsideSaves.length = 0;
@@ -1088,7 +1089,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       // for writes already queued belong to the old page, even if they land after this open.
       const active = session;
       active.follow(null); // a review open in the old page is gone with it
-      void imports.end();
+      void endPageJobs();
       const boundary: { through?: number } = {};
       previousPage = boundary;
       void projectWrites.then(() => {
@@ -1277,7 +1278,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const closed = lastPayload?.sessionId ?? null;
     const old = session;
     old?.close();
-    const importsEnded = imports.end();
+    const importsEnded = endPageJobs();
     browser?.discardPreview();
     preview?.clear();
     forgetProjectBytes(); // no Undo can reach them now
@@ -1513,7 +1514,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     projectWrites = run.catch(() => {});
     return run;
   });
-  // ---- importing files (app-import.ts), exporting (app-export.ts, app-frame.ts) ----
+  // ---- importing, exporting, saving frames and measuring sound ----
   const jobs = services.jobs ?? createJobs();
   const imports = registerAppImport({
     handle,
@@ -1530,11 +1531,15 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     io: services.io,
     testHooks: services.testHooks,
   });
-  const exporting: AppExportHost = {
+  const exporting = {
     handle,
     requireUi(e, call) {
       requireUi(e, call);
-      if (["exports:start", "frames:save", "frames:replace", "frames:copy"].includes(call))
+      if (
+        ["exports:start", "frames:save", "frames:replace", "frames:copy", "sound:measure"].includes(
+          call,
+        )
+      )
         refuseWhileRestarting(call);
     },
     page: uiContents,
@@ -1551,7 +1556,12 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     play: services.videoFiles?.play ?? ((file) => shell.openPath(file)),
     log: (message, data) => services.diagnostics?.log("warn", message, data),
     testHooks: services.testHooks,
-  };
+  } satisfies AppExportHost;
+  const sound = registerAppSound(exporting);
+  function endPageJobs() {
+    sound.end();
+    return imports.end();
+  }
   registerAppExport(exporting);
   registerFrameSave(exporting);
   // ---- agents' drafts (#401) ----
@@ -1785,7 +1795,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   return {
     async rendererGone(close) {
       listening = false;
-      void imports.end(); // the page that asked is gone
+      void endPageJobs(); // the page that asked is gone
       preview?.lost();
       browser?.discardPreview();
       if (!close || !lastPayload) return;

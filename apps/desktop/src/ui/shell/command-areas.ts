@@ -4,6 +4,7 @@ import { registerKeyframeCommands } from "../editing/commands.js";
 import { registerAssetsCommands } from "../panels/assets/commands.js";
 import { registerCodeViewerCommands } from "../panels/code/commands.js";
 import { registerPlaybackCommands } from "../panels/preview/commands.js";
+import { registerSoundCommands } from "../panels/sound/commands.js";
 import { registerTimelineCommands } from "../panels/timeline/commands.js";
 
 /**
@@ -20,4 +21,5 @@ export const COMMAND_AREAS: readonly (() => () => void)[] = [
   registerKeyframeCommands,
   registerTimelineCommands,
   registerAssetsCommands,
+  registerSoundCommands,
 ];

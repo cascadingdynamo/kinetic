@@ -40,6 +40,7 @@ import type {
   PreviousValue,
   SettingsFileProblem,
 } from "./settings-transfer.js";
+import type { SoundCheck } from "./sound-check.js";
 import type { SoundPiece } from "./sound-piece.js";
 import type { AppState } from "./state-schema.js";
 import type { SystemMenu } from "./system-menu.js";
@@ -315,6 +316,13 @@ export interface LastSession {
  */
 export type SafeZoneFile = { file: string; json: unknown } | { file: string; error: string };
 
+/** Main returns the version it actually measured, or null if canceled. The lists are bounded
+    before crossing the bridge. Totals cover the whole mix, including any omitted broken clips. */
+export type SoundAnswer =
+  | { check: SoundCheck; key: string; brokenCount?: number }
+  | { problem: "busy" | "unsaved" | "failed"; details?: string[] }
+  | null;
+
 export interface KineticBridge {
   app: {
     version: string;
@@ -551,6 +559,12 @@ export interface KineticBridge {
     written(id: number, made: boolean): void;
     /** The imports under way, each time that changes. */
     onJobs(cb: (jobs: ShownJob[]) => void): () => void;
+  };
+  /** One measurement of the whole saved mix, with progress in seconds. */
+  sound: {
+    measure(sessionId: number, run: number): Promise<SoundAnswer>;
+    cancel(sessionId: number, run: number): Promise<void>;
+    onProgress(cb: (run: number, done: number, total: number) => void): () => void;
   };
   /** Exporting the open project as a video (main/app-export.ts). One runs at a time. */
   exports: {

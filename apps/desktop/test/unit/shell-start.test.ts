@@ -39,6 +39,9 @@ vi.mock("../../src/ui/panels/timeline/commands.js", () => ({
 vi.mock("../../src/ui/panels/assets/commands.js", () => ({
   registerAssetsCommands: step("registerAssetsCommands"),
 }));
+vi.mock("../../src/ui/panels/sound/commands.js", () => ({
+  registerSoundCommands: step("registerSoundCommands"),
+}));
 vi.mock("../../src/ui/panels/preview/playback.js", () => ({
   startPlayback: step("startPlayback"),
 }));
@@ -184,6 +187,7 @@ describe("core start (before any extension)", () => {
       "registerKeyframeCommands",
       "registerTimelineCommands",
       "registerAssetsCommands",
+      "registerSoundCommands",
       "registerOutputStatus",
       "registerRestartStatus",
       "registerUpdateStatus",
@@ -200,6 +204,7 @@ describe("core start (before any extension)", () => {
       "off registerUpdateStatus",
       "off registerRestartStatus",
       "off registerOutputStatus",
+      "off registerSoundCommands",
       "off registerAssetsCommands",
       "off registerTimelineCommands",
       "off registerKeyframeCommands",

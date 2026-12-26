@@ -30,6 +30,7 @@ import { safeZones } from "./safe-zones.js";
 import { savingFrame } from "./save-frame.js";
 import { settingsDialog } from "./settings-dialog.js";
 import { snapshots } from "./snapshots.js";
+import { sound } from "./sound.js";
 import { startCrash } from "./start-crash.js";
 import { timeline } from "./timeline.js";
 import { timelineAdd } from "./timeline-add.js";
@@ -82,6 +83,7 @@ export const areas = {
   "save-frame": savingFrame,
   import: importing,
   assets,
+  sound,
   "timeline-clips": timelineClips,
   "timeline-keys": timelineKeys,
   "history-conflict": historyConflict,
@@ -131,6 +133,7 @@ export const en = {
   ...savingFrame,
   ...importing,
   ...assets,
+  ...sound,
   ...timelineClips,
   ...timelineKeys,
   ...historyConflict,

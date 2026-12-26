@@ -6,7 +6,7 @@
 import type { ClipError } from "@kinetic/engine";
 import { type Problem, rescaleFrame } from "@kinetic/project";
 import { create } from "zustand";
-import type { ProjectPayload } from "../shared/bridge.js";
+import type { ProjectPayload, SoundAnswer } from "../shared/bridge.js";
 import { editorTiming } from "../shared/editor-timing.js";
 import {
   crashProblems,
@@ -92,6 +92,13 @@ export interface StoreState {
   /** Sounds the Preview can't play (`ui/preview/sound/preview-sound.ts`), kept over a reload until
       it has looked again. */
   soundProblems: Problem[];
+  /** The Sound panel's last reading stays while another one is measured, even across a re-dock. */
+  sound: {
+    run: number;
+    status: "running" | "done" | "canceled";
+    percent: number;
+    answer: SoundAnswer;
+  } | null;
   /** The open project's first full check pass is in: the preview worker answered its first load
       (or failed to), or it is never drawn (a newer Kinetic's). Until then an entry of the muted
       checks that nothing reports is not yet known to be idle. Reset by open and close only, so a
@@ -319,6 +326,7 @@ export const useStore = create<StoreState>()((set, get) => ({
   problems: [],
   workerProblems: [],
   soundProblems: [],
+  sound: null,
   checksSettled: false,
   clipErrors: [],
   playback: INITIAL_PLAYBACK,
@@ -348,7 +356,7 @@ export const useStore = create<StoreState>()((set, get) => ({
           waveSources: p.waveSources,
         },
         opens: p.reason === "open" ? s.opens + 1 : s.opens,
-        ...(p.reason === "open" ? { soundProblems: [], playingAsset: null } : {}),
+        ...(p.reason === "open" ? { soundProblems: [], sound: null, playingAsset: null } : {}),
         problems: p.problems,
         workerProblems: [
           ...crashProblems(load.recovery, []),
@@ -472,6 +480,7 @@ export const useStore = create<StoreState>()((set, get) => ({
       problems: [],
       workerProblems: [],
       soundProblems: [],
+      sound: null,
       checksSettled: false,
       clipErrors: [],
       playback: { ...INITIAL_PLAYBACK },

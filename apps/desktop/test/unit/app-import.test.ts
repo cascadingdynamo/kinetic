@@ -230,6 +230,14 @@ describe("imports:run", () => {
     expect(copies()).toEqual([]);
   });
 
+  it.each(["sound", "frame", "export"])("cannot cancel %s by its job number", async (name) => {
+    const jobs = createJobs();
+    start({ jobs });
+    const running = jobs.run(name, async (signal) => signal.aborted);
+    call("imports:cancel", jobs.list()[0]?.id);
+    expect(await running).toBe(false);
+  });
+
   it("is a job that can be canceled", async () => {
     const jobs = createJobs();
     start({ jobs });

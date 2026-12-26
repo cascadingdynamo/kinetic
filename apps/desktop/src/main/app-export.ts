@@ -67,6 +67,20 @@ const MOST_NAMES = 100;
 const MOST_READS = 3;
 
 export type ExportRenderer = Pick<RenderHost, "exportMp4" | "renderFrame" | "close">;
+
+/** If canceled during startup the job can end now, but still owns the late host. */
+export async function awaitHost<T extends Pick<RenderHost, "close">>(
+  starting: Promise<T>,
+  signal: AbortSignal,
+): Promise<T> {
+  try {
+    return await unlessStopped(starting, signal);
+  } catch (error) {
+    void starting.then((late) => late.close()).catch(() => {});
+    throw error;
+  }
+}
+
 type Remembered = Pick<AppState, "exporting" | "exportPlaces">;
 /** A change of it, or what makes one from the state as it is once earlier changes are saved. */
 type Change = Remembered | ((now: Remembered) => Remembered);
@@ -537,14 +551,7 @@ export function registerAppExport(h: AppExportHost): { cleaned: Promise<void> } 
         // its clean-up must not meet the file made here
         if (left.some((n) => n.out === out)) await unlessStopped(cleaned, signal);
         signal.throwIfAborted();
-        const starting = h.startHost();
-        try {
-          host = await unlessStopped(starting, signal);
-        } catch (error) {
-          // one that starts after all isn't needed
-          void starting.then((late) => late.close()).catch(() => {});
-          throw error;
-        }
+        host = await awaitHost(h.startHost(), signal);
         return await host.exportMp4(
           project,
           out,

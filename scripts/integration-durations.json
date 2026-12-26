@@ -62,6 +62,7 @@
     "app-settings.test.ts": 873,
     "app-shell.test.ts": 283,
     "app-snapshots.test.ts": 425,
+    "app-sound-panel.test.ts": 38,
     "app-space-rule.test.ts": 259,
     "app-starter-fonts.test.ts": 200,
     "app-tab-overflow.test.ts": 491,
