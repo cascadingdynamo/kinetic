@@ -12,6 +12,7 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
@@ -644,15 +645,65 @@ describe("the picked file", () => {
   });
 });
 
-describe("an asset that needs no file any more", () => {
+describe("when files change during the import", () => {
   const own = () => join(dir, "assets/images/logo.png");
   const listed = { logo: "assets/images/logo.png", a: "assets/images/a.png" };
   let picked: string;
+  let sibling: string;
   beforeEach(() => {
     lists(listed);
     picked = put(join(downloads, "logo.png"));
-    put(join(downloads, "a.png"), pngFile(3, 3));
+    sibling = put(join(downloads, "a.png"), pngFile(3, 3));
   });
+
+  /** Only the file id distinguishes the two versions. */
+  function swap(file: string) {
+    const other = put(join(downloads, "other"), Buffer.alloc(readFileSync(file).length, 7));
+    const time = new Date(1_700_000_000_000);
+    for (const path of [file, other]) utimesSync(path, time, time);
+    return () => renameSync(other, file);
+  }
+
+  function swapBeforeCopy(file: string) {
+    const replace = swap(file);
+    return (done: number, total: number) => {
+      if (done === 0 && total > 0) replace();
+    };
+  }
+
+  it.each([true, false])("refuses a swapped pick before copying (missing %s)", async (missing) => {
+    if (!missing) put(own(), pngFile(9, 9));
+    const before = copies();
+    const r = await find(picked, { progress: swapBeforeCopy(picked) }, "logo", missing);
+    expect(readFileSync(picked)).not.toEqual(PNG);
+    expect(r).toMatchObject({ ok: false, refusal: { code: "import.changed" } });
+    expect(calls).toEqual([]);
+    expect(paths()).toEqual(listed);
+    expect(copies()).toEqual(before);
+  });
+
+  it("leaves a swapped sibling missing and brings in the picked file", async () => {
+    const r = await find(picked, { progress: swapBeforeCopy(sibling) });
+    expect(r).toMatchObject({ ok: true, files: [{ asset: "logo" }], refused: [] });
+    expect(paths()).toEqual({ ...listed, logo: "assets/images/logo-2.png" });
+    expect(copies()).toEqual(["logo-2.png"]);
+  });
+
+  it("refuses the picked file before comparing its bytes with a spare copy", async () => {
+    const spare = put(join(dir, "assets/images/logo-2.png"), Buffer.alloc(PNG.length, 7));
+    const replace = swap(picked);
+    const open: FileIo["open"] = (path, how) => {
+      if (path === spare) replace();
+      return REAL_IO.open(path, how);
+    };
+    const r = await find(picked, { io: { open } });
+    expect(readFileSync(picked)).toEqual(readFileSync(spare));
+    expect(r).toMatchObject({ ok: false, refusal: { code: "import.changed" } });
+    expect(calls).toEqual([]);
+    expect(paths()).toEqual(listed);
+    expect(copies()).toEqual(["logo-2.png"]);
+  });
+
   const nothing = { ok: true, files: [], refused: [] };
 
   it("is left alone, and so are the others, when its file is back", async () => {

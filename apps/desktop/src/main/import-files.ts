@@ -220,6 +220,16 @@ const sameVersion = (a: FileStamp, b: FileStamp) =>
 /** The very same file. No id (0) proves nothing. */
 const sameFile = (a: FileStamp, b: FileStamp) => a.ino !== 0n && a.dev === b.dev && a.ino === b.ino;
 
+/** A replacement can keep the size and time. Only trust a different id if the open file
+    gives it twice: a swap at the path can't change the id of an open file. */
+async function checkSource(file: OpenFile, expected: FileStamp): Promise<void> {
+  const now = await ofSource(file.stamp());
+  if (!expected.plain || !sameVersion(expected, now) || expected.dev !== now.dev)
+    throw changedMeanwhile();
+  if (expected.ino !== now.ino && sameFile(now, await ofSource(file.stamp())))
+    throw changedMeanwhile();
+}
+
 /** Temporary copies end in the mark every temporary file of Kinetic has, which names its process. */
 const TEMP = "kinetic-import";
 const TEMP_NAME = /^\.kinetic-import\.(\d{1,10})\.[0-9a-z]+[0-9a-f]{8}\.tmp$/;
@@ -895,14 +905,7 @@ class Import {
     const file = await ofSource(this.io.open(real, "read"));
     try {
       await still();
-      if (place !== undefined) {
-        const [mine, again] = [await ofSource(file.stamp()), await ofSource(file.stamp())];
-        const there = await ofSource(this.io.stamp(real));
-        // the open file's own id: nobody can change that one by swapping what is at the path
-        const hasId = sameFile(mine, again);
-        if (!sameVersion(mine, there) || (hasId && !sameFile(mine, there)))
-          throw changedMeanwhile();
-      }
+      if (place !== undefined) await checkSource(file, await ofSource(this.io.stamp(real)));
       return file;
     } catch (e) {
       await file.close().catch(() => {});
@@ -914,7 +917,7 @@ class Import {
   async #reopen(s: Source): Promise<OpenFile> {
     const file = await this.#open(s.real, s);
     try {
-      if (!sameVersion(s.stamp, await ofSource(file.stamp()))) throw changedMeanwhile();
+      await checkSource(file, s.stamp);
       return file;
     } catch (e) {
       await file.close().catch(() => {});
@@ -1100,7 +1103,7 @@ class Import {
       copied(n);
     }
     this.o.signal?.throwIfAborted();
-    if (!sameVersion(stamp, await ofSource(from.stamp()))) throw changedMeanwhile();
+    await checkSource(from, stamp);
   }
 
   async #publish(s: Source, folder: string, temp: string, stamp: FileStamp): Promise<Copy> {
