@@ -80,6 +80,7 @@
     "asar-electron.test.ts": 1,
     "bounds.test.ts": 6,
     "bundler-electron.test.ts": 3,
+    "cli-measure-sound.test.ts": 12,
     "cli.test.ts": 186,
     "component-ink.test.ts": 4,
     "export-sound.test.ts": 127,

@@ -49,6 +49,7 @@ import { AGENT_NAME, AGENT_NAME_RULE, agentBy, DEFAULT_AGENT } from "../shared/c
 import { CodedError } from "../shared/coded-error.js";
 import { ipcMessage } from "../shared/project-error.js";
 import { coreSettings } from "../shared/settings/core.js";
+import type { SoundCheck } from "../shared/sound-check.js";
 import { STARTER_FONTS } from "../shared/starter-fonts.js";
 import { propInfoLine } from "../worker/describe-components.js";
 import { storedUserSettings } from "./agent-access.js";
@@ -73,6 +74,7 @@ import {
 } from "./cli-commands.js";
 import { importJson, importText, runImport } from "./cli-import.js";
 import { runSettings } from "./cli-settings.js";
+import { soundText } from "./cli-sound.js";
 import { readDraftView, readViewOf } from "./draft-view.js";
 import {
   checkWarnings,
@@ -100,6 +102,7 @@ import { whyNotThrough, whyNotWrite } from "./output-guard.js";
 import { type LoadedProject, loadProjectFolder } from "./project-folder.js";
 import { NothingToExportError, RenderBlockedError, RenderHost } from "./render-host.js";
 import { keepRevision, newReadId, revisionOf } from "./revisions.js";
+import { unlessStopped } from "./unless-stopped.js";
 import { AsarPathError, refuseAsarFile } from "./way-out.js";
 
 type Options = Record<string, string | true>;
@@ -123,8 +126,15 @@ function write(stream: NodeJS.WriteStream, text: string): Promise<void> {
 /** Kinetic's own lines: the project's text is in them only quoted (the type sees to it). */
 const out = (text: Sentence) => write(process.stdout, text);
 const err = (text: Sentence) => write(process.stderr, text);
-/** A JSON answer on one line: the project's text in it is JSON's quoted strings, as data. */
-const outJson = (v: unknown) => write(process.stdout, JSON.stringify(v));
+/** Escape the controls JSON leaves raw (DEL and C1) before the terminal filter drops them. */
+const outJson = (v: unknown) =>
+  write(
+    process.stdout,
+    JSON.stringify(v).replace(
+      /\p{Cc}/gu,
+      (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+    ),
+  );
 /** A text another module made for a person: a lesson, settings, help, a config block.
     shortcut: not typed as Kinetic's sentences yet; type them when those commands' words are. */
 const outText = (text: string) => write(process.stdout, text);
@@ -141,7 +151,7 @@ function structure(p: LoadedProject): Project | null {
     : validateProject(p.json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS).project;
 }
 
-/** Signals that stop an export cleanly, and the exit code each gives (128 + its number). */
+/** Signals that stop a command cleanly, and the exit code each gives (128 + its number). */
 const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 type StopSignal = (typeof STOP_SIGNALS)[number];
 const STOP_EXIT: Record<StopSignal, number> = {
@@ -698,6 +708,39 @@ class Cli {
     return code;
   }
 
+  async measureSound(pos: Record<string, string>, o: Options): Promise<number> {
+    const stop = untilStopped();
+    let check: SoundCheck;
+    try {
+      const loaded = await unlessStopped(
+        loadProjectFolder(userPath(pos.dir as string), { limit: STALL_MS }),
+        stop.signal,
+      );
+      const host = await unlessStopped(this.renderHost(), stop.signal);
+      let shown = false;
+      const onProgress = (done: number, total: number) => {
+        if (o.json || !process.stdout.isTTY || !total) return;
+        shown = true;
+        process.stdout.write(`\rMeasuring sound ${Math.floor((done / total) * 100)}%`);
+      };
+      const result = await host
+        .measureSound(loaded, { signal: stop.signal, onProgress })
+        .finally(() => (shown ? out(say``) : undefined));
+      stop.signal.throwIfAborted();
+      check = result.check;
+    } catch (e) {
+      if (stop.by && e instanceof Error && e.name === "AbortError")
+        return fail(o.json === true, say`measure-sound stopped by ${stop.by}`, STOP_EXIT[stop.by]);
+      if (e instanceof RenderBlockedError)
+        return this.blocked(e.problems, o, {}, say`The sound can't be measured.`);
+      throw e;
+    } finally {
+      stop.end();
+    }
+    await (o.json ? outJson(check) : out(soundText(check)));
+    return EXIT.ok;
+  }
+
   async export(pos: Record<string, string>, o: Options): Promise<number> {
     if (typeof o.as === "string" && agentBy(o.as) === null)
       throw new UsageError(say`--as must be ${AGENT_NAME_RULE}`);
@@ -1231,6 +1274,8 @@ export async function runCli(argv: string[], diag: Diagnostics): Promise<number>
         return await cli.renderFrame(pos, o);
       case "contact-sheet":
         return await cli.contactSheet(pos, o);
+      case "measure-sound":
+        return await cli.measureSound(pos, o);
       case "export":
         return await cli.export(pos, o);
       case "apply":

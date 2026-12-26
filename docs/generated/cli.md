@@ -4,7 +4,7 @@
 
 The command is `kinetic <command> ...`. In a clone of the repository, `npm run cli -- <command> ...` runs the same thing from the repository root (paths are then relative to the folder you ran npm from), and `npm link` installs the `kinetic` command. Either way the desktop app is built first if its sources changed; the build's output goes to stderr.
 
-Every command accepts `--json` (except help and mcp): stdout is then one JSON object with at least `ok` (no errors), `problems` (project problems, see the [project format](../guide/project-format.md)) and `clipErrors` (clips that failed to draw: `clipId`, `component`, `frame`, `message` and a `kind`: `unknown-component`, `draw-threw`, `missing-asset`, `impure-call` or `timed-out` for a draw() the watchdog stopped or keeps disabled), plus the command's own fields. A usage error with `--json` prints `{ "ok": false, "error": ... }`. Through npm, add `--silent` (`npm run --silent cli -- validate <dir> --json`), or npm prints its own banner lines on stdout before the JSON; the `kinetic` command needs nothing extra.
+Every command accepts `--json` (except help and mcp): a successful `measure-sound` prints the reading alone, and `export` also prints progress. Other commands print one JSON object on stdout with at least `ok` (no errors), `problems` (project problems, see the [project format](../guide/project-format.md)) and `clipErrors` (clips that failed to draw: `clipId`, `component`, `frame`, `message` and a `kind`: `unknown-component`, `draw-threw`, `missing-asset`, `impure-call` or `timed-out` for a draw() the watchdog stopped or keeps disabled), plus the command's own fields. A usage error with `--json` prints `{ "ok": false, "error": ... }`. Through npm, add `--silent` (`npm run --silent cli -- validate <dir> --json`), or npm prints its own banner lines on stdout before the JSON; the `kinetic` command needs nothing extra.
 
 Exit codes: `0` ok, `1` project or render errors, `2` usage error, `70` unexpected crash (a crash report is written, see [diagnostics](../guide/diagnostics.md)).
 
@@ -153,6 +153,37 @@ JSON fields: `out`, `frames` (`at_frame` and `seconds` of each cell, in order), 
 | 1 | the project has errors, a clip failed or frames are missing for lack of time (the PNG is still written), or the frames, crop or safe zone don't fit the project (it isn't) |
 | 2 | usage error |
 | 70 | unexpected crash (a crash report was written) |
+
+## measure-sound
+
+```
+kinetic measure-sound <dir> [--json]
+```
+
+Measure loudness and true peak, and list the silent and clipped frames.
+
+Measures the mix of the whole saved project before export cuts loud samples to full level. Muted tracks are left out. Solo and the play range have no effect. The command plays nothing and leaves the project unchanged.
+
+With `--json` the reading has `frames`, `fps` and `sound`. When no audio clips contribute, `sound` is null. Otherwise it gives the number of `clips`, `loudness_lufs` in LUFS (null for a mix too short or too quiet to measure) and `true_peak` with its level in `dbtp` (dBTP) and its `frame`. Digital silence has a null peak.
+
+Both `silent` and `clipped` give a `count` of stretches, the total `frames` and all `stretches` in order. Frames start at 0 and include both `from_frame` and `to_frame`. A silent stretch covers whole frames with both channels at or below -60 dBFS for at least half a second. A clipped frame has a sample above full level.
+
+If a clip breaks off, `broken` lists its `clip_id`, `clip_name` and the first frame it falls silent (`from_frame`). If a sound needed for the mix cannot be opened, the command names it and gives no reading.
+
+| Argument | Required | Meaning |
+|---|---|---|
+| `<dir>` | yes | The project folder (holds project.json). |
+| `--json` | no | Print machine-readable JSON on stdout instead of text. |
+
+| Exit code | Meaning |
+|---|---|
+| 0 | measured, including clipping, silence or no audio clips |
+| 1 | the project or a sound needed for the mix could not be read |
+| 2 | usage error |
+| 70 | unexpected crash (a crash report was written) |
+| 130 | stopped by Ctrl+C (SIGINT) |
+| 143 | stopped by SIGTERM |
+| 129 | stopped by SIGHUP |
 
 ## export
 

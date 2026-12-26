@@ -313,6 +313,14 @@ describe("a refused command's JSON", () => {
 });
 
 describe("text the command line didn't write", () => {
+  it("keeps report text intact in JSON without sending controls to the terminal", async () => {
+    const message = "Été \\u009b \n\u001b\u007f\u0085\u009b\u2028\u2029 音";
+    const reports = { ...diag, listReports: async () => [{ message }] };
+    expect(await runCli(["diagnostics", "list", "--json"], reports as Diagnostics)).toBe(0);
+    expect(printed.trimEnd()).not.toMatch(/[\p{Cc}\u2028\u2029]/u);
+    expect(JSON.parse(printed).reports).toEqual([{ message }]);
+  });
+
   it("is a value in its lines: a crash report's and a project technique's", async () => {
     store("allowed");
     const report = { id: "r1", time: "2026-12-17T10:00:00Z", kind: "exception", proc: "worker" };

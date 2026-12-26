@@ -1,10 +1,12 @@
 import { say } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 import {
   CLI_COMMANDS,
   cliMarkdown,
+  commandHelp,
   EXIT,
+  findCommand,
   formatProblems,
   parseArgs,
   usageText,
@@ -231,6 +233,26 @@ describe("formatProblems", () => {
 });
 
 describe("the command table", () => {
+  it("offers measure-sound as a read of the whole saved project", () => {
+    const command = findCommand("measure-sound");
+    assert.isDefined(command);
+    expect(command.access).toBeUndefined();
+    const help = commandHelp(command);
+    expect(help).toContain("kinetic measure-sound <dir> [--json]");
+    expect(help).toMatch(/LUFS.*dBTP/s);
+    expect(parseArgs(["measure-sound", "p", "--json"])).toEqual({
+      ok: true,
+      command: "measure-sound",
+      positionals: { dir: "p" },
+      options: { json: true },
+    });
+    expect(parseArgs(["measure-sound"])).toMatchObject({
+      ok: false,
+      message: "measure-sound: missing <dir>",
+    });
+    expect(parseArgs(["measure-sound", "p", "--from", "4"])).toMatchObject({ ok: false });
+  });
+
   it("drives the usage text and the generated reference", () => {
     const usage = usageText();
     const md = cliMarkdown();
