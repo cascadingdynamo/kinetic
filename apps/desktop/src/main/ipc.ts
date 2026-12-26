@@ -7,6 +7,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { jsonBytes } from "@kinetic/engine";
 import {
+  type Asset,
   createOperationContext,
   DEVICES,
   type OperationCall,
@@ -49,6 +50,7 @@ import { NO_PROJECT_REFUSAL } from "../shared/code-files.js";
 import { type Notice, sameNotice } from "../shared/notices.js";
 import { type OutputEntry, parseOutputEntry } from "../shared/output-entry.js";
 import { ipcMessage, isProjectError, ProjectError } from "../shared/project-error.js";
+import { isAssetFile } from "../shared/relink.js";
 import type { SafeZoneSource } from "../shared/safe-zone-files.js";
 import { SANDBOX_GUIDE_URL } from "../shared/sandbox.js";
 import { coreSetting } from "../shared/settings/core.js";
@@ -1355,7 +1357,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   handle("project:applyBatch", (e, callsArg: unknown, metaArg: unknown) => {
     requireUi(e, "project:applyBatch");
     const calls = batchOf(callsArg);
-    const meta = batchMetaOf(metaArg);
+    const meta = batchMetaOf(metaArg, calls);
     const step = meta.step ?? "change";
     // an agent's draft the creator accepts (#401), checked again under the write lock
     const draft = draftAcceptanceOf((metaArg as { draft?: unknown }).draft);
@@ -1380,7 +1382,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const table = components.get();
     const run = projectWrites.then(async () => {
       const s = session;
-      if (leaving || !opened || s !== opened)
+      const sessionId = lastPayload?.sessionId;
+      if (leaving || !opened || s !== opened || (meta.relink && sessionId === undefined))
         return { problem: { key: "project.write.noProject" as const } };
       const refusal = issued.refusal(calls);
       if (refusal) throw new Error(`project:applyBatch: ${refusal}`);
@@ -1419,6 +1422,9 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
               )
             : {}),
           step,
+          ...(meta.relink && sessionId !== undefined
+            ? { relink: { ...meta.relink, sessionId } }
+            : {}),
           flip: step !== "change" || meta.retry === true,
           // other programs' saves the page hadn't heard of when it asked: the session's reload
           // may have read them before this write, so its own read finds nothing new
@@ -1866,7 +1872,7 @@ function batchOf(v: unknown): OperationCall[] {
   return calls;
 }
 
-function batchMetaOf(v: unknown): ProjectBatchMeta {
+function batchMetaOf(v: unknown, calls: readonly OperationCall[]): ProjectBatchMeta {
   const m = v as {
     by?: unknown;
     step?: unknown;
@@ -1875,6 +1881,8 @@ function batchMetaOf(v: unknown): ProjectBatchMeta {
     authors?: unknown;
     heard?: unknown;
     retry?: unknown;
+    relink?: unknown;
+    draft?: unknown;
   } | null;
   if (typeof m?.by !== "string" || !BY.test(m.by))
     throw new Error("project:applyBatch: by must name who made the change");
@@ -1902,6 +1910,41 @@ function batchMetaOf(v: unknown): ProjectBatchMeta {
   if (m.retry !== undefined && typeof m.retry !== "boolean")
     throw new Error("project:applyBatch: retry must be true or false");
   const exact = exactOf(m.exact);
+  let relink: ProjectBatchMeta["relink"];
+  if (m.relink !== undefined) {
+    const { files, choice } = (m.relink ?? {}) as Partial<NonNullable<ProjectBatchMeta["relink"]>>;
+    if (
+      m.by !== "you" ||
+      (m.step ?? "change") !== "change" ||
+      m.draft !== undefined ||
+      exact ||
+      typeof choice?.missing !== "boolean" ||
+      typeof choice.version !== "string" ||
+      !HASH.test(choice.version) ||
+      typeof choice.seal !== "string" ||
+      !HASH.test(choice.seal) ||
+      !Array.isArray(files) ||
+      files.length !== calls.length
+    )
+      throw new Error("project:applyBatch: relink must name one original file per change");
+    checkPlainJson(files, MAX_BATCH_BYTES, "project:applyBatch");
+    const originals: Asset[] = [];
+    const seen = new Set<string>();
+    for (const [i, call] of calls.entries()) {
+      const file: unknown = files[i];
+      if (
+        !isAssetFile(file) ||
+        seen.has(file.id) ||
+        call.type !== "setAssetPath" ||
+        (call.payload as { asset?: unknown } | null)?.asset !== file.id
+      )
+        throw new Error("project:applyBatch: relink must match the assets being changed");
+      seen.add(file.id);
+      originals.push({ id: file.id, path: file.path, type: file.type });
+    }
+    const { missing, version, seal } = choice;
+    relink = { files: originals, choice: { missing, version, seal } };
+  }
   return {
     by: m.by as ProjectBatchMeta["by"],
     ...(m.step ? { step: m.step } : {}),
@@ -1910,6 +1953,7 @@ function batchMetaOf(v: unknown): ProjectBatchMeta {
     ...(m.authors ? { authors: m.authors as ProjectBatchMeta["by"][] } : {}),
     ...(m.heard !== undefined ? { heard: m.heard as number } : {}),
     ...(m.retry === true ? { retry: true } : {}),
+    ...(relink ? { relink } : {}),
   };
 }
 

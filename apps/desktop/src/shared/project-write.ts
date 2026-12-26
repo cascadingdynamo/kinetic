@@ -35,8 +35,8 @@ export type ProjectWriteProblem =
   | { key: "project.write.ioFailed" }
   /** The write failed with no system code (not a disk error: the change is not kept). */
   | { key: "project.write.failed" }
-  /** The file changed on disk during every try, so Kinetic's change was not written over it. */
-  | { key: "project.write.changedOutside" }
+  /** The file kept changing on disk, or a value the change depends on changed. */
+  | { key: "project.write.changedOutside"; relink?: "initial" | "retry" }
   /** `prefs` in project.json isn't an object. */
   | { key: "project.write.prefsNotObject" }
   /** The change can't be undone (hard rule 3): the pref's current value can't be written back. */
@@ -173,6 +173,11 @@ export function projectWriteParts(
     case "project.write.failed":
       return { what: saveWhat(), fix: t("project.write.failed.fix") };
     case "project.write.changedOutside":
+      if (p.relink)
+        return {
+          what: saveWhat(),
+          fix: p.relink === "retry" ? t("import.assetChanged.retry") : t("import.assetChanged.fix"),
+        };
       return {
         what: t("project.write.changedOutside.what"),
         fix: t("project.write.changedOutside.fix"),

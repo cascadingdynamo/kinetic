@@ -59,7 +59,15 @@ export function slowWritesMs(writes: number, slowMs: number): number {
     import-files.test.ts checks this on the real import. */
 export const IMPORT_FILE_STEPS = 40;
 
-/** As `slowWritesMs`, for an import of `files` small files, without the project write after it. */
-export function slowImportMs(files: number, slowMs: number): number {
-  return files * IMPORT_FILE_STEPS * slowMs;
+/** An import also checks each listed path (7 steps measured for assets/images/name.png).
+    The project write is counted separately. */
+export function slowImportMs(files: number, slowMs: number, listed = 0): number {
+  return (files * IMPORT_FILE_STEPS + listed * 8) * slowMs;
+}
+
+/** The locked save checks the chosen path. Find also checks the old path three times, the
+    picked folder and its parents, and each missing neighbour. See find-file.test.ts. */
+export function slowRelinkMs(listed: number, action: "find" | "replace", slowMs: number): number {
+  const search = action === "find" ? 20 + 2 * (listed - 1) : 0;
+  return slowImportMs(1, slowMs, listed) + (5 + search) * slowMs;
 }

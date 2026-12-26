@@ -13,9 +13,9 @@ export const assets = {
     note: "Accessible name of the Assets panel's list.",
   },
   "assets.list.hint": {
-    text: "Enter adds it at the playhead. P plays or stops a sound. Shift+Enter selects its clips. Delete removes an unused one.",
+    text: "Enter adds. Shift+Enter selects clips. P plays or stops sound. R finds or replaces files. Delete removes unused assets.",
     slot: "description",
-    note: "Accessible description of each row of the Assets list: what the keys Enter, P, Shift+Enter and Delete do there. Read by screen readers only.",
+    note: "Accessible description of each row of the Assets list: what the keys Enter, P, Shift+Enter, R and Delete do there. P also stops the sound; R asks for the file of an asset whose own is missing; Delete says why when a clip uses the asset. Read by screen readers only.",
   },
   "assets.row.image": {
     text: "{name}, Picture, {count, plural, =0 {Not Used} one {Used by # Clip} other {Used by # Clips}}",
@@ -220,7 +220,7 @@ export const assets = {
   "command.assets.noneChosen": {
     text: "No asset chosen in the Assets panel",
     slot: "description",
-    note: "Why Play/Stop Sound and Select Asset's Clips are dimmed in the palette: no row of the Assets panel was chosen yet.",
+    note: "Why Play/Stop Sound, Select Asset's Clips and Replace File… are dimmed in the palette: no row of the Assets panel was chosen yet.",
   },
   "command.assets.selectClips": {
     text: "Select Asset's Clips",
@@ -236,6 +236,16 @@ export const assets = {
     text: "No clip uses this asset",
     slot: "description",
     note: "Why Select Asset's Clips is dimmed, in the palette and in an asset's right-click menu.",
+  },
+  "command.assets.replace": {
+    text: "Replace File…",
+    slot: "menu",
+    note: "Command (Ctrl+K), item of an asset's right-click menu in the Assets panel, and the History row: asks for another file in the system's file dialog, which every clip that uses the asset then shows or plays. An asset whose file is missing has Find File… instead.",
+  },
+  "command.assets.replace.does": {
+    text: "Asks for another file for the chosen asset and its clips",
+    slot: "description",
+    note: "Palette action line of Replace File…. Chosen: in the Assets panel.",
   },
   "assets.empty": {
     text: "No assets",
@@ -255,7 +265,7 @@ export const assets = {
   "assets.place.missing": {
     text: "Its file is missing",
     slot: "description",
-    note: "Why Add at Playhead, Play Sound or Play/Stop Sound (in the palette) is dimmed in the right-click menu of an asset: its file isn't in the project's folder any more.",
+    note: "Why Add at Playhead, Play Sound, Play/Stop Sound or Replace File… (in the palette) is dimmed in the right-click menu of an asset: its file isn't in the project's folder any more.",
   },
   "assets.place.unreadable": {
     text: "Its file can't be read",
@@ -265,7 +275,7 @@ export const assets = {
   "assets.place.arriving": {
     text: "Its file is being read",
     slot: "description",
-    note: "Why Add at Playhead, Play Sound or Play/Stop Sound (in the palette) is dimmed for a moment in the right-click menu of an asset that was just added.",
+    note: "Why Add at Playhead, Play Sound, Play/Stop Sound or Replace File… (in the palette) is dimmed for a moment in the right-click menu of an asset that was just added.",
   },
   "assets.place.what": {
     text: "Couldn't add {file}.",

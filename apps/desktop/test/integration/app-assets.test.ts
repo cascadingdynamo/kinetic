@@ -3,25 +3,36 @@
  * rows and their states, an asset put on the Timeline by the keyboard, a double-click and a drag,
  * a lane that refuses it, a row's menu, badges over an edit, Remove Asset and what a second click or
  * Delete does there, the empty panel, a list of a thousand, its order and Unused Only, an asset's
- * clips selected from its row, a sound played there (its samples: app-preview-sound.test.ts), the rows' pictures: what is drawn for each kind, and how much is decoded for them, and a placed picture
+ * clips selected from its row, a sound played there (its samples: app-preview-sound.test.ts), another file for an asset (#62), the rows' pictures: what is drawn for each kind, and how much is decoded for them, and a placed picture
  * exchanged for one of another shape (#438).
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import type { ExportState } from "../../src/shared/exports.js";
 import { exifTurn, pngFile, wavFile } from "../helpers/media-files.js";
-import { INTEGRATION_TIMEOUT_MS, slowImportMs, slowWritesMs } from "../helpers/test-timeouts.js";
+import { wavFile as soundOf } from "../helpers/sound-bytes.js";
+import {
+  INTEGRATION_TIMEOUT_MS,
+  slowImportMs,
+  slowRelinkMs,
+  slowWritesMs,
+} from "../helpers/test-timeouts.js";
 import {
   type AppHarness,
   clickOn,
+  FRAMES_WAIT_MS,
   INPUT_WAIT_MS,
   OPEN_WAIT_MS,
   press,
   stepSelect,
   typeText,
 } from "./app-harness.js";
+import { startDriver } from "./electron-harness.js";
+import { previewCanvas, previewPixel } from "./preview-pixel.js";
+import { readVideo } from "./read-video.js";
 import { timelineProject } from "./timeline-project.js";
 import { STORE, TL, timelineWindows } from "./timeline-window.js";
 
@@ -31,6 +42,9 @@ const SHOTS = process.env.KINETIC_SHOTS_DIR;
 /** For a test that makes `writes` project writes. */
 const room = (writes: number) => INTEGRATION_TIMEOUT_MS + slowWritesMs(writes, slow);
 const wait = { timeoutMs: INPUT_WAIT_MS + slowWritesMs(1, slow) };
+const fileWait = (action: "find" | "replace", listed = FILES.length) => ({
+  timeoutMs: wait.timeoutMs + slowRelinkMs(listed, action, slow),
+});
 
 const { project, openTimeline } = timelineWindows();
 const PANEL = '[data-panel-body="assets"]';
@@ -130,6 +144,12 @@ describe("the Assets panel", () => {
       ["gone.png", "gone.png, Picture, Not Used, File Missing", "true", "asset-missing"],
       ["broken.png", "broken.png, Picture, Not Used, File Unreadable", "true", "asset-unreadable"],
     ]);
+    const hint = await a.ui(
+      `document.getElementById(${button("voice")}.getAttribute("aria-describedby")).textContent`,
+    );
+    expect(hint).toContain("P plays or stops");
+    expect(hint).toContain("R finds or replaces");
+    expect(hint).toContain("Delete removes unused assets");
     // every column at one place, whatever a row holds
     const lefts =
       (await a.ui(`["[data-asset-pic]", ".k-assets-name", "[data-badge-slot]"].map((s) =>
@@ -297,6 +317,7 @@ describe("the Assets panel", () => {
     expect(await a.ui(items)).toEqual([
       ["Add at Playhead", "true", "Its file is missing"],
       ["Select Asset's Clips", "true", "No clip uses this asset"],
+      ["Find File…", null, null],
       ["Remove Asset", null, null],
     ]);
     // at the pointer, over the list, which marks the row it is for
@@ -328,6 +349,7 @@ describe("the Assets panel", () => {
     expect(await a.ui(items)).toEqual([
       ["Add at Playhead", null, null],
       ["Select Asset's Clips", null, null],
+      ["Replace File…", null, null],
       ["Remove Asset", "true", "1 clip uses it"],
     ]);
     await clickOn(a, { js: item("Add at Playhead") });
@@ -355,7 +377,7 @@ describe("the Assets panel", () => {
     await a.waitFor(`${FOCUSED} === "voice"`);
     press(a, "F10", ["shift"]);
     await a.waitFor(MENU_OPEN);
-    for (let i = 0; i < 3; i++) press(a, "Down");
+    for (let i = 0; i < 4; i++) press(a, "Down");
     await a.waitFor(`document.activeElement === ${item("Remove Asset")}`);
     press(a, "Enter");
     await a.waitFor(`!${row("voice")}`, wait);
@@ -638,8 +660,7 @@ describe("the Assets panel", () => {
   });
 
   const LISTED = 30;
-  /** An import of two files also looks at each asset the project has: 7 file steps each, measured. */
-  const importing = slowImportMs(2, slow) + LISTED * 8 * slow;
+  const importing = slowImportMs(2, slow, LISTED);
   it("files imported with the panel's button show at once, whatever was searched for", {
     timeout: room(1) + importing,
   }, async () => {
@@ -750,6 +771,11 @@ describe("Sort and Filter", () => {
     );
   });
 
+  const list = `document.querySelector('${PANEL} .k-assets-scroll')`;
+  const seen = (id: string) => `(() => { const b = ${list}.getBoundingClientRect();
+    const r = ${row(id)}?.getBoundingClientRect();
+    return !!r && r.top >= b.top - 1 && r.bottom <= b.bottom + 1; })()`;
+
   it("a change of order shows the keyboard's row, or else the list's start", {
     timeout: room(0),
   }, async () => {
@@ -759,10 +785,6 @@ describe("Sort and Filter", () => {
       path: `assets/images/${(n * 37) % 60} a.png`,
     }));
     const a = await open(many);
-    const list = `document.querySelector('${PANEL} .k-assets-scroll')`;
-    const seen = (id: string) => `(() => { const b = ${list}.getBoundingClientRect();
-      const r = ${row(id)}?.getBoundingClientRect();
-      return !!r && r.top >= b.top - 1 && r.bottom <= b.bottom + 1; })()`;
     await clickOn(a, { js: button("m3") });
     await a.waitFor(`${FOCUSED} === "m3"`);
     // from the palette, which gives the keyboard back to the row; by name it is the 52nd, out of view until the list scrolls
@@ -777,6 +799,71 @@ describe("Sort and Filter", () => {
     await a.ui(`(${list}.scrollTop = ${list}.scrollHeight, 0)`);
     await choose(a, "Newest");
     await a.waitFor(`${list}.scrollTop === 0 && ${seen("m0")}`, wait);
+  });
+
+  // A single row in view puts the last one beyond even the spare rows, without two scans of 60 files.
+  const moving = Array.from({ length: 7 }, (_, n) => ({
+    id: `m${n}`,
+    type: "image",
+    path: `assets/images/${n} a.png`,
+  }));
+  it("Find moves the keyboard's row from first to last and Replace clears a search that hides it", {
+    timeout:
+      room(2) +
+      slowRelinkMs(moving.length, "find", slow) +
+      slowRelinkMs(moving.length, "replace", slow),
+  }, async () => {
+    const a = await open(moving);
+    await a.ui(`(${list}.style.height = "var(--k-asset-row-h)", 0)`);
+    await choose(a, "Name");
+    await a.waitFor(`${seen("m0")} && !${row("m6")}`);
+    await clickOn(a, { js: button("m0") });
+    const find = `!!${row("m0")}?.querySelector(".k-assets-find button")`;
+    await a.waitFor(`${FOCUSED} === "m0" && ${find}`);
+    const made = mkdtempSync(join(tmpdir(), "kinetic-replace-"));
+    try {
+      writeFileSync(join(made, "zz.png"), pngFile(9, 9));
+      await a.pickFiles([join(made, "zz.png")]);
+      // Even before the write finishes, the old file's Find mustn't follow the new name.
+      await a.holdWrites(true, "project.json");
+      try {
+        press(a, "R");
+        await a.waitFor(
+          `${row("m0")}?.textContent.includes("zz.png") && ${seen("m0")}`,
+          fileWait("find", moving.length),
+        );
+        expect(await a.ui(`${list}.scrollTop > 0 && ${FOCUSED} === "m0"`)).toBe(true);
+        expect(await a.ui(find)).toBe(false);
+        expect(await a.ui(`${button("m0")}.getAttribute("aria-disabled")`)).toBe("true");
+      } finally {
+        await a.holdWrites(false);
+      }
+      await a.whenSettled();
+      await a.waitFor('window.__kineticTest.toasts().includes("1 file found")', wait);
+      // The write can finish before the file has been read. R is Replace once it is ready.
+      await a.waitFor(`!${button("m0")}.hasAttribute("aria-disabled")`, wait);
+
+      // a name that the search doesn't find: the search goes, not the row or the keyboard
+      const field = `document.querySelector('${PANEL} input')`;
+      await a.ui(`(${field}.focus(), 0)`);
+      typeText(a, "zz");
+      await a.waitFor(`${ORDER} === "m0"`);
+      await a.settle(); // the filtered list has scrolled from the bottom to the top under the pointer
+      await clickOn(a, { js: button("m0") });
+      await a.waitFor(`${FOCUSED} === "m0"`);
+      writeFileSync(join(made, "brand.png"), pngFile(8, 8));
+      await a.pickFiles([join(made, "brand.png")]);
+      press(a, "R");
+      await a.waitFor(
+        `${row("m0")}?.textContent.includes("brand.png") && ${seen("m0")}`,
+        fileWait("replace", moving.length),
+      );
+      expect(await a.ui(`${field}.value === "" && ${FOCUSED} === "m0"`)).toBe(true);
+      await a.whenSettled();
+      await a.waitFor('window.__kineticTest.toasts().includes("“zz.png” replaced")', wait);
+    } finally {
+      rmSync(made, { recursive: true, force: true });
+    }
   });
 
   it("with Unused Only on, what is added has the selection and the keyboard, as without it", {
@@ -1255,6 +1342,31 @@ describe("a sound played in the panel", () => {
     expect(await a.errors()).toEqual([]);
   });
 
+  it("that is no sound keeps its badge and its problem after an edit elsewhere", {
+    timeout: room(1),
+  }, async () => {
+    const bad = { id: "bad", type: "audio", path: "assets/audio/bad.wav" };
+    const a = await open([FILES[0] as object, bad], [], {
+      "audio/bad.wav": Buffer.from("no sound"),
+    });
+    const told = `!!${row("bad")}.querySelector("[data-badge='asset-unreadable']")
+      && ${STORE}.soundProblems.some((x) => x.asset === "bad")`;
+    await clickOn(a, { js: button("bad") });
+    press(a, "P");
+    await a.waitFor(told);
+    await a.ui(`(window.lost = 0, window.__kineticPreview.store.subscribe(
+      () => { if (!(${STORE}.soundProblems.some((x) => x.asset === "bad"))) window.lost++; }), 0)`);
+    const sources = `${STORE}.project.waveSources`;
+    await a.ui(`(window.sources = ${sources}, 0)`);
+    await clickOn(a, { js: button("photo") }, { clickCount: 2 });
+    await a.waitFor(`${CLIPS}.length === 1 && ${sources} !== window.sources`, wait);
+    await a.whenSettled();
+    await a.settle();
+    expect(await a.ui(told)).toBe(true);
+    expect(await a.ui("window.lost")).toBe(0);
+    expect(await a.errors()).toEqual([]);
+  });
+
   it("stops when its row leaves the list, or the panel the screen, or the project closes", {
     timeout: room(3),
   }, async () => {
@@ -1336,8 +1448,6 @@ describe("a sound played in the panel", () => {
     expect(await a.ui(`${STORE}.toasts.length`)).toBe(0);
     await a.waitFor(`document.activeElement === ${button("bad")}`);
 
-    // the button under the pointer has just gone: a click on another row within that frame is ignored
-    await a.settle();
     await clickOn(a, { js: playOf("cut") });
     await a.waitFor(`${STORE}.toasts.length > 0`, { label: "its break", timeoutMs: 30_000 });
     expect(await a.ui(`${STORE}.toasts.map((x) => x.text)`)).toEqual([
@@ -1345,6 +1455,450 @@ describe("a sound played in the panel", () => {
     ]);
     expect(await a.ui(PLAYS)).toBeNull();
     expect(await name(a, "cut")).toBe("cut.wav, Sound, Not Used");
+  });
+  it("is played by a click right after the button that was under the pointer went", {
+    timeout: room(0),
+  }, async () => {
+    const bad = ["bad1", "bad2", "bad3"];
+    const a = await open(
+      [
+        ...FILES.slice(0, 2),
+        ...bad.map((id) => ({ id, type: "audio", path: `assets/audio/${id}.wav` })),
+      ],
+      [],
+      Object.fromEntries(bad.map((id) => [`audio/${id}.wav`, Buffer.from("no sound".repeat(999))])),
+    );
+    const [x, y] = await centre(a, playOf("voice"));
+    for (const id of bad) {
+      // the pointer's next event is on the other row, before the page has looked where it is now
+      const gone = a.ui(`new Promise((go) => {
+        const button = ${playOf(id)};
+        new MutationObserver((_, o) => button.isConnected || (o.disconnect(), go(0)))
+          .observe(${row(id)}, { childList: true, subtree: true });
+      })`);
+      await clickOn(a, { js: playOf(id) });
+      await gone;
+      a.input({ type: "mouseMove", x, y });
+      // raw-click: clickOn measures first, and by then the browser has said where the pointer is
+      a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+      a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+      await a.waitFor(`${PLAYS} === "voice"`, { label: `played after ${id}` });
+      press(a, "P");
+      await a.waitFor(`${PLAYS} === null`);
+    }
+  });
+});
+
+describe("another file for an asset (#62)", () => {
+  const DIR = `${STORE}.project.dir`;
+  const toasted = (text: string) =>
+    `window.__kineticTest.toasts().includes(${JSON.stringify(text)})`;
+  const run = (a: AppHarness, id: string) =>
+    a.ui(`window.__kineticTest.api.runCommand("${id}").then(() => 0)`);
+  const finding = slowRelinkMs(FILES.length, "find", slow);
+  const replacing = slowRelinkMs(FILES.length, "replace", slow);
+  /** The panel and Preview catching up with a change already made. */
+  const given = { timeoutMs: wait.timeoutMs + slowImportMs(1, slow) };
+  const paths = (a: AppHarness) =>
+    a.ui(`Object.fromEntries(${DOC}.assets.map((x) => [x.id, x.path]))`);
+  /** Where each row's parts are, by its place in the list. */
+  const PLACES = `[...document.querySelectorAll('${PANEL} :is([data-asset-pic], .k-assets-name, [data-badge-slot])')]
+    .map((x) => { const r = x.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].join(); }).sort()`;
+  const item = (name: string) =>
+    `[...document.querySelectorAll('[role="menu"] [role="menuitem"]')].find((x) => x.textContent.startsWith("${name}"))`;
+  const findOf = (id: string) => `${row(id)}.querySelector(".k-assets-find button")`;
+
+  it.skipIf(process.platform === "win32")(
+    "keeps a failed choice visible, refuses a second one and checks a recovered file on Retry Save",
+    { timeout: room(6) + 2 * replacing + finding },
+    async () => {
+      const a = await open(FILES, [], { "images/new.png": pngFile(9, 9) });
+      const dir = (await a.ui(DIR)) as string;
+      const json = join(dir, "project.json");
+      const saved = () => readFileSync(json, "utf8");
+      const initial = saved();
+      const pending = "window.__kineticTest.history.unsavedCount()";
+      const choose = async (id: string, file: string) => {
+        await a.pickFiles([join(dir, "assets/images", file)]);
+        await a.ui(`(${button(id)}.focus(), 0)`);
+        press(a, "R");
+      };
+      chmodSync(json, 0o444);
+      try {
+        await choose("photo", "new.png");
+        await a.waitFor(`${pending} === 1`, fileWait("replace"));
+        await a.waitFor(toasted("“photo.png” replaced"), given);
+        expect(await paths(a)).toMatchObject({ photo: "assets/images/new.png" });
+        await choose("photo", "photo.png");
+        await a.waitFor(
+          `window.__kineticTest.toasts().some(t => t.includes("Retry Save") && t.includes("undo"))`,
+          fileWait("replace"),
+        );
+        expect(await a.ui(pending)).toBe(1);
+        expect(saved()).toBe(initial);
+        await run(a, "app.undo");
+        await a.waitFor(`${pending} === 0`, wait);
+        await choose("gone", "new.png");
+        await a.waitFor(`${pending} === 1`, fileWait("find"));
+      } finally {
+        chmodSync(json, 0o644);
+      }
+      writeFileSync(join(dir, "assets/images/gone.png"), pngFile(8, 8));
+      await run(a, "project.retrySave");
+      expect(await a.ui(pending)).toBe(1);
+      expect(saved()).toBe(initial);
+      await run(a, "app.undo");
+      await a.waitFor(`${pending} === 0`, wait);
+      expect(await paths(a)).toMatchObject({ gone: "assets/images/gone.png" });
+    },
+  );
+
+  it("keeps Find and Play apart from Remove on unused rows even beside a scrollbar", {
+    timeout: room(3) + finding,
+  }, async () => {
+    const a = await open(FILES, [], { "audio/voice.wav": wavFile(30) });
+    const dir = (await a.ui(DIR)) as string;
+    await a.ui(`(() => {
+      const panel = document.querySelector('${PANEL}');
+      panel.style.width = "60px";
+      panel.querySelector(".k-assets-scroll").style.overflowY = "scroll";
+    })()`);
+    await a.settle();
+    const places = await a.ui(PLACES);
+    expect(
+      await a.ui(`(() => {
+        const s = document.querySelector('${PANEL} .k-assets-scroll');
+        return s.scrollWidth <= s.clientWidth;
+      })()`),
+    ).toBe(true);
+    const play = `${row("voice")}.querySelector(".k-assets-play button")`;
+    const remove = (id: string) => `${row(id)}.querySelector(".k-assets-remove button")`;
+    for (const [id, action] of [
+      ["gone", findOf("gone")],
+      ["voice", play],
+    ] as const) {
+      await a.ui(`(${button(id)}.focus(), 0)`);
+      await a.settle();
+      expect(
+        await a.ui(`(() => {
+          const hits = (b) => {
+            const r = b.getBoundingClientRect();
+            return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+          };
+          const first = ${action}, last = ${remove(id)};
+          return [hits(first), hits(last),
+            first.getBoundingClientRect().right <= last.getBoundingClientRect().left];
+        })()`),
+        id,
+      ).toEqual([true, true, true]);
+      expect(await a.ui(PLACES)).toEqual(places);
+      if (SHOTS) writeFileSync(join(SHOTS, `assets-unused-${id}-60.png`), await a.capture());
+    }
+    await clickOn(a, { js: play });
+    await a.waitFor(`${STORE}.playingAsset === "voice"`);
+    press(a, "P");
+    await a.waitFor(`${STORE}.playingAsset === null`);
+    await a.pickFiles([join(dir, "assets/images/photo.png")]);
+    await clickOn(a, { js: findOf("gone") });
+    await a.waitFor(toasted("1 file found"), fileWait("find"));
+    expect(await a.ui(PLACES)).toEqual(places);
+    for (const id of ["voice", "gone"]) {
+      await clickOn(a, { js: remove(id) });
+      await a.waitFor(`!${row(id)}`, wait);
+      await a.whenSettled();
+    }
+    expect(await a.ui(ASSETS)).toBe("photo,broken");
+  });
+
+  it("by its row's menu, key and button and from the palette: all that shows or plays it follows, and Undo", {
+    timeout: room(12) + 4 * replacing + finding,
+  }, async () => {
+    const made = mkdtempSync(join(tmpdir(), "kinetic-replace-"));
+    const picked = (name: string, bytes: Buffer) => {
+      writeFileSync(join(made, name), bytes);
+      return join(made, name);
+    };
+    try {
+      const long = { id: "voice", type: "audio", path: "assets/audio/voice.wav" };
+      const photo = { ...picture("p", "photo", 0), duration: 300 };
+      const sound = { id: "s", asset: "voice", from: 0, duration: 300 };
+      const a = await open(
+        [FILES[0] as object, long, FILES[2] as object, FILES[3] as object],
+        [
+          { ...photo, props: { asset: "photo", w: 300, h: 200 } },
+          { ...picture("g", "gone", 100), duration: 10 },
+          sound,
+        ],
+        {
+          "images/photo.png": pngFile(30, 20, { fill: 90 }),
+          // Long enough that the replacement ends the audition even on the slow disk.
+          "audio/voice.wav": soundOf(8_000 * 60),
+        },
+      );
+      const dir = (await a.ui(DIR)) as string;
+      const seen = (gray: number) =>
+        a.waitFor(`${previewPixel(540, 960)}[0] === ${gray}`, { ...given, label: `gray ${gray}` });
+      /** The gray of the thumbnail in the photo's row. */
+      const thumb = (gray: number) =>
+        a.waitFor(
+          `(() => { const c = ${shown("photo")};
+            return !!c && c.getContext("2d").getImageData(c.width / 2, c.height / 2, 1, 1).data[0] === ${gray}; })()`,
+          { ...given, label: `a thumbnail of gray ${gray}` },
+        );
+      const wave = `document.querySelector('${TL} [data-clip="s"] .k-tlclip-wave-shape')?.getAttribute("d") ?? document.querySelector('${TL} [data-clip="s"] .k-tlclip-wave-shape')?.outerHTML`;
+      await seen(90);
+      await thumb(90);
+      await a.waitFor(`!!(${wave})`);
+      const clips = await a.ui(CLIPS);
+      const still = await a.ui(PLACES);
+      const before = await paths(a);
+
+      // a picture, by its row's menu
+      await a.pickFiles([
+        picked(
+          "a name much longer than the panel is wide, as cameras like it.png",
+          pngFile(20, 30, { fill: 200 }),
+        ),
+      ]);
+      await clickOn(a, { js: button("photo") }, { button: "right" });
+      await a.waitFor(`!!${item("Replace File…")}`);
+      expect(await a.ui(`!!${item("Find File…")}`)).toBe(false);
+      await clickOn(a, { js: item("Replace File…") });
+      await a.waitFor(toasted("“photo.png” replaced"), fileWait("replace"));
+      await seen(200);
+      await thumb(200);
+      expect(await a.ui(PLACES)).toEqual(still);
+      expect(await a.ui(CLIPS)).toEqual(clips);
+      await a.waitFor(`document.activeElement === ${button("photo")}`);
+      await a.whenSettled();
+      await run(a, "app.undo");
+      await seen(90);
+      await thumb(90);
+      expect(await paths(a)).toEqual(before);
+      await run(a, "app.redo");
+      await seen(200);
+      await a.whenSettled();
+
+      // a sound that plays by itself ends, as its file is another now; its clip has the new one,
+      // shorter than the clip, which stays as long as it was and is no problem
+      const wasWave = await a.ui(wave);
+      await clickOn(a, { js: button("voice") });
+      press(a, "P");
+      await a.waitFor(`${STORE}.playingAsset === "voice"`);
+      await a.pickFiles([picked("short.wav", soundOf(8_000))]);
+      press(a, "R");
+      await a.waitFor(toasted("“voice.wav” replaced"), fileWait("replace"));
+      await a.waitFor(`${STORE}.playingAsset === null`, given);
+      await a.waitFor(`!!(${wave}) && (${wave}) !== ${JSON.stringify(wasWave)}`, given);
+      await a.whenSettled();
+      expect(await paths(a)).toMatchObject({ voice: "assets/audio/short.wav" });
+      expect(await a.ui(CLIPS)).toEqual(clips);
+      const problems = `${STORE}.problems.concat(${STORE}.soundProblems).map((x) => x.asset).sort()`;
+      expect(await a.ui(problems)).toEqual(["gone"]);
+      /** The last sample the Preview is given that isn't silent, of the first 3 s, in seconds. */
+      const heardUntil = async () => {
+        await a.ui(`(window.last = 0, window.upTo = 0, window.__kineticPreview.sound.watch = ({ pos, mix }) => {
+          window.upTo = pos;
+          const i = mix.left.findLastIndex((x) => Math.abs(x) > 0.01);
+          if (i >= 0) window.last = pos + i; }, ${STORE}.setFrame(0), ${STORE}.play(), 0)`);
+        await a.waitFor("window.upTo > 48_000 * 2", { label: "2 s played", timeoutMs: 30_000 });
+        return (await a.ui(`${STORE}.pause(), window.last / 48_000`)) as number;
+      };
+      expect(await heardUntil()).toBeCloseTo(1, 1);
+      await run(a, "app.undo");
+      await a.waitFor(`(${wave}) === ${JSON.stringify(wasWave)}`, given);
+      await a.whenSettled();
+      expect(await paths(a)).toMatchObject({ voice: "assets/audio/voice.wav" });
+      expect(await heardUntil()).toBeGreaterThan(1.9);
+
+      // the same file again: nothing, and nothing is said
+      const history = "window.__kineticTest.history.entries().length";
+      const quiet = [await a.ui(history), await a.ui("window.__kineticTest.toasts()")];
+      await a.pickFiles([join(dir, "assets/audio/voice.wav")]);
+      press(a, "R");
+      await a.whenSettled(INPUT_WAIT_MS + replacing);
+      expect([await a.ui(history), await a.ui("window.__kineticTest.toasts()")]).toEqual(quiet);
+
+      // an unreadable one is replaced as well, from the palette's command
+      await clickOn(a, { js: button("broken") });
+      await a.pickFiles([picked("whole.png", pngFile(9, 9))]);
+      await run(a, "assets.replace");
+      await a.waitFor(toasted("“broken.png” replaced"), fileWait("replace"));
+      const readable = (id: string) =>
+        `!!${shown(id)} && !${button(id)}.hasAttribute("aria-disabled")`;
+      await a.waitFor(
+        `${readable("broken")} && !${row("broken")}.querySelector("[data-badge='asset-unreadable']")`,
+        given,
+      );
+      await a.whenSettled();
+      expect(await paths(a)).toMatchObject({ broken: "assets/images/whole.png" });
+
+      // in the narrowest panel too the button is there to press, over the badge
+      const width = (px: string) =>
+        a.ui(`(document.querySelector('${PANEL}').style.width = "${px}", 0)`);
+      await width("60px");
+      await a.ui(`(${button("gone")}.focus(), 0)`);
+      await a.settle();
+      const over = `(() => { const r = ${row("gone")}.querySelector("[data-asset-pic]").getBoundingClientRect();
+        const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        return ${findOf("gone")}.contains(at); })()`;
+      expect(await a.ui(over)).toBe(true);
+      if (SHOTS) writeFileSync(join(SHOTS, "assets-find-60.png"), await a.capture());
+      await width("");
+      await a.settle();
+      if (SHOTS) {
+        writeFileSync(join(SHOTS, "assets-find.png"), await a.capture());
+        await clickOn(a, { js: button("photo") }, { button: "right" });
+        await a.waitFor(`!!${item("Replace File…")}`);
+        writeFileSync(join(SHOTS, "assets-replace-menu.png"), await a.capture());
+        press(a, "Escape");
+        await a.settle();
+      }
+
+      // a missing one is found, by the button over its badge; no row has both
+      expect(await a.ui(`document.querySelectorAll('${PANEL} .k-assets-find').length`)).toBe(1);
+      expect(await a.ui(`${findOf("gone")}.getAttribute("aria-label")`)).toBe("Find “gone.png”…");
+      expect(await a.ui(PLACES)).toEqual(still);
+      await a.pickFiles([picked("gone.png", pngFile(9, 9))]);
+      await clickOn(a, { js: findOf("gone") });
+      await a.waitFor(toasted("1 file found"), fileWait("find"));
+      await a.waitFor(
+        `${readable("gone")} && !${row("gone")}.querySelector("[data-badge='asset-missing']")`,
+        given,
+      );
+      // The same bytes as whole.png reuse that file.
+      expect(await paths(a)).toMatchObject({ gone: "assets/images/whole.png" });
+      expect(await a.ui(`${findOf("gone")} ?? null`)).toBeNull();
+      await a.waitFor(`document.activeElement === ${button("gone")}`);
+      await a.waitFor(`${STORE}.problems.length === 0`, given);
+      expect(await a.ui(PLACES)).toEqual(still);
+      expect(await a.errors()).toEqual([]);
+      if (!SHOTS) return;
+      await a.whenSettled();
+      await run(a, "app.undo");
+      await a.waitFor(`!!${findOf("gone")}`, given);
+      await a.ui("window.kinetic.window.setZoom(2).then(() => 0)");
+      await a.ui(`(${button("gone")}.focus(), 0)`);
+      await a.settle();
+      writeFileSync(join(SHOTS, "assets-find-200.png"), await a.capture());
+    } finally {
+      rmSync(made, { recursive: true, force: true });
+    }
+  });
+
+  it("exports the replacement from the saved project", {
+    timeout: room(1) + slowRelinkMs(1, "replace", slow) + 2 * FRAMES_WAIT_MS,
+  }, async () => {
+    const a = await open(FILES.slice(0, 1), [picture("p", "photo", 0)], {
+      "images/photo.png": pngFile(30, 20, { fill: 40 }),
+      "images/new.png": pngFile(30, 20, { fill: 200 }),
+    });
+    const dir = (await a.ui(DIR)) as string;
+    await a.pickFiles([join(dir, "assets/images/new.png")]);
+    await clickOn(a, { js: button("photo") });
+    press(a, "R");
+    await a.waitFor(toasted("“photo.png” replaced"), fileWait("replace", 1));
+    await a.whenSettled();
+    // The export reads its own snapshot. Decode the first frame and check the picture itself.
+    expect(
+      await a.ui(`(async () => {
+        const { exports } = window.kinetic;
+        const sessionId = ${STORE}.project.sessionId;
+        exports.onState((s) => { window.__export = s; });
+        await exports.place(sessionId);
+        return exports.start({ sessionId, name: "after", range: { first: 0, last: 0 } });
+      })()`),
+    ).toMatchObject({ ok: true });
+    await a.waitFor("window.__export && window.__export.state !== 'running'", {
+      timeoutMs: FRAMES_WAIT_MS,
+    });
+    const end = (await a.ui("window.__export")) as ExportState;
+    expect(end).toMatchObject({ state: "done", frames: 1, failedClips: 0 });
+    if (end.state !== "done") return;
+    await a.quit();
+    const reader = await startDriver();
+    try {
+      const { width, height, fps, frames } = end;
+      const settings = { width, height, fps, durationFrames: frames };
+      const [gray] = await readVideo<number[]>(
+        reader,
+        { dir: dirname(dir), out: join(dir, end.name), settings },
+        "window.result = decode(exported, (ctx) => ctx.getImageData(width / 2, height / 2, 1, 1).data[0]);",
+      );
+      expect(Math.abs((gray ?? 0) - 200)).toBeLessThan(10);
+    } finally {
+      await reader.quit();
+    }
+  });
+
+  const FONTS = join(import.meta.dirname, "../../assets/fonts");
+
+  it("a font in the Preview follows, and a sound while the Preview plays it", {
+    timeout: room(4) + 2 * slowRelinkMs(2, "replace", slow),
+  }, async () => {
+    const made = mkdtempSync(join(tmpdir(), "kinetic-replace-"));
+    try {
+      const a = await open(
+        [
+          { id: "face", type: "font", path: "assets/fonts/face.ttf" },
+          { id: "voice", type: "audio", path: "assets/audio/voice.wav" },
+        ],
+        [
+          {
+            id: "words",
+            component: "Text",
+            from: 0,
+            duration: 300,
+            props: { text: "Words", font: "face", size: 200, color: "#ffffff" },
+          },
+          // Every loop starts beyond the short file, but inside the original.
+          { id: "s", asset: "voice", from: 0, duration: 300, offset: 30 },
+        ],
+        {
+          "fonts/face.ttf": INTER,
+          "audio/voice.wav": soundOf(8_000 * 20),
+        },
+      );
+      const drawn = `${previewCanvas}.toDataURL()`;
+      const first = await a.ui(drawn);
+      await a.pickFiles([join(FONTS, "pacifico/Pacifico-Regular.ttf")]);
+      await clickOn(a, { js: button("face") });
+      press(a, "R");
+      await a.waitFor(toasted("“face.ttf” replaced"), fileWait("replace", 2));
+      await a.waitFor(`${drawn} !== ${JSON.stringify(first)}`, given);
+      await a.whenSettled();
+      expect(await paths(a)).toMatchObject({ face: "assets/fonts/Pacifico-Regular.ttf" });
+      await run(a, "app.undo");
+      await a.waitFor(`${drawn} === ${JSON.stringify(first)}`, given);
+      await a.whenSettled();
+      expect(await paths(a)).toMatchObject({ face: "assets/fonts/face.ttf" });
+
+      writeFileSync(join(made, "short.wav"), soundOf(800));
+      await a.pickFiles([join(made, "short.wav")]);
+      await clickOn(a, { js: button("voice") });
+      const heard = async (name: string, loud: boolean) => {
+        await a.waitFor(
+          `${DOC}.assets.find(x => x.id === "voice").path === "assets/audio/${name}"`,
+        );
+        await a.ui("window.loud = null");
+        await a.waitFor(`window.loud === ${loud}`, { ...wait, label: `new samples from ${name}` });
+        expect(await a.ui(`${STORE}.playback.playing`)).toBe(true);
+      };
+      await a.ui(`(window.__kineticPreview.sound.watch = ({ mix, late }) => {
+        if (!late) window.loud = mix.left.some((x) => Math.abs(x) > 0.01);
+      }, ${STORE}.setLoop(true), ${STORE}.play(), 0)`);
+      await heard("voice.wav", true);
+      press(a, "R");
+      await a.waitFor(toasted("“voice.wav” replaced"), fileWait("replace", 2));
+      await heard("short.wav", false);
+      await run(a, "app.undo");
+      await heard("voice.wav", true);
+      await a.ui(`(${STORE}.pause(), 0)`);
+      await a.whenSettled();
+      expect(await a.errors()).toEqual([]);
+    } finally {
+      rmSync(made, { recursive: true, force: true });
+    }
   });
 });
 

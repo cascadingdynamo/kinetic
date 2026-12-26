@@ -583,9 +583,9 @@ export class SoundPlayer {
     const slow = setTimeout(tell, SLOW_MS);
     try {
       const got = await work;
-      // it is there after all; a broken place stays
-      if (current() && this.failures.get(name)?.at === undefined && this.failures.delete(name))
-        this.report();
+      // it is there after all; a broken place stays, and what was given up since this was asked
+      const over = !this.given.has(name) && this.failures.get(name)?.at === undefined;
+      if (current() && over && this.failures.delete(name)) this.report();
       return got;
     } catch (e) {
       if (current() && e instanceof SoundError) {
@@ -598,6 +598,14 @@ export class SoundPlayer {
     } finally {
       clearTimeout(slow);
     }
+  }
+
+  /** Asks anew for a sound that couldn't be had. What was wrong with it stays told until it opens. */
+  async retry(name: string): Promise<void> {
+    const { files } = this;
+    this.given.delete(name);
+    const facts = await this.factsOf(name);
+    if (facts && files === this.files && this.failures.delete(name)) this.report();
   }
 
   /** Notes what is wrong with a sound, which `tell` hears. */

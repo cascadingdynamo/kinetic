@@ -110,6 +110,7 @@ const DISK_USERS: Record<string, string> = {
     "the folder comes from the system dialog; output-guard.ts checks the video's path first",
   "app-frame.ts": "the file comes from the system dialog; app-export.ts checks it first",
   "app-import.ts": "hands files to import-files.ts, which asks the check itself",
+  "asset-choice.ts": CHECKED,
   "atomic-file.ts": SEAM,
   "bounded-file.ts": SEAM,
   "bundle-components.ts": CHECKED,

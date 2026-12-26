@@ -7,21 +7,27 @@
 import { quoted, say } from "@kinetic/engine";
 import type { OperationCall, Problem } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ProjectBatchMeta } from "../../src/shared/bridge.js";
 
 let dragging = false;
 let made = true;
+let unsaved = 0;
+let awaited: string[] = [];
 const gestures = new Set<() => void>();
-const batches: { calls: OperationCall[]; label?: string }[] = [];
+type Batch = Pick<ProjectBatchMeta, "relink"> & { label?: string };
+const batches: (Batch & { calls: OperationCall[] })[] = [];
 vi.mock("../../src/ui/history.js", async (original) => ({
   ...(await original<typeof import("../../src/ui/history.js")>()),
   gestureInProgress: () => dragging,
+  unsavedCount: () => unsaved,
+  awaitedAssets: () => awaited,
   subscribeGesture: (fn: () => void) => {
     gestures.add(fn);
     return () => gestures.delete(fn);
   },
   endGestureFirst: () => {},
-  applyBatch: async (calls: OperationCall[], { label }: { label?: string }) => {
-    batches.push({ calls, ...(label ? { label } : {}) });
+  applyBatch: async (calls: OperationCall[], { label, relink }: Batch) => {
+    batches.push({ calls, ...(label ? { label } : {}), ...(relink ? { relink } : {}) });
     if (!made) return false;
     const { project } = useStore.getState();
     const text = JSON.stringify(project?.load.project);
@@ -47,10 +53,13 @@ import {
   findFile,
   findFileCommand,
   importFiles,
+  replaceFile,
   SHOW_JOB_AFTER_MS,
   shownJobs,
 } from "../../src/ui/import-files.js";
 import { listOutput } from "../../src/ui/output/log.js";
+import { setChosenAsset } from "../../src/ui/panels/assets/chosen.js";
+import { setOnScreenQuery } from "../../src/ui/panels/on-screen.js";
 import { clipAdded } from "../../src/ui/panels/timeline/clip-added.js";
 import { duringSwitch } from "../../src/ui/project.js";
 import { useStore } from "../../src/ui/store.js";
@@ -93,6 +102,7 @@ let askPage: (w: ImportWrite) => void;
 let tellJobs: (jobs: ShownJob[]) => void;
 let answers: Map<number, (made: boolean) => void>;
 const choose = vi.fn();
+const checked = (missing: boolean) => ({ missing, version: "v", seal: "s" });
 /** Main's part: copies `files` and has the page add them (`calls`), then answers `more`. */
 let main: (run: number, sessionId: number) => Promise<ImportAnswer>;
 const imports = (
@@ -106,7 +116,14 @@ const imports = (
     const ok = await new Promise<boolean>((settle) => {
       if (fresh.length === 0) return settle(true);
       answers.set(1, settle);
-      askPage({ id: 1, run, sessionId, calls: calls(fresh), files });
+      askPage({
+        id: 1,
+        run,
+        sessionId,
+        calls: calls(fresh),
+        files,
+        ...(calls === gives ? { choice: checked(choose.mock.calls.at(-1)?.[1].missing) } : {}),
+      });
     });
     return ok
       ? { ok: true, files, refused: no }
@@ -129,6 +146,8 @@ let typing: unknown = null;
 beforeEach(() => {
   dragging = false;
   made = true;
+  unsaved = 0;
+  awaited = [];
   typing = null;
   batches.length = 0;
   answers = new Map();
@@ -177,6 +196,7 @@ describe("an import", () => {
       ["command.file.import", ["addAsset", "addAsset"]],
     ]);
     expect(toasts()).toEqual(["Imported 2 files"]);
+    expect(batches[0]?.relink).toBeUndefined();
   });
 
   it("adds the clips of a drop in the same entry, selected and said, with no toast", async () => {
@@ -426,10 +446,13 @@ describe("Find File…", () => {
     );
     const found = findFile(missing("logo"));
     await vi.waitFor(() => expect(toasts()).toEqual(["2 files found"]));
-    expect(choose.mock.calls).toEqual([["Find “logo.png”", { asset: "logo", missing: true }]]);
+    expect(choose.mock.calls).toEqual([
+      ["Find “logo.png”", { asset: "logo", missing: true, type: "image", path: "images/logo.png" }],
+    ]);
     expect(batches.map((b) => [b.label, b.calls.map((c) => c.type)])).toEqual([
       ["command.file.find", ["setAssetPath", "setAssetPath"]],
     ]);
+    expect(batches[0]?.relink).toEqual({ files: listed.slice(0, 2), choice: checked(true) });
     // true once Live Checks has the row no more: the keyboard waits for that
     const settled = vi.fn();
     void found.then(settled);
@@ -439,6 +462,51 @@ describe("Find File…", () => {
     readAgain("type");
     expect(await found).toBe(true);
     expect(useStore.getState().selection.clips).toEqual([]);
+  });
+
+  it.each(["changed path", "sibling back", "picked asset back"])(
+    "refuses the whole find after a change during a drag: %s",
+    async (change) => {
+      dragging = true;
+      imports(
+        [
+          picture(0, { asset: "logo", name: "logo-2.png" }),
+          { index: 1, name: "song.wav", asset: "song", already: false, kind: "audio", seconds: 2 },
+        ],
+        [],
+        gives,
+      );
+      const found = findFile(missing("logo"));
+      await vi.waitFor(() => expect(gestures.size).toBe(1));
+      if (change === "changed path") {
+        show({
+          ...doc,
+          assets: listed.map((a) => (a.id === "song" ? { ...a, path: "other/song.wav" } : a)),
+        });
+      } else {
+        readAgain(change === "sibling back" ? "logo" : "song");
+      }
+      dragging = false;
+      for (const fn of [...gestures]) fn();
+      await vi.waitFor(() => expect(toasts()).toHaveLength(1));
+      readAgain();
+      expect(await found).toBe(false);
+      expect(batches).toEqual([]);
+      expect(toasts()).toEqual([
+        "Couldn't import the file. An asset changed. Choose the file again.",
+      ]);
+    },
+  );
+
+  it("keeps the current file when it came back before the picker closed", async () => {
+    imports([picture(0, { asset: "logo" })], [], gives);
+    choose.mockImplementationOnce(async () => {
+      readAgain("song", "type");
+      return 1;
+    });
+    expect(await findFile(missing("logo"))).toBe(false);
+    expect(window.kinetic.imports.run).not.toHaveBeenCalled();
+    expect(batches).toEqual([]);
   });
 
   it("keeps the end of a long path in the dialog: there the files of one name differ", async () => {
@@ -466,6 +534,32 @@ describe("Find File…", () => {
     expect(toasts()).toEqual([]);
     expect(batches).toHaveLength(1);
   });
+
+  it.each(["before an empty answer", "after an empty answer", "after a write"])(
+    "doesn't wait for a different missing file with the same id %s",
+    async (when) => {
+      const reload = () => {
+        show({
+          ...doc,
+          assets: listed.map((a) => (a.id === "logo" ? { ...a, path: "other/logo.png" } : a)),
+        });
+        readAgain("logo");
+      };
+      if (when === "after a write") imports([picture(0, { asset: "logo" })], [], gives);
+      else
+        main = async () => {
+          if (when === "before an empty answer") reload();
+          return { ok: true, files: [], refused: [] };
+        };
+      const settled = vi.fn();
+      void findFile(missing("logo")).then(settled);
+      if (when !== "before an empty answer") {
+        await vi.waitFor(() => expect(window.kinetic.imports.run).toHaveBeenCalledOnce());
+        reload();
+      }
+      await vi.waitFor(() => expect(settled).toHaveBeenCalledWith(false));
+    },
+  );
 
   it("does nothing after a canceled dialog, or when another project opened behind it", async () => {
     const file = missing("logo");
@@ -532,6 +626,19 @@ describe("Find File…", () => {
     expect(await found).toBe(false);
   });
 
+  it("doesn't offer or open Find for an old finding while the new file is on its way", async () => {
+    const command = findFileCommand();
+    const old = missing("logo");
+    awaited = ["logo"];
+    expect(command.does).toBe("Asks for the missing file “song.wav” in the file picker");
+    readAgain("logo");
+    expect(command.when?.()).toBe(false);
+    expect(await findFile(old)).toBe(false);
+    expect(choose).not.toHaveBeenCalled();
+    awaited = [];
+    expect(command.when?.()).toBe(true);
+  });
+
   it("the palette's command asks for the first missing file, and is there only while one is", async () => {
     const command = findFileCommand();
     expect([command.when?.(), command.does]).toEqual([
@@ -541,11 +648,131 @@ describe("Find File…", () => {
     readAgain("song");
     choose.mockResolvedValue(0);
     await command.run();
-    expect(choose.mock.calls).toEqual([["Find “song.wav”", { asset: "song", missing: true }]]);
+    expect(choose.mock.calls).toEqual([
+      ["Find “song.wav”", { asset: "song", missing: true, type: "audio", path: "music/song.wav" }],
+    ]);
     readAgain();
     expect(command.when?.()).toBe(false);
     await command.run();
     expect(choose).toHaveBeenCalledTimes(1);
+  });
+
+  it("the palette's command asks for the one chosen in the Assets panel, while that is on screen", () => {
+    const command = findFileCommand();
+    const asks = (file: string) =>
+      expect(command.does).toBe(`Asks for the missing file “${file}” in the file picker`);
+    const row = { id: "song", uses: 0, kind: "audio", fullName: "song.wav" } as const;
+    setChosenAsset({ ...row, file: "missing" });
+    const off = setOnScreenQuery(() => true);
+    asks("song.wav");
+    readAgain("logo");
+    asks("logo.png");
+    readAgain("logo", "song");
+    off();
+    asks("logo.png");
+    setChosenAsset(null);
+  });
+});
+
+describe("Replace File…", () => {
+  const file = { asset: "logo", type: "image", name: "logo.png" };
+  beforeEach(() => {
+    show({ ...doc, assets: [{ id: "logo", type: "image", path: "images/logo.png" }] });
+    choose.mockResolvedValue(1);
+  });
+
+  it("refuses a late write for a picker that no longer belongs to this page", async () => {
+    const files = [picture(0, { asset: "logo", name: "brand.png" })];
+    const answer = new Promise<boolean>((settle) => answers.set(1, settle));
+    askPage({ id: 1, run: -1, sessionId: 1, calls: gives(files), files });
+    expect(await answer).toBe(false);
+    expect(batches).toEqual([]);
+  });
+
+  it("asks for this asset's file alone, and says which was replaced, as one entry", async () => {
+    imports([picture(0, { asset: "logo", name: "brand.png" })], [], gives);
+    await replaceFile(file);
+    expect(choose.mock.calls).toEqual([
+      [
+        "Replace “logo.png”",
+        { asset: "logo", missing: false, type: "image", path: "images/logo.png" },
+      ],
+    ]);
+    expect(batches.map((b) => [b.label, b.calls.map((c) => c.type)])).toEqual([
+      ["command.assets.replace", ["setAssetPath"]],
+    ]);
+    expect(toasts()).toEqual(["“logo.png” replaced"]);
+    expect(batches[0]?.relink).toEqual({
+      files: [{ id: "logo", type: "image", path: "images/logo.png" }],
+      choice: checked(false),
+    });
+  });
+
+  it("explains how to finish an unsaved replacement before choosing again", async () => {
+    unsaved = 1;
+    refuses({
+      problem: { code: "conflict.changedSince", message: "The file on disk differs." },
+      refused: [],
+    });
+    await replaceFile(file);
+    expect(batches).toEqual([]);
+    expect(toasts()).toEqual([expect.stringMatching(/Retry Save.*undo/)]);
+  });
+
+  it("doesn't suggest Retry Save when the file changed outside with nothing unsaved", async () => {
+    refuses({
+      problem: { code: "conflict.changedSince", message: "The file on disk differs." },
+      refused: [],
+    });
+    await replaceFile(file);
+    expect(toasts()).toEqual([expect.stringMatching(/Choose the file again/)]);
+  });
+
+  it.each([
+    { type: "image", path: "other/logo.png" },
+    { type: "font", path: "images/logo.png" },
+  ])("leaves a file changed to $type at $path while the dialog was open", async (other) => {
+    imports([picture(0, { asset: "logo", name: "brand.png" })], [], gives);
+    choose.mockImplementationOnce(async () => {
+      show({ ...doc, assets: [{ id: "logo", ...other }] });
+      return 1;
+    });
+    await replaceFile(file);
+    expect(batches).toEqual([]);
+    expect(window.kinetic.imports.run).not.toHaveBeenCalled();
+    expect(toasts()).toEqual([
+      "Couldn't import the file. An asset changed. Choose the file again.",
+    ]);
+  });
+
+  it("keeps unrelated changes made while the dialog was open", async () => {
+    imports([picture(0, { asset: "logo", name: "brand.png" })], [], gives);
+    const other = { id: "next", type: "image", path: "other/logo.png" };
+    choose.mockImplementationOnce(async () => {
+      show({ ...doc, assets: [other, { id: "logo", type: "image", path: "images/logo.png" }] });
+      return 1;
+    });
+    await replaceFile(file);
+    expect(useStore.getState().project?.load.project).toMatchObject({
+      assets: [other, { id: "logo", path: "assets/brand.png" }],
+    });
+  });
+
+  it("with the same file, or a canceled dialog, changes nothing and says nothing", async () => {
+    imports([]);
+    await replaceFile(file);
+    choose.mockResolvedValue(0);
+    await replaceFile(file);
+    expect(window.kinetic.imports.run).toHaveBeenCalledTimes(1);
+    expect(batches).toEqual([]);
+    expect(toasts()).toEqual([]);
+  });
+
+  it("names a file of another kind and says what to choose", async () => {
+    const refused = { name: "song.wav", code: "import.otherKind", message: "English." };
+    refuses({ problem: refused, refused: [refused] });
+    await replaceFile(file);
+    expect(toasts()).toEqual(["Couldn't use song.wav. Choose a picture."]);
   });
 });
 

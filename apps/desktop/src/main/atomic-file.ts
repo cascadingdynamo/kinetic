@@ -635,7 +635,8 @@ export type ReplaceStep = "check" | "checkFolder" | "write" | "read" | "rename";
  * before the rename, and before each retry of a busy rename, so an editor that saved meanwhile
  * wins and is never written over. `first` runs once the file is known to be writable, before
  * anything is written (the project's upgrade backup); a refusal from it writes nothing. A failed
- * step answers `failed(step, error)`; the temp file is removed. Project writes and code files
+ * step answers `failed(step, error)`; the temp file is removed. `recheck` can refuse a change
+ * before each last read, including retries. Project writes and code files
  * both go through it.
  */
 export async function replaceIfUnchanged<R>(
@@ -645,6 +646,7 @@ export async function replaceIfUnchanged<R>(
   io: FileIo,
   failed: (step: ReplaceStep, e: unknown) => R,
   first?: () => Promise<R | null>,
+  recheck?: () => Promise<R | null>,
 ): Promise<"written" | "changed" | R> {
   // Independent checks, reported in the same order even if the folder check finishes first.
   const [info, writable, parent] = await Promise.allSettled([
@@ -661,29 +663,33 @@ export async function replaceIfUnchanged<R>(
   // unique per write, so two writes never share a temp file
   const tmp = tempBeside(file);
   let step: ReplaceStep = "write";
+  let refusal: R | null = null;
+  const unchanged = async () => {
+    if (recheck) refusal = await recheck();
+    return refusal === null && (await io.readFile(file)).equals(before);
+  };
   try {
     await io.writeFile(tmp, next);
     await io.chmod(tmp, mode).catch(() => {});
     // the last look: an editor that saved meanwhile wins
     step = "read";
-    const now = await io.readFile(file);
-    if (!now.equals(before)) {
+    if (!(await unchanged())) {
       await io.rm(tmp);
-      return "changed";
+      return refusal ?? "changed";
     }
     step = "rename";
     // a busy file is tried again; before each retry the file is read once more, so an editor
     // that held it while saving wins as above and is never written over
     await renameWithRetry(io, tmp, file, async () => {
       try {
-        return (await io.readFile(file)).equals(before) ? "same" : "changed";
+        return (await unchanged()) ? "same" : "changed";
       } catch {
         return "unknown";
       }
     });
   } catch (e) {
     await io.rm(tmp).catch(() => {});
-    if (e instanceof TargetChanged) return "changed";
+    if (e instanceof TargetChanged) return refusal ?? "changed";
     return failed(step, e);
   }
   await syncFolder(dirname(file));

@@ -1,6 +1,7 @@
 /**
- * The Assets panel's commands: the order of its list, Show Unused Assets Only, Play/Stop Sound, and
- * Select Asset's Clips. The panel's own menus are their menu way, so they are in no menu-bar menu.
+ * The Assets panel's commands: the order of its list, Show Unused Assets Only, Play/Stop Sound,
+ * Select Asset's Clips and Replace File…. The panel's own menus are their menu way, so they are in no
+ * menu-bar menu.
  */
 import { clipsByAsset, createOperationContext, type ProjectDoc } from "@kinetic/project";
 import { replaceSelection } from "../../../shared/selection.js";
@@ -11,7 +12,9 @@ import {
   coreSetting,
 } from "../../../shared/settings/core.js";
 import { t, type UiText } from "../../../shared/strings/index.js";
-import { type Command, commandStatesChanged, registerCommand } from "../../commands/registry.js";
+import { reportFailure } from "../../command-errors.js";
+import { type Command, registerCommand } from "../../commands/registry.js";
+import { findFile, replaceFile } from "../../import-files.js";
 import { pageComponents } from "../../page-components.js";
 import { setProjectSelection } from "../../selection.js";
 import { resetSetting, saveSetting } from "../../settings/feedback.js";
@@ -19,7 +22,8 @@ import { getValue } from "../../settings/registry.js";
 import { useStore } from "../../store.js";
 import { currentTimelineModel } from "../timeline/use-model.js";
 import { timelineViewport } from "../timeline/viewport-handle.js";
-import { type AssetRow, whyNotPlayable } from "./assets-view.js";
+import { type AssetRow, whyNotPlayable, whyNotReplaceable } from "./assets-view.js";
+import { type Chosen, chosenAsset } from "./chosen.js";
 
 /** Shows only what no clip uses, or everything; a failed save says so. */
 export function setUnusedOnly(on: boolean): Promise<boolean> {
@@ -29,20 +33,11 @@ export function setUnusedOnly(on: boolean): Promise<boolean> {
 }
 const unusedOnly = () => getValue(ASSETS_UNUSED_ONLY_ID) === true;
 
-/** Select Asset's Clips and Play/Stop Sound, in the list; a row matches them itself (after a mouse
-    click no panel shortcut runs). */
+/** Select Asset's Clips, Play/Stop Sound and Replace File… (Find File… on a row whose file is
+    missing), in the list; a row matches them itself (after a mouse click no panel shortcut runs). */
 export const SELECT_CLIPS_KEY = "Shift+Enter";
 export const PLAY_KEY = "P";
-
-type Chosen = Pick<AssetRow, "id" | "uses" | "kind" | "file">;
-let chosen: Chosen | null = null;
-/** The list says which row the keyboard or a click was on last, null without one. */
-export function setChosenAsset(row: Chosen | null): void {
-  const same = (["id", "uses", "kind", "file"] as const).every((k) => row?.[k] === chosen?.[k]);
-  if (same) return;
-  chosen = row;
-  commandStatesChanged();
-}
+export const FILE_KEY = "R";
 
 /** Selects every clip that uses `asset`, on locked and hidden tracks too (a click selects those as
     well), and puts the keyboard on the last, the primary one. A closed Timeline stays closed. */
@@ -62,6 +57,17 @@ export function selectClipsOf(asset: string): void {
 export function togglePlaying(row: Pick<AssetRow, "id" | "kind" | "file">): void {
   const { playingAsset, playAsset } = useStore.getState();
   if (whyNotPlayable(row) === undefined) playAsset(playingAsset === row.id ? null : row.id);
+}
+
+/** Asks for another file for the asset: Find File… while its own is missing, else Replace File…. */
+export function askForFile(row: Chosen): void {
+  const lost = row.file === "missing";
+  if (!lost && whyNotReplaceable(row) !== undefined) return;
+  const file = { asset: row.id, type: row.kind, name: row.fullName };
+  const command = lost
+    ? { id: "file.find", title: t("command.file.find") }
+    : { id: "assets.replace", title: t("command.assets.replace") };
+  (lost ? findFile(file) : replaceFile(file)).catch((e: unknown) => reportFailure(command, e));
 }
 
 const sort = (
@@ -136,8 +142,12 @@ export function registerAssetsCommands(): () => void {
       needsPanel: "assets",
       panelShortcut: ".k-assets-list",
       shortcut: PLAY_KEY,
-      unavailable: () => (chosen ? whyNotPlayable(chosen) : t("command.assets.noneChosen")),
+      unavailable: () => {
+        const chosen = chosenAsset();
+        return chosen ? whyNotPlayable(chosen) : t("command.assets.noneChosen");
+      },
       run: () => {
+        const chosen = chosenAsset();
         if (chosen) togglePlaying(chosen);
       },
     },
@@ -156,11 +166,37 @@ export function registerAssetsCommands(): () => void {
       panelShortcut: ".k-assets-list",
       shortcut: SELECT_CLIPS_KEY,
       unavailable: () => {
+        const chosen = chosenAsset();
         if (!chosen) return t("command.assets.noneChosen");
         return chosen.uses === 0 ? t("command.assets.selectClips.unused") : undefined;
       },
       run: () => {
+        const chosen = chosenAsset();
         if (chosen) selectClipsOf(chosen.id);
+      },
+    },
+    {
+      id: "assets.replace",
+      get title() {
+        return t("command.assets.replace");
+      },
+      get does() {
+        return t("command.assets.replace.does");
+      },
+      category: "File",
+      menu: false,
+      opens: true,
+      needsProject: true,
+      needsPanel: "assets",
+      panelShortcut: ".k-assets-list",
+      shortcut: FILE_KEY,
+      unavailable: () => {
+        const chosen = chosenAsset();
+        return chosen ? whyNotReplaceable(chosen) : t("command.assets.noneChosen");
+      },
+      run: () => {
+        const chosen = chosenAsset();
+        if (chosen) askForFile(chosen);
       },
     },
   ];

@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { BUILTIN_MODIFIERS, fileNamed, type Sentence, say } from "@kinetic/engine";
 import {
+  type Asset,
   assetPathProblem,
   createOperationContext,
   type OperationCall,
@@ -31,7 +32,9 @@ import {
 import { asarItem } from "../shared/asar-name.js";
 import { roomToFree } from "../shared/disk-room.js";
 import { copyName, nameKey } from "../shared/file-name.js";
-import type { Relink } from "../shared/imports.js";
+import type { FileChoice, Relink } from "../shared/imports.js";
+import { assetFiles } from "../shared/relink.js";
+import { type AssetFile, assetPlaces, fileChoice } from "./asset-choice.js";
 import {
   type FileIo,
   type FileStamp,
@@ -51,7 +54,7 @@ import { heicFacts, type MediaFacts, mediaFacts } from "./media-header.js";
 import { movedAlong } from "./moved-files.js";
 import { LOCAL_DIR } from "./project-local.js";
 import { planWrite, writeDocumentOf } from "./project-write.js";
-import { AsarPathError, isAbsent, LinkReadError, refuseAsarFile, traceLinks } from "./way-out.js";
+import { AsarPathError, LinkReadError, refuseAsarFile } from "./way-out.js";
 
 type AssetType = MediaFacts["kind"];
 const FOLDERS = {
@@ -104,7 +107,7 @@ export interface ImportOptions {
       asset's own file is missing, and other assets whose files are missing get theirs where they
       moved along with it (`movedAlong`). Of those, one that can't be used stays missing, untold.
       The answer has the files of the assets that changed: none when there was nothing to change. */
-  relink?: Relink;
+  relink?: Relink & { sessionId: number };
   /** The assets of the draft that `write` adds to, read again at each call: they count in place of
       the project's own. Undefined while there is no draft yet, null when that can't be told. */
   drafted?(): Promise<readonly unknown[] | null | undefined>;
@@ -114,7 +117,11 @@ export interface ImportOptions {
    * why it was refused. It settles only when the write is decided: the copies are removed after a
    * refusal or an error.
    */
-  write(calls: OperationCall[], files: readonly ImportedFile[]): Promise<Refusal | null>;
+  write(
+    calls: OperationCall[],
+    files: readonly ImportedFile[],
+    choice?: FileChoice,
+  ): Promise<Refusal | null>;
   /** Puts what belongs beside `files` there, once all of them are in the project's folder and before
       `write`, also when no asset is new; not asked with `relink`. Null, or why the import must
       stop. */
@@ -212,12 +219,23 @@ const sameVersion = (a: FileStamp, b: FileStamp) =>
   b.plain && a.size === b.size && a.mtimeNs === b.mtimeNs;
 /** The very same file. No id (0) proves nothing. */
 const sameFile = (a: FileStamp, b: FileStamp) => a.ino !== 0n && a.dev === b.dev && a.ino === b.ino;
+const sameCopy = (a: FileStamp, b: FileStamp) => sameFile(a, b) && sameVersion(a, b);
+
+/** A replacement can keep the size and time. Only trust a different id if the open file
+    gives it twice: a swap at the path can't change the id of an open file. */
+async function checkSource(file: OpenFile, expected: FileStamp): Promise<void> {
+  const now = await ofSource(file.stamp());
+  if (!expected.plain || !sameVersion(expected, now) || expected.dev !== now.dev)
+    throw changedMeanwhile();
+  if (expected.ino !== now.ino && sameFile(now, await ofSource(file.stamp())))
+    throw changedMeanwhile();
+}
 
 /** Temporary copies end in the mark every temporary file of Kinetic has, which names its process. */
 const TEMP = "kinetic-import";
 const TEMP_NAME = /^\.kinetic-import\.(\d{1,10})\.[0-9a-z]+[0-9a-f]{8}\.tmp$/;
 /** What stands under a copy's name until the copy takes it, on a drive without hard links. */
-const claimText = (temp: string) => `Kinetic import in progress: ${temp}\n`;
+const claimText = (temp: string) => Buffer.from(`Kinetic import in progress: ${temp}\n`);
 /** This process's temporary copies in use, and its published copies not yet in a project: another
     import must neither remove the first nor count on the second. */
 const inUse = new Set<string>();
@@ -246,7 +264,7 @@ interface Known {
   type: unknown;
   path: string;
   /** Where its file is; null when it is missing or not in the project. */
-  file: { at: string; stamp: FileStamp } | null;
+  file: AssetFile | null;
   mine: boolean;
 }
 /** A copy this import gave its name. */
@@ -307,8 +325,9 @@ export async function importFiles(o: ImportOptions): Promise<ImportResult> {
   const run = new Import(o, io, copies, refuse);
   try {
     let files = await run.bringIn();
+    let choice: FileChoice | undefined;
     if (o.relink) {
-      files = await run.stillWanted(files);
+      ({ files, choice } = await run.stillWanted(files, o.relink));
       await run.removeCopies(files);
     } else {
       if (files.length === 0) return { ok: false, refusal: noneOf(refused), refused };
@@ -328,7 +347,7 @@ export async function importFiles(o: ImportOptions): Promise<ImportResult> {
       );
       o.signal?.throwIfAborted();
       saving = true;
-      const refusal = await o.write(calls, files);
+      const refusal = await o.write(calls, files, choice);
       if (refusal) throw new Stopped(refusal);
     }
     return { ok: true, files, refused };
@@ -360,18 +379,34 @@ function noneOf(refused: readonly RefusedFile[]): Refusal {
   };
 }
 
+/** Check the claim's short text too: an in-place edit can keep both its size and its time. */
+async function stillOurs(io: FileIo, { at, stamp }: AssetFile, claim?: Buffer): Promise<boolean> {
+  if (claim) {
+    if (!stamp.plain || stamp.size !== BigInt(claim.length)) return false;
+    const file = await io.open(at, "read");
+    try {
+      if (!sameCopy(stamp, await file.stamp())) return false;
+      const bytes = Buffer.alloc(claim.length);
+      if ((await file.read(bytes, 0)) !== bytes.length || !bytes.equals(claim)) return false;
+    } finally {
+      await file.close().catch(() => {});
+    }
+  }
+  return sameCopy(stamp, await io.stamp(at));
+}
+
 /** Removes a file while it is the one `stamp` tells. Its folder may be gone: then so is the file.
     shortcut: a file put at the name between the look and the removal is lost; Node can't remove a
     file by its id, and moving it aside first could hide a file of the user's after a kill. */
-async function removeOurs({ at, stamp }: Pick<Copy, "at" | "stamp">, io: FileIo): Promise<void> {
-  await unlinkWithRetry(io, at, async (path) => {
-    const now = await io.stamp(path);
-    if (now.plain && sameFile(stamp, now) && sameVersion(stamp, now)) await io.unlink(path);
+async function removeOurs(file: AssetFile, io: FileIo, claim?: Buffer): Promise<void> {
+  await unlinkWithRetry(io, file.at, async (path) => {
+    if (await stillOurs(io, file, claim)) await io.unlink(path);
   }).catch(() => {});
 }
 
 class Import {
   #root = "";
+  #placesIn!: ReturnType<typeof assetPlaces>;
   #known: Known[] = [];
   #ids = new Set<string>();
   readonly #context = createOperationContext(null, BUILTIN_MODIFIERS);
@@ -445,12 +480,19 @@ class Import {
       sources,
       (s) => s.index,
       async (s) => {
-        // a file picked in the project is used where it is, also when another asset has the same
-        const own = s.into && (await this.#inProject(s));
-        if (own) return answer(s, this.#add(s, own), false);
-        const had = await this.#assetOf(s, this.#known);
+        const picked = this.#pickedInProject(s);
+        if (s.into) {
+          // Honor a different file picked in the project. Keep an asset's own path through a link.
+          if (picked && s.into.file?.at !== s.real) return answer(s, this.#add(s, picked), false);
+          // Compare its own bytes before looking for another asset, a hard link or a spare copy.
+          if (await this.#assetOf(s, [s.into])) return answer(s, s.into, false);
+        }
+        const had = await this.#assetOf(
+          s,
+          s.into ? this.#known.filter((k) => k !== s.into) : this.#known,
+        );
         if (had) return answer(s, had, !had.mine);
-        const here = !s.into && (await this.#inProject(s));
+        const here = picked ?? (await this.#earlierCopy(s));
         if (here) return answer(s, this.#add(s, here), false);
         return toCopy.push(s);
       },
@@ -524,24 +566,30 @@ class Import {
   /** For `relink`, right before the write: the files whose assets still need them. An asset may be
       gone by now, have another path or its own file back, and another program may have changed the
       new file. Without the file picked, nothing changes. */
-  async stillWanted(files: readonly ImportedFile[]): Promise<ImportedFile[]> {
+  async stillWanted(
+    files: readonly ImportedFile[],
+    { sessionId, missing }: NonNullable<ImportOptions["relink"]>,
+  ) {
     if (files.length > 0 && !(await this.#listedNow())) throw projectUnread();
     const wanted: ImportedFile[] = [];
+    const checked: (Asset & AssetFile)[] = [];
     for (const f of files) {
       const old = this.#given[f.index]?.into?.path;
       const needed =
         old !== undefined &&
         old !== f.path &&
         this.#pathsNow.get(f.asset) === old &&
-        (!this.o.relink?.missing || (await this.#isMissing(old)));
+        (!missing || (await this.#placesIn.missing(old)));
       const file = this.#became.get(f.index)?.file;
       const now = file && (await this.io.stamp(file.at).catch(() => null));
-      if (needed && now && sameVersion(file.stamp, now)) wanted.push(f);
-      else if (f.index > 0) continue;
+      if (needed && now && sameVersion(file.stamp, now)) {
+        wanted.push(f);
+        checked.push({ id: f.asset, path: f.path, type: f.kind, ...file });
+      } else if (f.index > 0) continue;
       else if (needed) throw changedInProject(f.path);
-      else return [];
+      else return { files: [], choice: undefined };
     }
-    return wanted;
+    return { files: wanted, choice: fileChoice(this.#root, sessionId, missing, checked) };
   }
 
   /** The places of every asset path project.json and the draft list now, by `nameKey`: a missing
@@ -562,7 +610,7 @@ class Import {
       let place = this.#places.get(path);
       if (place === undefined) {
         // a path that can't be followed counts as written
-        const traced = await this.#trace(path).catch(() => null);
+        const traced = await this.#placesIn.trace(path).catch(() => null);
         place = nameKey(traced?.path ?? resolve(this.#root, path));
         this.#places.set(path, place);
       }
@@ -599,6 +647,7 @@ class Import {
     try {
       refuseAsarFile(o.dir);
       this.#root = await io.realpath(resolve(o.dir));
+      this.#placesIn = assetPlaces(this.#root, o.dir, io);
       bytes = await io.readFile(join(this.#root, "project.json"));
     } catch (e) {
       throw cannot(say`Kinetic can't read project.json: ${reasonOf(e)}.`);
@@ -606,6 +655,15 @@ class Import {
     const trial = { asset: { type: "image", path: "assets/images/a.png" } };
     const plan = planWrite(bytes, [{ type: "addAsset", payload: trial }], this.#context);
     if ("problem" in plan) throw plan.refusal ? new Stopped(plan.refusal) : cannot(plan.reason);
+    if (o.relink) {
+      const saved = assetFiles(plan.docs.before).get(o.relink.asset);
+      if (!saved || saved.path !== o.relink.path || saved.type !== o.relink.type)
+        throw new Stopped({
+          code: "conflict.changedSince",
+          message: say`The asset on screen differs from the saved project. Check the asset and choose again.`,
+          conflicts: [{ path: ["assets", o.relink.asset], ...(saved ? { now: saved } : {}) }],
+        });
+    }
     const drafted = await o.drafted?.();
     if (drafted === null) throw cannot(say`Kinetic can't read this request's draft.`);
     this.#listed = (await this.#listedNow()) ?? new Set();
@@ -618,7 +676,7 @@ class Import {
       if (typeof a.path !== "string") continue;
       // one written by hand may break the rule, and its asset still be given a file
       if (a.id !== o.relink?.asset && assetPathProblem(a.path) !== null) continue;
-      const file = await this.#fileIn(a.path);
+      const file = await this.#placesIn.file(a.path);
       this.#known.push({ id: a.id, type: a.type, path: a.path, file, mine: false });
     }
   }
@@ -629,7 +687,7 @@ class Import {
     const [picked] = this.#given;
     const into = this.#known.find((k) => k.id === asset);
     this.#given = [];
-    if (!picked || !into || (missing && !(await this.#isMissing(into.path)))) return;
+    if (!picked || !into || (missing && !(await this.#placesIn.missing(into.path)))) return;
     this.#given.push({ ...picked, into });
     // a path that breaks the rule doesn't say where the others were
     if (!missing || assetPathProblem(into.path) !== null) return;
@@ -642,39 +700,9 @@ class Import {
       // the very same missing file; its kind is looked at as any other's
       if (k.path === into.path) this.#given.push({ ...picked, index: this.#given.length, into: k });
       const place = places.get(k.path);
-      if (place !== undefined && (await this.#isMissing(k.path)))
+      if (place !== undefined && (await this.#placesIn.missing(k.path)))
         this.#given.push({ index: this.#given.length, file: place, place, into: k });
     }
-  }
-
-  /** Whether the disk says that a path of the project has no file. Not when it can't tell, nor when
-      the path leads out of the project: that is another fault. */
-  async #isMissing(path: string): Promise<boolean> {
-    try {
-      const { path: at, outside } = await this.#trace(path);
-      // links without an end give the path itself
-      if (outside) return at === resolve(this.#root, path) && isInside(this.#root, at);
-      return !(await this.io.stamp(at)).plain;
-    } catch (e) {
-      return isAbsent(e);
-    }
-  }
-
-  /** The plain file at a path of the project, unless it leads out of it. */
-  async #fileIn(path: string): Promise<Known["file"]> {
-    try {
-      const { path: at, outside } = await this.#trace(path);
-      if (outside) return null;
-      const stamp = await this.io.stamp(at);
-      return stamp.plain ? { at, stamp } : null;
-    } catch {
-      return null; // missing, or can't be told: nothing to compare with
-    }
-  }
-
-  #trace(path: string) {
-    const readlink = (p: string) => this.io.readlink(p);
-    return traceLinks(this.#root, path, { readlink, also: resolve(this.o.dir) });
   }
 
   async #look(g: Given): Promise<Source> {
@@ -683,7 +711,7 @@ class Import {
     let real: string;
     try {
       // told by the links inside the project alone, so nothing outside it is looked at
-      if (place === null && (await this.#trace(resolve(given))).outside) throw leadsOut();
+      if (place === null && (await this.#placesIn.trace(resolve(given))).outside) throw leadsOut();
       refuseAsarFile(given);
       real = await ofSource(io.realpath(resolve(given)));
       if (place === null && !isInside(this.#root, real)) throw leadsOut();
@@ -825,12 +853,12 @@ class Import {
     );
     for (const k of alike)
       if (k.file && (k.file.at === s.real || sameFile(k.file.stamp, s.stamp))) return k;
-    for (const k of alike) if (k.file && (await this.#sameBytes(s, k.file.at))) return k;
+    for (const k of alike) if (k.file && (await this.#sameBytes(s, k.file))) return k;
     return undefined;
   }
 
-  /** The file's own place in the project, or that of a copy an earlier import left there. */
-  async #inProject(s: Source): Promise<Copy | null> {
+  /** The file's own place in the project, if it can be used where it is. */
+  #pickedInProject(s: Source): Copy | null {
     if (isInside(this.#root, s.real)) {
       const path = relative(this.#root, s.real).split(sep).join("/");
       // a place no asset may name, or that other computers don't get, is copied like any other
@@ -838,6 +866,11 @@ class Import {
       if (!local && assetPathProblem(path) === null && asarItem(path) === null)
         return { at: s.real, path, stamp: s.stamp };
     }
+    return null;
+  }
+
+  /** A copy an earlier import left in the project. */
+  async #earlierCopy(s: Source): Promise<Copy | null> {
     const folder = await this.#folderFor(s);
     const names = await this.#ofFolder(s, this.#namesIn(folder));
     for (let n = 1; ; n++) {
@@ -850,7 +883,11 @@ class Import {
         // `stillThere` looks once more. A lock across processes would close the rest.
         if (inUse.has(at)) continue;
         const stamp = await this.io.stamp(at).catch(() => null);
-        if (stamp?.plain && stamp.size === s.stamp.size && (await this.#sameBytes(s, at)))
+        if (
+          stamp?.plain &&
+          stamp.size === s.stamp.size &&
+          (await this.#sameBytes(s, { at, stamp }))
+        )
           return { at, path: `${FOLDERS[s.facts.kind]}/${name}`, stamp };
       }
     }
@@ -888,14 +925,7 @@ class Import {
     const file = await ofSource(this.io.open(real, "read"));
     try {
       await still();
-      if (place !== undefined) {
-        const [mine, again] = [await ofSource(file.stamp()), await ofSource(file.stamp())];
-        const there = await ofSource(this.io.stamp(real));
-        // the open file's own id: nobody can change that one by swapping what is at the path
-        const hasId = sameFile(mine, again);
-        if (!sameVersion(mine, there) || (hasId && !sameFile(mine, there)))
-          throw changedMeanwhile();
-      }
+      if (place !== undefined) await checkSource(file, await ofSource(this.io.stamp(real)));
       return file;
     } catch (e) {
       await file.close().catch(() => {});
@@ -907,7 +937,7 @@ class Import {
   async #reopen(s: Source): Promise<OpenFile> {
     const file = await this.#open(s.real, s);
     try {
-      if (!sameVersion(s.stamp, await ofSource(file.stamp()))) throw changedMeanwhile();
+      await checkSource(file, s.stamp);
       return file;
     } catch (e) {
       await file.close().catch(() => {});
@@ -915,21 +945,39 @@ class Import {
     }
   }
 
-  async #sameBytes(s: Source, at: string): Promise<boolean> {
+  async #sameBytes(s: Source, { at, stamp }: AssetFile): Promise<boolean> {
     const other = await this.io.open(at, "read").catch(() => null);
     if (!other) return false;
     try {
+      await checkSource(other, stamp);
       const source = await this.#reopen(s);
       try {
         const [a, b] = [Buffer.alloc(PIECE), Buffer.alloc(PIECE)];
-        for (let from = 0; ; ) {
+        const size = Number(s.stamp.size);
+        let from = 0;
+        let unreadable = false;
+        while (from < size) {
           this.o.signal?.throwIfAborted();
+          const expected = Math.min(PIECE, size - from);
           const n = await ofSource(source.read(a, from));
-          const m = await other.read(b, from).catch(() => -1);
-          if (n !== m || !a.subarray(0, n).equals(b.subarray(0, n))) return false;
+          const m = await other.read(b, from).catch(() => null);
+          if (n !== expected || m !== expected) {
+            // Only a possible duplicate can be skipped, never the pick or the asset it may replace.
+            unreadable = n !== expected || at === s.into?.file?.at;
+            break;
+          }
+          if (!a.subarray(0, n).equals(b.subarray(0, n))) break;
           from += n;
-          if (n < PIECE) return from === Number(s.stamp.size);
         }
+        // A false mismatch can turn a no-op into a replacement.
+        await checkSource(source, s.stamp);
+        await checkSource(other, stamp);
+        if (unreadable)
+          throw new Refused({
+            code: "import.unreadable",
+            why: say`Kinetic couldn't finish comparing the files. Check that both can be read and try again.`,
+          });
+        return from === size;
       } finally {
         await source.close().catch(() => {});
       }
@@ -964,7 +1012,7 @@ class Import {
     const cannot = (why: Sentence) =>
       new Stopped({ code: "import.folderOutside", message: say`Can't copy into ${name}: ${why}` });
     try {
-      const { path, outside } = await this.#trace(name);
+      const { path, outside } = await this.#placesIn.trace(name);
       if (!outside) return path;
     } catch (e) {
       if (e instanceof AsarPathError || e instanceof LinkReadError) throw cannot(e.why);
@@ -1007,31 +1055,22 @@ class Import {
       if (!stamp?.plain) continue;
       try {
         // first the claim: without the temporary file nothing would tell it
-        for (const n of names) if (await this.#isClaim(join(folder, n), name)) await drop(n);
-        await drop(name);
+        const claim = claimText(name);
+        for (const n of names) {
+          const path = join(folder, n);
+          const entry = await this.io.stamp(path).catch(() => null);
+          if (
+            entry &&
+            (await stillOurs(this.io, { at: path, stamp: entry }, claim).catch(() => false))
+          )
+            await drop(n);
+        }
+        if (await stillOurs(this.io, { at, stamp })) await drop(name);
       } catch {
         // in use, or not allowed: a later import tries again
       }
     }
     return gone;
-  }
-
-  /** Whether a file is only the claim that the temporary copy `temp` made on that name. */
-  async #isClaim(at: string, temp: string): Promise<boolean> {
-    const text = Buffer.from(claimText(temp));
-    const size = (await this.io.stamp(at).catch(() => null))?.size;
-    if (size !== BigInt(text.length)) return false;
-    const file = await this.io.open(at, "read").catch(() => null);
-    if (!file) return false;
-    try {
-      const bytes = Buffer.alloc(text.length);
-      await file.read(bytes, 0);
-      return bytes.equals(text);
-    } catch {
-      return false;
-    } finally {
-      await file.close().catch(() => {});
-    }
   }
 
   /** Copies the file into `folder` and gives it the first free name. */
@@ -1067,16 +1106,11 @@ class Import {
         await source.close().catch(() => {});
       }
       const stamp = await io.stamp(temp);
-      if (!stamp.plain || stamp.size !== s.stamp.size || !sameId(made, stamp)) throw lostCopy();
+      if (!stamp.plain || stamp.size !== s.stamp.size || !sameFile(made, stamp)) throw lostCopy();
+      made = stamp;
       return await this.#publish(s, folder, temp, stamp);
     } finally {
-      // the temporary name is random and marked, so its id is enough: its size and time change
-      const mine = made;
-      if (mine)
-        await unlinkWithRetry(io, temp, async (path) => {
-          const now = await io.stamp(path);
-          if (now.plain && sameId(mine, now)) await io.unlink(path);
-        }).catch(() => {});
+      if (made) await removeOurs({ at: temp, stamp: made }, io);
       inUse.delete(temp);
     }
   }
@@ -1093,7 +1127,7 @@ class Import {
       copied(n);
     }
     this.o.signal?.throwIfAborted();
-    if (!sameVersion(stamp, await ofSource(from.stamp()))) throw changedMeanwhile();
+    await checkSource(from, stamp);
   }
 
   async #publish(s: Source, folder: string, temp: string, stamp: FileStamp): Promise<Copy> {
@@ -1126,14 +1160,38 @@ function take(names: Map<string, string[]>, name: string): void {
   names.set(key, [...(names.get(key) ?? []), name]);
 }
 
-/** The same file by its id; where a drive gives none (0), the random name has to do. */
-const sameId = (a: FileStamp, b: FileStamp) => a.dev === b.dev && a.ino === b.ino;
-
 const lostCopy = () =>
   new Stopped({
     code: "import.changed",
     message: say`Another program changed Kinetic's copy during the import. Import again.`,
   });
+
+/** The open writer tells us which file we made, even if the name is taken before we look. */
+async function claimName(io: FileIo, at: string, text: Buffer): Promise<AssetFile | null> {
+  const file = await io.open(at, "new").catch((e) => {
+    if (codeOf(e) === "EEXIST") return null;
+    throw e;
+  });
+  if (!file) return null;
+  let made: FileStamp | undefined;
+  try {
+    await file.append(text);
+    await file.sync();
+    made = await file.stamp();
+    await file.close();
+    // Windows can finish updating the modification time at close.
+    const stamp = await io.stamp(at);
+    if (!sameFile(made, stamp)) throw lostCopy();
+    return { at, stamp };
+  } catch (e) {
+    if (!made) {
+      made = await file.stamp().catch(() => undefined);
+      await file.close().catch(() => {});
+    }
+    if (made) await removeOurs({ at, stamp: made }, io, text.subarray(0, Number(made.size)));
+    throw e;
+  }
+}
 
 /**
  * Gives `temp` the name `copy.at` if nothing has it, never replacing a file: a hard link, or on a
@@ -1148,30 +1206,34 @@ async function placeNew(io: FileIo, temp: string, copy: Copy): Promise<boolean> 
   );
   const now = linked ? await io.stamp(at).catch(() => null) : await io.stamp(at);
   // a network drive can make the link and still report a failure
-  if (now && sameFile(stamp, now) && sameVersion(stamp, now)) return true;
+  if (now && sameCopy(stamp, now)) return true;
   if (!linked) throw lostCopy(); // someone put another file at the temporary name
   if (now || codeOf(linked.error) === "EEXIST") return false;
 
-  try {
-    await io.writeNew(at, claimText(basename(temp)));
-  } catch (e) {
-    if (codeOf(e) === "EEXIST") return false;
-    throw e;
-  }
-  const claim = await io.stamp(at);
+  const text = claimText(basename(temp));
+  const claim = await claimName(io, at, text);
+  if (!claim) return false;
   const claimed = async () => {
-    const there = await io.stamp(at);
-    return sameId(claim, there) && sameVersion(claim, there) ? "same" : "changed";
+    if (!(await stillOurs(io, { at: temp, stamp }))) throw lostCopy();
+    if (!(await stillOurs(io, claim, text))) throw lostCopy();
+    return "same" as const;
   };
   try {
-    if ((await claimed()) !== "same") return false;
-    await renameWithRetry(io, temp, at, claimed);
+    // On FAT a rename can change the file id. Follow it on the same open file.
+    const original = await io.open(temp, "read");
+    try {
+      if (!sameCopy(stamp, await original.stamp())) throw lostCopy();
+      await claimed();
+      await renameWithRetry(io, temp, at, claimed);
+      const moved = await original.stamp();
+      if (!sameVersion(stamp, moved) || !sameCopy(moved, await io.stamp(at))) throw lostCopy();
+      copy.stamp = moved;
+      return true;
+    } finally {
+      await original.close().catch(() => {});
+    }
   } catch (e) {
-    await removeOurs({ at, stamp: claim }, io);
+    await removeOurs(claim, io, text);
     throw e;
   }
-  // a rename changes a file's id on FAT under Windows
-  copy.stamp = await io.stamp(at);
-  if (!sameVersion(stamp, copy.stamp)) throw lostCopy();
-  return true;
 }

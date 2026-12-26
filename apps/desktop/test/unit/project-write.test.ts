@@ -15,6 +15,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { rename as realRename, writeFile as realWriteFile } from "node:fs/promises";
@@ -30,6 +31,7 @@ import {
   versionProblem,
 } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fileChoice } from "../../src/main/asset-choice.js";
 import { type FileIo, ioOf, REAL_IO } from "../../src/main/atomic-file.js";
 import { buildLoadPayload } from "../../src/main/load-payload.js";
 import { loadProjectFolder } from "../../src/main/project-folder.js";
@@ -1600,6 +1602,178 @@ describe("the snapshot before a write (plan Task 21)", () => {
     expect("inverse" in r).toBe(true);
     expect(seen).toHaveLength(1);
     expect(JSON.parse(read()).prefs).toEqual({ "test.prefs.flag": true });
+  });
+});
+
+describe("a file chosen before another program's save", () => {
+  const logo = { id: "logo", type: "image", path: "./logo.png" } as const;
+  const song = { id: "song", type: "audio", path: "song.wav" } as const;
+  const files = [logo, song];
+  const selected = files.map((a) => ({ ...a, path: `assets/${a.path.split("/").at(-1)}` }));
+  const calls = selected.map(({ id, path }) => ({
+    type: "setAssetPath",
+    payload: { asset: id, path },
+  }));
+  const sessionId = 7;
+  const time = new Date(1_700_000_000_000);
+  let choice: ReturnType<typeof fileChoice>;
+  beforeEach(async () => {
+    mkdirSync(join(dir, "assets"));
+    const checked = await Promise.all(
+      selected.map(async (a) => {
+        const at = join(dir, a.path);
+        writeFileSync(at, "checked");
+        utimesSync(at, time, time);
+        return { ...a, at, stamp: await REAL_IO.stamp(at) };
+      }),
+    );
+    choice = fileChoice(dir, sessionId, true, checked);
+  });
+  const project = (assets: unknown[]) => JSON.stringify({ ...JSON.parse(SAMPLE), assets });
+  const write = (
+    options: { beforeWrite?: () => Promise<void>; flip?: boolean } = {},
+    io: Partial<FileIo> = {},
+  ) =>
+    applyProjectBatch(dir, calls, io, undefined, undefined, undefined, undefined, {
+      relink: { files, choice, sessionId },
+      ...options,
+    });
+
+  it.each([
+    ["path", [{ ...logo, path: "other/logo.png" }, song]],
+    ["kind", [{ ...logo, type: "font" }, song]],
+    ["missing", [logo]],
+    ["ambiguous", [logo, song, song]],
+  ] as const)("refuses the whole change when a target changed (%s)", async (_, assets) => {
+    const saved = project([...assets]);
+    writeFileSync(file(), saved);
+    expect(await write()).toMatchObject({
+      problem: { key: "project.write.changedOutside", relink: "initial" },
+    });
+    expect(await write({ flip: true })).toMatchObject({
+      problem: { key: "project.write.changedOutside", relink: "retry" },
+    });
+    expect(read()).toBe(saved);
+  });
+
+  it("checks the sibling again under the lock on every attempt", async () => {
+    writeFileSync(file(), project(files));
+    const saved = project([logo, { ...song, path: "elsewhere.wav" }]);
+    const change = vi.fn(async () => writeFileSync(file(), saved));
+    expect(await write({ beforeWrite: change })).toMatchObject({
+      problem: { key: "project.write.changedOutside" },
+    });
+    expect(change).toHaveBeenCalledOnce();
+    expect(read()).toBe(saved);
+  });
+
+  it.each(["before writing", "on a busy retry"])("checks a returning sibling %s", async (when) => {
+    const saved = project(files);
+    writeFileSync(file(), saved);
+    const restore = () => writeFileSync(join(dir, song.path), "back");
+    const rename = vi.fn(async (from: string, to: string) => {
+      if (when === "on a busy retry" && !existsSync(join(dir, song.path))) {
+        restore();
+        throw Object.assign(new Error("in use"), { code: "EBUSY" });
+      }
+      await realRename(from, to);
+    });
+    const beforeWrite = async () => {
+      if (when === "before writing") restore();
+    };
+    expect(await write({ beforeWrite }, { rename: projectRename(rename) })).toMatchObject({
+      problem: { key: "project.write.changedOutside", relink: "initial" },
+    });
+    expect(rename).toHaveBeenCalledTimes(when === "before writing" ? 0 : 1);
+    expect(read()).toBe(saved);
+    expect(besideIt().sort()).toEqual(["assets", "project.json", "song.wav"]);
+  });
+
+  it.each(["session", "mode", "destination", "sibling", "version"])(
+    "rejects another %s before touching any media",
+    async (what) => {
+      const saved = project(files);
+      writeFileSync(file(), saved);
+      const relink = {
+        sessionId: what === "session" ? sessionId + 1 : sessionId,
+        files: what === "sibling" ? [logo] : files,
+        choice: {
+          ...choice,
+          missing: what !== "mode",
+          version: what === "version" ? "0".repeat(64) : choice.version,
+        },
+      };
+      const changed = calls.slice(0, relink.files.length);
+      if (what === "destination")
+        changed[0] = { type: "setAssetPath", payload: { asset: logo.id, path: "other.png" } };
+      const stamp = vi.fn(REAL_IO.stamp);
+      const result = await applyProjectBatch(
+        dir,
+        changed,
+        { stamp },
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { relink },
+      );
+      expect(result).toMatchObject({ problem: { key: "project.write.changedOutside" } });
+      expect(stamp.mock.calls.filter(([at]) => /\.(png|wav)$/.test(at))).toEqual([]);
+      expect(read()).toBe(saved);
+    },
+  );
+
+  it("refuses another file with the same size and modification time at the chosen path", async () => {
+    const saved = project(files);
+    writeFileSync(file(), saved);
+    const at = join(dir, "assets/logo.png");
+    const before = await REAL_IO.stamp(at);
+    const other = join(dir, "other.png");
+    writeFileSync(other, "changed");
+    utimesSync(other, time, time);
+    await realRename(other, at);
+    const now = await REAL_IO.stamp(at);
+    expect(now.ino).not.toBe(before.ino);
+    expect(now).toEqual({ ...before, ino: now.ino });
+    expect(await write()).toMatchObject({
+      problem: { key: "project.write.changedOutside", relink: "initial" },
+    });
+    expect(read()).toBe(saved);
+  });
+
+  it("does not follow a link out of the project that replaced a destination folder", async () => {
+    const saved = project(files);
+    writeFileSync(file(), saved);
+    const outside = realTempDir("kinetic-other-media-");
+    try {
+      rmSync(join(dir, "assets"), { recursive: true });
+      symlinkSync(outside, join(dir, "assets"), "junction");
+      const stamp = vi.fn(REAL_IO.stamp);
+      const readlink = vi.fn(REAL_IO.readlink);
+      expect(await write({}, { stamp, readlink })).toMatchObject({
+        problem: { key: "project.write.changedOutside" },
+      });
+      for (const [at] of [...stamp.mock.calls, ...readlink.mock.calls])
+        expect(at.startsWith(outside)).toBe(false);
+      expect(read()).toBe(saved);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps unrelated changes and undoes to the bytes the writer actually read", async () => {
+    const other = { id: "other", type: "image", path: "other.png" };
+    const saved = project([song, other, logo]);
+    writeFileSync(file(), saved);
+    const result = await write();
+    if ("problem" in result) throw new Error(result.reason);
+    expect(JSON.parse(read()).assets).toEqual([
+      { ...song, path: "assets/song.wav" },
+      other,
+      { ...logo, path: "assets/logo.png" },
+    ]);
+    await applyProjectBatch(dir, result.inverse, {}, undefined, result.exact);
+    expect(read()).toBe(saved);
   });
 });
 

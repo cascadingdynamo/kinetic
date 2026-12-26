@@ -3,7 +3,9 @@
  * fonts the project has, each a row of one height with its picture (`AssetPic`), or a badge there
  * when its file is missing or unreadable, its name, and at the end the number of clips using it, or Remove
  * Asset while none does. Enter, a double-click or a drag puts one on the Timeline (`placeAsset`).
- * A row's menu (right-click, Shift+F10 or the Menu key) does what Enter, P, Shift+Enter and Delete do.
+ * A row's menu (right-click, Shift+F10 or the Menu key) does what Enter, P, Shift+Enter, R and Delete
+ * do. R is Replace File…, or Find File… on a row whose file is missing; that one has a button too,
+ * over its badge.
  * A sound plays by itself from the button over its waveform, one at a time and only while its row is
  * in the list and the panel on screen (`playingAsset` in the store).
  * The bar's Sort and Filter menu orders the list and can show only what no clip uses.
@@ -39,13 +41,14 @@ import { handOnFocus } from "../../busy-elsewhere.js";
 import { reportFailure } from "../../command-errors.js";
 import { eventToShortcut, formatShortcut } from "../../commands/keys.js";
 import { commandName, getCommands, runCommand } from "../../commands/registry.js";
-import { applyOp, awaitedAssets } from "../../history.js";
+import { applyOp, awaitedAssets, subscribeHistory } from "../../history.js";
 import { chooseAndImport } from "../../import-files.js";
 import {
   CloseIcon,
   FilterIcon,
   PlayIcon,
   PlusIcon,
+  SearchIcon,
   SelectClipIcon,
   StopIcon,
 } from "../../look/icons.js";
@@ -81,12 +84,15 @@ import {
   sorted,
   whyNotPlaceable,
   whyNotPlayable,
+  whyNotReplaceable,
 } from "./assets-view.js";
+import { chosenAsset, setChosenAsset } from "./chosen.js";
 import {
+  askForFile,
+  FILE_KEY,
   PLAY_KEY,
   SELECT_CLIPS_KEY,
   selectClipsOf,
-  setChosenAsset,
   setUnusedOnly,
   togglePlaying,
 } from "./commands.js";
@@ -109,6 +115,8 @@ function remove(row: AssetRow): void {
 function menuItems(row: AssetRow, playing: boolean): MenuEntry[] {
   const why = whyNotPlaceable(row);
   const silent = whyNotPlayable(row);
+  const lost = row.file === "missing";
+  const kept = lost ? undefined : whyNotReplaceable(row);
   return [
     {
       label: t("assets.place"),
@@ -131,6 +139,12 @@ function menuItems(row: AssetRow, playing: boolean): MenuEntry[] {
       shortcut: formatShortcut(SELECT_CLIPS_KEY),
       ...(row.uses === 0 ? { disabled: true, hint: t("command.assets.selectClips.unused") } : {}),
       onSelect: () => selectClipsOf(row.id),
+    },
+    {
+      label: lost ? t("command.file.find") : t("command.assets.replace"),
+      shortcut: formatShortcut(FILE_KEY),
+      ...(kept ? { disabled: true, hint: kept } : {}),
+      onSelect: () => askForFile(row),
     },
     {
       label: t("assets.remove"),
@@ -228,7 +242,16 @@ function RowBody({ row, seen }: { row: AssetRow; seen: boolean }) {
       <span className="k-assets-name">{row.name}</span>
       <BadgeSlot>
         {row.uses > 0 && (
-          <Badge tone="dim" icon={<SelectClipIcon />} count={row.uses} name="asset-uses" />
+          <Badge
+            tone="dim"
+            icon={
+              <span className="k-assets-clips">
+                <SelectClipIcon />
+              </span>
+            }
+            count={row.uses}
+            name="asset-uses"
+          />
         )}
       </BadgeSlot>
     </>
@@ -331,6 +354,15 @@ export function AssetList({
     else if (scroller.current) scroller.current.scrollTop = 0;
   }, [sort, focused]);
 
+  // The keyboard's row under another name (Replace File…) may have another place in the order.
+  const named = useRef(chosen);
+  useLayoutEffect(() => {
+    const was = named.current;
+    named.current = chosen;
+    if (was && was.key === chosen?.key && was.name !== chosen.name)
+      focused.current?.scrollIntoView({ block: "nearest" });
+  }, [chosen, focused]);
+
   // The keyboard moves to the tab stop's row after a key moved it, and when the row it was on goes
   // (Remove Asset, an Undo) or a button in it does. One that is only hidden (Unused Only, as it got a clip) leaves it to
   // the box around the list: on another row, a second Enter would add an asset nobody chose.
@@ -405,7 +437,7 @@ export function AssetList({
               focused.current = null;
               setActive(false);
             }}
-            onPointerEnter={() => entered.enter(row.key)}
+            {...entered.row(row.key)}
             onContextMenu={(e) => {
               e.preventDefault();
               // Chromium's own answer to Shift+F10 or the Menu key, which opened it already
@@ -421,7 +453,7 @@ export function AssetList({
                 dragging.current &&
                 (forMenu ||
                   ["Enter", "Delete", "Backspace"].includes(e.key) ||
-                  eventToShortcut(e.nativeEvent) === PLAY_KEY)
+                  [PLAY_KEY, FILE_KEY].includes(eventToShortcut(e.nativeEvent) ?? ""))
               ) {
                 e.preventDefault();
                 return;
@@ -446,6 +478,11 @@ export function AssetList({
                 if (!e.repeat) togglePlaying(row);
                 return;
               }
+              if (eventToShortcut(e.nativeEvent) === FILE_KEY) {
+                e.preventDefault();
+                if (!e.repeat) askForFile(row);
+                return;
+              }
               if (e.shiftKey) return;
               if (e.key === "Enter") {
                 // here, not by the button's click: after a mouse click the app's own Enter would
@@ -455,6 +492,7 @@ export function AssetList({
                 const on = e.target as Element;
                 if (on.closest(".k-assets-remove")) remove(row);
                 else if (on.closest(".k-assets-play")) togglePlaying(row);
+                else if (on.closest(".k-assets-find")) askForFile(row);
                 else if (placeable(row)) place(row);
                 return;
               }
@@ -509,7 +547,7 @@ export function AssetList({
                 data-playing={row.id === playing ? "" : undefined}
                 aria-hidden="true"
               >
-                <span className="k-assets-playbtn">
+                <span className="k-assets-picbtn">
                   <IconButton
                     size="row"
                     icon={row.id === playing ? <StopIcon /> : <PlayIcon />}
@@ -521,6 +559,24 @@ export function AssetList({
                       clicked.current = null;
                       // a double-click plays: its second one would stop it
                       if (e.detail <= 1 && !entered.missed(e, row.key)) togglePlaying(row);
+                    }}
+                  />
+                </span>
+              </span>
+            )}
+            {row.file === "missing" && (
+              // over the badge; out of the tree (R does the same from the row)
+              <span className="k-assets-find" aria-hidden="true">
+                <span className="k-assets-picbtn">
+                  <IconButton
+                    size="row"
+                    icon={<SearchIcon />}
+                    label={t("checks.row.find", { file: userText(row.fullName) })}
+                    shortcut={formatShortcut(FILE_KEY)}
+                    tabIndex={-1}
+                    onClick={(e) => {
+                      clicked.current = null;
+                      if (e.detail <= 1 && !entered.missed(e, row.key)) askForFile(row);
                     }}
                   />
                 </span>
@@ -654,6 +710,8 @@ function Assets() {
   const problems = useStore(allProblems);
   const workerProblems = useStore((s) => s.workerProblems);
   const components = useSyncExternalStore(subscribePageComponents, pageComponents);
+  // A failed save or Retry Save can change what is on its way without changing the document.
+  const awaited = useSyncExternalStore(subscribeHistory, awaitedAssets);
   const rows = useMemo(
     () =>
       assetRows({
@@ -661,15 +719,21 @@ function Assets() {
         components,
         problems,
         workerProblems,
-        awaited: awaitedAssets(),
+        awaited,
       }),
-    [project, components, problems, workerProblems],
+    [project, components, problems, workerProblems, awaited],
   );
   const sort = useSetting<AssetsSort>(ASSETS_SORT_ID);
   const unusedOnly = useSetting<boolean>(ASSETS_UNUSED_ONLY_ID);
   const ordered = useMemo(() => sorted(rows, sort), [rows, sort]);
   const [query, setQuery] = useState("");
   const found = matching(ordered, query);
+  // the chosen row under another name (Replace File…) that the search doesn't find: the search goes,
+  // before the row is drawn away with the keyboard on it
+  const was = chosenAsset();
+  const now = rows.filter((r) => r.id === was?.id);
+  const renamed = now.length > 0 && now.every((r) => r.fullName !== was?.fullName);
+  if (renamed && !found.some((r) => r.id === was?.id)) setQuery("");
   const shown = unusedOnly ? found.filter((r) => r.uses === 0) : found;
   useSoundStops(shown);
   // what the import started here added: a search that hides any of it goes, then the list scrolls

@@ -56,6 +56,7 @@
  */
 import { say } from "@kinetic/engine";
 import {
+  type Asset,
   type ChangeResult,
   changeResult,
   clashesWith,
@@ -106,6 +107,7 @@ import {
   projectWriteText,
   refusesChange,
 } from "../shared/project-write.js";
+import { assetFiles } from "../shared/relink.js";
 import type { RenderState } from "../shared/render-recovery.js";
 import { type StringKey, t } from "../shared/strings/index.js";
 import {
@@ -213,7 +215,7 @@ export interface Entry {
   window?: string;
 }
 
-export interface BatchOptions {
+export interface BatchOptions extends Pick<ProjectBatchMeta, "relink"> {
   by: ChangeBy;
   label?: StringKey;
   /** The label's English text, kept on the entry (`Entry.labelText`); without a label, the
@@ -404,9 +406,11 @@ interface Pending {
 /** The document main has, as far as the page knows (the last payload, plus each answered write). */
 let base: ProjectDoc | undefined;
 let pending: Pending[] = [];
-/** The assets in the project.json main last looked at the files for: each came with its bytes or
-    with a problem that says why not (`awaitedAssets`). */
-let lookedAt: ReadonlySet<string> = new Set();
+/** The files main last read or reported a problem for. A new path can keep the same asset id. */
+let lookedAt: ReadonlyMap<string, Asset | undefined> = new Map();
+/** A stable snapshot for the Assets panel. The Preview also asks on every frame. */
+let awaited: { assets: unknown; read: typeof lookedAt; ids: readonly string[] } | undefined;
+const NO_FILES: readonly string[] = [];
 /** Keep the latest drawable read and any later failure until its write is answered. */
 type DeferredPayload = { p: ProjectPayload; deliver: (p: ProjectPayload) => void };
 let held: (DeferredPayload & { failure?: DeferredPayload }) | undefined;
@@ -1074,7 +1078,12 @@ function runBatch(calls: OperationCall[], o: BatchOptions, strict: boolean): Pro
       keep(u);
       return { ok: true, shown };
     }
-    const meta = { by: o.by, step: "change" as const, ...(o.draft ? { draft: o.draft } : {}) };
+    const meta: ProjectBatchMeta = {
+      by: o.by,
+      step: "change",
+      ...(o.draft ? { draft: o.draft } : {}),
+      ...(o.relink ? { relink: o.relink } : {}),
+    };
     const w = await write(calls, meta, mine, shown, ids, o.draft ? () => false : keepsChange, cued);
     if (!w) {
       const refused = shown.refused;
@@ -1152,6 +1161,8 @@ function rateMatches(u: Unsaved, doc: ProjectDoc | undefined, say: boolean): boo
   return false;
 }
 
+const relinkPath = (a: Asset): Touched => ({ path: ["assets", a.id, "path"] });
+
 /**
  * Writes the unsaved changes, oldest first, each one entry once written. True once none is left;
  * false at the first that still fails (it and the later ones stay, in order). `say`: a failure
@@ -1169,7 +1180,9 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
       forgetCodeWhenSaved();
       return true;
     }
-    const mineTouched = undoFootprint(keptTouched(u), u.calls);
+    let relink = u.o.relink;
+    // Replay can show no difference when another editor picked the very same file.
+    const mineTouched = relink?.files.map(relinkPath) ?? undoFootprint(keptTouched(u), u.calls);
     const theirs = entries.filter(
       (e) =>
         e.saved === true &&
@@ -1179,13 +1192,27 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
     );
     if (theirs.length > 0) {
       if (!o.ask) return false;
+      const values = sharedValues(mineTouched, theirs);
+      const chosen = keptName(u);
+      if (relink) {
+        // Pin the files this question names before a reload can replay the change again.
+        // Replace covers only overlapping paths, never a different kind of file.
+        const files = assetFiles(u.shown.before);
+        const reviewed = relink.files.map((original) => {
+          const current = files.get(original.id);
+          return current?.type === original.type && touchesOverlap([relinkPath(original)], values)
+            ? current
+            : original;
+        });
+        relink = { ...relink, files: reviewed };
+      }
       const answer = await askedIn(() =>
         chooser({
           kind: "retry",
           track: trackOfBatch(u.o),
           others: theirs,
-          chosen: [keptName(u)],
-          values: sharedValues(mineTouched, theirs),
+          chosen: [relink ? { ...chosen, before: { assets: relink.files } } : chosen],
+          values,
         }),
       );
       if (mine !== era || unsaved[0] !== u) return false;
@@ -1209,7 +1236,7 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
     const w = await write(
       u.calls,
       // a retry: main refuses it over a save this page hasn't heard of (it is told, then asked)
-      { by: u.o.by, step: "change", retry: true },
+      { by: u.o.by, step: "change", retry: true, ...(relink ? { relink } : {}) },
       mine,
       u.shown,
       u.shown.ids,
@@ -3719,7 +3746,8 @@ export function clearHistory(): void {
   undoneKept = [];
   unsavedCode = "";
   base = undefined;
-  lookedAt = new Set();
+  lookedAt = new Map();
+  awaited = undefined;
   held = undefined;
   const g = gesture;
   setGesture(undefined);
@@ -3799,7 +3827,7 @@ export function gatePayload(p: ProjectPayload, deliver: (p: ProjectPayload) => v
       clock = latestWrite;
     }
     if (p.load && isDoc(p.load.project)) base = p.load.project;
-    lookedAt = assetIds(base);
+    lookedAt = assetFiles(base);
     deliver(overlay(p));
     return;
   }
@@ -3819,25 +3847,27 @@ export function gatePayload(p: ProjectPayload, deliver: (p: ProjectPayload) => v
     replay();
   }
   // a read that failed is over too: nothing in what main has is still on its way
-  lookedAt = assetIds(base);
+  lookedAt = assetFiles(base);
   deliver(overlay(p));
 }
 
-const assetIds = (doc: unknown): ReadonlySet<string> => {
-  const assets = (doc as { assets?: unknown } | undefined)?.assets;
-  return new Set((Array.isArray(assets) ? assets : []).map((a) => String(a?.id)));
-};
-
 /**
- * The shown project's assets a change just added (an import, a Redo, an accepted draft): the page
- * shows the change at once, and their files come with the read main makes after writing it. Until
- * then a clip that lacks one isn't an error. That read ends the wait whatever it finds, so a file
- * that is really missing is told then; so does a change the disk refused, which no read follows.
+ * The assets whose files an edit just added or changed. Until main reads them, a clip lacking
+ * one isn't an error and a finding about the old file can't say whether to Find or Replace.
+ * A failed read ends the wait too, as does a change the disk refused, which no read follows.
  */
 export function awaitedAssets(): readonly string[] {
-  if (unsaved.length > 0) return [];
+  if (unsaved.length > 0) return NO_FILES;
   const shown = useStore.getState().project?.load.project;
-  return [...assetIds(shown)].filter((id) => !lookedAt.has(id));
+  if (!isDoc(shown)) return NO_FILES;
+  if (awaited?.read === lookedAt && awaited.assets === shown.assets) return awaited.ids;
+  const ids: string[] = [];
+  for (const [id, file] of assetFiles(shown)) {
+    const read = lookedAt.get(id);
+    if (!lookedAt.has(id) || file?.path !== read?.path || file?.type !== read?.type) ids.push(id);
+  }
+  awaited = { assets: shown.assets, read: lookedAt, ids: ids.length ? ids : NO_FILES };
+  return awaited.ids;
 }
 
 /** `p` with the page's unanswered changes and gesture preview on its document. */

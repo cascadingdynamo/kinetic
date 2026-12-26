@@ -1,17 +1,29 @@
 /** Importing in the app (`window.kinetic.imports`): what the page and main tell each other. Main
     copies the files (main/app-import.ts); the page adds the assets and clips (ui/import-files.ts). */
-import type { OperationCall } from "@kinetic/project";
+import type { Asset, OperationCall } from "@kinetic/project";
 
-/** Where an import's files come from: the file dialog the page last had opened, or the drop under
-    way. The page never names a path: main knows them. */
+/** The file dialog the page last had opened, or the drop under way. Main knows the source paths. */
 export type ImportSource = "dialog" | "drop";
 
 /** The asset of the project that the one file chosen is for: it gets the file, and none is added.
     `missing` (Find File…): only while its own file is missing, and other missing files that moved
     along with it are found too. */
-export interface Relink {
+export interface Relink extends Pick<Asset, "type" | "path"> {
+  /** The id, type and path as shown, for comparison only. Main reads paths from the saved project. */
   asset: string;
   missing: boolean;
+}
+
+/** Main's check of the whole set of destination files. Kept with an unsaved choice for Retry Save. */
+export interface FileChoice {
+  missing: boolean;
+  version: string;
+  seal: string;
+}
+
+export interface RelinkFiles {
+  files: readonly Asset[];
+  choice: FileChoice;
 }
 
 /** A file that is in the project now. `index`: its place among the files given. */
@@ -54,6 +66,7 @@ export interface ImportWrite {
   sessionId: number;
   calls: OperationCall[];
   files: ImportedAsset[];
+  choice?: FileChoice;
 }
 
 /** One import under way. `total` is 0 until it is known; both are bytes, but files while it

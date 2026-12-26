@@ -554,6 +554,142 @@ describe("kept changes and the history (Task 20 review, fix round 1)", () => {
   });
 });
 
+describe("the asset a file was chosen for", () => {
+  const logo = { id: "logo", type: "image", path: "old.png" } as const;
+  const choice = { missing: false, version: "checked", seal: "proof" };
+  const options = { by: "you", relink: { files: [logo], choice } } as const;
+  const change = [{ type: "setAssetPath", payload: { asset: "logo", path: "picked.png" } }];
+  function reload(path: string, type = "image") {
+    file = JSON.stringify({ ...DOC, assets: [{ ...logo, path, type }] });
+    h.gatePayload(payload(), (p) => store.useStore.getState().applyPayload(p));
+  }
+  function outside(path: string, type = "image") {
+    h.recordOutside({
+      write: ++writes,
+      inverse: [{ type: "replaceDocument", payload: { doc: JSON.parse(file) } }],
+      touched: [{ path: ["assets", "logo", "path"] }],
+      exact: { before: "a".repeat(64), after: "b".repeat(64) },
+    });
+    reload(path, type);
+  }
+  const lastMeta = () => vi.mocked(window.kinetic.project.applyBatch).mock.calls.at(-1)?.[1];
+
+  it("waits for the new path, even when the asset id stayed the same", async () => {
+    reload(logo.path);
+    expect(h.awaitedAssets()).toEqual([]);
+    const old = payload();
+    expect(await h.applyBatch(change, options)).toBe(true);
+    const waiting = h.awaitedAssets();
+    expect(waiting).toEqual(["logo"]);
+    h.gatePayload(old, () => {
+      throw new Error("An older read can't finish the wait");
+    });
+    expect(h.awaitedAssets()).toBe(waiting); // the same snapshot for the panel
+    reload("picked.png");
+    expect(h.awaitedAssets()).toEqual([]);
+    await h.undo();
+    expect(h.awaitedAssets()).toEqual(["logo"]);
+    await h.redo();
+    expect(h.awaitedAssets()).toEqual([]);
+    await h.undo();
+    h.gatePayload(payload({ load: null }), (p) => store.useStore.getState().applyPayload(p));
+    expect(h.awaitedAssets()).toEqual([]);
+  });
+
+  it("a failed save leaves no file in flight until Retry Save writes it", async () => {
+    reload(logo.path);
+    failing = { key: "project.write.diskFull", code: "ENOSPC" };
+    expect(await h.applyBatch(change, options)).toBe(true);
+    expect(h.awaitedAssets()).toEqual([]);
+    failing = undefined;
+    expect(await h.retrySave()).toBe(true);
+    expect(h.awaitedAssets()).toEqual(["logo"]);
+    reload("picked.png");
+    expect(h.awaitedAssets()).toEqual([]);
+  });
+
+  it("rolls back an unseen conflict on the first save without an Undo entry", async () => {
+    reload(logo.path);
+    vi.mocked(window.kinetic.project.applyBatch).mockResolvedValueOnce({
+      problem: { key: "project.write.changedOutside", relink: "initial" },
+    });
+    expect(await h.applyBatch(change, options)).toBe(false);
+    expect(store.useStore.getState().project?.load.project).toMatchObject({ assets: [logo] });
+    expect(h.unsavedCount()).toBe(0);
+    expect(h.historyEntries()).toHaveLength(0);
+    expect(toasts().map((t) => t.text)).toEqual([
+      expect.stringContaining("Choose the file again."),
+    ]);
+  });
+
+  it("carries the original file through a reload and an unsaved Undo and Redo", async () => {
+    reload(logo.path);
+    failing = { key: "project.write.diskFull", code: "ENOSPC" };
+    await h.applyBatch(change, options);
+    expect(lastMeta()?.relink).toEqual(options.relink);
+    reload("unreviewed.png");
+    await h.undo();
+    await h.redo();
+    expect(h.unsavedCount()).toBe(1);
+    vi.mocked(window.kinetic.project.applyBatch).mockResolvedValueOnce({
+      problem: { key: "project.write.changedOutside", relink: "retry" },
+    });
+    expect(await h.retrySave()).toBe(false);
+    expect(lastMeta()).toMatchObject({ retry: true, relink: options.relink });
+    expect(h.unsavedCount()).toBe(1);
+    expect(toasts().at(-1)?.text).toContain("Choose “Retry Save” or undo the unsaved change.");
+    expect(JSON.parse(file).assets[0].path).toBe("unreviewed.png");
+  });
+
+  it("Replace approves the path from before the question, only for that attempt", async () => {
+    const { conflictQuestion } = await import("../../src/ui/commands/defaults.js");
+    reload(logo.path);
+    failing = { key: "project.write.diskFull", code: "ENOSPC" };
+    await h.applyBatch(change, options);
+    outside("reviewed.png");
+    h.setConflictChooser(async (c) => {
+      expect(conflictQuestion(c, null).body).toContain("reviewed.png");
+      outside("later.png");
+      return true;
+    });
+    expect(await h.retrySave()).toBe(false);
+    expect(lastMeta()?.relink).toEqual({ files: [{ ...logo, path: "reviewed.png" }], choice });
+    expect(h.unsavedCount()).toBe(1);
+    h.setConflictChooser(async () => true);
+    failing = undefined;
+    expect(await h.retrySave()).toBe(true);
+    expect(lastMeta()?.relink).toEqual({ files: [{ ...logo, path: "later.png" }], choice });
+    await h.undo();
+    expect(lastMeta()?.relink).toBeUndefined();
+    expect(JSON.parse(file).assets[0].path).toBe("later.png");
+  });
+
+  it("accepting a path conflict cannot approve a different kind of asset", async () => {
+    reload(logo.path);
+    failing = { key: "project.write.diskFull", code: "ENOSPC" };
+    await h.applyBatch(change, options);
+    outside("other.wav", "audio");
+    h.setConflictChooser(async () => true);
+    expect(await h.retrySave()).toBe(false);
+    expect(lastMeta()?.relink).toEqual(options.relink);
+    expect(h.unsavedCount()).toBe(1);
+  });
+
+  it("can confirm the new path even when replay has nothing left to change", async () => {
+    reload(logo.path);
+    failing = { key: "project.write.diskFull", code: "ENOSPC" };
+    await h.applyBatch(change, options);
+    failing = undefined;
+    outside("picked.png");
+    const replace = vi.fn(async () => true);
+    h.setConflictChooser(replace);
+    expect(await h.retrySave()).toBe(true);
+    expect(replace).toHaveBeenCalledOnce();
+    expect(lastMeta()?.relink).toEqual({ files: [{ ...logo, path: "picked.png" }], choice });
+    expect(h.historyEntries().filter((e) => e.by === "you")).toHaveLength(0);
+  });
+});
+
 describe("the conflict question's words", () => {
   /** A kept change of `by` to pref a, then another program's (or an agent's) save of a=5: the
       question Retry Save asks, as the dialog shows it. */

@@ -114,17 +114,16 @@ export function createPreviewSound() {
     });
     toast(t("app.error.toast", { what, fix: t("assets.play.brokeOff.fix") }), "bad");
   };
+  /** What main says of a file: its length, or why it can't be read. */
+  const pieceOf = (name: string, id: number) =>
+    window.kinetic.project.soundPiece(name, 0, 0, id).catch((): SoundPiece => ({ reason: "read" }));
   /** Plays asset `asset` from its start to its end, or to where it breaks. */
   const begin = async (asset: string, name: string, id: number | undefined) => {
     const mine: NonNullable<typeof trial> = { asset, name };
     trial = mine;
     const [facts, piece] = await Promise.all([
       player.factsOf(name),
-      id === undefined
-        ? null
-        : window.kinetic.project
-            .soundPiece(name, 0, 0, id)
-            .catch((): SoundPiece => ({ reason: "read" })),
+      id === undefined ? null : pieceOf(name, id),
     ]);
     if (trial !== mine) return;
     // without `facts` the player has told why already
@@ -156,6 +155,21 @@ export function createPreviewSound() {
   };
   let session: { opens: number; id: number | undefined } | undefined;
   let last = { key: JSON.stringify(NONE), doc: undefined as unknown, project: null as unknown };
+  /** The files main found when it last read the project. */
+  let read: unknown;
+  /** After main read the project again: a file no clip uses may be well now, and while it counts as
+      lost nobody can play it to find out. One that a clip uses is asked for at the next Play, and
+      one that breaks off has its Play. */
+  const retryUnused = (doc: unknown, names: Readonly<Record<string, string>>, id: number) => {
+    const used = new Set(Object.values(sourcesOf(doc, names, new Set())));
+    const lost = (name: string) => failures.has(name) && failures.get(name)?.at === undefined;
+    for (const name of new Set(Object.values(names)))
+      if (!used.has(name) && lost(name))
+        void pieceOf(name, id).then((piece) => {
+          // another project may be open by now
+          if (piece && "seconds" in piece && lost(name)) void player.retry(name);
+        });
+  };
   const forget = () => {
     session = undefined;
     tried.clear();
@@ -207,6 +221,10 @@ export function createPreviewSound() {
       // of a newer Kinetic's project only an asset is played
       if (project.load.readOnly) doc = undefined;
       if (last.doc === doc && last.project === project && !turned) return;
+      if (read !== project.waveSources) {
+        read = project.waveSources;
+        if (id !== undefined) retryUnused(doc, project.waveSources ?? {}, id);
+      }
       if (playingAsset !== null) tried.add(playingAsset);
       sources = sourcesOf(doc, project.waveSources ?? {}, tried);
       if (playingAsset !== null) {

@@ -5,25 +5,29 @@
  */
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   renameSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 import { say } from "@kinetic/engine";
 import type { OperationCall, Refusal } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type FileIo, type FileStamp, REAL_IO } from "../../src/main/atomic-file.js";
+import { type FileIo, type FileStamp, REAL_IO, slowIo } from "../../src/main/atomic-file.js";
 import { type ImportOptions, importFiles } from "../../src/main/import-files.js";
 import { movedAlong } from "../../src/main/moved-files.js";
 import { applyProjectBatch } from "../../src/main/project-write.js";
 import { agentWordProblems } from "../agent-words.js";
 import { ftyp, pngFile, wavFile } from "../helpers/media-files.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
+import { slowRelinkMs, slowWritesMs } from "../helpers/test-timeouts.js";
+import { fakeTimeIo } from "./helpers/fake-time-io.js";
 
 let home: string;
 let dir: string;
@@ -55,7 +59,7 @@ function put(at: string, bytes: Buffer | string = PNG): string {
   writeFileSync(at, bytes);
   return at;
 }
-type Asset = { id: string; type: string; path: string };
+type Asset = { id: string; type: "image" | "audio" | "font"; path: string };
 /** The project's assets: ids and paths, all pictures unless the ending says a sound or a font. */
 function lists(paths: Record<string, string>): void {
   const typeOf = (p: string) => (/wav$/.test(p) ? "audio" : /ttf$/.test(p) ? "font" : "image");
@@ -92,8 +96,18 @@ const write = async (batch: OperationCall[]): Promise<Refusal | null> => {
 const never = () => Promise.reject(new Error("nothing to write"));
 const fault = (code: string) => Object.assign(new Error(code), { code });
 /** Finds `picked` for the asset, `logo` unless named. */
-const find = (picked: string, o: Partial<ImportOptions> = {}, asset = "logo") =>
-  importFiles({ dir, files: [picked], relink: { asset, missing: true }, write, ...o });
+function find(picked: string, o: Partial<ImportOptions> = {}, asset = "logo", missing = true) {
+  const assets = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")).assets as Asset[];
+  const shown = assets.find((a) => a.id === asset);
+  const relink = {
+    asset,
+    sessionId: 1,
+    type: shown?.type ?? "image",
+    path: shown?.path ?? "assets/images/logo.png",
+    missing,
+  };
+  return importFiles({ dir, files: [picked], relink, write, ...o });
+}
 
 /** The disk, with the folders of `other` on disks of their own. */
 function drives(...other: string[]): Partial<FileIo> {
@@ -126,6 +140,59 @@ function watched() {
   ) as unknown as FileIo;
   return { seen, io, at: (place: string) => seen.filter((s) => s.includes(place)) };
 }
+
+it.each([
+  { missing: true, listed: 60 },
+  { missing: true, listed: 7 },
+  { missing: true, listed: 4 },
+  { missing: false, listed: 4 },
+  { missing: false, listed: 2 },
+])(
+  "fits the Assets window's disk budget with $listed assets (missing: $missing)",
+  async ({ missing, listed }) => {
+    const logo = { id: "logo", type: "image", path: "assets/images/logo.png" } as const;
+    const rest = Array.from({ length: listed - 1 }, (_, i) => [`p${i}`, `assets/images/${i}.png`]);
+    lists({ logo: logo.path, ...Object.fromEntries(rest) });
+    if (!missing) put(join(dir, logo.path), pngFile(30, 20, { fill: 90 }));
+    const pick = put(join(downloads, "new.png"), pngFile(20, 30, { fill: 200 }));
+    const slow = 400;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      const ft = fakeTimeIo();
+      const io = slowIo(ft.io, slow);
+      const budget =
+        slowRelinkMs(listed, missing ? "find" : "replace", slow) + slowWritesMs(1, slow);
+      const work = find(
+        pick,
+        {
+          io,
+          write: async (batch, _files, choice) => {
+            if (!choice) throw new Error("missing file choice");
+            const relink = { files: [logo], choice, sessionId: 1 };
+            const r = await applyProjectBatch(
+              dir,
+              batch,
+              io,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              { relink },
+            );
+            if ("problem" in r) throw new Error(r.reason);
+            return null;
+          },
+        },
+        logo.id,
+        missing,
+      );
+      expect(await ft.run(work, budget)).toMatchObject({ ok: true, files: [{ asset: logo.id }] });
+      expect(paths().logo).toBe("assets/images/new.png");
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 describe("a project.json written by somebody else", () => {
   /** Finds the logo, picked as `picked`, and gives what became of the asset `spy`. */
@@ -633,24 +700,172 @@ describe("the picked file", () => {
   });
 });
 
-describe("an asset that needs no file any more", () => {
+describe("when files change during the import", () => {
   const own = () => join(dir, "assets/images/logo.png");
   const listed = { logo: "assets/images/logo.png", a: "assets/images/a.png" };
   let picked: string;
+  let sibling: string;
   beforeEach(() => {
     lists(listed);
     picked = put(join(downloads, "logo.png"));
-    put(join(downloads, "a.png"), pngFile(3, 3));
+    sibling = put(join(downloads, "a.png"), pngFile(3, 3));
   });
+
+  /** Only the file id distinguishes the two versions. */
+  function swap(file: string) {
+    const other = put(join(downloads, "other"), Buffer.alloc(readFileSync(file).length, 7));
+    const time = new Date(1_700_000_000_000);
+    for (const path of [file, other]) utimesSync(path, time, time);
+    return () => renameSync(other, file);
+  }
+
+  function swapBeforeCopy(file: string) {
+    const replace = swap(file);
+    return (done: number, total: number) => {
+      if (done === 0 && total > 0) replace();
+    };
+  }
+
+  it.each([true, false])("refuses a swapped pick before copying (missing %s)", async (missing) => {
+    if (!missing) put(own(), pngFile(9, 9));
+    const before = copies();
+    const r = await find(picked, { progress: swapBeforeCopy(picked) }, "logo", missing);
+    expect(readFileSync(picked)).not.toEqual(PNG);
+    expect(r).toMatchObject({ ok: false, refusal: { code: "import.changed" } });
+    expect(calls).toEqual([]);
+    expect(paths()).toEqual(listed);
+    expect(copies()).toEqual(before);
+  });
+
+  it("leaves a swapped sibling missing and brings in the picked file", async () => {
+    const r = await find(picked, { progress: swapBeforeCopy(sibling) });
+    expect(r).toMatchObject({ ok: true, files: [{ asset: "logo" }], refused: [] });
+    expect(paths()).toEqual({ ...listed, logo: "assets/images/logo-2.png" });
+    expect(copies()).toEqual(["logo-2.png"]);
+  });
+
+  it("refuses the picked file before comparing its bytes with a spare copy", async () => {
+    const spare = put(join(dir, "assets/images/logo-2.png"), Buffer.alloc(PNG.length, 7));
+    const replace = swap(picked);
+    const open: FileIo["open"] = (path, how) => {
+      if (path === spare) replace();
+      return REAL_IO.open(path, how);
+    };
+    const r = await find(picked, { io: { open } });
+    expect(readFileSync(picked)).toEqual(readFileSync(spare));
+    expect(r).toMatchObject({ ok: false, refusal: { code: "import.changed" } });
+    expect(calls).toEqual([]);
+    expect(paths()).toEqual(listed);
+    expect(copies()).toEqual(["logo-2.png"]);
+  });
+
+  it.each(["pick", "own", "sibling"])(
+    "checks the %s again after comparing bytes",
+    async (which) => {
+      const along = which === "sibling";
+      const source = along ? sibling : picked;
+      const other = put(along ? join(dir, "assets/images/a-2.png") : own(), readFileSync(source));
+      const changed = which === "own" ? other : source;
+      const before = copies();
+      let opens = 0;
+      const open: FileIo["open"] = async (path, how) => {
+        const file = await REAL_IO.open(path, how);
+        if (path !== changed || ++opens !== (changed === source ? 2 : 1)) return file;
+        return {
+          ...file,
+          async read(into, at) {
+            // An in-place edit can give a false mismatch as well as a false match.
+            if (which === "own") writeFileSync(path, Buffer.alloc(PNG.length, 7));
+            const n = await file.read(into, at);
+            if (which !== "own") writeFileSync(path, "changed");
+            utimesSync(path, 100, 100);
+            return n;
+          },
+        };
+      };
+      const r = await find(picked, { io: { open } }, "logo", along);
+      if (along) {
+        expect(r).toMatchObject({ ok: true, files: [{ asset: "logo" }], refused: [] });
+        expect(paths()).toEqual({ ...listed, logo: "assets/images/logo-2.png" });
+      } else {
+        expect(r).toMatchObject({ ok: false, refusal: { code: "import.changed" } });
+        expect(paths()).toEqual(listed);
+        expect(calls).toEqual([]);
+        expect(copies()).toEqual(before);
+      }
+    },
+  );
+
+  it.each(["own", "listed", "spare"] as const)(
+    "refuses a temporary swap while opening the %s file for comparison",
+    async (which) => {
+      const name = { own: listed.logo, listed: listed.a, spare: "assets/images/logo-2.png" };
+      const different = Buffer.alloc(PNG.length, 7);
+      const other = put(join(dir, name[which]), which === "own" ? PNG : different);
+      const substitute = put(join(downloads, "other"), which === "own" ? different : PNG);
+      for (const path of [other, substitute]) utimesSync(path, 100, 100);
+      const before = copies();
+      let reads = 0;
+      const open: FileIo["open"] = async (path, how) => {
+        if (path !== other) return REAL_IO.open(path, how);
+        renameSync(path, path + ".aside");
+        renameSync(substitute, path);
+        try {
+          const file = await REAL_IO.open(path, how);
+          return {
+            ...file,
+            read(into, at) {
+              reads++;
+              return file.read(into, at);
+            },
+          };
+        } finally {
+          renameSync(path, substitute);
+          renameSync(path + ".aside", path);
+        }
+      };
+      const r = await find(picked, { io: { open } }, "logo", false);
+      expect(r).toMatchObject({ ok: false, refusal: { code: "import.changed" } });
+      expect(reads).toBe(0);
+      expect(calls).toEqual([]);
+      expect(paths()).toEqual(listed);
+      expect(copies()).toEqual(before);
+    },
+  );
+
   const nothing = { ok: true, files: [], refused: [] };
 
-  it("is left alone, and so are the others: its file is back, or the asset is gone", async () => {
+  it("is left alone, and so are the others, when its file is back", async () => {
     put(own(), pngFile(9, 9));
     for (const file of [picked, own()]) expect(await find(file, { write: never })).toEqual(nothing);
     expect(copies()).toEqual(["logo.png"]);
+  });
+
+  it("reports the saved asset when the one on screen differs, without naming its folder in Output", async () => {
+    const relink = {
+      asset: "logo",
+      type: "image",
+      path: "unsaved.png",
+      missing: true,
+      sessionId: 1,
+    } as const;
+    const r = await find(picked, { relink, write: never });
+    if (r.ok) throw new Error("A stale choice passed");
+    expect(r.refusal.code).toBe("conflict.changedSince");
+    expect(r.refusal.conflicts).toEqual([
+      { path: ["assets", "logo"], now: { id: "logo", type: "image", path: listed.logo } },
+    ]);
+    expect(r.refusal.message).not.toContain("assets/images");
+    expect(copies()).toEqual([]);
+  });
+
+  it("reports a missing asset without a current value", async () => {
     lists({ a: listed.a });
-    expect(await find(picked, { write: never })).toEqual(nothing);
-    expect(copies()).toEqual(["logo.png"]);
+    const r = await find(picked, { write: never });
+    if (r.ok) throw new Error("A missing asset passed");
+    expect(r.refusal.code).toBe("conflict.changedSince");
+    expect(r.refusal.conflicts).toStrictEqual([{ path: ["assets", "logo"] }]);
+    expect(copies()).toEqual([]);
   });
 
   it.each([
@@ -895,7 +1110,7 @@ describe("when something goes wrong", () => {
 
 describe("an asset whose file is there (Replace File…)", () => {
   const replace = (picked: string, o: Partial<ImportOptions> = {}) =>
-    find(picked, { relink: { asset: "logo", missing: false }, ...o });
+    find(picked, o, "logo", false);
   beforeEach(() => {
     lists({ logo: "assets/images/logo.png", lost: "assets/images/lost.png" });
     put(join(dir, "assets/images/logo.png"), pngFile(9, 9));
@@ -915,5 +1130,98 @@ describe("an asset whose file is there (Replace File…)", () => {
   it("changes nothing with its own file", async () => {
     const own = join(dir, "assets/images/logo.png");
     expect(await replace(own, { write: never })).toEqual({ ok: true, files: [], refused: [] });
+    // picked elsewhere, also when an asset listed before it has the same bytes
+    lists({ twin: "assets/images/twin.png", logo: "assets/images/logo.png" });
+    put(join(dir, "assets/images/twin.png"), pngFile(9, 9));
+    const same = put(join(downloads, "same.png"), pngFile(9, 9));
+    expect(await replace(same, { write: never })).toEqual({ ok: true, files: [], refused: [] });
+  });
+
+  it.each(["same name", "hard link"])(
+    "keeps its own file when the replacement outside the project matches a twin by %s",
+    async (how) => {
+      lists({ twin: "assets/images/twin.png", logo: "assets/images/logo.png" });
+      const twin = put(join(dir, "assets/images/twin.png"), pngFile(9, 9));
+      const picked = join(downloads, how === "same name" ? "twin.png" : "another.png");
+      if (how === "same name") put(picked, pngFile(9, 9));
+      else linkSync(twin, picked);
+      expect(await replace(picked)).toEqual({ ok: true, files: [], refused: [] });
+      expect(calls).toEqual([]);
+      expect(paths().logo).toBe("assets/images/logo.png");
+    },
+  );
+
+  it.each([
+    ["original", "EIO"],
+    ["original", "EOF"],
+    ["original", "short read"],
+    ["pick", "EIO"],
+    ["pick", "EOF"],
+    ["pick", "short read"],
+  ])("leaves the asset alone when comparing the %s fails with %s", async (which, failure) => {
+    const same = Buffer.concat([PNG, Buffer.alloc(1024 * 1024)]);
+    const original = put(join(dir, "assets/images/logo.png"), same);
+    const picked = put(join(downloads, "same.png"), same);
+    if (failure === "EIO") {
+      lists({ logo: "assets/images/logo.png", twin: "assets/images/twin.png" });
+      put(join(dir, "assets/images/twin.png"), same);
+    }
+    const before = paths();
+    const had = copies();
+    const broken = which === "pick" ? picked : original;
+    let opens = 0;
+    const open: FileIo["open"] = async (path, how) => {
+      const file = await REAL_IO.open(path, how);
+      // Fail only this comparison, after the header was read.
+      if (path !== broken || ++opens !== (broken === picked ? 2 : 1)) return file;
+      return {
+        ...file,
+        async read(into, at) {
+          if (at + into.length < same.length) return file.read(into, at);
+          if (failure === "EIO") throw fault("EIO");
+          return failure === "EOF" ? 0 : file.read(into.subarray(0, same.length - at - 1), at);
+        },
+      };
+    };
+    const r = await replace(picked, { io: { open } });
+    expect(paths()).toEqual(before);
+    expect(copies()).toEqual(had);
+    expect(calls).toEqual([]);
+    expect(r).toMatchObject({ ok: false, refusal: { code: "import.unreadable" } });
+  });
+
+  it.each(["cannot open", "different bytes"])(
+    "replaces an equal-sized original (%s)",
+    async (why) => {
+      const original = put(join(dir, "assets/images/logo.png"), Buffer.concat([PNG, Buffer.of(0)]));
+      const bytes =
+        why === "cannot open" ? readFileSync(original) : Buffer.concat([PNG, Buffer.of(1)]);
+      const picked = put(join(downloads, "new.png"), bytes);
+      const open: FileIo["open"] = (path, how) =>
+        path === original && why === "cannot open"
+          ? Promise.reject(fault("EACCES"))
+          : REAL_IO.open(path, how);
+      expect(await replace(picked, { io: { open } })).toMatchObject({
+        ok: true,
+        files: [{ asset: "logo" }],
+      });
+      expect(paths().logo).toBe("assets/images/new.png");
+      expect(copies()).toEqual(["logo.png", "new.png"]);
+    },
+  );
+
+  it("uses the identical twin itself when picked inside the project", async () => {
+    lists({ twin: "assets/images/twin.png", logo: "assets/images/logo.png" });
+    const twin = put(join(dir, "assets/images/twin.png"), pngFile(9, 9));
+    expect(await replace(twin)).toMatchObject({ files: [{ asset: "logo" }] });
+    expect(paths().logo).toBe("assets/images/twin.png");
+  });
+
+  it("leaves an asset's link within the project intact when it is picked again", async () => {
+    const link = join(dir, "assets/images/linked.png");
+    symlinkSync(join(dir, "assets/images/logo.png"), link);
+    lists({ logo: "assets/images/linked.png" });
+    expect(await replace(link)).toEqual({ ok: true, files: [], refused: [] });
+    expect(paths().logo).toBe("assets/images/linked.png");
   });
 });

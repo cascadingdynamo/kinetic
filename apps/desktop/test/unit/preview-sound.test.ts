@@ -683,6 +683,52 @@ describe("the player", () => {
       expect(st().toasts).toEqual([]);
     });
 
+    it("on no clip, refused once, is tried again once the project was read again", async () => {
+      await start();
+      const readAgain = () => useStore.setState({ project: project() });
+      // refused by main, though read before; and by the reader, the first time
+      for (const refuse of [
+        () => {
+          piece = () => ({ reason: "read" });
+        },
+        () => {
+          ask = (name) => Promise.reject(new SoundError("unreadable", name));
+        },
+      ]) {
+        player.setFiles({ ...FILES });
+        refuse();
+        st().playAsset("b");
+        await run(50);
+        // the one a clip uses is asked for again at the next Play, so what is wrong with it stays
+        const lost = problems();
+        expect(lost).toContainEqual(["b", "unreadable-asset-file"]);
+        // an edit alone reads no file
+        st().showDocument({ ...doc });
+        expect(problems()).toEqual(lost);
+        // still so: that stays told, also while it is asked for again
+        const told: unknown[] = [];
+        const off = useStore.subscribe(() => told.push(problems()));
+        readAgain();
+        await run(50);
+        off();
+        expect(told.length).toBeGreaterThan(0);
+        for (const now of told) expect(now).toEqual(lost);
+        piece = () => ({ seconds: SECONDS });
+        ask = () => undefined;
+        readAgain();
+        await run(50);
+        expect(problems()).toEqual(lost.filter(([asset]) => asset !== "b"));
+        st().playAsset("b");
+        // read again while it plays: it goes on
+        await run(200);
+        readAgain();
+        await run(200);
+        expect(st().playingAsset).toBe("b");
+        expect(problems().filter(([asset]) => asset === "b")).toEqual([]);
+        st().playAsset(null);
+      }
+    });
+
     it("without an output is told so after its end too, in a project without sound", async () => {
       device = false;
       await start(false, { project: { ...doc, tracks: [] } });
@@ -720,7 +766,11 @@ describe("the player", () => {
       await run(400);
       expect(st().playingAsset).toBe("b");
       expect(st().toasts).toEqual([]);
+      // the project is read again meanwhile: it is as broken as before, so it ends there all the same
+      expect(problems()).toContainEqual(["b", "unreadable-asset-file"]);
+      useStore.setState({ project: project({ waveSources: { a: "file-a", b: "file-b2" } }) });
       await run(500);
+      expect(problems()).toContainEqual(["b", "unreadable-asset-file"]);
       expect(st().playingAsset).toBeNull();
       // its row has no badge for that, and looks as after a sound that ended
       expect(st().toasts.map((x) => x.text)).toEqual([
@@ -1015,6 +1065,22 @@ describe("the player", () => {
       ]),
     );
     expect(asked).toBeLessThanOrEqual(3);
+  });
+
+  it("one that is gone stays told, though an answer from before comes after that", async () => {
+    player.setFiles({
+      ...FILES,
+      samples: async (name, a, b) => {
+        // the second block's answer is that the file is gone, and comes before the first one's
+        await new Promise((go) => setTimeout(go, a < 4000 ? 60 : 20));
+        if (a >= 4000) throw new SoundError("missing", name);
+        return FILES.samples(name, a, b);
+      },
+    });
+    player.setSound(soundingOf(ONE), null);
+    player.anchor(from(0));
+    await run(500);
+    expect(reports.at(-1)).toEqual(new Map([["file-a", { problem: "missing" }]]));
   });
 
   it("a page held up for 2 seconds: silence, then in step again", async () => {
