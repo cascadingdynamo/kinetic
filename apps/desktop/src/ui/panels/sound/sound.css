@@ -3,7 +3,8 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  container-type: inline-size;
+  container-type: size;
+  scrollbar-gutter: stable;
 }
 .sound-bar,
 .sound-heading,
@@ -83,6 +84,13 @@
   overflow: auto;
   scrollbar-gutter: stable;
   border-top: var(--k-line-w) solid var(--k-line);
+}
+/* When the fixed rows leave too little room, scroll the whole panel as one list. */
+@container (max-height: 9lh) {
+  .sound-scroll {
+    flex: none;
+    overflow: visible;
+  }
 }
 .sound-heading {
   height: var(--k-control-h);

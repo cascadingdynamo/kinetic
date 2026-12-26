@@ -1,7 +1,8 @@
 /** The saved mix, measured on demand. Moving to a finding doesn't edit the project. */
 import "../panel.css";
 import "./sound.css";
-import { memo, useMemo, useRef, useState } from "react";
+import { rescaleFrame } from "@kinetic/project";
+import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SoundAnswer } from "../../../shared/bridge.js";
 import type { SoundCheck } from "../../../shared/sound-check.js";
 import { currentLocale, t, type UiText, userText } from "../../../shared/strings/index.js";
@@ -21,6 +22,8 @@ import { BadgeGroup } from "../../look/kit/BadgeGroup.js";
 import { Button } from "../../look/kit/Button.js";
 import { nextIndex } from "../../look/kit/card-grid-math.js";
 import { EmptyState } from "../../look/kit/EmptyState.js";
+import { giveFocusBack } from "../../look/kit/focus-modality.js";
+import { endHeldKeystrokes } from "../../look/kit/keystroke.js";
 import { Notice } from "../../look/kit/Notice.js";
 import { ProgressBar } from "../../look/kit/ProgressBar.js";
 import { RowButton } from "../../look/kit/RowButton.js";
@@ -28,7 +31,7 @@ import { Tooltip } from "../../look/kit/Tooltip.js";
 import { shownTip } from "../../look/kit/text.js";
 import { Announce, VisuallyHidden } from "../../look/kit/VisuallyHidden.js";
 import { useTimeFormat } from "../../settings/time-format.js";
-import { useStore } from "../../store.js";
+import { clampFrame, useStore } from "../../store.js";
 import { isOutdated } from "./reading.js";
 
 type Mix = NonNullable<SoundCheck["sound"]>;
@@ -58,7 +61,7 @@ function Findings({
   kind: Kind;
   rows: Finding[];
   count: number;
-  time: (frame: number) => string;
+  time: (first: number, last?: number) => { frame: number; text: string; frames: number };
 }) {
   const list = useRef<HTMLUListElement>(null);
   const [at, setAt] = useState(0);
@@ -103,11 +106,12 @@ function Findings({
       </h3>
       <ul className="sound-list" ref={list}>
         {rows.map((row, i) => {
-          const frame = row.from_frame;
+          const { frame, text, frames } = time(
+            row.from_frame,
+            "to_frame" in row ? row.to_frame : undefined,
+          );
           const length =
-            "to_frame" in row
-              ? t("sound.frames", { count: row.to_frame - frame + 1 })
-              : userText(row.clip_name);
+            "to_frame" in row ? t("sound.frames", { count: frames }) : userText(row.clip_name);
           const label =
             "clip_id" in row
               ? t("sound.broken.jump", { frame, name: length })
@@ -115,13 +119,14 @@ function Findings({
                 ? t("sound.clipped.jump", { frame, length })
                 : t("sound.silent.jump", { frame, length });
           return (
-            <li key={"clip_id" in row ? row.clip_id : frame}>
+            <li key={"clip_id" in row ? row.clip_id : row.from_frame}>
               <RowButton
                 className="sound-jump"
                 label={label}
                 title={shownTip(label)}
                 tabIndex={i === Math.min(at, rows.length - 1) ? 0 : -1}
                 onKeyDown={(e) => {
+                  if (e.ctrlKey || e.metaKey || e.altKey) return;
                   const { key } = e;
                   if (key !== "ArrowUp" && key !== "ArrowDown" && key !== "Home" && key !== "End")
                     return;
@@ -133,7 +138,7 @@ function Findings({
                 }}
                 onClick={() => jump(frame)}
               >
-                <span className="sound-time">{time(frame)}</span>
+                <span className="sound-time">{text}</span>
                 <span className="sound-length">{length}</span>
               </RowButton>
             </li>
@@ -177,14 +182,25 @@ function level(n: number) {
 export const SoundResults = memo(function SoundResults({
   answer,
   format,
+  fps,
+  length,
 }: {
   answer: SoundAnswer;
   format: TimeFormat;
+  fps: number;
+  length: number;
 }) {
   const reading = answer && "check" in answer ? answer : null;
   const mix = reading?.check.sound;
-  const time = (frame: number) => formatTime(frame, reading?.check.fps ?? 1, format);
+  // Keep old readings at the same time. Scale the exclusive end to count complete stretches.
+  const scale = (frame: number) => rescaleFrame(frame, reading?.check.fps ?? fps, fps);
+  const time = (first: number, last = first) => {
+    const frame = clampFrame(scale(first), length);
+    const frames = Math.max(1, Math.min(length, scale(last + 1)) - frame);
+    return { frame, frames, text: formatTime(frame, fps, format) };
+  };
   const peak = mix?.true_peak;
+  const peakTime = peak && time(peak.frame);
   const peakLevel = peak ? t("sound.peak.value", { value: level(peak.dbtp) }) : "";
   const empty = (
     <span className="sound-empty">
@@ -196,7 +212,7 @@ export const SoundResults = memo(function SoundResults({
     <>
       <span className="sound-label">{t("sound.peak")}</span>
       <span className="sound-value">{peakLevel || empty}</span>
-      <span className="sound-time">{peak && time(peak.frame)}</span>
+      <span className="sound-time">{peakTime?.text}</span>
     </>
   );
   return (
@@ -210,11 +226,11 @@ export const SoundResults = memo(function SoundResults({
         </span>
       </Tooltip>
       <Tooltip title={t("sound.peak.tip")}>
-        {peak ? (
+        {peakTime ? (
           <RowButton
             className="sound-level sound-peak"
-            label={t("sound.jumpPeak", { frame: peak.frame, level: peakLevel })}
-            onClick={() => jump(peak.frame)}
+            label={t("sound.jumpPeak", { frame: peakTime.frame, level: peakLevel })}
+            onClick={() => jump(peakTime.frame)}
           >
             {peakCells}
           </RowButton>
@@ -270,8 +286,29 @@ export function SoundPanel() {
   const stale = useMemo(() => key !== undefined && isOutdated(project, key), [key, project]);
   const format = useTimeFormat();
   const command = running ? "sound.cancel" : "sound.measure";
+  // A new result can remove the peak or a row while the keyboard is still there.
+  const focused = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const el = focused.current;
+    if (!el || el.isConnected) return;
+    focused.current = null;
+    const doc = el.ownerDocument;
+    if (!doc.activeElement || doc.activeElement === doc.body) {
+      // The dock's fallback focuses without scrolling. A short dock may hide that button.
+      if (giveFocusBack(el)) doc.activeElement?.scrollIntoView({ block: "nearest" });
+    }
+  });
   return (
-    <div className="k-panel sound-panel" data-panel-body="sound">
+    <div
+      className="k-panel sound-panel"
+      data-panel-body="sound"
+      onFocusCapture={(e) => {
+        focused.current = e.target;
+      }}
+      onBlurCapture={(e) => {
+        if (e.target.ownerDocument.activeElement !== e.target) focused.current = null;
+      }}
+    >
       <div className="sound-bar">
         <Button
           size="row"
@@ -279,7 +316,11 @@ export function SoundPanel() {
           data-command={command}
           data-autofocus=""
           icon={running ? <StopIcon /> : <SoundIcon />}
-          onClick={() => void runCommand(command)}
+          onClick={(e) => {
+            if (e.detail > 1) return;
+            endHeldKeystrokes();
+            void runCommand(command);
+          }}
         >
           <span aria-hidden="true">{running ? t("sound.cancel") : t("sound.measure")}</span>
           <VisuallyHidden>
@@ -300,7 +341,12 @@ export function SoundPanel() {
           ]}
         />
       </div>
-      <SoundResults answer={answer} format={format} />
+      <SoundResults
+        answer={answer}
+        format={format}
+        fps={project?.fps ?? 1}
+        length={project?.length ?? 1}
+      />
       <Announce nth={job?.run ?? 0}>
         {running ? "" : job?.status === "canceled" ? t("sound.canceled") : completion(answer)}
       </Announce>

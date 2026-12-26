@@ -12,8 +12,8 @@ const spans = (count: number) => ({
     to_frame: i * 2,
   })),
 });
-const render = (answer: SoundAnswer) =>
-  renderToStaticMarkup(createElement(SoundResults, { answer, format: "frames" }));
+const render = (answer: SoundAnswer, fps = 30, length = 3000) =>
+  renderToStaticMarkup(createElement(SoundResults, { answer, format: "frames", fps, length }));
 const reading = (count = 1) => ({
   key: "v1",
   check: {
@@ -47,6 +47,21 @@ it("bounds dense lists while telling the full count and the limit", () => {
   expect(html).toMatch(/first 1,?000/);
   expect(html).toContain("1998");
   expect(html).not.toContain("2000");
+});
+
+it("shows the current frame for every jump after the rate or project length changes", () => {
+  const r = reading();
+  const mix = r.check.sound;
+  mix.clipped.stretches = [{ from_frame: 60, to_frame: 60 }];
+  mix.silent = { count: 1, frames: 30, stretches: [{ from_frame: 120, to_frame: 149 }] };
+  const html = render(r, 60, 6000);
+  expect(html).toContain("True Peak at Frame 30,");
+  expect(html).toContain("Clipped Sound at Frame 120, 2 frames");
+  expect(html).toContain("Silence at Frame 240, 60 frames");
+  expect(html).toContain("Frame 4,800 Where Voice Falls Silent");
+  const shorter = render(r, 60, 100);
+  expect(shorter).toContain("Frame 99 Where Voice Falls Silent");
+  expect(shorter.match(/class="sound-time">99</g)).toHaveLength(3);
 });
 
 it("distinguishes no audio, digital silence, and a reading too short for loudness", () => {
