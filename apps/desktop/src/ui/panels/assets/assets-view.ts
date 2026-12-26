@@ -23,7 +23,7 @@ export interface AssetRow {
   fullName: string;
   /** How many clips use it. */
   uses: number;
-  /** "arriving": just added, and main hasn't read its file yet. */
+  /** "arriving": main hasn't read a new or changed file yet. */
   file: "ok" | "arriving" | "missing" | "unreadable";
 }
 

@@ -41,7 +41,7 @@ import { handOnFocus } from "../../busy-elsewhere.js";
 import { reportFailure } from "../../command-errors.js";
 import { eventToShortcut, formatShortcut } from "../../commands/keys.js";
 import { commandName, getCommands, runCommand } from "../../commands/registry.js";
-import { applyOp, awaitedAssets } from "../../history.js";
+import { applyOp, awaitedAssets, subscribeHistory } from "../../history.js";
 import { chooseAndImport } from "../../import-files.js";
 import {
   CloseIcon,
@@ -710,6 +710,8 @@ function Assets() {
   const problems = useStore(allProblems);
   const workerProblems = useStore((s) => s.workerProblems);
   const components = useSyncExternalStore(subscribePageComponents, pageComponents);
+  // A failed save or Retry Save can change what is on its way without changing the document.
+  const awaited = useSyncExternalStore(subscribeHistory, awaitedAssets);
   const rows = useMemo(
     () =>
       assetRows({
@@ -717,9 +719,9 @@ function Assets() {
         components,
         problems,
         workerProblems,
-        awaited: awaitedAssets(),
+        awaited,
       }),
-    [project, components, problems, workerProblems],
+    [project, components, problems, workerProblems, awaited],
   );
   const sort = useSetting<AssetsSort>(ASSETS_SORT_ID);
   const unusedOnly = useSetting<boolean>(ASSETS_UNUSED_ONLY_ID);

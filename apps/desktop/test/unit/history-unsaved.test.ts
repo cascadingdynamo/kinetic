@@ -574,6 +574,40 @@ describe("the asset a file was chosen for", () => {
   }
   const lastMeta = () => vi.mocked(window.kinetic.project.applyBatch).mock.calls.at(-1)?.[1];
 
+  it("waits for the new path, even when the asset id stayed the same", async () => {
+    reload(logo.path);
+    expect(h.awaitedAssets()).toEqual([]);
+    const old = payload();
+    expect(await h.applyBatch(change, options)).toBe(true);
+    const waiting = h.awaitedAssets();
+    expect(waiting).toEqual(["logo"]);
+    h.gatePayload(old, () => {
+      throw new Error("An older read can't finish the wait");
+    });
+    expect(h.awaitedAssets()).toBe(waiting); // the same snapshot for the panel
+    reload("picked.png");
+    expect(h.awaitedAssets()).toEqual([]);
+    await h.undo();
+    expect(h.awaitedAssets()).toEqual(["logo"]);
+    await h.redo();
+    expect(h.awaitedAssets()).toEqual([]);
+    await h.undo();
+    h.gatePayload(payload({ load: null }), (p) => store.useStore.getState().applyPayload(p));
+    expect(h.awaitedAssets()).toEqual([]);
+  });
+
+  it("a failed save leaves no file in flight until Retry Save writes it", async () => {
+    reload(logo.path);
+    failing = { key: "project.write.diskFull", code: "ENOSPC" };
+    expect(await h.applyBatch(change, options)).toBe(true);
+    expect(h.awaitedAssets()).toEqual([]);
+    failing = undefined;
+    expect(await h.retrySave()).toBe(true);
+    expect(h.awaitedAssets()).toEqual(["logo"]);
+    reload("picked.png");
+    expect(h.awaitedAssets()).toEqual([]);
+  });
+
   it("rolls back an unseen conflict on the first save without an Undo entry", async () => {
     reload(logo.path);
     vi.mocked(window.kinetic.project.applyBatch).mockResolvedValueOnce({

@@ -795,23 +795,37 @@ describe("Sort and Filter", () => {
     // another file can have another name, and so another place: first by name, then last
     await choose(a, "Name");
     await clickOn(a, { js: button("m0") });
+    const find = `!!${row("m0")}?.querySelector(".k-assets-find button")`;
+    await a.waitFor(`${FOCUSED} === "m0" && ${find}`);
     const made = mkdtempSync(join(tmpdir(), "kinetic-replace-"));
     try {
       writeFileSync(join(made, "zz.png"), pngFile(9, 9));
       await a.pickFiles([join(made, "zz.png")]);
-      press(a, "R");
-      await a.waitFor(`${row("m0")}?.textContent.includes("zz.png") && ${seen("m0")}`, {
-        timeoutMs: INPUT_WAIT_MS + slowImportMs(1, slow) + slowWritesMs(1, slow),
-      });
-      expect(await a.ui(`${list}.scrollTop > 0 && ${FOCUSED} === "m0"`)).toBe(true);
+      // Even before the write finishes, the old file's Find mustn't follow the new name.
+      await a.holdWrites(true, "project.json");
+      try {
+        press(a, "R");
+        await a.waitFor(`${row("m0")}?.textContent.includes("zz.png") && ${seen("m0")}`, {
+          timeoutMs: INPUT_WAIT_MS + slowImportMs(1, slow) + slowWritesMs(1, slow),
+        });
+        expect(await a.ui(`${list}.scrollTop > 0 && ${FOCUSED} === "m0"`)).toBe(true);
+        expect(await a.ui(find)).toBe(false);
+        expect(await a.ui(`${button("m0")}.getAttribute("aria-disabled")`)).toBe("true");
+      } finally {
+        await a.holdWrites(false);
+      }
       await a.whenSettled();
+      // The write can finish before the file has been read. R is Replace once it is ready.
+      await a.waitFor(`!${button("m0")}.hasAttribute("aria-disabled")`, wait);
 
       // a name that the search doesn't find: the search goes, not the row or the keyboard
       const field = `document.querySelector('${PANEL} input')`;
       await a.ui(`(${field}.focus(), 0)`);
       typeText(a, "zz");
       await a.waitFor(`${ORDER} === "m0"`);
+      await a.settle(); // the filtered list has scrolled from the bottom to the top under the pointer
       await clickOn(a, { js: button("m0") });
+      await a.waitFor(`${FOCUSED} === "m0"`);
       writeFileSync(join(made, "brand.png"), pngFile(8, 8));
       await a.pickFiles([join(made, "brand.png")]);
       press(a, "R");
@@ -820,6 +834,7 @@ describe("Sort and Filter", () => {
       });
       expect(await a.ui(`${field}.value === "" && ${FOCUSED} === "m0"`)).toBe(true);
       await a.whenSettled();
+      await a.waitFor('window.__kineticTest.toasts().includes("“zz.png” replaced")', wait);
     } finally {
       rmSync(made, { recursive: true, force: true });
     }

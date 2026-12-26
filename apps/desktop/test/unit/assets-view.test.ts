@@ -64,6 +64,7 @@ describe("the Assets panel's rows", () => {
       problems: [
         problem("missing-asset-file", "pic"),
         problem("unreadable-asset-file", "song"),
+        problem("missing-asset-file", "font"), // from before its path changed
         ...workerProblems,
       ],
       workerProblems,

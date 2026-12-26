@@ -406,9 +406,11 @@ interface Pending {
 /** The document main has, as far as the page knows (the last payload, plus each answered write). */
 let base: ProjectDoc | undefined;
 let pending: Pending[] = [];
-/** The assets in the project.json main last looked at the files for: each came with its bytes or
-    with a problem that says why not (`awaitedAssets`). */
-let lookedAt: ReadonlySet<string> = new Set();
+/** The files main last read or reported a problem for. A new path can keep the same asset id. */
+let lookedAt: ReadonlyMap<string, Asset | undefined> = new Map();
+/** A stable snapshot for the Assets panel. The Preview also asks on every frame. */
+let awaited: { assets: unknown; read: typeof lookedAt; ids: readonly string[] } | undefined;
+const NO_FILES: readonly string[] = [];
 /** Keep the latest drawable read and any later failure until its write is answered. */
 type DeferredPayload = { p: ProjectPayload; deliver: (p: ProjectPayload) => void };
 let held: (DeferredPayload & { failure?: DeferredPayload }) | undefined;
@@ -3744,7 +3746,8 @@ export function clearHistory(): void {
   undoneKept = [];
   unsavedCode = "";
   base = undefined;
-  lookedAt = new Set();
+  lookedAt = new Map();
+  awaited = undefined;
   held = undefined;
   const g = gesture;
   setGesture(undefined);
@@ -3824,7 +3827,7 @@ export function gatePayload(p: ProjectPayload, deliver: (p: ProjectPayload) => v
       clock = latestWrite;
     }
     if (p.load && isDoc(p.load.project)) base = p.load.project;
-    lookedAt = assetIds(base);
+    lookedAt = assetFiles(base);
     deliver(overlay(p));
     return;
   }
@@ -3844,25 +3847,27 @@ export function gatePayload(p: ProjectPayload, deliver: (p: ProjectPayload) => v
     replay();
   }
   // a read that failed is over too: nothing in what main has is still on its way
-  lookedAt = assetIds(base);
+  lookedAt = assetFiles(base);
   deliver(overlay(p));
 }
 
-const assetIds = (doc: unknown): ReadonlySet<string> => {
-  const assets = (doc as { assets?: unknown } | undefined)?.assets;
-  return new Set((Array.isArray(assets) ? assets : []).map((a) => String(a?.id)));
-};
-
 /**
- * The shown project's assets a change just added (an import, a Redo, an accepted draft): the page
- * shows the change at once, and their files come with the read main makes after writing it. Until
- * then a clip that lacks one isn't an error. That read ends the wait whatever it finds, so a file
- * that is really missing is told then; so does a change the disk refused, which no read follows.
+ * The assets whose files an edit just added or changed. Until main reads them, a clip lacking
+ * one isn't an error and a finding about the old file can't say whether to Find or Replace.
+ * A failed read ends the wait too, as does a change the disk refused, which no read follows.
  */
 export function awaitedAssets(): readonly string[] {
-  if (unsaved.length > 0) return [];
+  if (unsaved.length > 0) return NO_FILES;
   const shown = useStore.getState().project?.load.project;
-  return [...assetIds(shown)].filter((id) => !lookedAt.has(id));
+  if (!isDoc(shown)) return NO_FILES;
+  if (awaited?.read === lookedAt && awaited.assets === shown.assets) return awaited.ids;
+  const ids: string[] = [];
+  for (const [id, file] of assetFiles(shown)) {
+    const read = lookedAt.get(id);
+    if (!lookedAt.has(id) || file?.path !== read?.path || file?.type !== read?.type) ids.push(id);
+  }
+  awaited = { assets: shown.assets, read: lookedAt, ids: ids.length ? ids : NO_FILES };
+  return awaited.ids;
 }
 
 /** `p` with the page's unanswered changes and gesture preview on its document. */

@@ -12,6 +12,7 @@ import type { ProjectBatchMeta } from "../../src/shared/bridge.js";
 let dragging = false;
 let made = true;
 let unsaved = 0;
+let awaited: string[] = [];
 const gestures = new Set<() => void>();
 type Batch = Pick<ProjectBatchMeta, "relink"> & { label?: string };
 const batches: (Batch & { calls: OperationCall[] })[] = [];
@@ -19,6 +20,7 @@ vi.mock("../../src/ui/history.js", async (original) => ({
   ...(await original<typeof import("../../src/ui/history.js")>()),
   gestureInProgress: () => dragging,
   unsavedCount: () => unsaved,
+  awaitedAssets: () => awaited,
   subscribeGesture: (fn: () => void) => {
     gestures.add(fn);
     return () => gestures.delete(fn);
@@ -145,6 +147,7 @@ beforeEach(() => {
   dragging = false;
   made = true;
   unsaved = 0;
+  awaited = [];
   typing = null;
   batches.length = 0;
   answers = new Map();
@@ -621,6 +624,19 @@ describe("Find File…", () => {
     await vi.waitFor(() => expect(toasts()).toHaveLength(1));
     useStore.setState({ project: null });
     expect(await found).toBe(false);
+  });
+
+  it("doesn't offer or open Find for an old finding while the new file is on its way", async () => {
+    const command = findFileCommand();
+    const old = missing("logo");
+    awaited = ["logo"];
+    expect(command.does).toBe("Asks for the missing file “song.wav” in the file picker");
+    readAgain("logo");
+    expect(command.when?.()).toBe(false);
+    expect(await findFile(old)).toBe(false);
+    expect(choose).not.toHaveBeenCalled();
+    awaited = [];
+    expect(command.when?.()).toBe(true);
   });
 
   it("the palette's command asks for the first missing file, and is there only while one is", async () => {

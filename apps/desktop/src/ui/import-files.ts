@@ -25,7 +25,7 @@ import { busyElsewhere, type Whereabouts, whereabouts } from "./busy-elsewhere.j
 import { type MissingFile, missingFiles } from "./checks/missing-file.js";
 import { reportFailure } from "./command-errors.js";
 import type { Command } from "./commands/registry.js";
-import { applyBatch, unsavedCount } from "./history.js";
+import { applyBatch, awaitedAssets, unsavedCount } from "./history.js";
 import { notifyAll } from "./listeners.js";
 import { keepFocusAcross } from "./look/kit/focus-modality.js";
 import { appendOutput } from "./output/log.js";
@@ -141,6 +141,8 @@ export async function replaceFile(file: MissingFile): Promise<void> {
 /** Find File…: asks for a missing file and gives it to its asset, and main finds the others that
     moved along with it (main/moved-files.ts). True once Live Checks has it as missing no more. */
 export async function findFile(file: MissingFile): Promise<boolean> {
+  // Live Checks can still have the old path's finding while the new file is being read.
+  if (awaitedAssets().includes(file.asset)) return false;
   const session = useStore.getState().project?.sessionId;
   const path = await relink({ ...file, missing: true });
   if (path === undefined) return false;
@@ -486,7 +488,10 @@ export const importCommand = (): Command => ({
     missing one. In no menu: there it couldn't say which one it means. */
 export const findFileCommand = (): Command => {
   const first = () => {
-    const all = [...missingFiles(useStore.getState()).values()];
+    const awaited = awaitedAssets();
+    const all = [...missingFiles(useStore.getState()).values()].filter(
+      (file) => !awaited.includes(file.asset),
+    );
     const chosen = isOnScreen("assets") ? chosenAsset()?.id : undefined;
     return all.find((file) => file.asset === chosen) ?? all[0];
   };
