@@ -444,6 +444,51 @@ describe("Find File…", () => {
     expect(useStore.getState().selection.clips).toEqual([]);
   });
 
+  it.each(["changed path", "sibling back", "picked asset back"])(
+    "refuses the whole find after a change during a drag: %s",
+    async (change) => {
+      dragging = true;
+      imports(
+        [
+          picture(0, { asset: "logo", name: "logo-2.png" }),
+          { index: 1, name: "song.wav", asset: "song", already: false, kind: "audio", seconds: 2 },
+        ],
+        [],
+        gives,
+      );
+      const found = findFile(missing("logo"));
+      await vi.waitFor(() => expect(gestures.size).toBe(1));
+      if (change === "changed path") {
+        show({
+          ...doc,
+          assets: listed.map((a) => (a.id === "song" ? { ...a, path: "other/song.wav" } : a)),
+        });
+      } else {
+        readAgain(change === "sibling back" ? "logo" : "song");
+      }
+      dragging = false;
+      for (const fn of [...gestures]) fn();
+      await vi.waitFor(() => expect(toasts()).toHaveLength(1));
+      readAgain();
+      expect(await found).toBe(false);
+      expect(batches).toEqual([]);
+      expect(toasts()).toEqual([
+        "Couldn't import the file. An asset changed. Choose the file again.",
+      ]);
+    },
+  );
+
+  it("keeps the current file when it came back before the picker closed", async () => {
+    imports([picture(0, { asset: "logo" })], [], gives);
+    choose.mockImplementationOnce(async () => {
+      readAgain("song", "type");
+      return 1;
+    });
+    expect(await findFile(missing("logo"))).toBe(false);
+    expect(window.kinetic.imports.run).not.toHaveBeenCalled();
+    expect(batches).toEqual([]);
+  });
+
   it("keeps the end of a long path in the dialog: there the files of one name differ", async () => {
     const name = `${"long folder/".repeat(9)}intro/logo.png`;
     choose.mockResolvedValue(0);
@@ -469,6 +514,32 @@ describe("Find File…", () => {
     expect(toasts()).toEqual([]);
     expect(batches).toHaveLength(1);
   });
+
+  it.each(["before an empty answer", "after an empty answer", "after a write"])(
+    "doesn't wait for a different missing file with the same id %s",
+    async (when) => {
+      const reload = () => {
+        show({
+          ...doc,
+          assets: listed.map((a) => (a.id === "logo" ? { ...a, path: "other/logo.png" } : a)),
+        });
+        readAgain("logo");
+      };
+      if (when === "after a write") imports([picture(0, { asset: "logo" })], [], gives);
+      else
+        main = async () => {
+          if (when === "before an empty answer") reload();
+          return { ok: true, files: [], refused: [] };
+        };
+      const settled = vi.fn();
+      void findFile(missing("logo")).then(settled);
+      if (when !== "before an empty answer") {
+        await vi.waitFor(() => expect(window.kinetic.imports.run).toHaveBeenCalledOnce());
+        reload();
+      }
+      await vi.waitFor(() => expect(settled).toHaveBeenCalledWith(false));
+    },
+  );
 
   it("does nothing after a canceled dialog, or when another project opened behind it", async () => {
     const file = missing("logo");
@@ -583,6 +654,36 @@ describe("Replace File…", () => {
       ["command.assets.replace", ["setAssetPath"]],
     ]);
     expect(toasts()).toEqual(["“logo.png” replaced"]);
+  });
+
+  it.each([
+    { type: "image", path: "other/logo.png" },
+    { type: "font", path: "images/logo.png" },
+  ])("leaves a file changed to $type at $path while the dialog was open", async (other) => {
+    imports([picture(0, { asset: "logo", name: "brand.png" })], [], gives);
+    choose.mockImplementationOnce(async () => {
+      show({ ...doc, assets: [{ id: "logo", ...other }] });
+      return 1;
+    });
+    await replaceFile(file);
+    expect(batches).toEqual([]);
+    expect(window.kinetic.imports.run).not.toHaveBeenCalled();
+    expect(toasts()).toEqual([
+      "Couldn't import the file. An asset changed. Choose the file again.",
+    ]);
+  });
+
+  it("keeps unrelated changes made while the dialog was open", async () => {
+    imports([picture(0, { asset: "logo", name: "brand.png" })], [], gives);
+    const other = { id: "next", type: "image", path: "other/logo.png" };
+    choose.mockImplementationOnce(async () => {
+      show({ ...doc, assets: [other, { id: "logo", type: "image", path: "images/logo.png" }] });
+      return 1;
+    });
+    await replaceFile(file);
+    expect(useStore.getState().project?.load.project).toMatchObject({
+      assets: [other, { id: "logo", path: "assets/brand.png" }],
+    });
   });
 
   it("with the same file, or a canceled dialog, changes nothing and says nothing", async () => {

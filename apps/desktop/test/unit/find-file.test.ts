@@ -5,6 +5,7 @@
  */
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -920,5 +921,34 @@ describe("an asset whose file is there (Replace File…)", () => {
     put(join(dir, "assets/images/twin.png"), pngFile(9, 9));
     const same = put(join(downloads, "same.png"), pngFile(9, 9));
     expect(await replace(same, { write: never })).toEqual({ ok: true, files: [], refused: [] });
+  });
+
+  it.each(["same name", "hard link"])(
+    "keeps its own file when the replacement outside the project matches a twin by %s",
+    async (how) => {
+      lists({ twin: "assets/images/twin.png", logo: "assets/images/logo.png" });
+      const twin = put(join(dir, "assets/images/twin.png"), pngFile(9, 9));
+      const picked = join(downloads, how === "same name" ? "twin.png" : "another.png");
+      if (how === "same name") put(picked, pngFile(9, 9));
+      else linkSync(twin, picked);
+      expect(await replace(picked)).toEqual({ ok: true, files: [], refused: [] });
+      expect(calls).toEqual([]);
+      expect(paths().logo).toBe("assets/images/logo.png");
+    },
+  );
+
+  it("uses the identical twin itself when picked inside the project", async () => {
+    lists({ twin: "assets/images/twin.png", logo: "assets/images/logo.png" });
+    const twin = put(join(dir, "assets/images/twin.png"), pngFile(9, 9));
+    expect(await replace(twin)).toMatchObject({ files: [{ asset: "logo" }] });
+    expect(paths().logo).toBe("assets/images/twin.png");
+  });
+
+  it("leaves an asset's link within the project intact when it is picked again", async () => {
+    const link = join(dir, "assets/images/linked.png");
+    symlinkSync(join(dir, "assets/images/logo.png"), link);
+    lists({ logo: "assets/images/linked.png" });
+    expect(await replace(link)).toEqual({ ok: true, files: [], refused: [] });
+    expect(paths().logo).toBe("assets/images/linked.png");
   });
 });

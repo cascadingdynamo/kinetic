@@ -20,12 +20,6 @@
   overflow: clip; /* in the narrowest panel it gives way, and never covers the buttons beside it */
   overflow-clip-margin: var(--k-space-1); /* room for its focus ring */
 }
-/* No room for a letter: its place stays, and the keyboard passes it by. */
-@container (max-width: 100px) {
-  .k-assets-search {
-    visibility: hidden;
-  }
-}
 /* The list or what stands in for it; has the keyboard once the row that had it is gone. */
 .k-assets-box {
   flex: 1;
@@ -98,6 +92,9 @@
 .k-assets-row[data-dragged] .k-assets-name {
   color: var(--k-dim);
 }
+.k-assets-clips {
+  display: flex;
+}
 /* Play or Stop over the waveform, or Find File… over a missing file's badge: in the picture's place,
    on the same ground; seen as Remove Asset is, and Stop as long as the sound plays. Beside the button
    a press is the row's, as for a drag. */
@@ -127,6 +124,33 @@
   right: var(--k-space-2);
   display: flex;
   opacity: 0;
+}
+/* At the narrowest, even beside the scrollbar there is room for two whole row buttons.
+   The picture and count keep their places under them. Only the count's icon gives way. */
+@container (max-width: 100px) {
+  .k-assets-row {
+    --k-asset-pic-w: var(--k-space-5);
+  }
+  .k-assets-cells {
+    grid-template-columns: var(--k-asset-pic-w) minmax(0, 1fr) var(--k-space-5);
+    gap: 0;
+    padding: 0;
+    overflow: clip;
+  }
+  .k-assets-clips {
+    display: none;
+  }
+  .k-assets-play,
+  .k-assets-find {
+    left: 0;
+  }
+  .k-assets-remove {
+    right: 0;
+  }
+  /* No room for a letter: its place stays, and the keyboard passes it by. */
+  .k-assets-search {
+    visibility: hidden;
+  }
 }
 .k-assets-play[data-playing],
 .k-assets-row:hover :is(.k-assets-play, .k-assets-find, .k-assets-remove),

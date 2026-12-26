@@ -13,7 +13,7 @@ export const assets = {
     note: "Accessible name of the Assets panel's list.",
   },
   "assets.list.hint": {
-    text: "Enter adds it at the playhead. P plays a sound. Shift+Enter selects its clips. R replaces its file. Delete removes it.",
+    text: "Enter adds. Shift+Enter selects clips. P plays or stops sound. R finds or replaces files. Delete removes unused assets.",
     slot: "description",
     note: "Accessible description of each row of the Assets list: what the keys Enter, P, Shift+Enter, R and Delete do there. P also stops the sound; R asks for the file of an asset whose own is missing; Delete says why when a clip uses the asset. Read by screen readers only.",
   },

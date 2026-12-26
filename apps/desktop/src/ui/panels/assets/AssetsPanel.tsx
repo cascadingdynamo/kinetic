@@ -242,7 +242,16 @@ function RowBody({ row, seen }: { row: AssetRow; seen: boolean }) {
       <span className="k-assets-name">{row.name}</span>
       <BadgeSlot>
         {row.uses > 0 && (
-          <Badge tone="dim" icon={<SelectClipIcon />} count={row.uses} name="asset-uses" />
+          <Badge
+            tone="dim"
+            icon={
+              <span className="k-assets-clips">
+                <SelectClipIcon />
+              </span>
+            }
+            count={row.uses}
+            name="asset-uses"
+          />
         )}
       </BadgeSlot>
     </>

@@ -445,13 +445,19 @@ class Import {
       sources,
       (s) => s.index,
       async (s) => {
-        // a file picked in the project is used where it is, also when another asset has the same
-        const own = s.into && (await this.#inProject(s));
-        if (own) return answer(s, this.#add(s, own), false);
-        // its own file first: another asset may have the same bytes
-        const had = await this.#assetOf(s, s.into ? [s.into, ...this.#known] : this.#known);
+        const picked = this.#pickedInProject(s);
+        if (s.into) {
+          // Honor a different file picked in the project. Keep an asset's own path through a link.
+          if (picked && s.into.file?.at !== s.real) return answer(s, this.#add(s, picked), false);
+          // Compare its own bytes before looking for another asset, a hard link or a spare copy.
+          if (await this.#assetOf(s, [s.into])) return answer(s, s.into, false);
+        }
+        const had = await this.#assetOf(
+          s,
+          s.into ? this.#known.filter((k) => k !== s.into) : this.#known,
+        );
         if (had) return answer(s, had, !had.mine);
-        const here = !s.into && (await this.#inProject(s));
+        const here = picked ?? (await this.#earlierCopy(s));
         if (here) return answer(s, this.#add(s, here), false);
         return toCopy.push(s);
       },
@@ -830,8 +836,8 @@ class Import {
     return undefined;
   }
 
-  /** The file's own place in the project, or that of a copy an earlier import left there. */
-  async #inProject(s: Source): Promise<Copy | null> {
+  /** The file's own place in the project, if it can be used where it is. */
+  #pickedInProject(s: Source): Copy | null {
     if (isInside(this.#root, s.real)) {
       const path = relative(this.#root, s.real).split(sep).join("/");
       // a place no asset may name, or that other computers don't get, is copied like any other
@@ -839,6 +845,11 @@ class Import {
       if (!local && assetPathProblem(path) === null && asarItem(path) === null)
         return { at: s.real, path, stamp: s.stamp };
     }
+    return null;
+  }
+
+  /** A copy an earlier import left in the project. */
+  async #earlierCopy(s: Source): Promise<Copy | null> {
     const folder = await this.#folderFor(s);
     const names = await this.#ofFolder(s, this.#namesIn(folder));
     for (let n = 1; ; n++) {

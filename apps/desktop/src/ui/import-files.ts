@@ -7,7 +7,7 @@
  * Find File… is an import too: main gives the files to assets whose own are missing. So is
  * Replace File…, for one asset whose file is there.
  */
-import { createOperationContext } from "@kinetic/project";
+import { type Asset, createOperationContext, type SetAssetPathPayload } from "@kinetic/project";
 import { roomToFree } from "../shared/disk-room.js";
 import type {
   ImportAnswer,
@@ -45,11 +45,57 @@ import { whenQuiet } from "./when-quiet.js";
     else it is replaced. */
 type Into = MissingFile & Relink;
 
+/** Full paths, even for the rows that only show a name. A repeated id names no one asset. */
+function assetFiles() {
+  const doc = useStore.getState().project?.load.project as { assets?: unknown } | null | undefined;
+  const assets: (Asset | null)[] = Array.isArray(doc?.assets) ? doc.assets : [];
+  const files = new Map<string, Pick<Asset, "path" | "type"> | undefined>();
+  for (const a of assets) {
+    if (typeof a?.id !== "string") continue;
+    const { id, path, type } = a;
+    files.set(id, files.has(id) || typeof path !== "string" ? undefined : { path, type });
+  }
+  return files;
+}
+
+type Relinking = Into & {
+  before: ReturnType<typeof assetFiles>;
+  /** The path given to this asset, absent when its own file came back. */
+  after?: string;
+};
+
+/** The picker, copying and waiting for a drag all leave time for a reload. Check only the
+    assets that will get files, including any others found alongside the one picked. */
+function stillFor(
+  { before, missing }: Relinking,
+  files: readonly { asset: string; kind: unknown }[],
+): boolean {
+  const now = assetFiles();
+  const lost = missing
+    ? new Set([...missingFiles(useStore.getState()).values()].map((f) => f.asset))
+    : undefined;
+  for (const { asset, kind } of files) {
+    const was = before.get(asset);
+    const current = now.get(asset);
+    if (
+      was &&
+      was.type === kind &&
+      current?.path === was.path &&
+      current.type === kind &&
+      (!lost || lost.has(asset))
+    )
+      continue;
+    failed(1, undefined, t("import.assetChanged.fix"));
+    return false;
+  }
+  return true;
+}
+
 /** An import the page asked for. `place`: where its clips go; none are made without one. `into`:
     the asset that gets the file. */
 interface Run extends Whereabouts {
   place?: PointerPlace | undefined;
-  into?: Into;
+  into?: Relinking;
   /** The change was made. */
   added: boolean;
   /** How many clips it made. */
@@ -74,15 +120,18 @@ export async function chooseAndImport(place?: PointerPlace): Promise<string[]> {
   return count === 0 ? [] : importFiles(count, "dialog", place);
 }
 
-/** Asks for the file and has main give it to its asset. False when nothing came of it. */
-async function relink(into: Into): Promise<boolean> {
+/** Asks for the file and has main give it to its asset. Its expected path on success. */
+async function relink(target: Into): Promise<string | undefined> {
+  const into: Relinking = { ...target, before: assetFiles() };
   const { asset, missing } = into;
   const line = oneLine(into.name, Number.POSITIVE_INFINITY);
   // cut at its start: files of one name differ in the last folders
   const file = userText(line.length <= 64 ? line : `…${line.slice(-63)}`);
   const title = missing ? t("import.find.title", { file }) : t("import.replace.title", { file });
   const count = await choose(title, { asset, missing });
-  return count > 0 && (await start(count, "dialog", { into })) !== undefined;
+  if (!count || !stillFor(into, [{ asset, kind: into.type }])) return;
+  if (!(await start(count, "dialog", { into }))) return;
+  return into.after ?? into.before.get(asset)?.path;
 }
 
 /** Replace File…: asks for another file for an asset. Its clips keep all they have, a sound's its
@@ -94,15 +143,18 @@ export async function replaceFile(file: MissingFile): Promise<void> {
 /** Find File…: asks for a missing file and gives it to its asset, and main finds the others that
     moved along with it (main/moved-files.ts). True once Live Checks has it as missing no more. */
 export async function findFile(file: MissingFile): Promise<boolean> {
-  if (!(await relink({ ...file, missing: true }))) return false;
   const session = useStore.getState().project?.sessionId;
+  const path = await relink({ ...file, missing: true });
+  if (path === undefined) return false;
   return new Promise((settle) => {
     const look = () => {
       const s = useStore.getState();
-      const open = session !== undefined && s.project?.sessionId === session;
-      if (open && [...missingFiles(s).values()].some((m) => m.asset === file.asset)) return;
+      const current = assetFiles().get(file.asset);
+      const same =
+        s.project?.sessionId === session && current?.path === path && current.type === file.type;
+      if (same && [...missingFiles(s).values()].some((m) => m.asset === file.asset)) return;
       off();
-      settle(open);
+      settle(same);
     };
     const off = useStore.subscribe(look);
     look();
@@ -180,6 +232,7 @@ async function addImported(
   await whenQuiet();
   const project = useStore.getState().project;
   if (!project || project.sessionId !== sessionId) return false;
+  if (run?.into && !stillFor(run.into, files)) return false;
   const model = currentTimelineModel();
   const made = run?.place
     ? clipsOf(files, {
@@ -198,6 +251,8 @@ async function addImported(
   const { label } = commandOf(run);
   if (!(await applyBatch(all, { by: "you", label }))) return false;
   if (run) {
+    // The file picked is first, ahead of any others that moved with it.
+    if (run.into && calls[0]) run.into.after = (calls[0].payload as SetAssetPathPayload).path;
     Object.assign(run, { added: true, clips: made.clips.length });
     showClips(made.clips, run);
   }

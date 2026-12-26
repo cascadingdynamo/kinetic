@@ -3,7 +3,7 @@
 Several branches can be worked on at once, each in its own git worktree with its own agent. These rules keep them from damaging each other or the machine.
 
 ## Each agent stays in its own worktree
-- Work only in your own worktree, made with `git worktree add <path> -b <branch> origin/main`. Never touch the main checkout or another worktree.
+- Make each worktree inside the main checkout, under the ignored `worktrees` folder named in `.gitignore`. Use `git worktree add <path> -b <branch> origin/main` with a different path for each branch. Work only in your own worktree. Leave the main checkout and other worktrees alone.
 - Run `npm ci` in your worktree for its own `node_modules`. Never symlink another checkout's `node_modules`.
 - Electron downloads its binary on first import. `npm test` and `npm run test:contract` run `npm run ensure:electron` once before starting workers so they cannot race to extract the same files. Run that command first if invoking Vitest directly for unit or contract tests in a fresh worktree.
 - Never plain `git stash`: the stash is shared by every worktree. Never check out another worktree's branch.

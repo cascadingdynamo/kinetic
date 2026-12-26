@@ -197,6 +197,11 @@ export const importing = {
     slot: "errorFix",
     note: "Follows “Couldn't import photo.jpg.”: the file, or its copy in the project, changed during the import.",
   },
+  "import.assetChanged.fix": {
+    text: "An asset changed. Choose the file again.",
+    slot: "errorFix",
+    note: "Follows “Couldn't import the file.” when an asset changed or disappeared while Find File or Replace File was in progress.",
+  },
   "import.tooLarge.fix": {
     text: "The file is too large.",
     slot: "errorFix",

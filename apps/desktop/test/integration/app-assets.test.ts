@@ -11,19 +11,23 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import type { ExportState } from "../../src/shared/exports.js";
 import { exifTurn, pngFile, wavFile } from "../helpers/media-files.js";
 import { wavFile as soundOf } from "../helpers/sound-bytes.js";
 import { INTEGRATION_TIMEOUT_MS, slowImportMs, slowWritesMs } from "../helpers/test-timeouts.js";
 import {
   type AppHarness,
   clickOn,
+  FRAMES_WAIT_MS,
   INPUT_WAIT_MS,
   OPEN_WAIT_MS,
   press,
   stepSelect,
   typeText,
 } from "./app-harness.js";
+import { startDriver } from "./electron-harness.js";
 import { previewCanvas, previewPixel } from "./preview-pixel.js";
+import { readVideo } from "./read-video.js";
 import { timelineProject } from "./timeline-project.js";
 import { STORE, TL, timelineWindows } from "./timeline-window.js";
 
@@ -132,6 +136,12 @@ describe("the Assets panel", () => {
       ["gone.png", "gone.png, Picture, Not Used, File Missing", "true", "asset-missing"],
       ["broken.png", "broken.png, Picture, Not Used, File Unreadable", "true", "asset-unreadable"],
     ]);
+    const hint = await a.ui(
+      `document.getElementById(${button("voice")}.getAttribute("aria-describedby")).textContent`,
+    );
+    expect(hint).toContain("P plays or stops");
+    expect(hint).toContain("R finds or replaces");
+    expect(hint).toContain("Delete removes unused assets");
     // every column at one place, whatever a row holds
     const lefts =
       (await a.ui(`["[data-asset-pic]", ".k-assets-name", "[data-badge-slot]"].map((s) =>
@@ -1455,6 +1465,63 @@ describe("another file for an asset (#62)", () => {
     `[...document.querySelectorAll('[role="menu"] [role="menuitem"]')].find((x) => x.textContent.startsWith("${name}"))`;
   const findOf = (id: string) => `${row(id)}.querySelector(".k-assets-find button")`;
 
+  it("keeps Find and Play apart from Remove on unused rows even beside a scrollbar", {
+    timeout: room(3) + slowImportMs(1, slow),
+  }, async () => {
+    const a = await open(FILES, [], { "audio/voice.wav": wavFile(30) });
+    const dir = (await a.ui(DIR)) as string;
+    await a.ui(`(() => {
+      const panel = document.querySelector('${PANEL}');
+      panel.style.width = "60px";
+      panel.querySelector(".k-assets-scroll").style.overflowY = "scroll";
+    })()`);
+    await a.settle();
+    const places = await a.ui(PLACES);
+    expect(
+      await a.ui(`(() => {
+        const s = document.querySelector('${PANEL} .k-assets-scroll');
+        return s.scrollWidth <= s.clientWidth;
+      })()`),
+    ).toBe(true);
+    const play = `${row("voice")}.querySelector(".k-assets-play button")`;
+    const remove = (id: string) => `${row(id)}.querySelector(".k-assets-remove button")`;
+    for (const [id, action] of [
+      ["gone", findOf("gone")],
+      ["voice", play],
+    ] as const) {
+      await a.ui(`(${button(id)}.focus(), 0)`);
+      await a.settle();
+      expect(
+        await a.ui(`(() => {
+          const hits = (b) => {
+            const r = b.getBoundingClientRect();
+            return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+          };
+          const first = ${action}, last = ${remove(id)};
+          return [hits(first), hits(last),
+            first.getBoundingClientRect().right <= last.getBoundingClientRect().left];
+        })()`),
+        id,
+      ).toEqual([true, true, true]);
+      expect(await a.ui(PLACES)).toEqual(places);
+      if (SHOTS) writeFileSync(join(SHOTS, `assets-unused-${id}-60.png`), await a.capture());
+    }
+    await clickOn(a, { js: play });
+    await a.waitFor(`${STORE}.playingAsset === "voice"`);
+    press(a, "P");
+    await a.waitFor(`${STORE}.playingAsset === null`);
+    await a.pickFiles([join(dir, "assets/images/photo.png")]);
+    await clickOn(a, { js: findOf("gone") });
+    await a.waitFor(toasted("1 file found"), given);
+    expect(await a.ui(PLACES)).toEqual(places);
+    for (const id of ["voice", "gone"]) {
+      await clickOn(a, { js: remove(id) });
+      await a.waitFor(`!${row(id)}`, wait);
+      await a.whenSettled();
+    }
+    expect(await a.ui(ASSETS)).toBe("photo,broken");
+  });
+
   it("by its row's menu, key and button and from the palette: all that shows or plays it follows, and Undo", {
     timeout: room(12) + slowImportMs(6, slow),
   }, async () => {
@@ -1613,6 +1680,51 @@ describe("another file for an asset (#62)", () => {
       writeFileSync(join(SHOTS, "assets-find-200.png"), await a.capture());
     } finally {
       rmSync(made, { recursive: true, force: true });
+    }
+  });
+
+  it("exports the replacement from the saved project", {
+    timeout: room(1) + slowImportMs(1, slow) + 2 * FRAMES_WAIT_MS,
+  }, async () => {
+    const a = await open(FILES.slice(0, 1), [picture("p", "photo", 0)], {
+      "images/photo.png": pngFile(30, 20, { fill: 40 }),
+      "images/new.png": pngFile(30, 20, { fill: 200 }),
+    });
+    const dir = (await a.ui(DIR)) as string;
+    await a.pickFiles([join(dir, "assets/images/new.png")]);
+    await clickOn(a, { js: button("photo") });
+    press(a, "R");
+    await a.waitFor(toasted("“photo.png” replaced"), given);
+    await a.whenSettled();
+    // The export reads its own snapshot. Decode the first frame and check the picture itself.
+    expect(
+      await a.ui(`(async () => {
+        const { exports } = window.kinetic;
+        const sessionId = ${STORE}.project.sessionId;
+        exports.onState((s) => { window.__export = s; });
+        await exports.place(sessionId);
+        return exports.start({ sessionId, name: "after", range: { first: 0, last: 0 } });
+      })()`),
+    ).toMatchObject({ ok: true });
+    await a.waitFor("window.__export && window.__export.state !== 'running'", {
+      timeoutMs: FRAMES_WAIT_MS,
+    });
+    const end = (await a.ui("window.__export")) as ExportState;
+    expect(end).toMatchObject({ state: "done", frames: 1, failedClips: 0 });
+    if (end.state !== "done") return;
+    await a.quit();
+    const reader = await startDriver();
+    try {
+      const { width, height, fps, frames } = end;
+      const settings = { width, height, fps, durationFrames: frames };
+      const [gray] = await readVideo<number[]>(
+        reader,
+        { dir: dirname(dir), out: join(dir, end.name), settings },
+        "window.result = decode(exported, (ctx) => ctx.getImageData(width / 2, height / 2, 1, 1).data[0]);",
+      );
+      expect(Math.abs((gray ?? 0) - 200)).toBeLessThan(10);
+    } finally {
+      await reader.quit();
     }
   });
 
