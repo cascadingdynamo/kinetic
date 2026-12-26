@@ -18,6 +18,7 @@ import type {
   ShownJob,
 } from "../shared/imports.js";
 import { oneLine } from "../shared/one-line.js";
+import { assetFiles } from "../shared/relink.js";
 import { replaceSelection } from "../shared/selection.js";
 import { t, type UiText, userText } from "../shared/strings/index.js";
 import { busyElsewhere, type Whereabouts, whereabouts } from "./busy-elsewhere.js";
@@ -45,18 +46,7 @@ import { whenQuiet } from "./when-quiet.js";
     else it is replaced. */
 type Into = MissingFile & Relink;
 
-/** Full paths, even for the rows that only show a name. A repeated id names no one asset. */
-function assetFiles() {
-  const doc = useStore.getState().project?.load.project as { assets?: unknown } | null | undefined;
-  const assets: (Asset | null)[] = Array.isArray(doc?.assets) ? doc.assets : [];
-  const files = new Map<string, Pick<Asset, "path" | "type"> | undefined>();
-  for (const a of assets) {
-    if (typeof a?.id !== "string") continue;
-    const { id, path, type } = a;
-    files.set(id, files.has(id) || typeof path !== "string" ? undefined : { path, type });
-  }
-  return files;
-}
+const currentFiles = () => assetFiles(useStore.getState().project?.load.project);
 
 type Relinking = Into & {
   before: ReturnType<typeof assetFiles>;
@@ -69,8 +59,9 @@ type Relinking = Into & {
 function stillFor(
   { before, missing }: Relinking,
   files: readonly { asset: string; kind: unknown }[],
-): boolean {
-  const now = assetFiles();
+): Asset[] | undefined {
+  const now = currentFiles();
+  const targets: Asset[] = [];
   const lost = missing
     ? new Set([...missingFiles(useStore.getState()).values()].map((f) => f.asset))
     : undefined;
@@ -83,12 +74,14 @@ function stillFor(
       current?.path === was.path &&
       current.type === kind &&
       (!lost || lost.has(asset))
-    )
-      continue;
-    failed(1, undefined, t("import.assetChanged.fix"));
-    return false;
+    ) {
+      targets.push(was);
+    } else {
+      failed(1, undefined, t("import.assetChanged.fix"));
+      return;
+    }
   }
-  return true;
+  return targets;
 }
 
 /** An import the page asked for. `place`: where its clips go; none are made without one. `into`:
@@ -122,7 +115,7 @@ export async function chooseAndImport(place?: PointerPlace): Promise<string[]> {
 
 /** Asks for the file and has main give it to its asset. Its expected path on success. */
 async function relink(target: Into): Promise<string | undefined> {
-  const into: Relinking = { ...target, before: assetFiles() };
+  const into: Relinking = { ...target, before: currentFiles() };
   const { asset, missing } = into;
   const line = oneLine(into.name, Number.POSITIVE_INFINITY);
   // cut at its start: files of one name differ in the last folders
@@ -149,7 +142,7 @@ export async function findFile(file: MissingFile): Promise<boolean> {
   return new Promise((settle) => {
     const look = () => {
       const s = useStore.getState();
-      const current = assetFiles().get(file.asset);
+      const current = assetFiles(s.project?.load.project).get(file.asset);
       const same =
         s.project?.sessionId === session && current?.path === path && current.type === file.type;
       if (same && [...missingFiles(s).values()].some((m) => m.asset === file.asset)) return;
@@ -232,7 +225,8 @@ async function addImported(
   await whenQuiet();
   const project = useStore.getState().project;
   if (!project || project.sessionId !== sessionId) return false;
-  if (run?.into && !stillFor(run.into, files)) return false;
+  const relink = run?.into && stillFor(run.into, files);
+  if (!relink && calls.some((c) => c.type === "setAssetPath")) return false;
   const model = currentTimelineModel();
   const made = run?.place
     ? clipsOf(files, {
@@ -249,7 +243,7 @@ async function addImported(
   if (all.length === 0) return true;
   // a refusal has its own toast
   const { label } = commandOf(run);
-  if (!(await applyBatch(all, { by: "you", label }))) return false;
+  if (!(await applyBatch(all, { by: "you", label, ...(relink ? { relink } : {}) }))) return false;
   if (run) {
     // The file picked is first, ahead of any others that moved with it.
     if (run.into && calls[0]) run.into.after = (calls[0].payload as SetAssetPathPayload).path;

@@ -1603,6 +1603,65 @@ describe("the snapshot before a write (plan Task 21)", () => {
   });
 });
 
+describe("a file chosen before another program's save", () => {
+  const logo = { id: "logo", type: "image", path: "./logo.png" } as const;
+  const song = { id: "song", type: "audio", path: "song.wav" } as const;
+  const relink = [logo, song];
+  const calls = relink.map(({ id, path }) => ({
+    type: "setAssetPath",
+    payload: { asset: id, path: `assets/${path.split("/").at(-1)}` },
+  }));
+  const project = (assets: unknown[]) => JSON.stringify({ ...JSON.parse(SAMPLE), assets });
+  const write = (options: { beforeWrite?: () => Promise<void>; flip?: boolean } = {}) =>
+    applyProjectBatch(dir, calls, {}, undefined, undefined, undefined, undefined, {
+      relink,
+      ...options,
+    });
+
+  it.each([
+    ["path", [{ ...logo, path: "other/logo.png" }, song]],
+    ["kind", [{ ...logo, type: "font" }, song]],
+    ["missing", [logo]],
+    ["ambiguous", [logo, song, song]],
+  ] as const)("refuses the whole change when a target changed (%s)", async (_, assets) => {
+    const saved = project([...assets]);
+    writeFileSync(file(), saved);
+    expect(await write()).toMatchObject({
+      problem: { key: "project.write.changedOutside", relink: "initial" },
+    });
+    expect(await write({ flip: true })).toMatchObject({
+      problem: { key: "project.write.changedOutside", relink: "retry" },
+    });
+    expect(read()).toBe(saved);
+  });
+
+  it("checks the sibling again under the lock on every attempt", async () => {
+    writeFileSync(file(), project(relink));
+    const saved = project([logo, { ...song, path: "elsewhere.wav" }]);
+    const change = vi.fn(async () => writeFileSync(file(), saved));
+    expect(await write({ beforeWrite: change })).toMatchObject({
+      problem: { key: "project.write.changedOutside" },
+    });
+    expect(change).toHaveBeenCalledOnce();
+    expect(read()).toBe(saved);
+  });
+
+  it("keeps unrelated changes and undoes to the bytes the writer actually read", async () => {
+    const other = { id: "other", type: "image", path: "other.png" };
+    const saved = project([song, other, logo]);
+    writeFileSync(file(), saved);
+    const result = await write();
+    if ("problem" in result) throw new Error(result.reason);
+    expect(JSON.parse(read()).assets).toEqual([
+      { ...song, path: "assets/song.wav" },
+      other,
+      { ...logo, path: "assets/logo.png" },
+    ]);
+    await applyProjectBatch(dir, result.inverse, {}, undefined, result.exact);
+    expect(read()).toBe(saved);
+  });
+});
+
 describe("an undo over another program's save the page hadn't heard of (Task 20 review)", () => {
   it("leaves a removed clip out when an unseen save changed the frame rate (#275)", async () => {
     writeFileSync(file(), SAMPLE);

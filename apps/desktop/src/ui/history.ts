@@ -56,6 +56,7 @@
  */
 import { say } from "@kinetic/engine";
 import {
+  type Asset,
   type ChangeResult,
   changeResult,
   clashesWith,
@@ -106,6 +107,7 @@ import {
   projectWriteText,
   refusesChange,
 } from "../shared/project-write.js";
+import { assetFiles } from "../shared/relink.js";
 import type { RenderState } from "../shared/render-recovery.js";
 import { type StringKey, t } from "../shared/strings/index.js";
 import {
@@ -213,7 +215,7 @@ export interface Entry {
   window?: string;
 }
 
-export interface BatchOptions {
+export interface BatchOptions extends Pick<ProjectBatchMeta, "relink"> {
   by: ChangeBy;
   label?: StringKey;
   /** The label's English text, kept on the entry (`Entry.labelText`); without a label, the
@@ -1074,7 +1076,12 @@ function runBatch(calls: OperationCall[], o: BatchOptions, strict: boolean): Pro
       keep(u);
       return { ok: true, shown };
     }
-    const meta = { by: o.by, step: "change" as const, ...(o.draft ? { draft: o.draft } : {}) };
+    const meta: ProjectBatchMeta = {
+      by: o.by,
+      step: "change",
+      ...(o.draft ? { draft: o.draft } : {}),
+      ...(o.relink ? { relink: o.relink } : {}),
+    };
     const w = await write(calls, meta, mine, shown, ids, o.draft ? () => false : keepsChange, cued);
     if (!w) {
       const refused = shown.refused;
@@ -1152,6 +1159,8 @@ function rateMatches(u: Unsaved, doc: ProjectDoc | undefined, say: boolean): boo
   return false;
 }
 
+const relinkPath = (a: Asset): Touched => ({ path: ["assets", a.id, "path"] });
+
 /**
  * Writes the unsaved changes, oldest first, each one entry once written. True once none is left;
  * false at the first that still fails (it and the later ones stay, in order). `say`: a failure
@@ -1169,7 +1178,9 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
       forgetCodeWhenSaved();
       return true;
     }
-    const mineTouched = undoFootprint(keptTouched(u), u.calls);
+    let relink = u.o.relink;
+    // Replay can show no difference when another editor picked the very same file.
+    const mineTouched = relink?.map(relinkPath) ?? undoFootprint(keptTouched(u), u.calls);
     const theirs = entries.filter(
       (e) =>
         e.saved === true &&
@@ -1179,13 +1190,26 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
     );
     if (theirs.length > 0) {
       if (!o.ask) return false;
+      const values = sharedValues(mineTouched, theirs);
+      const chosen = keptName(u);
+      if (relink) {
+        // Pin the files this question names before a reload can replay the change again.
+        // Replace covers only overlapping paths, never a different kind of file.
+        const files = assetFiles(u.shown.before);
+        relink = relink.map((original) => {
+          const current = files.get(original.id);
+          return current?.type === original.type && touchesOverlap([relinkPath(original)], values)
+            ? current
+            : original;
+        });
+      }
       const answer = await askedIn(() =>
         chooser({
           kind: "retry",
           track: trackOfBatch(u.o),
           others: theirs,
-          chosen: [keptName(u)],
-          values: sharedValues(mineTouched, theirs),
+          chosen: [relink ? { ...chosen, before: { assets: relink } } : chosen],
+          values,
         }),
       );
       if (mine !== era || unsaved[0] !== u) return false;
@@ -1209,7 +1233,7 @@ async function saveUnsaved(mine: number, o: { say: boolean; ask: boolean }): Pro
     const w = await write(
       u.calls,
       // a retry: main refuses it over a save this page hasn't heard of (it is told, then asked)
-      { by: u.o.by, step: "change", retry: true },
+      { by: u.o.by, step: "change", retry: true, ...(relink ? { relink } : {}) },
       mine,
       u.shown,
       u.shown.ids,

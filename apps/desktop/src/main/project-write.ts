@@ -46,6 +46,7 @@ import { isDeepStrictEqual } from "node:util";
 import { BUILTIN_MODIFIERS, pathText, quoted, type Sentence, say } from "@kinetic/engine";
 import {
   type ApplyBatchOptions,
+  type Asset,
   applyBatchToText,
   CURRENT_SCHEMA_VERSION,
   createOperationContext,
@@ -70,6 +71,7 @@ import {
   versionProblem,
 } from "@kinetic/project";
 import type { ProjectWriteProblem } from "../shared/project-write.js";
+import { assetFiles } from "../shared/relink.js";
 import { type ReplaceStep, replaceIfUnchanged } from "./atomic-file.js";
 import { type FileIo, ioOf, numberedName, reasonOf, writeNewFile } from "./keyed-file.js";
 import { LOCAL_DIR } from "./project-local.js";
@@ -569,6 +571,8 @@ type AfterAttempt = (written: boolean) => Promise<void>;
 export type BeforeWrite = (w: { bytes: Buffer; next: Buffer; upgrade: boolean }) => Promise<void>;
 
 interface WriteHooks extends Pick<ApplyBatchOptions, "step"> {
+  /** Only change the files the user chose to replace, including any found together. */
+  relink?: readonly Asset[];
   /** A tracked request must prepare successfully before the write. Settle each attempt
       under the same lock, before any retry. A failed settlement cannot undo a saved edit. */
   trackWrite?: (next: Buffer) => Promise<AfterAttempt>;
@@ -812,7 +816,7 @@ export async function applyProjectBatch(
   ctx: OperationContext = createOperationContext(),
   watch?: WriteWatch,
   o: WriteHooks & {
-    /** An undo or redo: refused (`changedOutside`) when another program's save found by this
+    /** An undo, redo or retry: refused (`changedOutside`) when another program's save found by this
         write touched what it would write, so the page records that save and asks again. */
     flip?: boolean;
     /** With `flip`: the values of other programs' saves the page hadn't heard of when it asked
@@ -921,7 +925,18 @@ async function applyNow(
     // Only the locked check can lead to a write. Bytes with no document are refused
     // by the change itself (`changeOf`).
     let batch = calls;
-    const doc = guard ? writeDocumentOf(bytes) : null;
+    const doc = guard || hooks.relink ? writeDocumentOf(bytes) : null;
+    if (doc && hooks.relink) {
+      const files = assetFiles(doc);
+      for (const { id, type, path } of hooks.relink) {
+        const now = files.get(id);
+        if (now?.type !== type || now.path !== path)
+          return refuse(
+            { key: "project.write.changedOutside", relink: flip ? "retry" : "initial" },
+            say`An asset changed since the file was chosen. Nothing was written.`,
+          );
+      }
+    }
     const g =
       doc === null ? null : await guard?.({ bytes, doc, phase: dry ? "preflight" : "locked" });
     if (g && "refusal" in g)

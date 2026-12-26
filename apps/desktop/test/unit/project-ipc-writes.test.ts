@@ -1203,6 +1203,37 @@ describe("main hands out the undo calls (#205)", () => {
     );
   });
 
+  it("passes only a matching set of original files to a relink write", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    const old = { id: "a", type: "image", path: "./a.png" };
+    const change = { type: "setAssetPath", payload: { asset: "a", path: "new.png" } };
+    const meta = { by: "you", relink: [old] };
+    await write([change], meta);
+    expect(options.at(-1)).toMatchObject({ relink: [old], flip: false });
+    await write([change], { ...meta, retry: true });
+    expect(options.at(-1)).toMatchObject({ relink: [old], flip: true });
+    // Bad metadata is refused before queuing any write, even with no project open.
+    await call("project:close");
+    for (const relink of [
+      null,
+      {},
+      [],
+      [null],
+      [{ ...old, type: "movie" }],
+      [{ ...old, path: 1 }],
+      [{ ...old, path: "" }],
+      [{ ...old, id: "b" }],
+      [old, old],
+    ]) {
+      await expect(call("project:applyBatch", [change], { by: "you", relink })).rejects.toThrow();
+    }
+    await expect(call("project:applyBatch", [set(1)], meta)).rejects.toThrow();
+    await expect(
+      call("project:applyBatch", [change, change], { ...meta, relink: [old, old] }),
+    ).rejects.toThrow();
+    expect(writes).toHaveLength(2);
+  });
+
   it("another program's save is told to the page, numbered, and its undo may be run once told", async () => {
     expect(await call("project:open", project)).toEqual({ ok: true });
     const undo = { type: "replaceDocument", payload: { doc: { schemaVersion: 2 } } };

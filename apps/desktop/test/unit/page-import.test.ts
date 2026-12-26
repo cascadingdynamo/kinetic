@@ -5,13 +5,13 @@
  * same import for an asset whose file is missing.
  */
 import { quoted, say } from "@kinetic/engine";
-import type { OperationCall, Problem } from "@kinetic/project";
+import type { Asset, OperationCall, Problem } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 let dragging = false;
 let made = true;
 const gestures = new Set<() => void>();
-const batches: { calls: OperationCall[]; label?: string }[] = [];
+const batches: { calls: OperationCall[]; label?: string; relink?: readonly Asset[] }[] = [];
 vi.mock("../../src/ui/history.js", async (original) => ({
   ...(await original<typeof import("../../src/ui/history.js")>()),
   gestureInProgress: () => dragging,
@@ -20,8 +20,11 @@ vi.mock("../../src/ui/history.js", async (original) => ({
     return () => gestures.delete(fn);
   },
   endGestureFirst: () => {},
-  applyBatch: async (calls: OperationCall[], { label }: { label?: string }) => {
-    batches.push({ calls, ...(label ? { label } : {}) });
+  applyBatch: async (
+    calls: OperationCall[],
+    { label, relink }: { label?: string; relink?: readonly Asset[] },
+  ) => {
+    batches.push({ calls, ...(label ? { label } : {}), ...(relink ? { relink } : {}) });
     if (!made) return false;
     const { project } = useStore.getState();
     const text = JSON.stringify(project?.load.project);
@@ -180,6 +183,7 @@ describe("an import", () => {
       ["command.file.import", ["addAsset", "addAsset"]],
     ]);
     expect(toasts()).toEqual(["Imported 2 files"]);
+    expect(batches[0]?.relink).toBeUndefined();
   });
 
   it("adds the clips of a drop in the same entry, selected and said, with no toast", async () => {
@@ -433,6 +437,7 @@ describe("Find File…", () => {
     expect(batches.map((b) => [b.label, b.calls.map((c) => c.type)])).toEqual([
       ["command.file.find", ["setAssetPath", "setAssetPath"]],
     ]);
+    expect(batches[0]?.relink).toEqual(listed.slice(0, 2));
     // true once Live Checks has the row no more: the keyboard waits for that
     const settled = vi.fn();
     void found.then(settled);
@@ -646,6 +651,14 @@ describe("Replace File…", () => {
     choose.mockResolvedValue(1);
   });
 
+  it("refuses a late write for a picker that no longer belongs to this page", async () => {
+    const files = [picture(0, { asset: "logo", name: "brand.png" })];
+    const answer = new Promise<boolean>((settle) => answers.set(1, settle));
+    askPage({ id: 1, run: -1, sessionId: 1, calls: gives(files), files });
+    expect(await answer).toBe(false);
+    expect(batches).toEqual([]);
+  });
+
   it("asks for this asset's file alone, and says which was replaced, as one entry", async () => {
     imports([picture(0, { asset: "logo", name: "brand.png" })], [], gives);
     await replaceFile(file);
@@ -654,6 +667,7 @@ describe("Replace File…", () => {
       ["command.assets.replace", ["setAssetPath"]],
     ]);
     expect(toasts()).toEqual(["“logo.png” replaced"]);
+    expect(batches[0]?.relink).toEqual([{ id: "logo", type: "image", path: "images/logo.png" }]);
   });
 
   it.each([

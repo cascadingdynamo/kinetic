@@ -200,7 +200,12 @@ export const importing = {
   "import.assetChanged.fix": {
     text: "An asset changed. Choose the file again.",
     slot: "errorFix",
-    note: "Follows “Couldn't import the file.” when an asset changed or disappeared while Find File or Replace File was in progress.",
+    note: "An asset changed or disappeared during Find File or Replace File. The import or the first save failed and the change was rolled back.",
+  },
+  "import.assetChanged.retry": {
+    text: "An asset changed. Choose “Retry Save” or undo the unsaved change.",
+    slot: "errorFix",
+    note: "An asset changed during a retry of Find File or Replace File. The change stays unsaved. Keep the command name “Retry Save”.",
   },
   "import.tooLarge.fix": {
     text: "The file is too large.",
