@@ -118,6 +118,26 @@ it.each([
   },
 );
 
+it("gives the encoder the same whether or not someone takes the sound before the cut", async () => {
+  const loud = CLIPS(30).map((clip) => ({ ...clip, volume: 2 }));
+  const sound = soundOf(project(30, loud), 0, 149);
+  const { sounds } = filesOf(FILES);
+  const plain = new ExportMix(sound, sounds);
+  const want = await exported(plain, sound.length, 30);
+  const taken: number[] = [];
+  let over = 0;
+  const mix = new ExportMix(sound, sounds, undefined, ({ left, right }) => {
+    taken.push(left.length);
+    for (const side of [left, right])
+      for (const x of side) if (Math.abs(Math.fround(x)) > 1) over++;
+  });
+  expect(await exported(mix, sound.length, 30)).toEqual(want);
+  expect(mix.print.bytes).toEqual(plain.print.bytes);
+  expect(taken).toEqual(Array(5).fill(SOUND_RATE));
+  expect(over).toBeGreaterThan(0);
+  expect([mix.cut, plain.cut]).toEqual([over, over]);
+});
+
 it("gives back what it mixed from, and not what came of it", async () => {
   const sound = soundOf(project(1, CLIPS(1)), 0, 4);
   const { sounds } = filesOf(FILES);
@@ -299,8 +319,8 @@ it("stops opening sounds once it is closed", async () => {
   expect(asked.length).toBeLessThan(2);
 });
 
-it("stops when a sound changes or goes while the video is made", async () => {
-  for (const reason of ["changed", "missing", "slow"] as const) {
+it("stops when a sound changes or becomes unavailable while the video is made", async () => {
+  for (const reason of ["changed", "missing", "slow", "denied"] as const) {
     let gone = false;
     const { sounds } = filesOf({}, async (_, at, n) =>
       gone ? { reason } : pieceOf(FILES.a, at, n),
@@ -315,7 +335,7 @@ it("stops when a sound changes or goes while the video is made", async () => {
     })();
     const error = await rest.catch((e: unknown) => e);
     expect.assert(error instanceof BadSoundsError);
-    expect([...error.sounds]).toEqual([["a", reason === "slow" ? "slow" : "changed"]]);
+    expect([...error.sounds]).toEqual([["a", reason === "missing" ? "changed" : reason]]);
   }
 });
 

@@ -11,8 +11,7 @@ import type { Problem } from "@kinetic/project";
 import { PRINT_BYTES, PRINT_CANVAS } from "../shared/frame-prints.js";
 import { SlowDraw } from "../shared/render-recovery.js";
 import { SoundPrinter, unlikeMoments } from "../shared/sound-prints.js";
-import { release, SoundFiles } from "../shared/sound-reader.js";
-import { exportSoundProblems } from "../shared/sound-words.js";
+import { release } from "../shared/sound-reader.js";
 import {
   type Expected,
   pictureOf,
@@ -33,11 +32,14 @@ import {
   type WorkerClipError,
   watchdogMessage,
 } from "../worker/protocol.js";
+import { breather } from "./breathe.js";
 import { type VideoEncoderBackend, WebCodecsMp4Encoder } from "./encoder.js";
 import { checkEncoder } from "./encoder-check.js";
 import { exportSamples, exportSound, printer } from "./export-comparison.js";
-import { BadSoundsError, ExportMix, placesFor, secondsFor } from "./export-mix.js";
+import type { ExportMix } from "./export-mix.js";
 import type { HostApi } from "./host-api.js";
+import { badSounds, JobLimit } from "./job-limit.js";
+import { measureSound } from "./measure.js";
 
 const api = (window as unknown as { hostApi: HostApi }).hostApi;
 
@@ -87,14 +89,17 @@ function log(
   api.diagnostics({ type: "log", payload, jobId });
 }
 
-type Job = Exclude<HostJob, { type: "cancel" | "strip" | "compare" | "listen" | "try-encoder" }>;
+type Job = Exclude<
+  HostJob,
+  { type: "cancel" | "strip" | "compare" | "listen" | "measure" | "try-encoder" }
+>;
 
 /** The render host's rule for its skips (`skipsFor` in `main/render-host.ts`). */
 const until = say`its code or project.json changes`;
 
 class Run {
   private worker: Worker | undefined;
-  private timer: ReturnType<typeof setTimeout> | undefined;
+  private readonly limit: JobLimit;
   private readonly notice = new SlowDraw();
   private readonly skip: Set<string>;
   /** Clips the watchdog stopped during this job (they already have a "stopped" clip error). */
@@ -103,10 +108,6 @@ class Run {
   private problems: Problem[] | undefined;
   private encoder: VideoEncoderBackend | undefined;
   private mix: ExportMix | undefined;
-  /** The export waits for a sound now. */
-  private hearing = false;
-  /** Pieces of sounds that main hasn't answered yet. */
-  private asked = 0;
   private drawn: OffscreenCanvasRenderingContext2D | undefined;
   /** The prints of the frames drawn so far, for main's check of every frame of the file. */
   private prints: { print: ReturnType<typeof printer>; bytes: Uint8Array } | undefined;
@@ -124,6 +125,7 @@ class Run {
     private readonly job: Job,
     private readonly onEnd: () => void,
   ) {
+    this.limit = new JobLimit(job, "rendering", api.sound, (message) => this.fatal(message));
     this.skip = new Set(job.skip);
     this.picture = pictureOf(job.load.project);
     this.files = new Set(job.files);
@@ -163,41 +165,19 @@ class Run {
   }
 
   private arm(ms: number, fn: () => void): void {
-    this.disarm();
-    this.timer = setTimeout(fn, ms);
+    this.notice.clear();
+    this.limit.arm(ms, fn);
   }
 
   /** Fails the job if the current phase makes no progress within stallTimeoutMs. */
   private stallGuard(phase: string): void {
-    const ms = this.job.stallTimeoutMs;
-    this.arm(ms, () => this.fatal(`rendering made no progress for ${ms} ms while ${phase}`));
-  }
-
-  /** The same for one sound, but not while main reads: it limits each read from the disk itself. */
-  private soundGuard(): void {
-    if (this.asked > 0) this.disarm();
-    else this.stallGuard("reading a sound");
-    this.hearing = true;
-  }
-
-  private async askSound(asset: string, position: number, length: number) {
-    // it can also be for a sound that nobody waits for any more: then other work has the timer
-    const guard = () => this.hearing && this.soundGuard();
-    this.asked++;
-    guard();
-    try {
-      return await api.sound(this.job.jobId, asset, position, length);
-    } finally {
-      this.asked--;
-      guard();
-    }
+    this.notice.clear();
+    this.limit.stall(phase);
   }
 
   private disarm(): void {
-    this.hearing = false;
-    clearTimeout(this.timer);
-    this.timer = undefined;
     this.notice.clear();
+    this.limit.disarm();
   }
 
   private end(): void {
@@ -211,14 +191,13 @@ class Run {
     this.onEnd();
   }
 
-  private fatal(message: string, blocked = false, problems?: Problem[], sounds = false): void {
+  private fatal(message: string, blocked = false, problems?: Problem[]): void {
     this.reply({
       type: "fatal",
       jobId: this.job.jobId,
       message,
       ...(blocked ? { blocked } : {}),
       ...(problems ? { problems } : {}),
-      ...(sounds ? { sounds } : {}),
     });
     this.end();
   }
@@ -352,14 +331,11 @@ class Run {
   }
 
   private encoderFailed(error: unknown) {
-    if (error instanceof BadSoundsError) {
-      const { assets } = this.job.load.project as { assets: { id: string; path: string }[] };
-      this.fatal(
-        error.message,
-        true,
-        exportSoundProblems(assets, error.sounds, this.job.stallTimeoutMs / 1000),
-        true,
-      );
+    const { assets } = this.job.load.project as { assets: { id: string; path: string }[] };
+    const bad = badSounds(error, this.job, assets, "export");
+    if (bad) {
+      this.reply(bad);
+      this.end();
       return;
     }
     // of the picture's encoder and the sound's, nothing says which it was
@@ -408,16 +384,7 @@ class Run {
     });
     try {
       if (job.sound) {
-        this.mix = new ExportMix(
-          job.sound,
-          new SoundFiles(
-            (asset, at, length) => this.askSound(asset, at, length),
-            undefined,
-            placesFor(job.sound),
-            secondsFor(job.sound),
-          ),
-          () => this.soundGuard(),
-        );
+        this.mix = this.limit.mixOf(job.sound);
         await this.mix.open();
         this.stallGuard("starting the encoder");
       }
@@ -704,14 +671,11 @@ async function listenTo(
     print.add(left, right),
   );
   const unlike: number[] = [];
-  let rested = performance.now();
+  // a long sound takes seconds
+  const breathe = breather(signal);
   for (const moments of unlikeMoments(mixed, print.bytes)) {
     unlike.push(...moments);
-    if (performance.now() - rested < 100) continue;
-    // a long sound takes seconds: the page must stay alive for main, and hear a cancel
-    await new Promise((done) => setTimeout(done));
-    signal.throwIfAborted();
-    rested = performance.now();
+    await breathe();
   }
   return { silent: print.silent, unlike };
 }
@@ -753,6 +717,22 @@ async function compareExport(
   return { png: ctx ? await stripPng(ctx) : null, ...(prints ? { prints } : {}) };
 }
 
+async function measure(
+  job: Extract<HostJob, { type: "measure" }>,
+  stop: AbortController,
+  fail: (reply: HostReply) => void,
+): Promise<HostReply> {
+  const { jobId } = job;
+  const limit = new JobLimit(job, "measuring", api.sound, (message) => {
+    fail({ type: "fatal", jobId, message });
+    stop.abort();
+  });
+  const measured = await measureSound(job, limit, stop.signal, (done, total) =>
+    api.reply({ type: "measuring", jobId, done, total }),
+  );
+  return { type: "measured", jobId, ...measured };
+}
+
 api.onJob((job) => {
   if (job.type === "cancel") {
     runs.get(job.jobId)?.cancel();
@@ -762,6 +742,7 @@ api.onJob((job) => {
     job.type === "strip" ||
     job.type === "compare" ||
     job.type === "listen" ||
+    job.type === "measure" ||
     job.type === "try-encoder"
   ) {
     const { jobId } = job;
@@ -772,6 +753,9 @@ api.onJob((job) => {
         stop.abort();
       },
     });
+    const fail = (reply: HostReply) => {
+      if (runs.delete(jobId)) api.reply(reply);
+    };
     const answer: Promise<HostReply> =
       job.type === "try-encoder"
         ? checkEncoder(job.video, stop.signal, undefined, job.sound?.length).then((r) => ({
@@ -781,17 +765,24 @@ api.onJob((job) => {
           }))
         : job.type === "listen"
           ? listenTo(job, stop.signal).then((r) => ({ type: "heard", jobId, ...r }))
-          : (job.type === "strip"
-              ? drawStrip(job.strip).then((png) => ({ png }))
-              : compareExport(job, stop.signal)
-            ).then((r) => ({ type: "strip", jobId, ...r }));
+          : job.type === "measure"
+            ? measure(job, stop, fail)
+            : (job.type === "strip"
+                ? drawStrip(job.strip).then((png) => ({ png }))
+                : compareExport(job, stop.signal)
+              ).then((r) => ({ type: "strip", jobId, ...r }));
     answer.then(
       (r) => {
         if (runs.delete(jobId)) api.reply(r);
       },
-      (e) => {
-        if (runs.delete(jobId)) api.reply({ type: "fatal", jobId, message: describe(e).message });
-      },
+      (e) =>
+        fail(
+          (job.type === "measure" && badSounds(e, job, job.assets, "measure")) || {
+            type: "fatal",
+            jobId,
+            message: describe(e).message,
+          },
+        ),
     );
     return;
   }

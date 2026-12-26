@@ -5,7 +5,14 @@
  * at once would take each other's places in `SoundFiles`, which then gives healthy files up. How
  * long one may take is main's to say, which sees each read from the disk.
  */
-import { mixSound, SOUND_RATE, type SoundReader, sampleAtFrame, soundNeeds } from "@kinetic/engine";
+import {
+  type MixedSound,
+  mixSound,
+  SOUND_RATE,
+  type SoundReader,
+  sampleAtFrame,
+  soundNeeds,
+} from "@kinetic/engine";
 import { SoundPrinter } from "../shared/sound-prints.js";
 import {
   MAX_OPEN,
@@ -84,6 +91,8 @@ export class ExportMix {
     private readonly files: Pick<SoundFiles, "facts" | "samples" | "close">,
     /** Told before each sound is read, so that a wait can be limited for it alone. */
     private readonly reading: () => void = () => {},
+    /** Gets each stretch before it is cut off at full level, for a `SoundMeter`. */
+    private readonly uncut?: (sides: MixedSound["uncut"]) => void,
   ) {
     this.print = new SoundPrinter(sound.length);
   }
@@ -129,7 +138,8 @@ export class ExportMix {
       const silent = Math.max(start, item.start, at);
       if (silent < Math.min(start + length, item.end)) this.silent.set(clipId, silent);
     }
-    const { left, right, cut } = mixSound(items, readers, start, length);
+    const { left, right, cut, uncut } = mixSound(items, readers, start, length);
+    this.uncut?.(uncut);
     this.cut += cut;
     this.print.add(left, right);
     this.done += length;
@@ -147,9 +157,13 @@ export class ExportMix {
         return await this.files.samples(asset, from, end);
       } catch (e) {
         if (!(e instanceof SoundError)) throw e;
-        if (e.problem === "slow") throw new BadSoundsError(new Map([[asset, "slow"]]));
-        if (e.problem === "missing" || e.problem === "changed")
-          throw new BadSoundsError(new Map([[asset, "changed"]]));
+        // Only the decoder can confirm a damaged tail. A later disk failure loses the mix.
+        if (e.problem !== "broken") {
+          let problem: SoundProblem = e.problem;
+          if (problem === "missing") problem = "changed";
+          if (problem === "unreadable") problem = "unavailable";
+          throw new BadSoundsError(new Map([[asset, problem]]));
+        }
         this.broken.set(asset, Math.min(end - 1, e.at ?? from));
       }
     }

@@ -10,6 +10,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -31,11 +32,16 @@ import { failureOf } from "../../src/main/mcp/export-file.js";
 import { refusalText } from "../../src/main/mcp/run-tool.js";
 import { exportTool } from "../../src/main/mcp/tools/export.js";
 import * as mp4 from "../../src/main/mp4-check.js";
-import type { LoadedProject } from "../../src/main/project-folder.js";
+import {
+  type LoadedProject,
+  loadProjectFolder,
+  unreadableAsset,
+} from "../../src/main/project-folder.js";
 import { RenderHost } from "../../src/main/render-host.js";
 import { PreviewRecovery, RenderRecovery, recoveryFile } from "../../src/main/render-recovery.js";
 import * as waves from "../../src/main/waveform-files.js";
 import { PRINT_BYTES } from "../../src/shared/frame-prints.js";
+import { soundKey } from "../../src/shared/sound-check.js";
 import { SoundPrinter, unlikeMoments } from "../../src/shared/sound-prints.js";
 import { exportSoundProblems } from "../../src/shared/sound-words.js";
 import { MAX_REPLY_BYTES } from "../../src/shared/worker-messages.js";
@@ -1967,4 +1973,401 @@ it("names all that is wrong when a project can't be drawn, as three missing file
     wrong: ['"a" is gone', '"b" is gone', '"c" is gone'],
     fix: expect.stringContaining("Call check"),
   });
+});
+
+const READING = {
+  loudness: -20.04,
+  truePeak: { level: -3.21, frame: 1 },
+  silent: [],
+  clipped: [1, 3],
+};
+/** A page that measures, and the jobs it got. */
+const measuringPage = () => {
+  const jobs: Extract<HostJob, { type: "measure" }>[] = [];
+  page.run = (jobId, job) => {
+    if (job.type !== "measure") throw new Error(`unexpected ${job.type}`);
+    jobs.push(job);
+    page.says({ type: "measured", jobId, reading: READING, broken: [] } satisfies HostReply);
+  };
+  return jobs;
+};
+type Doc = { settings: object; assets: object[]; tracks: { clips: object[] }[] };
+/** `sounding`, with its document changed. */
+const changed = (change: (json: Doc) => object, more: object = {}) => {
+  const p = sounding({ durationFrames: 3 });
+  const assetFiles = new Map([["s", join(page.profile, "s.wav")]]);
+  return { ...p, assetFiles, json: change(p.json as Doc), ...more } as LoadedProject;
+};
+const same = (json: Doc) => json;
+
+it("measures what is heard, with progress, and says what it measured", async () => {
+  const jobs = measuringPage();
+  const answers = page.run;
+  const read: unknown[] = [];
+  page.run = async (jobId, job) => {
+    page.says({ type: "measuring", jobId, done: 0.05, total: 0.1 } satisfies HostReply);
+    read.push(await page.sound(jobId, "s", 44, 2));
+    answers?.(jobId, job);
+  };
+  const p = changed(same);
+  const onProgress = vi.fn();
+  const { check, key } = await host.measureSound(p, { onProgress });
+  expect(check).toEqual({
+    frames: 3,
+    fps: 30,
+    sound: {
+      clips: 1,
+      loudness_lufs: -20,
+      true_peak: { dbtp: -3.2, frame: 1 },
+      silent: { count: 0, frames: 0, stretches: [] },
+      clipped: { count: 1, frames: 2, stretches: [{ from_frame: 1, to_frame: 2 }] },
+    },
+  });
+  expect(onProgress.mock.calls).toEqual([[0.05, 0.1]]);
+  expect(jobs).toMatchObject([
+    {
+      sound: { start: 0, length: 4800, items: [{ clipId: "c" }] },
+      fps: 30,
+      stallTimeoutMs: 30_000,
+    },
+  ]);
+  expect(JSON.stringify(jobs)).not.toContain(page.profile);
+  expect(read).toMatchObject([{ size: 64, bytes: expect.any(Uint8Array) }]);
+  // the page of the app makes the same key from the tokens its waveforms have
+  const app = new waves.WaveformFiles();
+  const tokens = await app.refresh(new Map([["s", join(page.profile, "s.wav")]]));
+  app.close();
+  expect(key).toBe(soundKey(p.json as never, tokens));
+});
+
+it.each<[string, (json: Doc) => object, object?]>([
+  [
+    "a missing picture",
+    (json) => ({
+      ...json,
+      assets: [...json.assets, { id: "i", type: "image", path: "i.png" }],
+    }),
+    { problems: [{ severity: "error", code: "missing-asset-file", message: "i.png", path: [] }] },
+  ],
+  [
+    "a component that doesn't build",
+    same,
+    {
+      componentCode: null,
+      problems: [{ severity: "error", code: "component-build", message: "no", path: [] }],
+    },
+  ],
+  [
+    "a component nobody knows, and an unheard clip without its sound",
+    (json) => ({
+      ...json,
+      tracks: [
+        ...json.tracks,
+        {
+          id: "v",
+          name: "V",
+          kind: "visual",
+          clips: [{ id: "x", component: "Nobody", from: 0, duration: 1, props: {} }],
+        },
+        {
+          id: "m",
+          name: "M",
+          kind: "audio",
+          muted: true,
+          clips: [{ id: "y", asset: "nowhere", from: 0, duration: 1 }],
+        },
+      ],
+    }),
+  ],
+])("measures a project with %s", async (_, change, more) => {
+  measuringPage();
+  expect((await host.measureSound(changed(change, more))).check.sound).toMatchObject({ clips: 1 });
+});
+
+it("sends no job when nothing is heard", async () => {
+  const jobs = measuringPage();
+  const sound = async (change: (json: Doc) => object) =>
+    (await host.measureSound(changed(change))).check;
+  const tracks = (json: Doc, more: object) => ({
+    ...json,
+    tracks: json.tracks.map((track) => ({ ...track, ...more })),
+  });
+  expect(await sound((json) => tracks(json, { muted: true }))).toEqual({
+    frames: 3,
+    fps: 30,
+    sound: null,
+  });
+  const empty = (json: Doc) => ({
+    ...json,
+    settings: { ...json.settings, durationFrames: "fit" },
+    tracks: [],
+  });
+  expect(await sound(empty)).toMatchObject({ frames: 0, sound: null });
+  expect(jobs).toEqual([]);
+});
+
+const refusal = async (p: LoadedProject) => {
+  const error = await host.measureSound(p).then(
+    () => undefined,
+    (e: unknown) => e,
+  );
+  expect(error).toMatchObject({
+    name: "RenderBlockedError",
+    message: expect.stringMatching(/^The sound can't be measured: /),
+  });
+  return error as { sounds: boolean; problems: { code: string; message: string }[] };
+};
+
+it.each<[string, LoadedProject | ((json: Doc) => object), RegExp]>([
+  [
+    "can't be read",
+    {
+      ...project,
+      json: null,
+      problems: [
+        { severity: "error", code: "schema", message: say`project.json not found`, path: [] },
+      ],
+    },
+    /not found/,
+  ],
+  ["is from a newer Kinetic", () => ({ schemaVersion: 999 }), /newer/i],
+  [
+    "isn't valid",
+    (json) => ({ ...json, settings: { ...json.settings, fps: "x" } }),
+    /expected number/,
+  ],
+])("refuses a project that %s", async (_, given, words) => {
+  const jobs = measuringPage();
+  const { sounds, problems } = await refusal(typeof given === "function" ? changed(given) : given);
+  expect(sounds).toBe(false);
+  expect(
+    problems.some(({ message }) => words.test(message)),
+    JSON.stringify(problems),
+  ).toBe(true);
+  expect(jobs).toEqual([]);
+});
+
+it.each([
+  ["isn't declared", "unknown-asset", []],
+  ["isn't a sound", "asset-kind-mismatch", [{ id: "s", type: "image", path: "s.wav" }]],
+])("refuses a heard clip whose asset %s, with only that problem", async (_, code, assets) => {
+  const jobs = measuringPage();
+  const { sounds, problems } = await refusal(changed((json) => ({ ...json, assets })));
+  expect(sounds).toBe(true);
+  expect(problems.map((x) => x.code)).toEqual([code]);
+  expect(jobs).toEqual([]);
+});
+
+/** What `loadProjectFolder` reads of a folder with this project.json. */
+const loadedFrom = (json: unknown) => {
+  const dir = join(page.profile, "project");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "project.json"), JSON.stringify(json));
+  return loadProjectFolder(dir, {
+    bundle: async () => ({ code: "", files: [], problems: [] }),
+  });
+};
+
+it("says of a project.json that is only null what is wrong with it", async () => {
+  const { problems } = await refusal(await loadedFrom(null));
+  expect(problems.map((x) => x.message)).toEqual(["Project must be a JSON object"]);
+});
+
+it("reports a literal null even when a component also fails to build", async () => {
+  const p = await loadProjectFolder(page.profile, {
+    bytes: Buffer.from("null"),
+    bundle: async () => ({
+      code: null,
+      files: [],
+      problems: [{ severity: "error", code: "component-build", message: say`bad build`, path: [] }],
+    }),
+  });
+  expect((await refusal(p)).problems.map((x) => x.message)).toEqual([
+    "Project must be a JSON object",
+  ]);
+});
+
+it("keeps the parser's own error when project.json is invalid", async () => {
+  const p = await loadProjectFolder(page.profile, { bytes: Buffer.from("{") });
+  expect((await refusal(p)).problems).toMatchObject([{ code: "json-syntax" }]);
+});
+
+it.each([[0], [0, 0], [-1, 1], [1, 0], [0, 1.5], [0, 4], [1, 2, 0, 3]].map((clipped) => [clipped]))(
+  "rejects malformed frame pairs before using a measurement (%j)",
+  async (clipped) => {
+    page.run = (jobId) =>
+      page.says({ type: "measured", jobId, reading: { ...READING, clipped }, broken: [] });
+    await expect(host.measureSound(changed(same))).rejects.toThrow(/invalid.*stretch/i);
+  },
+);
+
+it("still caps the entire measurement before reading the stretches", async () => {
+  const { value, reads } = countedShared(SHARED_LEVELS);
+  page.run = (jobId) =>
+    page.says({ type: "measured", jobId, reading: { ...READING, clipped: value }, broken: [] });
+  await expect(host.measureSound(changed(same))).rejects.toThrow(/reply too large/);
+  expect(reads()).toBeLessThan(1000);
+});
+
+it.each(["missing", "s"])(
+  "refuses a heard clip's duplicate id, ignoring the muted clip's asset %s",
+  async (asset) => {
+    const jobs = measuringPage();
+    const other = { id: "c", name: "Unheard", asset, from: 0, duration: 1 };
+    const muted = { id: "m", name: "M", kind: "audio", muted: true, clips: [other] };
+    const p = changed((json) => ({ ...json, tracks: [muted, ...json.tracks] }));
+    expect((await refusal(p)).problems).toMatchObject([
+      { code: "duplicate-id", message: expect.stringContaining('"c"') },
+    ]);
+    expect(jobs).toEqual([]);
+  },
+);
+
+it("refuses duplicate heard assets, ignoring unrelated image duplicates", async () => {
+  const jobs = measuringPage();
+  const image = { id: "i", type: "image", path: "i.png" };
+  const p = changed((json) => ({
+    ...json,
+    assets: [image, image, ...json.assets, { id: "s", type: "audio", path: "other.wav" }],
+  }));
+  expect((await refusal(p)).problems).toMatchObject([
+    { code: "duplicate-id", message: expect.stringContaining('"s"') },
+  ]);
+  expect(jobs).toEqual([]);
+});
+
+it("asks the page about remaining sounds and keeps the loader's reason for an unsafe path", async () => {
+  const json = sounding({ durationFrames: 2 }).json as Doc;
+  const assets = ["../outside.wav", "bad.wav"].map((path, i) => ({
+    id: `s${i}`,
+    type: "audio",
+    path,
+  }));
+  const clips = assets.map(({ id: asset }, from) => ({ id: `c${from}`, asset, from, duration: 1 }));
+  const tracks = [{ ...json.tracks[0], clips }];
+  const dir = join(page.profile, "project");
+  mkdirSync(dir);
+  writeFileSync(join(dir, "bad.wav"), "not a sound");
+  const p = await loadedFrom({ ...json, assets, tracks });
+  const seen: unknown[] = [];
+  page.run = async (jobId, job) => {
+    if (job.type !== "measure") throw new Error("unexpected job");
+    seen.push(await page.sound(jobId, "s0", 0, 0), await page.sound(jobId, "s1", 0, 0));
+    const bad = new Map([["s1", "unreadable"]] as const);
+    const problems = exportSoundProblems(job.assets, bad, 30, "measure");
+    page.says({ type: "fatal", jobId, message: "no", blocked: true, sounds: true, problems });
+  };
+  const { problems } = await refusal(p);
+  expect(problems).toMatchObject([
+    { code: "schema", message: expect.stringContaining("../outside.wav") },
+    { code: "unreadable-asset-file", message: expect.stringContaining("bad.wav") },
+  ]);
+  expect(seen).toEqual([{ reason: "missing" }, { reason: "read" }]);
+});
+
+it("says that a heard sound is outside the project folder, and no more", async () => {
+  const jobs = measuringPage();
+  const { json } = sounding();
+  const asset = (path: string, id = "s") => ({ id, type: "audio", path });
+  // no clip uses the second one
+  const assets = [asset("../s.wav"), asset("../unheard.wav", "u")];
+  const { sounds, problems } = await refusal(await loadedFrom({ ...(json as Doc), assets }));
+  expect(sounds).toBe(true);
+  expect(problems.map((x) => x.message)).toEqual([
+    'asset path must stay inside the project folder: "../s.wav" (asset "s")',
+  ]);
+  expect(jobs).toEqual([]);
+});
+
+it("names a missing sound alongside one outside the folder, leaving out unheard files", async () => {
+  const jobs = measuringPage();
+  const json = sounding({ durationFrames: 2 }).json as Doc;
+  const assets = ["../outside.wav", "gone.wav", "unused.wav"].map((path, i) => ({
+    id: `s${i}`,
+    type: "audio",
+    path,
+  }));
+  const clips = [0, 1].map((from) => ({ id: `c${from}`, asset: `s${from}`, from, duration: 1 }));
+  const tracks = [{ ...json.tracks[0], clips }];
+  const { problems } = await refusal(await loadedFrom({ ...json, assets, tracks }));
+  expect(problems).toMatchObject([
+    { code: "schema", asset: "s0", message: expect.stringContaining("../outside.wav") },
+    { code: "missing-asset-file", asset: "s1", message: expect.stringContaining("gone.wav") },
+  ]);
+  expect(jobs).toEqual([]);
+});
+
+it("keeps the loader's permission error and names only the stalled sounds that are heard", async () => {
+  const jobs = measuringPage();
+  const denied = unreadableAsset({ index: 0, id: "s", path: "s.wav" }, "EACCES");
+  const p = sounding();
+  const json = p.json as Doc;
+  const silentSounds = new Set(["late", "unused"]);
+  const assets = [
+    ...json.assets,
+    ...[...silentSounds].map((id) => ({ id, type: "audio", path: `${id}.wav` })),
+  ];
+  const clips = [{ id: "voice", asset: "late", from: 0, duration: 1 }];
+  const tracks = [...json.tracks, { id: "b", name: "B", kind: "audio", clips }];
+  const { problems } = await refusal({
+    ...p,
+    json: { ...json, assets, tracks },
+    problems: [denied],
+    silentSounds,
+  });
+  expect(problems).toMatchObject([
+    denied,
+    { code: "unreadable-asset-file", message: expect.stringMatching(/late\.wav.*measure again/) },
+  ]);
+  expect(jobs).toEqual([]);
+});
+
+// making a link needs a right that Windows accounts may lack
+it.skipIf(process.platform === "win32")("says the same of a link that leads out", async () => {
+  const { json } = sounding();
+  mkdirSync(join(page.profile, "project"));
+  symlinkSync(join(page.profile, "s.wav"), join(page.profile, "project", "s.wav"));
+  const { problems } = await refusal(await loadedFrom(json));
+  expect(problems.map((x) => x.message)).toEqual([
+    'asset path must stay inside the project folder: "s.wav" (asset "s")',
+  ]);
+});
+
+it("names a sound that the page can't use, and nothing else that is wrong", async () => {
+  const bad = exportSoundProblems(
+    [{ id: "s", path: "s.wav" }],
+    new Map([["s", "slow"]]),
+    30,
+    "measure",
+  );
+  page.run = (jobId) =>
+    page.says({ type: "fatal", jobId, message: "no", blocked: true, sounds: true, problems: bad });
+  const other = { severity: "error", code: "missing-asset-file", message: "i.png", path: [] };
+  const { sounds, problems } = await refusal(changed(same, { problems: [other] }));
+  expect(sounds).toBe(true);
+  expect(problems).toEqual(bad);
+  expect(problems[0]?.message).toMatch(/s\.wav.*30 seconds, so measure again once/);
+});
+
+it("measures though a component crashed the page twice before", async () => {
+  const p = changed(same);
+  page.run = () => page.gone();
+  for (let i = 0; i < 2; i++) await host.renderFrame(p, 0).catch(() => {});
+  await expect(host.renderFrame(p, 0)).rejects.toMatchObject({ name: "RenderBlockedError" });
+  measuringPage();
+  expect((await host.measureSound(p)).check.sound).toMatchObject({ clips: 1 });
+});
+
+it("stops measuring at once, before the job and in it", async () => {
+  page.run = vi.fn();
+  await expect(
+    host.measureSound(changed(same), { signal: AbortSignal.abort() }),
+  ).rejects.toMatchObject({ name: "AbortError" });
+  expect(page.run).not.toHaveBeenCalled();
+  const stop = new AbortController();
+  const running = host.measureSound(changed(same), { signal: stop.signal });
+  running.catch(() => {});
+  await vi.waitFor(() => expect(page.run).toHaveBeenCalled());
+  stop.abort();
+  await expect(running).rejects.toMatchObject({ name: "AbortError" });
 });

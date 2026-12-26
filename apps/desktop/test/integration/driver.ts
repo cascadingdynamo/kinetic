@@ -19,6 +19,7 @@ import {
   reportDriverStart,
   tellGpuExits,
 } from "../helpers/driver-start.js";
+import { peakMemory } from "../helpers/sample-memory.js";
 
 type Cmd =
   | { id: number; cmd: "test-video"; page: string }
@@ -44,6 +45,15 @@ type Cmd =
       compare?: number[];
       range?: { first: number; last: number };
     }
+  | {
+      id: number;
+      cmd: "measure-sound";
+      dir: string;
+      /** Stops it at the first progress. */
+      abort?: boolean;
+      /** Samples the page's memory at most 20 times a second. */
+      memory?: boolean;
+    }
   | { id: number; cmd: "during-export"; dir: string; out: string; script: string }
   | { id: number; cmd: "crash-during-render"; dir: string; frame: number }
   | { id: number; cmd: "hang-host-then-render"; dir: string; frame: number }
@@ -60,14 +70,14 @@ type Cmd =
   | { id: number; cmd: "quit" };
 
 /**
- * The memory the main and the page process use now, in bytes. On Linux and Windows that is
+ * The memory the main and the page process (or only those of `types`) use now, in bytes. On Linux and Windows that is
  * Electron's `workingSetSize` (VmRSS and WorkingSetSize). On macOS that also counts pages given
  * back long ago, so there it is the footprint, Activity Monitor's "Memory". Electron tells a
  * process only its own (`process.getProcessMemoryInfo`), and a page only in its preload. The one
  * that ships has no use for that, so macOS's own tool is asked.
  */
-async function memoryInUse(): Promise<number> {
-  const used = app.getAppMetrics().filter((m) => m.type === "Browser" || m.type === "Tab");
+async function memoryInUse(types = ["Browser", "Tab"]): Promise<number> {
+  const used = app.getAppMetrics().filter((m) => types.includes(m.type));
   if (process.platform !== "darwin")
     return used.reduce((b, m) => b + m.memory.workingSetSize * 1024, 0);
   const { stdout } = await promisify(execFile)("/usr/bin/footprint", [
@@ -285,6 +295,31 @@ app.whenReady().then(async () => {
             await inPage("window.AudioEncoder = window.ownEncoder");
           if (c.alterSound) await inPage("Float32Array.prototype.set = window.ownSet");
         }
+      }
+      case "measure-sound": {
+        const progress: [number, number][] = [];
+        const ac = new AbortController();
+        const page = () => memoryInUse(["Tab"]);
+        const initial = c.memory ? await page() : 0;
+        const started = Date.now();
+        const measuring = host
+          .measureSound(await loadProjectFolder(c.dir), {
+            signal: ac.signal,
+            onProgress: (done, total) => {
+              progress.push([done, total]);
+              if (c.abort) ac.abort();
+            },
+          })
+          .then(
+            ({ check }) => ({ check, ms: Date.now() - started }),
+            (e: unknown) => ({
+              error: errInfo(e),
+              problems: (e as { problems?: unknown }).problems,
+              ms: Date.now() - started,
+            }),
+          );
+        const peak = c.memory ? await peakMemory(measuring, initial, page) : 0;
+        return { ...(await measuring), progress, initial, peak };
       }
       case "during-export": {
         // `script` runs in the export's own page and sets `window.result`, a promise, which takes

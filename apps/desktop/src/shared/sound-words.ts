@@ -16,6 +16,10 @@ function why({ problem, at = 0, rate = 1, seconds = 5 }: SoundFailure): Sentence
   switch (problem) {
     case "missing":
       return say`its file is gone`;
+    case "denied":
+      return say`permission denied`;
+    case "unavailable":
+      return say`its file couldn't be read`;
     case "changed":
       return say`its file changed after the project was read`;
     case "slow":
@@ -40,11 +44,16 @@ export function soundProblems(
   return assets.flatMap((asset, index): Problem[] => {
     const failure = failures.get(sources[asset.id] ?? "");
     if (!failure || known.some((p) => p.asset === asset.id)) return [];
-    const lost = failure.problem === "missing" || failure.problem === "unreadable";
+    const { problem } = failure;
+    const lost =
+      problem === "missing" ||
+      problem === "unreadable" ||
+      problem === "denied" ||
+      problem === "unavailable";
     return [
       {
         severity: lost ? "error" : "warning",
-        code: failure.problem === "missing" ? "missing-asset-file" : "unreadable-asset-file",
+        code: problem === "missing" ? "missing-asset-file" : "unreadable-asset-file",
         message: say`The Preview can't play ${quoted(asset.path)}: ${why(failure)} (asset ${quoted(asset.id)})`,
         path: ["assets", index, "path"],
         asset: asset.id,
@@ -53,22 +62,37 @@ export function soundProblems(
   });
 }
 
-/** What helps when a sound stops an export, for whoever reads it: a person, or an agent that `check`
-    can't tell of a file that was slow or changed. */
-const HELPS: Record<SoundProblem, Sentence> = {
-  slow: say`export again once its drive answers`,
-  changed: say`export again`,
-  missing: say`put it back or import it anew`,
-  unreadable: say`replace it with one that plays`,
-  broken: say`replace it with one that plays`,
+/** What helps when a sound stops an export or a measurement, for whoever reads it: a person, or an
+    agent that `check` can't tell of a file that was slow or changed. */
+const helps = (problem: SoundProblem, again: Sentence): Sentence => {
+  switch (problem) {
+    case "slow":
+      return say`${again} once its drive answers`;
+    case "changed":
+      return again;
+    case "missing":
+      return say`put it back or import it anew`;
+    case "denied":
+      return say`restore read access and ${again}`;
+    case "unavailable":
+      return say`check that the file is available in the project folder and ${again}`;
+    case "unreadable":
+    case "broken":
+      return say`replace it with one that plays`;
+  }
+};
+const JOBS = {
+  export: { cannot: say`The export can't use`, again: say`export again` },
+  measure: { cannot: say`Measuring needs`, again: say`measure again` },
 };
 
-/** What stops an export, by asset id, in the project's order, each with what helps. `seconds`: how
-    long it waited for one that is `slow`. */
+/** What stops an export or a measurement (`job`), by asset id, in the project's order, each with what
+    helps. `seconds`: how long it waited for one that is `slow`. */
 export const exportSoundProblems = (
   assets: readonly { id: string; path: string }[],
   sounds: ReadonlyMap<string, SoundProblem>,
   seconds: number,
+  job: keyof typeof JOBS = "export",
 ): Problem[] =>
   assets.flatMap((asset, index): Problem[] => {
     const problem = sounds.get(asset.id);
@@ -78,7 +102,7 @@ export const exportSoundProblems = (
         severity: "error",
         code: problem === "missing" ? "missing-asset-file" : "unreadable-asset-file",
         // names are cut, or a limit on the whole would cut off what helps
-        message: say`The export can't use ${shortened(say`${quoted(asset.path)}`, 100)} (asset ${shortened(say`${quoted(asset.id)}`, 60)}): ${why({ problem, seconds })}, so ${HELPS[problem]}`,
+        message: say`${JOBS[job].cannot} ${shortened(say`${quoted(asset.path)}`, 100)} (asset ${shortened(say`${quoted(asset.id)}`, 60)}): ${why({ problem, seconds })}, so ${helps(problem, JOBS[job].again)}`,
         path: ["assets", index, "path"],
       },
     ];

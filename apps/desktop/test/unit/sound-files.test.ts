@@ -12,15 +12,18 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { type FileHandle, open } from "node:fs/promises";
+import { type FileHandle, open, readlink } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BadSoundsError, ExportMix } from "../../src/host/export-mix.js";
 import type { LoadedProject } from "../../src/main/project-folder.js";
 import { exportSounds, WaveformFiles } from "../../src/main/waveform-files.js";
 import { MAX_SOUND_PIECE } from "../../src/shared/sound-piece.js";
+import { SoundFiles } from "../../src/shared/sound-reader.js";
+import { exportSoundProblems } from "../../src/shared/sound-words.js";
 import { m4aBoxes, wavFormat, wavOf } from "../helpers/media-files.js";
 import { realTempDir } from "../helpers/real-temp-dir.js";
-import { wavFile } from "../helpers/sound-bytes.js";
+import { soundWorker, wavFile } from "../helpers/sound-bytes.js";
 
 /** The step of the disk's times in ns, where a test sets one: Windows' clock moves every 15.6 ms. */
 const clock = vi.hoisted(() => ({ step: 0n }));
@@ -34,14 +37,15 @@ vi.mock("node:fs/promises", async (original) => {
   };
   return {
     ...fs,
+    readlink: vi.fn(fs.readlink),
     stat: async (path: string, how: { bigint: true }) => coarse(await fs.stat(path, how)),
-    open: async (path: string, flags?: number) => {
+    open: vi.fn(async (path: string, flags?: number) => {
       const handle = await fs.open(path, flags);
       const stat = handle.stat.bind(handle);
       return Object.assign(handle, {
         stat: async (how: { bigint: true }) => coarse(await stat(how)),
       });
-    },
+    }),
   };
 });
 
@@ -64,6 +68,7 @@ beforeEach(() => {
   files = new WaveformFiles();
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   clock.step = 0n;
   rmSync(home, { recursive: true, force: true });
 });
@@ -270,15 +275,82 @@ describe("a file that isn't the same one any more", () => {
     spy.mockRestore();
   });
 
-  it("a disk error while it is checked isn't remembered as the file's own", async () => {
+  it.each([
+    ["EIO", "unavailable"],
+    ["EACCES", "denied"],
+    ["EPERM", "denied"],
+  ])("%s while it is checked isn't remembered as the file's own fault", async (code, reason) => {
     const token = await tokenOf();
-    const spy = await nextRead(() =>
-      Promise.reject(Object.assign(new Error("a bad moment"), { code: "EIO" })),
-    );
-    expect(await ask(token, 0, 10)).toEqual({ reason: "read" });
+    const spy = await nextRead(() => Promise.reject(Object.assign(new Error(file), { code })));
+    expect(await ask(token, 0, 10)).toEqual({ reason });
     spy.mockRestore();
     expect(await ask(token, 0, 10)).toMatchObject({ size: 5000 });
   });
+
+  it("reports denied access opening a file after a successful stat", async () => {
+    const token = await tokenOf();
+    vi.mocked(open).mockRejectedValueOnce(Object.assign(new Error(file), { code: "EACCES" }));
+    expect(await ask(token, 0, 0)).toEqual({ reason: "denied" });
+  });
+
+  it("reports denied access while checking a link without sending its path", async () => {
+    const token = await tokenOf();
+    expect(await ask(token, 0, 0)).toMatchObject({ size: 5000 });
+    vi.mocked(readlink).mockRejectedValueOnce(Object.assign(new Error(file), { code: "EPERM" }));
+    expect(await ask(token, 44, 2)).toEqual({ reason: "denied" });
+  });
+
+  it("keeps a permission failure on the samples after a successful header check", async () => {
+    const token = await tokenOf();
+    expect(await ask(token, 0, 0)).toMatchObject({ size: 5000 });
+    await nextRead(() => Promise.reject(Object.assign(new Error(file), { code: "EACCES" })));
+    expect(await ask(token, 44, 2)).toEqual({ reason: "denied" });
+  });
+
+  it.each(["open", "header", "later read", "link outside"])(
+    "stops the mix and advises retry after losing access (%s)",
+    async (failure) => {
+      writeFileSync(file, wavFile(4 * 48_000, { rate: 48_000, channels: 2 }));
+      const token = await tokenOf();
+      const source = new SoundFiles((_, at, n) => ask(token, at, n), soundWorker);
+      const length = 4 * 48_000;
+      const item = {
+        clipId: "c",
+        asset: "tone",
+        start: 0,
+        end: length,
+        contentStart: 0,
+        volume: 1,
+      };
+      const mix = new ExportMix({ items: [item], start: 0, length }, source);
+      try {
+        const diskError = Object.assign(new Error(file), { code: "EIO" });
+        const read = async () => {
+          if (failure === "open") vi.mocked(open).mockRejectedValueOnce(diskError);
+          if (failure === "header") await nextRead(() => Promise.reject(diskError));
+          await mix.open();
+          expect(await mix.next(length)).not.toBeNull();
+          if (failure === "later read") await nextRead(() => Promise.reject(diskError));
+          if (failure === "link outside")
+            vi.mocked(readlink).mockResolvedValueOnce(join(home, "outside"));
+          while (await mix.next(length));
+        };
+        const error = await read().catch((e: unknown) => e);
+        expect.assert(error instanceof BadSoundsError);
+        for (const job of ["export", "measure"] as const) {
+          const assets = [{ id: "tone", path: "audio/tone.wav" }];
+          const [problem] = exportSoundProblems(assets, error.sounds, 30, job);
+          expect(problem?.message).toContain("audio/tone.wav");
+          expect(problem?.message).toContain(`${job} again`);
+          expect(problem?.message).not.toContain(home);
+          expect(problem?.message).not.toMatch(/replace/i);
+        }
+        if (failure === "open" || failure === "header") await mix.open();
+      } finally {
+        mix.close();
+      }
+    },
+  );
 
   it("gone: missing", async () => {
     const token = await tokenOf();

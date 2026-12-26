@@ -8,7 +8,7 @@ import { PLAIN_READ_FLAGS } from "./bounded-file.js";
 import { Header, isDamaged } from "./header-reader.js";
 import type { LoadedProject } from "./project-folder.js";
 import { soundLength } from "./sound-length.js";
-import { isAbsent, traceLinks } from "./way-out.js";
+import { isAbsent, LinkReadError, readDenied, traceLinks } from "./way-out.js";
 
 /** One version of a file: also changes when it is replaced or touched. */
 export const identity = (file: string, s: BigIntStats) =>
@@ -169,6 +169,8 @@ export async function readSoundPiece(
       await handle.close();
     }
   } catch (e) {
-    return { reason: isAbsent(e) ? "missing" : "read" };
+    const error = e instanceof LinkReadError ? e.cause : e;
+    if (readDenied((error as NodeJS.ErrnoException | null)?.code)) return { reason: "denied" };
+    return { reason: isAbsent(error) ? "missing" : "unavailable" };
   }
 }

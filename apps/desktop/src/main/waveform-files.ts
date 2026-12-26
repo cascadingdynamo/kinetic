@@ -223,17 +223,20 @@ export class WaveformFiles {
   }
 }
 
-/** The sounds of one export, by asset id: the files of its own read of the project, as they are
+/** The sounds of one export or measurement, by asset id: the files of its own read of the project, as they are
     when this is called. `limit`: a disk that gives nothing for so many milliseconds is waited for no
     more, and its sounds are `slow`. */
 export async function exportSounds(p: LoadedProject, limit: number) {
   const files = new WaveformFiles();
   const sounds = audioFilesOf(p);
-  const tokens = new Map(Object.entries(await files.refresh(sounds, limit)));
+  const versions = await files.refresh(sounds, limit);
+  const tokens = new Map(Object.entries(versions));
   const silent = new Set(
     [...(p.silentSounds ?? []), ...sounds.keys()].filter((id) => !tokens.has(id)),
   );
   return {
+    /** The token of each file, the same as in `ProjectPayload.waveSources`. */
+    tokens: versions,
     /** `limit`: as in `WaveformFiles.piece`. */
     async piece(
       asset: unknown,
