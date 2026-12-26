@@ -1,29 +1,12 @@
 /** A project's sound files: which it may read, and pieces of them for the pages that play and export. */
 import { createHash } from "node:crypto";
-import type { BigIntStats } from "node:fs";
-import { type FileHandle, open, realpath } from "node:fs/promises";
-import { resolve } from "node:path";
 import { MAX_SOUND_PIECE, type SoundPiece } from "../shared/sound-piece.js";
-import { PLAIN_READ_FLAGS } from "./bounded-file.js";
 import { Header, isDamaged } from "./header-reader.js";
-import type { LoadedProject } from "./project-folder.js";
+import { type AssetReading, type LoadedProject, openProjectAsset } from "./project-folder.js";
 import { soundLength } from "./sound-length.js";
-import { isAbsent, traceLinks } from "./way-out.js";
+import { isAbsent } from "./way-out.js";
 
-/** One version of a file: also changes when it is replaced or touched. */
-export const identity = (file: string, s: BigIntStats) =>
-  createHash("sha256")
-    .update(
-      JSON.stringify([
-        file,
-        String(s.dev),
-        String(s.ino),
-        String(s.size),
-        String(s.mtimeNs),
-        String(s.ctimeNs),
-      ]),
-    )
-    .digest("hex");
+export { identity } from "./project-folder.js";
 
 /** A denied declaration identifies a notice only. It can never become a readable path. */
 export type WaveformSource = string | { denied: string };
@@ -49,34 +32,9 @@ export function audioFilesOf(
   return out;
 }
 
-/** How a file is read: at most `most` bytes in one go, and `gave` is told after each step on the disk. */
-interface Reading {
-  most: number;
-  gave: () => void;
-}
-
-/** Fills `into` from `position`; fewer bytes only at the end of the file. */
-async function fill(
-  handle: FileHandle,
-  into: Uint8Array,
-  position: number,
-  { most, gave }: Reading,
-): Promise<number> {
-  let n = 0;
-  while (n < into.length) {
-    const length = Math.min(into.length - n, most);
-    const { bytesRead } = await handle.read(into, n, length, position + n);
-    gave();
-    if (!bytesRead) break;
-    n += bytesRead;
-  }
-  return n;
-}
-
 /** What import would say of the file: its length and kind, or null when it isn't a sound Kinetic
     can read. */
-async function checkSound(handle: FileHandle, size: number, signal: AbortSignal, how: Reading) {
-  const file = { read: (into: Uint8Array, position: number) => fill(handle, into, position, how) };
+async function checkSound(file: Header["file"], size: number, signal: AbortSignal) {
   try {
     const found = await soundLength(new Header(file, size, signal));
     return found !== null && typeof found === "object" ? found : null;
@@ -108,33 +66,23 @@ export async function readSoundPiece(
   signal: AbortSignal,
   position: unknown,
   length: unknown,
-  how: Reading,
+  how: AssetReading,
 ): Promise<Exclude<SoundPiece, null>> {
   if (!isCount(position) || !isCount(length) || length > MAX_SOUND_PIECE) return { reason: "read" };
   try {
-    const real = await realpath(root);
-    how.gave();
-    const place = await traceLinks(real, file, { also: resolve(root) });
-    how.gave();
-    if (place.outside) return { reason: "read" };
-    const handle = await open(place.path, PLAIN_READ_FLAGS);
-    how.gave();
+    const source = await openProjectAsset(root, file, token, how);
+    if (!source) return { reason: "read" };
     try {
-      const same = async () => {
-        const s = await handle.stat({ bigint: true });
-        how.gave();
-        return s.isFile() && identity(file, s) === token ? Number(s.size) : null;
-      };
-      const size = await same();
+      const size = await source.size();
       if (size === null) return { reason: "changed" };
       let check = checks.get(token);
       if (!check) {
-        check = checkSound(handle, size, signal, how);
+        check = checkSound(source, size, signal);
         checks.set(token, check);
         check.catch(() => checks.delete(token));
       }
       const sound = await check;
-      if (!sound) return { reason: (await same()) === null ? "changed" : "read" };
+      if (!sound) return { reason: (await source.size()) === null ? "changed" : "read" };
       const gaps = sound.gaps ?? [];
       const played = gaps.reduce((left, [from, to]) => left - (to - from), size);
       if (position + length > played) return { reason: "read" };
@@ -150,11 +98,11 @@ export async function readSoundPiece(
           }
           start += to - from;
         }
-        if ((await fill(handle, bytes.subarray(at, at + most), start, how)) < most)
+        if ((await source.read(bytes.subarray(at, at + most), start)) < most)
           return { reason: "changed" };
         at += most;
       }
-      return (await same()) === null
+      return (await source.size()) === null
         ? { reason: "changed" }
         : {
             size: played,
@@ -166,7 +114,7 @@ export async function readSoundPiece(
             bytes,
           };
     } finally {
-      await handle.close();
+      await source.close();
     }
   } catch (e) {
     return { reason: isAbsent(e) ? "missing" : "read" };

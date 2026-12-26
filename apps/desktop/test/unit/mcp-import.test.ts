@@ -212,8 +212,9 @@ describe("what comes in", () => {
     const path = "assets/images/photo.jpg";
     expect(r.data.assets, r.text).toMatchObject([{ path, width: 48, height: 64 }]);
     const found = await server.call({ kind: "asset" }, { tool: find });
-    expect(found.text).toContain(path);
-    expect(found.text).toContain(r.data.assets[0]?.id);
+    expect(found.data, found.text).toMatchObject({
+      items: [{ id: r.data.assets[0]?.id, name: path, width: 48, height: 64 }],
+    });
   });
 
   it("caps the length a sound claims, and says so", async () => {
@@ -762,7 +763,9 @@ describe("a draft", () => {
     expect(more.data.draft).not.toBe(r.data.draft);
     expect(projectText()).toBe(before);
     const read = await server.call({ request_id: "r1", kind: "asset" }, { tool: find });
-    expect(read.text).toContain("assets/images/b.png");
+    expect(read.data, read.text).toMatchObject({
+      items: [{ id: r.data.assets[0]?.id }, { name: "assets/images/b.png", width: 5, height: 5 }],
+    });
   });
 
   it("is asked about as one, and Prepare Draft makes one unasked", async () => {

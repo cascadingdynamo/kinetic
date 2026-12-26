@@ -380,7 +380,7 @@ async function sound(h: Header): Promise<MediaFacts | MediaProblem> {
 const HEIC = ["heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1"];
 
 async function look(
-  file: OpenFile,
+  file: Pick<OpenFile, "read">,
   size: number,
   signal: AbortSignal | undefined,
 ): Promise<MediaFacts | MediaProblem> {
@@ -431,7 +431,7 @@ async function look(
 /** What the open file is, or why it can't be used. Throws only the disk's own errors, and the
     signal's reason once it is aborted. */
 export async function mediaFacts(
-  file: OpenFile,
+  file: Pick<OpenFile, "read">,
   size: number,
   signal?: AbortSignal,
 ): Promise<MediaFacts | MediaProblem> {

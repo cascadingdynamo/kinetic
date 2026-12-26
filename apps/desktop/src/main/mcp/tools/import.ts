@@ -6,8 +6,8 @@
 import { say } from "@kinetic/engine";
 import { isRefusal } from "@kinetic/project";
 import { z } from "zod";
-import { MAX_SOUND_SECONDS } from "../../../shared/readable-sounds.js";
 import { STARTER_FONTS } from "../../../shared/starter-fonts.js";
+import { assetFacts, assetFields } from "../asset-facts.js";
 import { MAX_ANSWER, sizeOf } from "../budgets.js";
 import { cutSentence } from "../quote.js";
 import { systemPath } from "../system-path.js";
@@ -62,13 +62,9 @@ const output = z.strictObject({
       name: z.string(),
       path: z.string(),
       kind: z.enum(["image", "audio", "font"]),
-      width: z.int().optional(),
-      height: z.int().optional(),
-      transparency: z.boolean().optional(),
-      seconds: z.number().optional(),
+      ...assetFields,
       already_there: z.boolean(),
       from_file: z.string(),
-      note: z.string().optional(),
     }),
   ),
   refused: z.array(
@@ -86,25 +82,12 @@ type Asset = z.output<typeof output>["assets"][number];
 
 /** An asset as an answer tells it, `kinetic import --json` too. */
 export function assetOf(f: Imported["files"][number]): Asset {
-  const facts = (): Partial<Asset> => {
-    if (f.kind === "font") return {};
-    if (f.kind === "audio")
-      return f.seconds > MAX_SOUND_SECONDS
-        ? {
-            seconds: MAX_SOUND_SECONDS,
-            note: `Its file says it lasts more than ${MAX_SOUND_SECONDS} seconds, which may be wrong. Ask the user how long it is before you time a clip by it.`,
-          }
-        : { seconds: Math.round(f.seconds * 1000) / 1000 };
-    const { width, height, transparency, moving } = f;
-    const note = "It holds more than one picture: Kinetic shows only the first.";
-    return { width, height, transparency, ...(moving ? { note } : {}) };
-  };
   return {
     id: f.asset,
     name: f.path.split("/").at(-1) as string,
     path: f.path,
     kind: f.kind,
-    ...facts(),
+    ...assetFacts(f),
     already_there: f.already,
     from_file: f.file,
   };

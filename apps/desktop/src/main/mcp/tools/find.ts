@@ -34,8 +34,9 @@ import { componentName } from "../../../shared/clip-name.js";
 import { tableAfterLoad } from "../../../shared/component-table.js";
 import type { ComponentInfo } from "../../../worker/describe-components.js";
 import type { Unseen } from "../../cli-apply.js";
-import { type LoadedProject, loadProjectFolder } from "../../project-folder.js";
-import { MAX_ANSWER, sizeOf } from "../budgets.js";
+import { type LoadedProject, loadProjectFolder, readAssetMedia } from "../../project-folder.js";
+import { assetFacts, assetFields } from "../asset-facts.js";
+import { MAX_ANSWER, MAX_FIND_MEDIA_MS, sizeOf, within } from "../budgets.js";
 import { inputNote, inputsOf } from "../input-evidence.js";
 import {
   cut,
@@ -242,6 +243,7 @@ const output = z.strictObject({
         kind: z.literal("asset"),
         ...common,
         type: z.string(),
+        ...assetFields,
         used_by: z.int(),
         used_by_clips: z.array(z.string()).optional(),
       }),
@@ -532,9 +534,41 @@ function narrowing(given: Input): string {
   return left.length === 0 ? "" : `, or narrow this find with ${left.join(", ")}`;
 }
 
+/** Read only matching files, once per version, before the answer is split into pages. */
+async function describeMedia(
+  items: readonly Item[],
+  loaded: LoadedProject,
+  canceled?: AbortSignal,
+) {
+  const assets = items.filter((i) => i.kind === "asset" && i.short.type !== "font");
+  if (!assets.length) return;
+  const over = AbortSignal.timeout(MAX_FIND_MEDIA_MS);
+  const signal = canceled ? AbortSignal.any([canceled, over]) : over;
+  const seen = new Map<string, Awaited<ReturnType<typeof readAssetMedia>>>();
+  try {
+    for (const item of assets) {
+      const token = loaded.assetTokens?.get(item.id);
+      if (!token) continue;
+      signal.throwIfAborted();
+      let facts = seen.get(token);
+      if (facts === undefined) {
+        facts = await within(signal, readAssetMedia(loaded, item.id, signal));
+        seen.set(token, facts);
+      }
+      if (facts && facts.kind === item.short.type) Object.assign(item.short, assetFacts(facts));
+    }
+  } catch (error) {
+    canceled?.throwIfAborted();
+    if (!over.aborted) throw error;
+    return assets.length > 1
+      ? "Some file details took too long. Call find with one asset's id in `item` to check that file."
+      : "Reading this file's details took too long. Try again when its drive is ready.";
+  }
+}
+
 export async function findPage(
   given: Input,
-  context: Pick<ToolContext, "project" | "renderer" | "reads" | "view">,
+  context: Pick<ToolContext, "project" | "renderer" | "reads" | "view"> & { signal?: AbortSignal },
 ): Promise<FoundPage | Refused> {
   if (given.cursor !== undefined) return nextPage(given, context);
   const { kind, from_frame, to_frame, values_at_frames, near } = given;
@@ -581,15 +615,20 @@ export async function findPage(
   if (isRefusal(view)) return view;
   const { draft } = view;
   const reads = context.reads(dir);
+  const load = () =>
+    loadProjectFolder(dir, {
+      trackAssets: kind === "asset" || (!kind && !ofClips && near === undefined) ? "media" : true,
+      ...(draft ? { bytes: draft.bytes } : {}),
+    });
   // a draft is the author's alone: nobody else changes it, and no value of the project is in it
   const start = draft
     ? {
-        loaded: await loadProjectFolder(dir, { bytes: draft.bytes, trackAssets: true }),
+        loaded: await load(),
         chain: null,
         unseen: { changed: [], unshown: [] },
         restarted: false,
       }
-    : await reads.snapshot(given.read_id, () => loadProjectFolder(dir, { trackAssets: true }));
+    : await reads.snapshot(given.read_id, load);
   if (isRefusal(start)) return start;
   const { loaded, chain, unseen, restarted } = start;
   const read =
@@ -639,6 +678,9 @@ export async function findPage(
   const { bytes } = loaded;
   const inputs = inputsOf(loaded);
   const notes = restarted && !changed_by_others ? restartNote(unseen) : [];
+  const media = await describeMedia(items, loaded, context.signal);
+  context.signal?.throwIfAborted();
+  if (media) notes.push(media);
   const files =
     given.read_id && inputNote(draft ? reads.inputsAt(given.read_id) : chain?.inputs, inputs);
   if (files) notes.push(files);
@@ -856,7 +898,7 @@ export const find = defineTool({
     "How to read the answer:",
     "- Time is whole frames. A clip lasts from `from_frame` to `to_frame`, both included: to_frame - from_frame + 1 frames. `where` says the same in minutes and seconds. It is on screen then, unless `not_on_screen` says why not.",
     "- Tracks come in drawing order: a later one covers an earlier one. Each says how many clips it has. Clips come track by track, in project order. `locked`, `hidden`, `muted` and `enabled` are there only when they differ from usual.",
-    "- An asset says how many clips use it (`used_by`) and names the first 5 (`used_by_clips`). With `used_by` 0 nothing uses it, so removeAsset takes it.",
+    "- An asset gives its picture's `width` and `height` or sound's `seconds` when known. `used_by` counts its clips and `used_by_clips` names the first 5. With `used_by` 0 removeAsset takes it.",
     "- A prop that is not in `props` has its component's default.",
     "- A prop that moves has `keys`: each has the `value` at `at_frame`, a frame of the video, and the `easing` with which it moves to the next key (none: linear). An object of the project's own that has `keys` is inside `other`.",
     "- Items of kind `values`: each holds what is the same at all its `at_frames`, so put together those that have your frame. Defaults and values without keys are there too, modifiers that are off aren't. `not_valid` names what can't be used, so its default is drawn. Motion written inside a component's code isn't in them.",

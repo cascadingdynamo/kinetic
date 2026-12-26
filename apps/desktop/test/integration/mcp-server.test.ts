@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { writeFailingClip } from "../../../../evals/mcp/tasks/check-a-failing-clip.js";
 import { readAgentNotes } from "../../src/main/agent-write.js";
+import { pngFile, wavFile } from "../helpers/media-files.js";
 import { processesGone } from "./electron-harness.js";
 import { BRIDGE, clientEnv, DRIVER, electron, Peer, Place, textOf } from "./mcp-peer.js";
 
@@ -133,6 +134,32 @@ describe("kinetic mcp", () => {
       refused: [],
     });
     expect(await server.end()).toBe(0);
+  });
+
+  it("finds the size and length of imported media in a fresh session", async () => {
+    writeFileSync(join(place.project, "art.png"), pngFile(16, 9));
+    writeFileSync(join(place.project, "line.wav"), wavFile(1.5));
+    const importer = await place.serve();
+    await importer.hello();
+    const added = await importer.call("import", {
+      files: ["art.png", "line.wav"],
+      request_id: "media",
+    });
+    expect(added.result?.structuredContent, textOf(added)).toMatchObject({
+      saved: true,
+      refused: [],
+    });
+    expect(await importer.end()).toBe(0);
+    const reader = await place.serve();
+    await reader.hello();
+    const found = await reader.call("find", { kind: "asset" });
+    expect(found.result?.structuredContent, textOf(found)).toMatchObject({
+      items: [
+        { type: "image", width: 16, height: 9, used_by: 0 },
+        { type: "audio", seconds: 1.5, used_by: 0 },
+      ],
+    });
+    expect(await reader.end()).toBe(0);
   });
 
   it("finds a clip with its values, its component's file and what can be set", async () => {

@@ -8,6 +8,8 @@ export const sizeOf = (value: unknown): number => jsonLine(value).length;
 
 /** An answer, as its JSON. `detailed` is for an agent that asked for every value. */
 export const MAX_ANSWER = { concise: 8000, detailed: 32_000 } as const;
+/** Optional media details share one deadline: an MP3 can require a scan of every frame. */
+export const MAX_FIND_MEDIA_MS = 5000;
 /** The value a setting had, as `set_setting` gives it back: an answer has room for it. */
 export const MAX_OLD_VALUE = MAX_ANSWER.detailed - 2000;
 /** Leaves room for all else an export's answer can't leave out, each number at its longest
@@ -28,3 +30,12 @@ export const MAX_REFUSAL = 8000;
 export const MAX_DESCRIPTION = 4000;
 /** A tool's example, as JSON: a longer one would crowd out the refusal it is shown in. */
 export const MAX_EXAMPLE = 1500;
+
+/** `work`, or a rejection as soon as `signal` stops. */
+export const within = <T>(signal: AbortSignal, work: Promise<T>): Promise<T> =>
+  new Promise((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    if (signal.aborted) stop();
+    signal.addEventListener("abort", stop, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
+  });

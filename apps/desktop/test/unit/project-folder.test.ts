@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
 import { validateProject } from "@kinetic/project";
 import { describe, expect, it, vi } from "vitest";
-import { loadProjectFolder } from "../../src/main/project-folder.js";
+import { loadProjectFolder, openProjectAsset } from "../../src/main/project-folder.js";
 
 const fx = (name: string): string => fileURLToPath(new URL(`../fixtures/${name}`, import.meta.url));
 
@@ -102,6 +102,21 @@ describe("loadProjectFolder", () => {
     expect(pr?.asset).toBe("logo");
     expect(pr?.message).toContain("logo");
     expect(r.assetFiles.has("logo")).toBe(false);
+  });
+
+  it("stops before opening an asset when the caller gives up during a path lookup", async () => {
+    const root = fx("ok");
+    const stop = new AbortController();
+    const gave = vi.fn(() => stop.abort());
+    const pending = openProjectAsset(root, join(root, "project.json"), "token", {
+      most: 1024,
+      signal: stop.signal,
+      gave,
+    });
+    await expect(pending.then((file) => file?.close())).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    expect(gave).toHaveBeenCalledTimes(1);
   });
 
   it("rejects asset paths that escape the project folder", async () => {

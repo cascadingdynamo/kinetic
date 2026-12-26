@@ -1,5 +1,5 @@
 /** `find`: what an agent sees of a project, page by page, and what each page showed in full. */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -23,8 +23,10 @@ import { MAX_ANSWER } from "../../src/main/mcp/budgets.js";
 import { refusalText } from "../../src/main/mcp/run-tool.js";
 import { SeenProjects } from "../../src/main/mcp/seen.js";
 import { type FoundPage, find, findPage } from "../../src/main/mcp/tools/find.js";
+import * as media from "../../src/main/media-header.js";
 import { revisionOf } from "../../src/main/revisions.js";
 import { describeComponents } from "../../src/worker/describe-components.js";
+import { gifFile, jpegFile, m4aBoxes, pngFile, wavFile } from "../helpers/media-files.js";
 
 let dir: string;
 let seen: SeenProjects;
@@ -100,6 +102,191 @@ const doc = (tracks: object[], o: object = {}) => ({
   assets: [],
   tracks,
   ...o,
+});
+
+describe("media in asset results", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("tells the displayed size and file length beside the clips that use each asset", async () => {
+    writeFileSync(join(dir, "turned.jpg"), jpegFile(30, 20, 6));
+    writeFileSync(join(dir, "voice.wav"), wavFile(1.2346));
+    writeFileSync(join(dir, "loop.gif"), gifFile(2, true));
+    const long = m4aBoxes({ seconds: 3 });
+    long.writeUInt32BE(0xffff_ffff, long.indexOf("stts") + 24);
+    writeFileSync(join(dir, "long.m4a"), long);
+    const sound = {
+      id: "s",
+      name: "Sound",
+      kind: "audio",
+      clips: [{ id: "line", asset: "voice", from: 0, duration: 12 }],
+    };
+    write(
+      doc([sound], {
+        assets: [
+          { id: "photo", type: "image", path: "turned.jpg" },
+          { id: "voice", type: "audio", path: "voice.wav" },
+          { id: "loop", type: "image", path: "loop.gif" },
+          { id: "long", type: "audio", path: "long.m4a" },
+        ],
+      }),
+    );
+    const { answer, shown } = await page({ kind: "asset" });
+    expect(answer.items).toMatchObject([
+      { id: "photo", width: 20, height: 30, transparency: false, used_by: 0 },
+      { id: "voice", seconds: 1.235, used_by: 1, used_by_clips: ["line"] },
+      { id: "loop", transparency: true, note: expect.stringContaining("first") },
+      { id: "long", seconds: 86_400, note: expect.stringContaining("may be wrong") },
+    ]);
+    expect(renderer).not.toHaveBeenCalled();
+    expect(shows(shown, { path: ["assets", "photo", "width"] })).toBe(false);
+    const detail = await page({ item: "photo", response_format: "detailed" });
+    expect(detail.answer.items).toEqual(answer.items.slice(0, 1));
+  });
+
+  it("keeps the rows when the file is missing, damaged or of another kind", async () => {
+    writeFileSync(join(dir, "wrong.wav"), pngFile(4, 6));
+    writeFileSync(join(dir, "broken.jpg"), "broken");
+    const assets = [
+      { id: "missing", type: "image", path: "gone.jpg" },
+      { id: "broken", type: "image", path: "broken.jpg" },
+      { id: "wrong", type: "audio", path: "wrong.wav" },
+    ];
+    write(doc([], { assets }));
+    expect((await page({ kind: "asset" })).answer.items).toEqual(
+      assets.map(({ path, ...a }) => ({ ...a, name: path, kind: "asset", used_by: 0 })),
+    );
+  });
+
+  const photo = { id: "photo", type: "image", path: "photo.png" };
+
+  it("drops only the facts that fail a disk read or change while being read", async () => {
+    const assets = [
+      { ...photo, id: "failed", path: "failed.png" },
+      { ...photo, id: "changed", path: "changed.png" },
+      photo,
+    ];
+    for (const a of assets) writeFileSync(join(dir, a.path), pngFile(3, 5));
+    write(doc([], { assets }));
+    const read = media.mediaFacts;
+    vi.spyOn(media, "mediaFacts")
+      .mockRejectedValueOnce(new Error("unreadable"))
+      .mockImplementationOnce(async (...args) => {
+        const facts = await read(...args);
+        writeFileSync(join(dir, "changed.png"), "changed during read");
+        return facts;
+      });
+    const { answer } = await page({ kind: "asset" });
+    expect(answer.items).toHaveLength(3);
+    expect(answer.items.filter((i) => "width" in i)).toMatchObject([{ id: "photo" }]);
+  });
+
+  it("reads only matching media and skips fonts and ambiguous ids", async () => {
+    writeFileSync(join(dir, photo.path), pngFile(3, 5));
+    writeFileSync(join(dir, "voice.wav"), wavFile(0.5));
+    const assets = [
+      photo,
+      { id: "font", type: "font", path: photo.path },
+      { id: "voice", type: "audio", path: "voice.wav" },
+      { ...photo, id: "twin" },
+      { ...photo, id: "twin", path: "missing.png" },
+    ];
+    write(doc([], { assets }));
+    const read = vi.spyOn(media, "mediaFacts");
+    await page({ kind: "track" });
+    await page({ kind: "asset", query: "absent" });
+    expect(read).not.toHaveBeenCalled();
+    expect((await page({ kind: "asset", query: "voice" })).answer.items).toMatchObject([
+      { id: "voice", seconds: 0.5 },
+    ]);
+    expect(read).toHaveBeenCalledTimes(1);
+    const all = (await page({ kind: "asset" })).answer;
+    expect(all.items).toHaveLength(assets.length);
+    expect(all.items.filter((i) => "width" in i)).toMatchObject([{ id: "photo" }]);
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it("doesn't look through an outside link or follow a file replaced after loading", async () => {
+    const other = mkdtempSync(join(tmpdir(), "kinetic-outside-"));
+    try {
+      writeFileSync(join(other, "image.png"), pngFile(91, 92));
+      symlinkSync(other, join(dir, "outside"), "junction");
+      writeFileSync(join(dir, photo.path), pngFile(3, 5));
+      writeFileSync(join(dir, "next.png"), pngFile(8, 6));
+      write(doc([], { assets: [photo, { ...photo, id: "link", path: "outside/image.png" }] }));
+      renderer.mockImplementationOnce(async () => {
+        renameSync(join(dir, "next.png"), join(dir, photo.path));
+        return plain();
+      });
+      const read = vi.spyOn(media, "mediaFacts");
+      const { answer } = await page();
+      expect(answer.items.filter((i) => i.kind === "asset")).toHaveLength(2);
+      expect(read).not.toHaveBeenCalled();
+      const again = await page({ kind: "asset", read_id: answer.read_id });
+      expect(again.answer.note).toContain("file details changed");
+      expect(again.answer.items[0]).toMatchObject({ width: 8, height: 6 });
+      expect(again.answer.items[1]).not.toHaveProperty("width");
+    } finally {
+      rmSync(other, { recursive: true, force: true });
+    }
+  });
+
+  it("fits every page and keeps the first read's file facts on later pages", async () => {
+    writeFileSync(join(dir, photo.path), pngFile(3, 5));
+    const assets = Array.from({ length: 100 }, (_, n) => ({ ...photo, id: `image${n}` }));
+    write(doc([], { assets }));
+    const read = vi.spyOn(media, "mediaFacts");
+    const first = await page({ kind: "asset" });
+    expect(first.answer.more).toBeDefined();
+    writeFileSync(join(dir, photo.path), pngFile(8, 6));
+    const all = [first];
+    for (let more = first.answer.more; more; more = all.at(-1)?.answer.more)
+      all.push(await page({ cursor: more.cursor }));
+    expect(items(all)).toMatchObject(assets.map(({ id }) => ({ id, width: 3, height: 5 })));
+    expect(read).toHaveBeenCalledTimes(1);
+    for (const p of all) expect(sizeOf(p)).toBeLessThanOrEqual(MAX_ANSWER.concise);
+  });
+
+  it("stops a slow scan once for the whole answer, keeping every asset and completed size", async () => {
+    const assets = [
+      photo,
+      { ...photo, id: "slow", path: "slow.png" },
+      { ...photo, id: "last", path: "last.png" },
+    ];
+    for (const a of assets) writeFileSync(join(dir, a.path), pngFile(2, 7));
+    write(doc([], { assets }));
+    const over = new AbortController();
+    vi.spyOn(AbortSignal, "timeout").mockReturnValue(over.signal);
+    const read = media.mediaFacts;
+    const scan = vi
+      .spyOn(media, "mediaFacts")
+      .mockImplementationOnce(read)
+      .mockImplementationOnce(async (_file, _size, signal) => {
+        over.abort();
+        signal?.throwIfAborted();
+        throw new Error("expected a cancelled read");
+      });
+    const { answer } = await page({ kind: "asset" });
+    expect(answer.items).toMatchObject([{ id: "photo", width: 2 }, { id: "slow" }, { id: "last" }]);
+    expect(answer.note).toContain("item");
+    expect(scan).toHaveBeenCalledTimes(2);
+  });
+
+  it("propagates cancellation instead of giving a partial answer and a read id", async () => {
+    writeFileSync(join(dir, photo.path), pngFile(3, 5));
+    write(doc([], { assets: [photo] }));
+    const stop = new AbortController();
+    vi.spyOn(media, "mediaFacts").mockImplementationOnce(async (_file, _size, signal) => {
+      stop.abort();
+      signal?.throwIfAborted();
+      throw new Error("expected a cancelled read");
+    });
+    await expect(
+      findPage(
+        { kind: "asset" },
+        { project: async () => dir, reads: (of) => seen.of(of), renderer, signal: stop.signal },
+      ),
+    ).rejects.toMatchObject({ name: "AbortError" });
+  });
 });
 
 describe("the overview", () => {

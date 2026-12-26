@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { BigIntStats } from "node:fs";
-import { realpath, stat } from "node:fs/promises";
+import { open, readlink, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { quoted, say } from "@kinetic/engine";
 import { type Problem, parseProjectText } from "@kinetic/project";
@@ -8,9 +8,12 @@ import { asarRefusal } from "../shared/asar-name.js";
 import { ProjectError } from "../shared/project-error.js";
 import { en } from "../shared/strings/index.js";
 import { type FileIo, ioOf } from "./atomic-file.js";
+import { PLAIN_READ_FLAGS } from "./bounded-file.js";
 import { bundleComponents } from "./bundle-components.js";
-import { diskOf, lookInTurn, noteDisk } from "./disk-turns.js";
+import { diskOf, gave, inTurn, lookInTurn, noteDisk } from "./disk-turns.js";
+import { PIECE } from "./header-reader.js";
 import { kindOf } from "./local-folder.js";
+import { type MediaFacts, mediaFacts } from "./media-header.js";
 import { newerProjectHeader, upgradeForReading } from "./project-upgrade.js";
 import {
   AsarPathError,
@@ -37,6 +40,8 @@ export interface LoadedProject {
   silentSounds?: Set<string>;
   /** Metadata of the assets accepted by this load, if requested and the load reached that step. */
   assetStamp?: { hash: string; incomplete: boolean };
+  /** For a later header read. A missing file or an ambiguous id has no usable token. */
+  assetTokens?: Map<string, string | null>;
   problems: Problem[];
 }
 
@@ -45,6 +50,15 @@ interface Asset {
   id: string;
   path: string;
 }
+
+const versionOf = ({ dev, ino, size, mtimeNs, ctimeNs }: BigIntStats) =>
+  [dev, ino, size, mtimeNs, ctimeNs].map(String);
+
+/** One version of a file: also changes when it is replaced or touched. */
+export const identity = (file: string, s: BigIntStats) =>
+  createHash("sha256")
+    .update(JSON.stringify([file, ...versionOf(s)]))
+    .digest("hex");
 
 export function assetEntries(json: unknown): Asset[] {
   const assets = (json as { assets?: unknown } | null)?.assets;
@@ -80,8 +94,8 @@ export interface LoadOptions {
   io?: Partial<FileIo>;
   bundle?: BundleComponents;
   bytes?: Buffer | ProjectError | null;
-  /** Compare assets across reads without opening the media. */
-  trackAssets?: boolean;
+  /** Compare assets without opening them. "media" also keeps their versions for selected reads. */
+  trackAssets?: boolean | "media";
   /** For an export: the milliseconds after which a disk that gives nothing is waited for no more when
       assets are looked at. Its sounds are then `silentSounds`, its other assets problems. */
   limit?: number;
@@ -209,9 +223,12 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
       : root;
   const links = { readlink: readlinkOnce(), also: root };
   const stamp = o.trackAssets ? createHash("sha256") : undefined;
+  const tokens = o.trackAssets === "media" ? new Map<string, string | null>() : undefined;
   const place = (a: Asset) => resolve(root, a.path);
   /** A problem, or the file and what tells whether it is another one than before. */
-  const look = async (a: Asset): Promise<Problem | { abs: string; version: unknown[] }> => {
+  const look = async (
+    a: Asset,
+  ): Promise<Problem | { abs: string; version: unknown[]; token: string | null }> => {
     const abs = place(a);
     const rel = relative(root, abs);
     const refused = isAbsolute(a.path) || rel === "" || rel.startsWith("..") || rel.startsWith(sep);
@@ -273,9 +290,8 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
       };
     }
     // Use the stat already needed for this file. No second path lookup or media read.
-    const { dev, ino, size, mtimeNs, ctimeNs } = file;
-    const version = [a.id, a.path, realRel, ...[dev, ino, size, mtimeNs, ctimeNs].map(String)];
-    return { abs, version };
+    const version = [a.id, a.path, realRel, ...versionOf(file)];
+    return { abs, version, token: tokens ? identity(abs, file) : null };
   };
   const seen = new Map<Asset, Awaited<ReturnType<typeof look>>>();
   // sounds are read from the same disk, and one that is gone may keep only one thread (and the turn of
@@ -290,6 +306,7 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
   const declared = (parsed.json as { assets?: { type?: unknown }[] } | null)?.assets;
   for (const a of assets) {
     const found = seen.get(a);
+    tokens?.set(a.id, found && "token" in found && !tokens.has(a.id) ? found.token : null);
     if (!found) {
       // its disk was given up
       if (declared?.[a.index]?.type !== "audio")
@@ -304,10 +321,98 @@ export async function loadProjectFolder(dir: string, o: LoadOptions = {}): Promi
     loaded.assetFiles.set(a.id, found.abs);
     stamp?.update(JSON.stringify(found.version));
   }
+  if (tokens) loaded.assetTokens = tokens;
   if (stamp)
     loaded.assetStamp = {
       hash: stamp.digest("hex"),
       incomplete: loaded.assetFiles.size !== assets.length,
     };
   return loaded;
+}
+
+/** How a file is read: at most `most` bytes in one go, and `gave` is told after each disk step. */
+export interface AssetReading {
+  most: number;
+  gave: () => void;
+  signal?: AbortSignal;
+}
+
+/** Recheck the links and open only the target inside the project. Call `size` before and after
+    reading: null means the open file isn't the version the project saw. */
+export async function openProjectAsset(
+  root: string,
+  file: string,
+  token: string,
+  how: AssetReading,
+) {
+  const { signal } = how;
+  signal?.throwIfAborted();
+  const real = await realpath(root);
+  how.gave();
+  signal?.throwIfAborted();
+  const place = await traceLinks(real, file, {
+    also: resolve(root),
+    readlink: (path) => {
+      signal?.throwIfAborted();
+      return readlink(path);
+    },
+  });
+  how.gave();
+  signal?.throwIfAborted();
+  if (place.outside) return null;
+  const handle = await open(place.path, PLAIN_READ_FLAGS);
+  how.gave();
+  return {
+    async size() {
+      signal?.throwIfAborted();
+      const s = await handle.stat({ bigint: true });
+      how.gave();
+      signal?.throwIfAborted();
+      return s.isFile() && identity(file, s) === token ? Number(s.size) : null;
+    },
+    async read(into: Uint8Array, position: number) {
+      let n = 0;
+      while (n < into.length) {
+        signal?.throwIfAborted();
+        const length = Math.min(into.length - n, how.most);
+        const { bytesRead } = await handle.read(into, n, length, position + n);
+        how.gave();
+        if (!bytesRead) break;
+        n += bytesRead;
+      }
+      return n;
+    },
+    close: () => handle.close(),
+  };
+}
+
+/** The file accepted for this asset at load time, if it still has the same identity and version. */
+export async function readAssetMedia(
+  loaded: LoadedProject,
+  id: string,
+  signal: AbortSignal,
+): Promise<MediaFacts | null> {
+  const file = loaded.assetFiles.get(id);
+  const token = loaded.assetTokens?.get(id);
+  if (!file || !token) return null;
+  const disk = diskOf(file, loaded.dir);
+  return inTurn(disk, true, async () => {
+    const source = await openProjectAsset(loaded.dir, file, token, {
+      most: PIECE,
+      gave: () => gave(disk),
+      signal,
+    });
+    if (!source) return null;
+    try {
+      const size = await source.size();
+      if (size === null) return null;
+      const facts = await mediaFacts(source, size, signal);
+      return "kind" in facts && (await source.size()) !== null ? facts : null;
+    } finally {
+      await source.close();
+    }
+  }).catch(() => {
+    signal.throwIfAborted();
+    return null;
+  });
 }

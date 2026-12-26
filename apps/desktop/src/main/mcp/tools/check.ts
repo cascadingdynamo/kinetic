@@ -23,7 +23,7 @@ import {
 import { z } from "zod";
 import type { DrawCost } from "../../../worker/protocol.js";
 import { type LoadedProject, loadProjectFolder } from "../../project-folder.js";
-import { MAX_ANSWER, sizeOf } from "../budgets.js";
+import { MAX_ANSWER, sizeOf, within } from "../budgets.js";
 import { cut } from "../items.js";
 import { cutSentence } from "../quote.js";
 import { defineTool, type ToolContext } from "../tool.js";
@@ -134,15 +134,6 @@ interface Limit {
   /** `Date.now()` from which no new frame is started. */
   until: number;
 }
-
-/** `work`, or a rejection as soon as `signal` stops. */
-const within = <T>(signal: AbortSignal, work: Promise<T>): Promise<T> =>
-  new Promise((resolve, reject) => {
-    const stop = () => reject(signal.reason);
-    if (signal.aborted) stop();
-    signal.addEventListener("abort", stop, { once: true });
-    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
-  });
 
 const SECONDS = MAX_CALL_MS / 1000;
 
